@@ -17,7 +17,7 @@ permissions:
 
 env:
   NODE_VERSION: "25"
-  CRONET_GO_VERSION: "2fef65f9dba90ddb89a87d00a6eb6165487c10c1"
+  CRONET_GO_VERSION: "ccefd17767e7b91299e0d54a6b1bb0468cf9173f"
   CRONET_GO_REPO: https://github.com/sagernet/cronet-go.git
   BOOTLIN_BASE_URL: https://toolchains.bootlin.com/downloads/releases/toolchains
 
@@ -148,28 +148,20 @@ jobs:
           set -e
           BUILD_TAGS="with_quic,with_grpc,with_utls,with_acme,with_gvisor,badlinkname,tfogo_checklinkname0,with_tailscale"
           [ "${{ matrix.naive }}" = "true" ] && BUILD_TAGS="${BUILD_TAGS},with_naive_outbound,with_musl"
-          (cd backend && go build -ldflags="-w -s -checklinkname=0 -linkmode external -extldflags '-static'" -tags "$BUILD_TAGS" -o ../sui .)
+          (cd backend && go build -trimpath -ldflags="-w -s -checklinkname=0 -linkmode external -extldflags '-static -s'" -tags "$BUILD_TAGS" -o ../sui .)
           (cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-w -s" -o ../sui-agent ./cmd/sui-agent)
           file sui
           file sui-agent
           ldd sui 2>/dev/null || echo "已确认静态二进制文件"
 
-          mkdir s-ui
-          cp sui s-ui/
-          cp sui-agent s-ui/
-          cp s-ui.service s-ui/
-          cp s-ui-agent.service s-ui/
-          cp s-ui.sh s-ui/
-          cp install-agent.sh s-ui/
-
-      - name: 打包
-        run: tar -zcvf s-ui-linux-${{ matrix.platform }}.tar.gz s-ui
+      - name: 打包双内核面板与独立 Agent
+        run: scripts/package-linux.sh "${{ matrix.platform }}" sui sui-agent linux-assets
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
         with:
           name: s-ui-linux-${{ matrix.platform }}
-          path: ./s-ui-linux-${{ matrix.platform }}.tar.gz
+          path: linux-assets/*
           retention-days: 1
 
   build-android:
@@ -208,7 +200,9 @@ jobs:
         uses: actions/checkout@v6.0.2
         with:
           fetch-depth: 1
-          sparse-checkout: .github/release-notes
+          sparse-checkout: |
+            .github/release-notes
+            scripts
 
       - name: 查找发布说明
         id: notes
@@ -251,11 +245,20 @@ jobs:
           merge-multiple: true
 
       # 面板在 api.github.com 不可达时，经加速镜像下载也能按它校验；install-openwrt.sh 也按它校验 ipk
+      - name: 生成单文件安装器
+        env:
+          TAG: ${{ steps.vars.outputs.tag }}
+        run: |
+          for pkg in release-assets/s-ui-linux-*.tar.xz; do
+            arch=${pkg##*/s-ui-linux-}; arch=${arch%.tar.xz}
+            scripts/package-installer.sh "$arch" "$TAG" release-assets install.sh
+          done
+
       - name: 生成 SHA256SUMS
         working-directory: release-assets
         run: |
           shopt -s nullglob
-          sha256sum -- *.tar.gz *.ipk > SHA256SUMS && cat SHA256SUMS
+          sha256sum -- *.tar.gz *.tar.xz *.run *.ipk > SHA256SUMS && cat SHA256SUMS
 
       - name: 发布到当前仓库 Release
         uses: softprops/action-gh-release@v3

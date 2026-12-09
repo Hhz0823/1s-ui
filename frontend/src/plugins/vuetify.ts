@@ -5,7 +5,9 @@
  */
 
 // Styles
-import '@mdi/font/css/materialdesignicons.css'
+import { h } from 'vue'
+import { aliases, mdi } from 'vuetify/iconsets/mdi-svg'
+import paths from 'virtual:panel-icons'
 import 'vuetify/styles/main.css'
 
 import colors from 'vuetify/util/colors'
@@ -18,6 +20,13 @@ import { createVuetify } from 'vuetify'
 
 // https://vuetifyjs.com/en/introduction/why-vuetify/#feature-guides
 export default createVuetify({
+  icons: {
+    defaultSet: 'panel',
+    aliases,
+    sets: {
+      panel: { component: props => h(mdi.component, { ...props, icon: paths[String(props.icon)] ?? paths['mdi-help-circle-outline'] }) },
+    },
+  },
   defaults: {
     VRow: { density: 'comfortable' },
     VTextField: {
@@ -40,6 +49,7 @@ export default createVuetify({
       rounded: 'lg',
       density: 'comfortable',
     },
+    VSwitch: { color: 'primary' },
     VBtn: {
       rounded: 'lg',
       elevation: 0,
@@ -54,6 +64,25 @@ export default createVuetify({
   theme: {
     defaultTheme: resolveTheme(),
     themes: {
+      // Semantic colors shared by the components and the CSS appearance tokens.
+      ops: {
+        dark: false,
+        colors: {
+          background: '#F2F2F7', surface: '#FFFFFF', primary: '#007AFF',
+          secondary: '#8E8E93', 'tertiary-label': '#AEAEB2', outline: '#D7D7DC', 'control-fill': '#F2F2F7',
+          'on-background': '#1D1D1F', 'on-surface': '#1D1D1F',
+          error: '#BD2634', success: '#257447', warning: '#925100', info: '#0063CF',
+        },
+      },
+      opsDark: {
+        dark: true,
+        colors: {
+          background: '#1C1C1E', surface: '#2C2C2E', primary: '#0A84FF',
+          secondary: '#AEAEB2', 'tertiary-label': '#8E8E93', outline: '#48484A', 'control-fill': '#3A3A3C',
+          'on-background': '#F5F5F7', 'on-surface': '#F5F5F7',
+          error: '#FF858B', success: '#74D99A', warning: '#FFBC64', info: '#72B7FF',
+        },
+      },
       // Server-panel themes after BaoTa (宝塔) and 1Panel.
       bt: {
         dark: false,

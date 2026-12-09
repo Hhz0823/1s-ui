@@ -2,12 +2,15 @@ package web
 
 import (
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Hhz0823/1s-ui/api"
 	"github.com/Hhz0823/1s-ui/database"
@@ -104,7 +107,7 @@ func TestRoutePathsDeduplicatesRootLegacyAlias(t *testing.T) {
 	}
 }
 
-// With SUI_FRONTEND_DIR (OpenWrt), the panel serves the web UI itself.
+// The panel serves its own static files when a frontend directory is set.
 func TestServesFrontendFromDirectory(t *testing.T) {
 	initWebTestDB(t)
 	dir := t.TempDir()
@@ -149,5 +152,61 @@ func TestServesFrontendFromDirectory(t *testing.T) {
 	}
 	if response := get("/app/../../etc/passwd"); strings.Contains(response.Body.String(), "root:") {
 		t.Fatal("served a file outside the UI directory")
+	}
+}
+
+func TestNativePanelUsesSavedListenerAndPath(t *testing.T) {
+	initWebTestDB(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<html>native</html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SUI_FRONTEND_DIR", dir)
+	t.Setenv("SUI_API_LISTEN", "")
+	t.Setenv("SUI_API_PORT", "")
+	t.Setenv("SUI_CONTROL_SOCKET", filepath.Join(dir, "control.sock"))
+
+	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := reserved.Addr().(*net.TCPAddr)
+	if err := reserved.Close(); err != nil {
+		t.Fatal(err)
+	}
+	server := NewServer()
+	if err := server.settingService.SetWebListen(address.IP.String()); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.settingService.SetPort(address.Port); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.settingService.SetWebPath("/manage/"); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Stop() })
+
+	client := &http.Client{Timeout: time.Second}
+	for path, want := range map[string]string{
+		"/manage/":                     "<html>native</html>",
+		"/.well-known/1s-ui/config.js": `"basePath":"/manage/"`,
+		"/api/setup-status":            `"success":true`,
+		"/manage/api/setup-status":     `"success":true`,
+	} {
+		response, err := client.Get("http://" + address.String() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(body), want) {
+			t.Fatalf("%s: %d %q (%v)", path, response.StatusCode, body, err)
+		}
+		if path == "/.well-known/1s-ui/config.js" && response.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal("runtime config must not be cached")
+		}
 	}
 }

@@ -555,7 +555,11 @@ func (s *server) sendUDP(conn *net.UDPConn, sess *session, to netip.AddrPort, do
 		if quiet {
 			break
 		}
-		due := uint32(elapsed.Seconds()*perSecond) - sent
+		expected := uint32(elapsed.Seconds() * perSecond)
+		if expected <= sent {
+			continue
+		}
+		due := expected - sent
 		if due > 2048 {
 			due = 2048
 		}

@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/base64"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -228,19 +229,14 @@ func (s *ServerService) GetXrayInfo() map[string]interface{} {
 	return status
 }
 
-// Cluster control-plane (multi-server Agent hub) recommended minimum.
-// Normal proxy panel has no hard host requirement.
+// Linux guests sold as 512 MiB often report less in MemTotal after kernel reservations.
+// Keep the existing reported-memory floor without changing the controller's capabilities.
 const (
-	MinClusterCPUCores = 2
-	MinClusterMemBytes = 2 * 1024 * 1024 * 1024 // 2 GiB
-	// Below the cluster minimum the controller still runs in lite mode, as
-	// long as sing-box is the only proxy core. A 512 MB VPS reports a little
-	// less than 512 MiB after the kernel reserves its share.
-	MinLiteControllerCPUCores = 1
-	MinLiteControllerMemBytes = 400 * 1024 * 1024
-	// Low-resource hosts may install both cores, but run only one at a time.
-	LowResourceCoreMemBytes  = 1536 * 1024 * 1024
-	hostRequirementsCacheTTL = 15 * time.Second
+	MinClusterCPUCores          = 1
+	MinClusterMemBytes          = 512 << 20
+	minReportedControllerMemory = 400 << 20
+	LowResourceCoreMemBytes     = 1536 * 1024 * 1024
+	hostRequirementsCacheTTL    = 15 * time.Second
 )
 
 var hostRequirementsCache = struct {
@@ -256,10 +252,19 @@ func currentClusterCapacity() (int, uint64) {
 		memTotal = memInfo.Total
 	}
 	limits := make([]uint64, 0, 2)
-	for _, limitPath := range []string{
-		"/sys/fs/cgroup/memory.max",
-		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
-	} {
+	paths := []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}
+	if membership, err := os.ReadFile("/proc/self/cgroup"); err == nil {
+		for _, line := range strings.Split(string(membership), "\n") {
+			sub, ok := strings.CutPrefix(line, "0::/")
+			if !ok {
+				continue
+			}
+			for d := filepath.Clean("/" + sub); d != "/"; d = filepath.Dir(d) {
+				paths = append(paths, filepath.Join("/sys/fs/cgroup", d, "memory.max"))
+			}
+		}
+	}
+	for _, limitPath := range paths {
 		content, err := os.ReadFile(limitPath)
 		if err != nil {
 			continue
@@ -293,7 +298,7 @@ func effectiveMemoryTotal(hostTotal uint64, limits ...uint64) uint64 {
 
 func lowResourceExclusiveCoreMode() bool {
 	_, memoryBytes := currentClusterCapacity()
-	return isLowResourceCoreMemory(memoryBytes)
+	return config.IsXrayOnDemand() && isLowResourceCoreMemory(memoryBytes)
 }
 
 func isLowResourceCoreMemory(memoryBytes uint64) bool {
@@ -301,45 +306,23 @@ func isLowResourceCoreMemory(memoryBytes uint64) bool {
 }
 
 func meetsClusterRequirements(cpuCount int, memTotal uint64) bool {
-	return cpuCount >= MinClusterCPUCores && memTotal >= MinClusterMemBytes
-}
-
-func meetsLiteControllerRequirements(cpuCount int, memTotal uint64) bool {
-	return cpuCount >= MinLiteControllerCPUCores && memTotal >= MinLiteControllerMemBytes
+	return cpuCount >= MinClusterCPUCores && memTotal >= minReportedControllerMemory
 }
 
 // singboxOnlyRuntime reports whether Xray-core cannot run on this panel, so
 // sing-box is the only proxy core. Tests replace it.
 var singboxOnlyRuntime = isSingboxOnlyRuntime
 
-// controllerHostError explains why this host cannot run the controller, or
-// returns nil. Hosts below the cluster minimum qualify in lite mode when
-// sing-box is the only proxy core.
-func controllerHostError(cpuCount int, memTotal uint64, singboxOnly bool) error {
+func controllerHostError(cpuCount int, memTotal uint64) error {
 	if meetsClusterRequirements(cpuCount, memTotal) {
 		return nil
 	}
-	if !meetsLiteControllerRequirements(cpuCount, memTotal) {
-		return common.NewErrorf(
-			"the controller needs at least %d CPU core and %d MiB memory; current host: %d CPU cores / %d MiB",
-			MinLiteControllerCPUCores,
-			MinLiteControllerMemBytes/(1024*1024),
-			cpuCount,
-			memTotal/(1024*1024),
-		)
-	}
-	if !singboxOnly {
-		return common.NewErrorf(
-			"below %d CPU cores / 2 GiB the controller runs in lite mode, which uses sing-box only; turn off Xray-core in panel settings first",
-			MinClusterCPUCores,
-		)
-	}
-	return nil
+	return common.NewErrorf("full controller requires a 1 vCPU / 512 MiB host; detected %d CPUs and %d MiB of usable RAM", cpuCount, memTotal>>20)
 }
 
 func buildHostRequirements(cpuCount int, memTotal uint64, agentCount int) map[string]interface{} {
 	okCPU := cpuCount >= MinClusterCPUCores
-	okMem := memTotal >= MinClusterMemBytes
+	okMem := memTotal >= minReportedControllerMemory
 	meetsCluster := meetsClusterRequirements(cpuCount, memTotal)
 	applies := agentCount > 0
 	ok := !applies || meetsCluster
@@ -349,16 +332,16 @@ func buildHostRequirements(cpuCount int, memTotal uint64, agentCount int) map[st
 		"agent_count":        agentCount,
 		"min_cpu_cores":      MinClusterCPUCores,
 		"min_mem_bytes":      uint64(MinClusterMemBytes),
-		"min_mem_gb":         2,
+		"min_mem_gb":         float64(MinClusterMemBytes) / (1 << 30),
 		"cpu_cores":          cpuCount,
 		"mem_total_bytes":    memTotal,
 		"ok_cpu":             okCPU,
 		"ok_mem":             okMem,
 		"ok":                 ok,
-		"can_enable_agents":  meetsCluster || meetsLiteControllerRequirements(cpuCount, memTotal),
+		"can_enable_agents":  meetsCluster,
 		"meets_cluster_rec":  meetsCluster,
-		"lite_min_cpu_cores": MinLiteControllerCPUCores,
-		"lite_min_mem_bytes": uint64(MinLiteControllerMemBytes),
+		"lite_min_cpu_cores": MinClusterCPUCores,
+		"lite_min_mem_bytes": uint64(MinClusterMemBytes),
 	}
 }
 
@@ -378,8 +361,7 @@ func invalidateHostRequirementsCache() {
 }
 
 // GetHostRequirements reports host capacity vs the cluster-server minimum.
-// applies=true only when this panel is used as a cluster control plane (has Agent nodes).
-// Normal panel installs remain allowed, but creating the first Agent requires 2c2G.
+// Resource warnings apply only when the controller role is enabled.
 func (s *ServerService) GetHostRequirements() map[string]interface{} {
 	hostRequirementsCache.Lock()
 	defer hostRequirementsCache.Unlock()
@@ -411,8 +393,8 @@ func (s *ServerService) GetHostRequirements() map[string]interface{} {
 	value["mode"] = map[bool]string{true: "cluster", false: "panel"}[controllerEnabled]
 	value["applies"] = controllerEnabled
 	value["singbox_only"] = singboxOnly
-	value["lite"] = controllerEnabled && !meetsClusterRequirements(cpuCount, memTotal)
-	value["ok"] = !controllerEnabled || controllerHostError(cpuCount, memTotal, singboxOnly) == nil
+	value["lite"] = false // Kept for older clients.
+	value["ok"] = !controllerEnabled || controllerHostError(cpuCount, memTotal) == nil
 	hostRequirementsCache.value = value
 	hostRequirementsCache.loadedAt = time.Now()
 	return cloneHostRequirements(value)

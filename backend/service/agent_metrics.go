@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -65,6 +67,8 @@ type AgentTrafficView struct {
 var (
 	agentAccMu        sync.Mutex
 	agentAcc          = map[uint]*agentMinuteAcc{}
+	agentFlushMu      sync.RWMutex // keeps cached totals and pending rows consistent during a flush
+	agentPendingRows  []model.AgentMetric
 	agentTrafficMu    sync.Mutex
 	agentTrafficCache = map[uint]agentTrafficCacheEntry{}
 )
@@ -133,15 +137,17 @@ func usagePercent(value agent.ResourceUsage) float64 {
 
 // FlushAgentMetrics stores last minute's samples. It runs once a minute.
 func (s *AgentService) FlushAgentMetrics() error {
+	agentFlushMu.Lock()
+	defer agentFlushMu.Unlock()
 	agentAccMu.Lock()
 	pending := agentAcc
 	agentAcc = map[uint]*agentMinuteAcc{}
 	agentAccMu.Unlock()
-	if len(pending) == 0 {
+	if len(pending) == 0 && len(agentPendingRows) == 0 {
 		return nil
 	}
 	bucket := time.Now().Unix()/agentMetricMinute*agentMetricMinute - agentMetricMinute
-	rows := make([]model.AgentMetric, 0, len(pending))
+	rows := agentPendingRows
 	for id, acc := range pending {
 		row := model.AgentMetric{NodeId: id, Time: bucket, Resolution: agentMetricMinute, Samples: acc.samples, NetSent: acc.sent, NetRecv: acc.recv}
 		if n := float64(acc.samples); n > 0 {
@@ -157,11 +163,17 @@ func (s *AgentService) FlushAgentMetrics() error {
 		}
 		rows = append(rows, row)
 	}
-	err := database.GetDB().CreateInBatches(rows, 100).Error
+	// Keep the original minute and retry the complete batch if its transaction rolls back.
+	agentPendingRows = rows
+	rows = append([]model.AgentMetric(nil), rows...) // GORM fills IDs even for a rolled-back batch.
+	if err := database.GetDB().Transaction(func(tx *gorm.DB) error { return tx.CreateInBatches(rows, 100).Error }); err != nil {
+		return err
+	}
+	agentPendingRows = nil
 	agentTrafficMu.Lock()
 	agentTrafficCache = map[uint]agentTrafficCacheEntry{}
 	agentTrafficMu.Unlock()
-	return err
+	return nil
 }
 
 // CompactAgentMetrics merges minute rows older than a day into 15-minute rows
@@ -169,20 +181,21 @@ func (s *AgentService) FlushAgentMetrics() error {
 func (s *AgentService) CompactAgentMetrics() error {
 	now := time.Now()
 	cutoff := now.Add(-agentMetricFineKeep).Unix() / agentMetricCoarse * agentMetricCoarse
-	db := database.GetDB()
-	err := db.Exec(`INSERT INTO agent_metrics (node_id, time, resolution, samples, cpu, mem, swap, disk, load1, processes, tcp, udp, net_sent_rate, net_recv_rate, net_sent, net_recv, ping_ms, ping_loss)
+	return database.GetDB().Transaction(func(db *gorm.DB) error {
+		err := db.Exec(`INSERT INTO agent_metrics (node_id, time, resolution, samples, cpu, mem, swap, disk, load1, processes, tcp, udp, net_sent_rate, net_recv_rate, net_sent, net_recv, ping_ms, ping_loss)
 		SELECT node_id, (time / ?) * ?, ?, SUM(samples), AVG(cpu), AVG(mem), AVG(swap), AVG(disk), AVG(load1), AVG(processes), AVG(tcp), AVG(udp),
 			AVG(net_sent_rate), AVG(net_recv_rate), SUM(net_sent), SUM(net_recv),
 			COALESCE(AVG(CASE WHEN ping_ms > 0 THEN ping_ms END), 0), AVG(ping_loss)
 		FROM agent_metrics WHERE resolution = ? AND time < ? GROUP BY node_id, time / ?`,
-		agentMetricCoarse, agentMetricCoarse, agentMetricCoarse, agentMetricMinute, cutoff, agentMetricCoarse).Error
-	if err != nil {
-		return err
-	}
-	if err := db.Where("resolution = ? AND time < ?", agentMetricMinute, cutoff).Delete(&model.AgentMetric{}).Error; err != nil {
-		return err
-	}
-	return db.Where("time < ?", now.Add(-agentMetricRetention).Unix()).Delete(&model.AgentMetric{}).Error
+			agentMetricCoarse, agentMetricCoarse, agentMetricCoarse, agentMetricMinute, cutoff, agentMetricCoarse).Error
+		if err != nil {
+			return err
+		}
+		if err := db.Where("resolution = ? AND time < ?", agentMetricMinute, cutoff).Delete(&model.AgentMetric{}).Error; err != nil {
+			return err
+		}
+		return db.Where("time < ?", now.Add(-agentMetricRetention).Unix()).Delete(&model.AgentMetric{}).Error
+	})
 }
 
 // Metrics returns up to agentMetricMaxPoints averaged points covering the
@@ -289,6 +302,8 @@ func trafficPeriod(now time.Time, resetDay int) (time.Time, time.Time) {
 // periodTraffic sums stored and not yet flushed traffic since the node's
 // last reset. Results are cached briefly because the list refreshes often.
 func periodTraffic(node model.AgentNode, now time.Time) AgentTrafficView {
+	agentFlushMu.RLock()
+	defer agentFlushMu.RUnlock()
 	start, next := trafficPeriod(now, node.TrafficResetDay)
 	view := AgentTrafficView{PeriodStart: start.Unix(), NextReset: next.Unix()}
 	agentTrafficMu.Lock()
@@ -298,13 +313,23 @@ func periodTraffic(node model.AgentNode, now time.Time) AgentTrafficView {
 		view.Sent, view.Recv = cached.sent, cached.recv
 	} else {
 		var sums struct{ Sent, Recv uint64 }
-		database.GetDB().Model(&model.AgentMetric{}).
+		err := database.GetDB().Model(&model.AgentMetric{}).
 			Select("COALESCE(SUM(net_sent), 0) AS sent, COALESCE(SUM(net_recv), 0) AS recv").
-			Where("node_id = ? AND time >= ?", node.Id, view.PeriodStart).Scan(&sums)
-		view.Sent, view.Recv = sums.Sent, sums.Recv
-		agentTrafficMu.Lock()
-		agentTrafficCache[node.Id] = agentTrafficCacheEntry{start: view.PeriodStart, sent: sums.Sent, recv: sums.Recv, at: now}
-		agentTrafficMu.Unlock()
+			Where("node_id = ? AND time >= ?", node.Id, view.PeriodStart).Scan(&sums).Error
+		if err == nil {
+			view.Sent, view.Recv = sums.Sent, sums.Recv
+			agentTrafficMu.Lock()
+			agentTrafficCache[node.Id] = agentTrafficCacheEntry{start: view.PeriodStart, sent: sums.Sent, recv: sums.Recv, at: now}
+			agentTrafficMu.Unlock()
+		} else if ok && cached.start == view.PeriodStart {
+			view.Sent, view.Recv = cached.sent, cached.recv
+		}
+	}
+	for _, row := range agentPendingRows {
+		if row.NodeId == node.Id && row.Time >= view.PeriodStart {
+			view.Sent += row.NetSent
+			view.Recv += row.NetRecv
+		}
 	}
 	agentAccMu.Lock()
 	if acc := agentAcc[node.Id]; acc != nil {
@@ -316,6 +341,15 @@ func periodTraffic(node model.AgentNode, now time.Time) AgentTrafficView {
 }
 
 func forgetAgentMetrics(id uint) {
+	agentFlushMu.Lock()
+	defer agentFlushMu.Unlock()
+	kept := agentPendingRows[:0]
+	for _, row := range agentPendingRows {
+		if row.NodeId != id {
+			kept = append(kept, row)
+		}
+	}
+	agentPendingRows = kept
 	agentAccMu.Lock()
 	delete(agentAcc, id)
 	agentAccMu.Unlock()

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,6 +12,9 @@ import (
 )
 
 func resetAgentMetricState() {
+	agentFlushMu.Lock()
+	defer agentFlushMu.Unlock()
+	agentPendingRows = nil
 	agentAccMu.Lock()
 	agentAcc = map[uint]*agentMinuteAcc{}
 	agentAccMu.Unlock()
@@ -137,5 +141,71 @@ func TestNormalizeAgentMeta(t *testing.T) {
 		if _, err := normalizeAgentMeta(bad); err == nil {
 			t.Fatalf("accepted invalid meta %#v", bad)
 		}
+	}
+}
+
+func TestAgentMetricRetriesKeepMinuteAndTotals(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "retry.db")); err != nil {
+		t.Fatal(err)
+	}
+	resetAgentMetricState()
+	t.Cleanup(resetAgentMetricState)
+	db := database.GetDB()
+	sql := func(query string) {
+		t.Helper()
+		if err := db.Exec(query).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := &AgentService{}
+	sql("CREATE TRIGGER fail_flush BEFORE INSERT ON agent_metrics BEGIN SELECT RAISE(ABORT,'test failure'); END")
+	recordAgentMetric(1, agent.Report{}, 30, 70)
+	if err := service.FlushAgentMetrics(); err == nil {
+		t.Fatal("expected flush failure")
+	}
+	if got := periodTraffic(model.AgentNode{Id: 1}, time.Now()); got.Recv != 70 {
+		t.Fatalf("pending total = %d", got.Recv)
+	}
+	if len(agentPendingRows) != 1 {
+		t.Fatal("lost pending row")
+	}
+	// Move the failed minute back so the next flush proves it is not re-bucketed.
+	original := agentPendingRows[0].Time - 60
+	agentPendingRows[0].Time = original
+	recordAgentMetric(1, agent.Report{}, 10, 20)
+	sql("DROP TRIGGER fail_flush")
+	if err := service.FlushAgentMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.FlushAgentMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	var rows []model.AgentMetric
+	if err := db.Order("time").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Time != original || rows[0].NetRecv != 70 || rows[1].NetRecv != 20 {
+		t.Fatalf("retried rows: %#v", rows)
+	}
+	old := time.Now().Add(-48*time.Hour).Unix() / 900 * 900
+	sql(fmt.Sprintf("UPDATE agent_metrics SET time = %d", old))
+	sql("CREATE TRIGGER fail_compact BEFORE DELETE ON agent_metrics BEGIN SELECT RAISE(ABORT,'test failure'); END")
+	if err := service.CompactAgentMetrics(); err == nil {
+		t.Fatal("expected compact failure")
+	}
+	var n int64
+	if err := db.Model(&model.AgentMetric{}).Where("resolution=900").Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("partially committed compaction: %d %v", n, err)
+	}
+	sql("DROP TRIGGER fail_compact")
+	if err := service.CompactAgentMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.CompactAgentMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	rows = nil
+	if err := db.Find(&rows).Error; err != nil || len(rows) != 1 || rows[0].NetRecv != 90 {
+		t.Fatalf("compacted totals: %#v %v", rows, err)
 	}
 }

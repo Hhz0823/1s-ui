@@ -23,9 +23,8 @@ Environment=GOMEMLIMIT=400MiB
 Environment=GOGC=50
 # Default runtime starts sing-box. Low-resource installs disable Xray separately.
 Environment=SUI_SKIP_CORE=false
-# The backend is API-only; nginx owns the persisted public listen/port/path.
-Environment=SUI_API_LISTEN=127.0.0.1
-Environment=SUI_API_PORT=2097
+# The panel serves the UI and API on the configured listen address and port.
+Environment=SUI_FRONTEND_DIR=/usr/local/s-ui/frontend
 
 # Do NOT set MemoryMax here.
 LimitNOFILE=1048576

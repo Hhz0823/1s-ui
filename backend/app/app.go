@@ -94,11 +94,21 @@ func (a *APP) Start() error {
 		return err
 	}
 
+	if config.GetFrontendDir() != "" && service.FrontendEntryApplyRequired() {
+		if err := service.ClearFrontendEntryApplyRequired(); err != nil {
+			logger.Warning("clear frontend entry apply marker: ", err)
+		}
+	}
+
 	// OpenWrt: the agent runs in this process once the control socket is up.
 	if service.EmbeddedAgentEnabled() {
 		if err := service.StartEmbeddedAgent(); err != nil {
 			logger.Warning("embedded agent: ", err)
 		}
+	}
+
+	if e := service.StartDomainDNS(); e != nil {
+		logger.Warning("SD-WAN DNS: ", e)
 	}
 
 	// Low-memory / safe install path: keep panel UI up without loading cores.
@@ -119,6 +129,7 @@ func (a *APP) Start() error {
 }
 
 func (a *APP) Stop() {
+	service.StopDomainDNS()
 	service.StopEmbeddedAgent()
 	a.cronJob.Stop()
 	err := a.subServer.Stop()

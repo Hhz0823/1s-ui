@@ -193,42 +193,50 @@ memory=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
 
 # --- install -------------------------------------------------------------
 
-sums=""
-if release_get SHA256SUMS "$tmp/SHA256SUMS" 2>/dev/null; then
-	sums="$tmp/SHA256SUMS"
-fi
+have sha256sum || die "sha256sum is required"
+sums="$tmp/SHA256SUMS"
+release_get SHA256SUMS "$sums" || die "could not download SHA256SUMS"
 verify() {
-	[ -n "$sums" ] && have sha256sum || return 0
-	expected=$(awk -v n="$1" '$2 == n || $2 == "*" n { print $1; exit }' "$sums")
-	[ -n "$expected" ] || return 0
+	expected=$(awk -v n="$1" '$2 == n || $2 == "*" n { print tolower($1); exit }' "$sums")
+	[ -n "$expected" ] || die "checksum missing for $1"
 	actual=$(sha256sum "$2" | awk '{ print $1 }')
 	[ "$actual" = "$expected" ] || die "checksum mismatch for $1"
 }
 
-[ -x "$SERVICE" ] && "$SERVICE" stop >/dev/null 2>&1 || true
+web_ready=0
+if [ "$web" = 1 ]; then
+	if release_get s-ui-frontend.tar.gz "$tmp/web.tar.gz"; then
+		verify s-ui-frontend.tar.gz "$tmp/web.tar.gz"
+		mkdir "$tmp/web"
+		tar -xzf "$tmp/web.tar.gz" -C "$tmp/web"
+		[ -f "$tmp/web/index.html" ] || die "web package is missing index.html"
+		web_ready=1
+	else
+		say "Could not download the web UI; the router can still be managed from the controller."
+	fi
+fi
+
 ipk="s-ui-lite_${version#v}-1_${arch}.ipk"
 if have opkg && [ "$target" = "$arch" ] && release_get "$ipk" "$tmp/$ipk" 2>/dev/null; then
 	verify "$ipk" "$tmp/$ipk"
+	[ -x "$SERVICE" ] && "$SERVICE" stop >/dev/null 2>&1 || true
 	opkg install --force-reinstall --force-downgrade "$tmp/$ipk" >/dev/null || die "opkg could not install $ipk"
 else
 	bundle="s-ui-openwrt-${target}.tar.gz"
 	release_get "$bundle" "$tmp/$bundle" || die "could not download $bundle; retry with --mirror URL"
 	verify "$bundle" "$tmp/$bundle"
 	tar -xzf "$tmp/$bundle" -C "$tmp"
+	[ -f "$tmp/s-ui-lite/sui" ] && [ -f "$tmp/s-ui-lite/s-ui-lite.init" ] || die "incomplete package"
+	[ -x "$SERVICE" ] && "$SERVICE" stop >/dev/null 2>&1 || true
 	mkdir -p /usr/bin /etc/init.d "$DATA_DIR/db" /usr/lib/s-ui
 	cp "$tmp/s-ui-lite/sui" /usr/bin/sui.new && chmod 0755 /usr/bin/sui.new && mv -f /usr/bin/sui.new /usr/bin/sui
 	cp "$tmp/s-ui-lite/s-ui-lite.init" "$SERVICE" && chmod 0755 "$SERVICE"
 fi
 
-if [ "$web" = 1 ]; then
-	if release_get s-ui-frontend.tar.gz "$tmp/web.tar.gz"; then
-		verify s-ui-frontend.tar.gz "$tmp/web.tar.gz"
-		rm -rf "$WEB_DIR.new" && mkdir -p "$WEB_DIR.new"
-		tar -xzf "$tmp/web.tar.gz" -C "$WEB_DIR.new"
-		rm -rf "$WEB_DIR" && mv "$WEB_DIR.new" "$WEB_DIR"
-	else
-		say "Could not download the web UI; the router can still be managed from the controller."
-	fi
+if [ "$web_ready" = 1 ]; then
+	rm -rf "$WEB_DIR.new" && mkdir -p "$WEB_DIR.new"
+	cp -R "$tmp/web/." "$WEB_DIR.new/"
+	rm -rf "$WEB_DIR" && mv "$WEB_DIR.new" "$WEB_DIR"
 fi
 
 # Kernel modules for the transparent proxy; the panel reports what is missing.

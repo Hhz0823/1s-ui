@@ -1,59 +1,64 @@
-﻿<template>
-  <v-app-bar :elevation="0" class="app-bar" :height="56">
-    <template v-slot:prepend>
-      <v-btn
-        v-if="isMobile"
-        icon
-        variant="text"
-        size="small"
-        @click="$emit('toggleDrawer')"
-        class="menu-toggle"
-      >
-        <v-icon icon="mdi-menu" size="22" />
-      </v-btn>
+<template>
+  <v-app-bar :elevation="0" class="app-bar" :height="isMobile ? 56 : 68" :inert="isMobile && drawerOpen">
+    <template #prepend>
+      <router-link v-if="isMobile || menuPosition === 'top'" to="/" class="nav-brand">
+        <span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" size="19" /></span>
+        <span>1S-UI <small class="product-type">SD-WAN</small></span>
+      </router-link>
     </template>
 
-    <!-- Top Menu Items (when menuPosition is 'top') -->
-    <div v-if="menuPosition === 'top' && !isMobile" class="top-menu-bar">
-      <router-link
-        v-for="item in menuItems"
+    <nav v-if="menuPosition === 'top' && !isMobile" class="top-nav" :aria-label="$t('ops.navigation')">
+      <v-btn
+        v-for="item in mainItems"
         :key="item.path"
         :to="item.path"
-        custom
-        v-slot="{ navigate, isActive }"
+        :exact="item.path === '/'"
+        :class="{ 'nav-item--current': activePath === item.path }"
+        :aria-current="activePath === item.path ? 'page' : undefined"
+        variant="text"
+        class="nav-item"
       >
-        <v-btn
-          variant="text"
-          size="small"
-          class="top-menu-item"
-          :class="{ 'top-menu-item--active': isActive }"
-          @click="navigate"
-        >
-          <v-icon :icon="item.icon" size="16" class="me-1" />
-          {{ $t(item.title) }}
-        </v-btn>
-      </router-link>
-    </div>
+        <v-icon :icon="item.icon" size="17" class="nav-item__icon" />
+        {{ $t(item.title) }}
+      </v-btn>
+      <v-menu v-for="section in sections" :key="section.label" location="bottom start">
+        <template #activator="{ props }">
+          <v-btn
+            v-bind="props"
+            variant="text"
+            :class="{ 'nav-item--current': section.groups.some(group => group.items.some(item => activePath === item.path)) }"
+            class="nav-item"
+            append-icon="mdi-chevron-down"
+          >{{ $t(section.label) }}</v-btn>
+        </template>
+        <v-list class="nav-dropdown" density="compact" nav>
+          <template v-for="group in section.groups" :key="group.label">
+            <v-list-subheader v-if="section.groups.length > 1">{{ $t(group.label) }}</v-list-subheader>
+            <v-list-item
+              v-for="item in group.items"
+              :key="item.path"
+              :to="item.path"
+              :active="activePath === item.path"
+              :prepend-icon="item.icon"
+              :title="$t(item.title)"
+            />
+          </template>
+        </v-list>
+      </v-menu>
+    </nav>
 
-    <div
-      v-if="menuPosition !== 'top' || isMobile"
-      class="app-bar-title"
-      :class="{ 'app-bar-title--crumbs': panelStyle && !isMobile }"
-    >
-      <template v-if="panelStyle && !isMobile && crumbGroup">
-        <span class="bar-crumb">{{ $t(crumbGroup) }}</span>
-        <v-icon icon="mdi-chevron-right" size="16" class="bar-crumb-sep" />
-      </template>
-      <span class="page-title">{{ $t(String(route.name)) }}</span>
+    <div v-else-if="!isMobile" class="app-bar-title">
+      <span v-if="crumbGroup">{{ $t(crumbGroup) }}</span>
+      <v-icon v-if="crumbGroup" icon="mdi-chevron-right" size="15" class="crumb-sep" />
+      <strong>{{ $t(trail.item?.path===route.path ? trail.item.title : String(route.name)) }}</strong>
     </div>
+    <span v-else-if="route.path !== '/'" class="mobile-title">{{ $t(trail.item?.path===route.path ? trail.item.title : String(route.name)) }}</span>
 
-    <template v-slot:append>
+    <template #append>
       <div class="app-bar-actions">
         <v-menu :close-on-content-click="false" location="bottom end">
-          <template v-slot:activator="{ props }">
-            <v-btn icon variant="text" size="small" v-bind="props" class="action-btn">
-              <v-icon icon="mdi-translate" size="20" />
-            </v-btn>
+          <template #activator="{ props }">
+            <v-btn v-bind="props" class="action-btn" icon="mdi-translate" variant="text" size="small" :aria-label="$t('ops.language')" />
           </template>
           <v-card class="menu-card" elevation="8">
             <v-list density="compact" class="menu-dropdown">
@@ -61,38 +66,66 @@
                 v-for="lang in languages"
                 :key="lang.value"
                 @click="changeLocale(lang.value)"
-                :active="isActiveLocale(lang.value)"
-                class="dropdown-item"
-              >
-                <v-list-item-title>{{ lang.title }}</v-list-item-title>
-              </v-list-item>
+                :active="lang.value === i18nLocale"
+                :title="lang.title"
+              />
             </v-list>
           </v-card>
         </v-menu>
 
         <v-menu :close-on-content-click="false" location="bottom end">
-          <template v-slot:activator="{ props }">
-            <v-btn icon variant="text" size="small" v-bind="props" class="action-btn">
-              <v-icon icon="mdi-palette-outline" size="20" />
-            </v-btn>
+          <template #activator="{ props }">
+            <v-btn v-bind="props" class="action-btn" icon="mdi-palette-outline" variant="text" size="small" :aria-label="$t('ops.appearance')" />
           </template>
           <v-card class="menu-card theme-card" elevation="8">
             <theme-picker compact />
-            <v-btn
-              block
-              variant="text"
-              size="small"
-              prepend-icon="mdi-tune-variant"
-              class="theme-more"
-              to="/settings?tab=t1"
-            >
+            <v-btn block variant="text" size="small" prepend-icon="mdi-tune-variant" class="mt-2" to="/settings?tab=t1">
               {{ $t('setting.themeMore') }}
             </v-btn>
           </v-card>
         </v-menu>
+        <v-btn
+          v-if="menuPosition === 'top' && !isMobile"
+          class="action-btn"
+          icon="mdi-logout"
+          variant="text"
+          size="small"
+          :aria-label="$t('menu.logout')"
+          :title="$t('menu.logout')"
+          @click="logout"
+        />
       </div>
     </template>
   </v-app-bar>
+
+  <v-footer v-if="isMobile" app tag="nav" name="mobile-navigation" class="mobile-dock" :aria-label="$t('ops.navigation')" :inert="drawerOpen">
+    <div class="mobile-dock__items">
+      <router-link
+        v-for="item in mainItems"
+        :key="item.path"
+        :to="item.path"
+        :aria-current="activePath === item.path ? 'page' : undefined"
+        class="mobile-tab"
+        :class="{ 'mobile-tab--current': activePath === item.path }"
+      >
+        <v-icon :icon="item.icon" size="20" />
+        <span>{{ $t(mobileLabels[item.path] || item.title) }}</span>
+      </router-link>
+      <button
+        id="panel-navigation-toggle"
+        type="button"
+        class="mobile-tab"
+        :class="{ 'mobile-tab--current': drawerOpen || !mainPaths.has(activePath || '') }"
+        :aria-expanded="drawerOpen"
+        aria-controls="panel-navigation"
+        aria-haspopup="dialog"
+        @click="$emit('toggleDrawer')"
+      >
+        <v-icon icon="mdi-dots-horizontal" size="23" />
+        <span>{{ $t('ops.more') }}</span>
+      </button>
+    </div>
+  </v-footer>
 </template>
 
 <script lang="ts" setup>
@@ -101,132 +134,283 @@ import { useLocale } from 'vuetify'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { languages } from '@/locales'
-import { menuTrail } from './menu'
+import { logout } from '@/plugins/httputil'
+import { menuTrail, useMenuGroups } from './menu'
+import {primaryPages} from '@/utils/panelRoles'
+import Data from '@/store/modules/data'
 import ThemePicker from '@/components/ThemePicker.vue'
 
-const props = defineProps(['isMobile', 'menuPosition', 'menuItems', 'drawerExpanded', 'uiStyle'])
+defineProps<{ isMobile: boolean, menuPosition: string, drawerOpen: boolean }>()
+defineEmits<{ toggleDrawer: [] }>()
 
 const route = useRoute()
-const panelStyle = computed(() => props.uiStyle === 'panel')
-// The overview group only holds the home page, so it adds nothing there.
-const crumbGroup = computed(() => route.path === '/' ? '' : (menuTrail(route.path).group?.label ?? ''))
+const groups = useMenuGroups()
+const trail = computed(() => menuTrail(route.path, groups.value))
+const activePath = computed(() => trail.value.item?.path)
+const crumbGroup = computed(() => route.path === '/' ? '' : trail.value.group?.label)
+const mainPaths = computed(()=>new Set(primaryPages(Data().controllerMode.profile)))
+const mobileLabels: Record<string, string> = {
+  '/sdwan/domains':'dnsSteer.title', '/sdwan/landings':'net.mobileExits', '/sdwan/relays':'net.mobileRelays',
+  '/agents': 'ops.mobileServers',
+  '/proxy-monitors': 'ops.mobileMonitor',
+}
+const mainItems = computed(() => groups.value.flatMap(group => group.items.filter(item => mainPaths.value.has(item.path))))
+const sections = computed(() => {
+  const remaining = groups.value.map(group => ({
+    ...group, items: group.items.filter(item => !mainPaths.value.has(item.path)),
+  })).filter(group => group.items.length)
+  const proxyGroups = remaining.filter(group => ['menu.group.proxy', 'menu.group.routing', 'net.workspace'].includes(group.label))
+  const adminGroups = remaining.filter(group => !proxyGroups.includes(group))
+  return [
+    { label: 'net.resources', groups: proxyGroups },
+    { label: 'net.operations', groups: adminGroups },
+  ].filter(section => section.groups.length)
+})
+
 const { locale: i18nLocale } = useI18n()
 const vuetifyLocale = useLocale()
 
-const changeLocale = (l: string) => {
-  i18nLocale.value = l
-  vuetifyLocale.current.value = l
-  localStorage.setItem('locale', l)
+const changeLocale = (language: string) => {
+  i18nLocale.value = language
+  vuetifyLocale.current.value = language
+  localStorage.setItem('locale', language)
   window.location.reload()
 }
-const isActiveLocale = (l: string) => i18nLocale.value === l
-
 </script>
 
 <style scoped>
+.product-type{font-size:9px;letter-spacing:.06em;padding:2px 5px;border:1px solid var(--ops-chrome-edge);border-radius:4px;vertical-align:middle;color:rgb(var(--v-theme-primary))}
+@media(max-width:400px){.product-type{display:none}}
 .app-bar {
-  position: relative;
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  background: rgba(var(--v-theme-surface), 0.72) !important;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.06);
+  background: var(--ops-chrome-fill) !important;
+  border-bottom: 1px solid var(--ops-chrome-edge);
+  -webkit-backdrop-filter: var(--ops-chrome-blur);
+  backdrop-filter: var(--ops-chrome-blur);
 }
 
-.app-bar-title {
-  position: absolute;
-  inset-block: 0;
-  inset-inline: 104px;
-  display: flex;
+.app-bar :deep(.v-toolbar__prepend) {
+  margin-inline: clamp(14px, 2.6vw, 36px) 0;
+}
+
+.app-bar :deep(.v-toolbar__append) {
+  margin-inline: auto clamp(8px, 2.6vw, 36px);
+}
+
+.app-bar:has(.top-nav) :deep(.v-toolbar__append) {
+  margin-inline-start: 0;
+}
+
+.nav-brand {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  text-align: center;
-}
-
-.page-title {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+  gap: 9px;
+  color: inherit;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  text-decoration: none;
   white-space: nowrap;
 }
 
+.top-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline: auto;
+  padding: 4px;
+  border-radius: calc(var(--app-control-radius-lg, 12px) + 4px);
+  background: var(--ops-control-fill);
+}
+
+.top-nav .nav-item.v-btn {
+  min-width: auto;
+  min-height: 36px;
+  height: 36px;
+  padding-inline: 12px !important;
+  border: 0 !important;
+  border-radius: var(--app-control-radius-lg, 12px) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: rgba(var(--v-theme-on-surface), 0.76);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.nav-item__icon {
+  margin-inline-end: 2px;
+}
+
+.top-nav .nav-item--current.v-btn {
+  color: rgb(var(--v-theme-primary));
+  background: rgb(var(--v-theme-surface)) !important;
+  box-shadow: var(--ops-control-shadow) !important;
+}
+
+.nav-item--current :deep(.v-btn__overlay) {
+  opacity: 0;
+}
+
+.nav-dropdown {
+  min-width: 194px;
+  max-height: min(580px, 76vh);
+  overflow-y: auto;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  border-radius: var(--app-overlay-radius, 14px);
+}
+
+.app-bar-title,
 .app-bar-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-right: 8px;
+  gap: 6px;
+}
+
+.app-bar-title {
+  margin-inline: 18px;
+  color: rgba(var(--v-theme-on-surface), 0.66);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.app-bar-title strong {
+  color: rgb(var(--v-theme-on-surface));
+  font-weight: 650;
+}
+
+.crumb-sep:dir(rtl) {
+  transform: scaleX(-1);
 }
 
 .action-btn {
-  opacity: 0.7;
-  transition: all 0.2s ease;
-}
-
-.action-btn:hover {
-  opacity: 1;
-  background: rgba(var(--v-theme-primary), 0.08);
-}
-
-.menu-toggle {
-  margin-left: 4px;
+  color: rgba(var(--v-theme-on-surface), 0.84);
+  width: 44px !important;
+  min-width: 44px !important;
+  height: 44px !important;
+  border-radius: var(--app-control-radius-lg, 12px) !important;
 }
 
 .menu-card {
-  border-radius: 14px !important;
+  min-width: 144px;
   overflow: hidden;
-  min-width: 140px;
-}
-
-.menu-dropdown {
-  padding: 4px !important;
-  background: transparent !important;
-}
-
-.dropdown-item {
-  border-radius: 8px !important;
-  min-height: 36px;
+  border-radius: 10px;
 }
 
 .theme-card {
-  width: min(420px, calc(100vw - 24px));
+  width: min(416px, calc(100vw - 24px));
   max-height: min(560px, calc(100vh - 80px));
   overflow-y: auto !important;
   padding: 10px;
 }
 
-.theme-more {
-  margin-top: 10px;
-}
-
-.app-bar-title--crumbs {
-  position: static;
-  inset: auto;
-  flex: 1 1 auto;
-  justify-content: flex-start;
-  gap: 6px;
-  padding-inline: 20px 12px;
-  min-width: 0;
-}
-
-.bar-crumb {
-  color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 14px;
+.mobile-title {
+  overflow: hidden;
+  margin-inline: 12px 8px;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 13px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.bar-crumb-sep {
-  color: rgba(var(--v-theme-on-surface), 0.35);
+.mobile-dock {
+  justify-content: center;
+  padding: 6px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: transparent;
+  pointer-events: none;
 }
 
-.app-bar-title--crumbs .page-title {
-  font-size: 15px;
+.mobile-dock__items {
+  display: flex;
+  gap: 3px;
+  width: min(100%, 30rem);
+  padding: 4px;
+  border: 1px solid var(--ops-chrome-edge);
+  border-radius: var(--ops-radius);
+  background: var(--ops-chrome-fill);
+  box-shadow: var(--ops-chrome-shadow);
+  -webkit-backdrop-filter: var(--ops-chrome-blur);
+  backdrop-filter: var(--ops-chrome-blur);
+  pointer-events: auto;
 }
 
-@media (max-width: 600px) {
-  .app-bar-title {
-    inset-inline: 88px;
+.mobile-tab {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 50px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--app-control-radius-lg, 12px);
+  background: transparent;
+  color: var(--ops-muted);
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.25;
+  text-decoration: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mobile-tab span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-tab--current {
+  background: rgba(var(--v-theme-primary), 0.11);
+  color: rgb(var(--v-theme-primary));
+}
+
+.top-nav .nav-item.v-btn,
+.app-bar .action-btn,
+.mobile-tab {
+  transition: transform 140ms var(--ops-press-ease) !important;
+}
+
+.top-nav .nav-item.v-btn:hover,
+.app-bar .action-btn:hover {
+  transform: none;
+}
+
+.top-nav .nav-item.v-btn:active,
+.app-bar .action-btn:active,
+.mobile-tab:active {
+  transform: scale(0.97);
+}
+
+.nav-brand:focus-visible,
+.top-nav .nav-item.v-btn:focus-visible,
+.app-bar .action-btn:focus-visible,
+.mobile-tab:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .top-nav .nav-item.v-btn,
+  .app-bar .action-btn,
+  .mobile-tab {
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+@media (max-width: 1100px) {
+  .top-nav .nav-item.v-btn {
+    padding-inline: 8px !important;
+  }
+  .nav-item__icon {
+    display: none;
   }
 }
 </style>

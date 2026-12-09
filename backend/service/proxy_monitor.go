@@ -154,6 +154,22 @@ var proxyMonitorState = struct {
 	busy    map[uint]bool
 }{busy: map[uint]bool{}}
 
+// InboundCheckTimes returns only the last check, without loading probe history or credentials.
+func (s *ProxyMonitorService) InboundCheckTimes(source uint64) (map[uint]int64, error) {
+	var rows []struct {
+		Inbound uint
+		Checked int64
+	}
+	err := database.GetDB().Raw(`SELECT node_inbound_id AS inbound,
+ MAX(COALESCE((SELECT MAX(time) FROM proxy_monitor_results WHERE monitor_id = proxy_monitors.id),0)) AS checked
+ FROM proxy_monitors WHERE node_server_id = ? AND node_inbound_id > 0 GROUP BY node_inbound_id`, source).Scan(&rows).Error
+	result := make(map[uint]int64, len(rows))
+	for _, r := range rows {
+		result[r.Inbound] = r.Checked
+	}
+	return result, err
+}
+
 func (s *ProxyMonitorService) List() ([]ProxyMonitorView, error) {
 	db := database.GetDB()
 	var monitors []model.ProxyMonitor

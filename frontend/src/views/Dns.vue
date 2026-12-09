@@ -167,32 +167,18 @@
 
 <script lang="ts" setup>
 import Data from '@/store/modules/data'
-import { computed, ref, onBeforeMount } from 'vue'
+import { computed, ref } from 'vue'
 import DnsVue from '@/layouts/modals/Dns.vue'
 import DnsRuleVue from '@/layouts/modals/DnsRule.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
-import { Config } from '@/types/config'
+import { useConfigDraft } from '@/utils/configDraft'
 import { actionDnsRuleKeys, dnsRule } from '@/types/dns'
 import { FindDiff } from '@/plugins/utils'
 import { i18n } from '@/locales'
 import { hostPort, matchesQuery, useListTable, useRowReorder } from '@/utils/listTable'
 import { conditionKeys, ruleSummary } from '@/utils/ruleSummary'
 
-const oldConfig = ref(<any>{})
-const loading = ref(false)
-
-const appConfig = computed((): Config => {
-  return <Config> Data().config
-})
-
-onBeforeMount( async () => {
-  loading.value = true
-  while (Data().lastLoad == 0) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  oldConfig.value = JSON.parse(JSON.stringify(Data().config))
-  loading.value = false
-})
+const { appConfig, oldConfig, loading, saveConfig } = useConfigDraft()
 
 const tsTags = computed((): string[] => {
   return Data().endpoints?.filter((e:any) => e.type == "tailscale").map((e:any) => e.tag)
@@ -210,14 +196,6 @@ const unchanged = computed(() => {
   return FindDiff.deepCompare(appConfig.value.dns,oldConfig.value.dns)
 })
 
-const saveConfig = async () => {
-  loading.value = true
-  const success = await Data().save("config", "set", appConfig.value)
-  if (success) {
-    oldConfig.value = JSON.parse(JSON.stringify(Data().config))
-  }
-  loading.value = false
-}
 
 const inboundTags = computed((): string[] => {
   return [...Data().inbounds?.map((o:any) => o.tag), ...Data().endpoints?.filter((e:any) => e.listen_port > 0).map((e:any) => e.tag)]

@@ -179,7 +179,7 @@ func (s *AgentService) create(name string, includePairing bool) (*AgentEnrollmen
 	if s.capacityProvider != nil {
 		cpuCount, memTotal = s.capacityProvider()
 	}
-	if err := controllerHostError(cpuCount, memTotal, singboxOnlyRuntime()); err != nil {
+	if err := controllerHostError(cpuCount, memTotal); err != nil {
 		return nil, err
 	}
 	token, hash, err := newAgentToken()

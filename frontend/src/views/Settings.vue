@@ -42,26 +42,6 @@
             </v-chip>
           </div>
           <v-alert
-            v-if="controllerMode.lite"
-            type="info"
-            variant="tonal"
-            density="compact"
-            class="mt-3"
-            icon="mdi-feather"
-          >
-            {{ $t('setting.roleLiteActive') }}
-          </v-alert>
-          <v-alert
-            v-else-if="controllerMode.profile === 'client' && controllerMode.can_enable && hostBelowCluster"
-            type="info"
-            variant="tonal"
-            density="compact"
-            class="mt-3"
-            icon="mdi-feather"
-          >
-            {{ $t('setting.roleLiteNotice') }}
-          </v-alert>
-          <v-alert
             :type="controllerMode.profile === 'client' ? 'success' : 'info'"
             variant="tonal"
             density="compact"
@@ -96,7 +76,7 @@
               >{{ option.title }}</v-btn>
             </v-btn-toggle>
             <span class="text-caption text-medium-emphasis">
-              {{ controllerMode.can_enable ? $t(hostBelowCluster ? 'setting.roleResourceLite' : 'setting.roleResourceReady') : liteFloorLabel }}
+              {{ controllerMode.can_enable ? $t('setting.roleResourceReady') : controllerMinimumLabel }}
             </span>
           </div>
         </section>
@@ -142,16 +122,7 @@
           </v-alert>
           <template v-else>
             <v-alert
-              v-if="controllerMode.lite"
-              type="info"
-              variant="tonal"
-              density="compact"
-              class="mt-3"
-            >
-              {{ $t('setting.xrayLiteControllerHint') }}
-            </v-alert>
-            <v-alert
-              v-else-if="xrayInstall.low_resource"
+              v-if="xrayInstall.exclusive_run"
               type="warning"
               variant="tonal"
               density="compact"
@@ -161,9 +132,9 @@
             </v-alert>
             <div class="xray-install-facts">
               <v-chip size="small" color="primary" variant="tonal" prepend-icon="mdi-shield-check-outline">
-                {{ $t('setting.xraySingboxDefault') }}
+                sing-box
               </v-chip>
-              <v-chip size="small" :color="xrayInstall.on_demand ? 'success' : 'default'" variant="tonal" prepend-icon="mdi-power-settings">
+              <v-chip v-if="xrayInstall.on_demand" size="small" color="success" variant="tonal" prepend-icon="mdi-power-settings">
                 {{ $t('setting.xrayOnDemand') }}
               </v-chip>
               <v-chip v-if="xrayInstall.exclusive_run" size="small" color="warning" variant="tonal" prepend-icon="mdi-swap-horizontal-bold">
@@ -215,7 +186,7 @@
                 color="primary"
                 prepend-icon="mdi-download"
                 :loading="xrayInstallLoading || xrayInstallRunning"
-                :disabled="!xrayInstall.can_install || xrayInstallActionLoading || xrayInstall.running || controllerMode.lite"
+                :disabled="!xrayInstall.can_install || xrayInstallActionLoading || xrayInstall.running"
                 @click="requestXrayInstall"
               >
                 {{ xrayInstall.installed ? $t('setting.xrayReinstall') : $t('setting.xrayInstallNow') }}
@@ -226,7 +197,7 @@
                   :variant="xrayInstall.disabled ? 'elevated' : 'tonal'"
                   :prepend-icon="xrayInstall.disabled ? 'mdi-power-plug-outline' : 'mdi-power-plug-off-outline'"
                   :loading="xrayInstallAction === 'enabled'"
-                  :disabled="xrayInstallActionLoading || xrayInstallRunning || (xrayInstall.disabled && controllerMode.lite)"
+                  :disabled="xrayInstallActionLoading || xrayInstallRunning"
                   @click="setXrayEnabled(xrayInstall.disabled)"
                 >
                   {{ xrayInstall.disabled ? $t('setting.xrayEnable') : $t('setting.xrayDisable') }}
@@ -237,7 +208,7 @@
                   variant="tonal"
                   :prepend-icon="xrayInstall.running ? 'mdi-stop' : 'mdi-play'"
                   :loading="xrayInstallAction === 'runtime'"
-                  :disabled="xrayInstallActionLoading || xrayInstallRunning || (!xrayInstall.running && !xrayInstall.has_inbounds)"
+                  :disabled="xrayInstallActionLoading || xrayInstallRunning || (xrayInstall.on_demand && !xrayInstall.running && !xrayInstall.has_inbounds)"
                   @click="xrayInstall.running ? stopXray() : startXray()"
                 >
                   {{ xrayInstall.running ? $t('setting.xrayStop') : $t('setting.xrayStart') }}
@@ -881,7 +852,7 @@ import SubJsonExtVue from '@/components/SubJsonExt.vue'
 import SubClashExtVue from '@/components/SubClashExt.vue'
 import MonitorAppKey from '@/components/MonitorAppKey.vue'
 import { push } from 'notivue'
-import bgAsset from '@/assets/bg.jpg'
+import bgAsset from '@/assets/panel-backdrop.svg'
 import { backendBaseUrl, resolveFrontendUrl, runtimeConfig } from '@/utils/backend'
 import Data from '@/store/modules/data'
 
@@ -1028,12 +999,8 @@ const controllerProfileLabel = computed(() => {
   const label = i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}`)
   return controllerMode.value.lite ? `${label} · ${i18n.global.t('setting.roleLite')}` : label
 })
-// Below the cluster minimum the controller runs in lite mode (sing-box only).
-const hostBelowCluster = computed(() =>
-  controllerMode.value.cpu_cores < controllerMode.value.min_cpu_cores ||
-  controllerMode.value.memory_bytes < controllerMode.value.min_memory_bytes)
-const liteFloorLabel = computed(() =>
-  `${controllerMode.value.lite_min_cpu_cores} CPU / ${Math.round(controllerMode.value.lite_min_memory_bytes / 1024 / 1024)} MiB`)
+const controllerMinimumLabel = computed(() =>
+  `${controllerMode.value.min_cpu_cores} CPU / ${Math.round(controllerMode.value.min_memory_bytes / 1024 / 1024)} MiB`)
 const controllerProfileHint = computed(() => i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}Hint`))
 
 const xrayInstallRunning = computed(() => ['downloading', 'installing'].includes(xrayInstall.value.install.state))
@@ -1097,7 +1064,7 @@ const normalizeUiChoice = (value: unknown, fallback: string, choices: readonly s
 }
 
 const readUiPrefs = (): UiPrefs => ({
-  menuPosition: normalizeUiChoice(localStorage.getItem('menuPosition'), 'side', uiPrefChoices.menuPosition),
+  menuPosition: normalizeUiChoice(localStorage.getItem('menuPosition'), 'top', uiPrefChoices.menuPosition),
   uiStyle: normalizeUiChoice(localStorage.getItem('uiStyle'), 'panel', uiPrefChoices.uiStyle),
   uiDensity: normalizeUiChoice(localStorage.getItem('uiDensity'), 'comfortable', uiPrefChoices.uiDensity),
   bgPreset: normalizeUiChoice(localStorage.getItem('bgPreset'), localStorage.getItem('bgImage') ? 'custom' : 'default', uiPrefChoices.bgPreset),
@@ -1437,12 +1404,14 @@ const openXrayInbounds = async () => {
   await router.push('/inbounds')
 }
 
+const settingsRevision = ref<number | null>(null)
 const loadData = async () => {
   loading.value = true
-  const msg = await HttpUtils.get('api/settings')
+  const msg = await HttpUtils.get('api/settings', { snapshot: 1 })
   loading.value = false
   if (msg.success) {
-    setData(msg.obj)
+    settingsRevision.value = msg.obj.revision
+    setData(msg.obj.settings)
   }
 }
 
@@ -1546,15 +1515,9 @@ const applyReverseProxy = async () => {
 
 const save = async () => {
   loading.value = true
-  const msg = await HttpUtils.post('api/save', { object: 'settings', action: 'set', data: JSON.stringify(settings.value) })
-  if (msg.success) {
-    push.success({
-      title: i18n.global.t('success'),
-      duration: 5000,
-      message: i18n.global.t('actions.set') + " " + i18n.global.t('pages.settings')
-    })
-    setData(msg.obj.settings)
-  }
+  const original = oldSettings.value as Record<string, unknown>
+  const changes = Object.fromEntries(Object.entries(settings.value).filter(([key, value]) => original[key] !== value))
+  if (Object.keys(changes).length && await Data().save('settings', 'set', changes, undefined, settingsRevision.value)) await loadData()
   loading.value = false
 }
 

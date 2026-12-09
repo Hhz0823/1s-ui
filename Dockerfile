@@ -1,4 +1,4 @@
-FROM golang:1.26.9-alpine AS backend-builder
+FROM golang:1.27.4-alpine AS backend-builder
 WORKDIR /src/backend
 ARG TARGETARCH
 ARG TARGETVARIANT
@@ -9,9 +9,7 @@ ENV GOARCH=$TARGETARCH
 RUN apk add --no-cache gcc musl-dev libc-dev make git wget unzip bash curl
 ENV CC=gcc
 
-RUN CRONET_ARCH="$TARGETARCH" && \
-    CRONET_URL="https://github.com/SagerNet/cronet-go/releases/latest/download/libcronet-linux-${CRONET_ARCH}.so" && \
-    wget -q -O /tmp/libcronet.so "$CRONET_URL" && chmod 755 /tmp/libcronet.so
+ARG XRAY_VERSION=v26.11.9
 
 RUN XRAY_ASSET="" && \
     case "$TARGETARCH/$TARGETVARIANT" in \
@@ -25,7 +23,11 @@ RUN XRAY_ASSET="" && \
     esac && \
     if [ -n "$XRAY_ASSET" ]; then \
       mkdir -p /tmp/s-ui-bin /tmp/xray && \
-      wget -q -O /tmp/xray.zip "https://github.com/XTLS/Xray-core/releases/latest/download/${XRAY_ASSET}" && \
+      XRAY_URL="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/${XRAY_ASSET}" && \
+      wget -q -O /tmp/xray.zip "$XRAY_URL" && \
+      wget -q -O /tmp/xray.dgst "$XRAY_URL.dgst" && \
+      XRAY_SHA=$(awk 'sub(/^SHA2-256[[:space:]]*=[[:space:]]*/, "") { print $1; exit }' /tmp/xray.dgst) && \
+      echo "$XRAY_SHA  /tmp/xray.zip" | sha256sum -c - && \
       unzip -q /tmp/xray.zip -d /tmp/xray && \
       cp /tmp/xray/xray /tmp/xray/geoip.dat /tmp/xray/geosite.dat /tmp/s-ui-bin/ && \
       chmod 755 /tmp/s-ui-bin/xray; \
@@ -37,8 +39,8 @@ COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend/ ./
 RUN if [ "$TARGETARCH" = "arm" ]; then export GOARM=7; [ "$TARGETVARIANT" = "v6" ] && export GOARM=6; fi; \
-    go build -ldflags="-w -s" \
-      -tags "with_quic,with_grpc,with_utls,with_acme,with_gvisor,with_naive_outbound,with_purego,with_tailscale" \
+    go build -ldflags="-w -s -checklinkname=0 -linkmode external -extldflags '-static'" \
+      -tags "with_quic,with_grpc,with_utls,with_acme,with_gvisor,with_naive_outbound,with_musl,with_tailscale" \
       -o /tmp/sui . && \
     CGO_ENABLED=0 go build -trimpath -ldflags="-w -s" -o /tmp/sui-agent ./cmd/sui-agent
 
@@ -48,7 +50,7 @@ ENV SUI_API_LISTEN=0.0.0.0
 ENV SUI_API_PORT=2097
 WORKDIR /app
 RUN apk add --no-cache --upgrade bash tzdata ca-certificates nftables
-COPY --from=backend-builder /tmp/sui /tmp/sui-agent /tmp/libcronet.so /app/
+COPY --from=backend-builder /tmp/sui /tmp/sui-agent /app/
 COPY --from=backend-builder /tmp/s-ui-bin/ /app/bin/
 COPY entrypoint.sh /app/
 RUN chmod +x /app/entrypoint.sh

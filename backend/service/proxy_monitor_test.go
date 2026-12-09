@@ -242,3 +242,28 @@ func TestSpeedtestHostsPutPublicAddressesFirst(t *testing.T) {
 		t.Fatalf("hosts = %v, want %v", got, want)
 	}
 }
+
+func TestInboundCheckTimesFiltersBySource(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "times.db")); err != nil {
+		t.Fatal(err)
+	}
+	db := database.GetDB()
+	monitors := []model.ProxyMonitor{{NodeInboundId: 3}, {NodeInboundId: 3}, {NodeInboundId: 3, NodeServerId: 7}, {NodeInboundId: 4}, {}}
+	if err := db.Create(&monitors).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, stamp := range []int64{10, 30, 80} {
+		if err := db.Create(&model.ProxyMonitorResult{MonitorId: monitors[i].Id, Time: stamp}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := ProxyMonitorService{}
+	local, err := s.InboundCheckTimes(0)
+	if err != nil || len(local) != 2 || local[3] != 30 || local[4] != 0 {
+		t.Fatalf("local checks %v, %v", local, err)
+	}
+	remote, err := s.InboundCheckTimes(7)
+	if err != nil || len(remote) != 1 || remote[3] != 80 {
+		t.Fatalf("remote checks %v, %v", remote, err)
+	}
+}

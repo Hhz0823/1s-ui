@@ -1,5 +1,6 @@
 // Composables
 import { createRouter, createWebHistory } from 'vue-router'
+import {roleAllowsPage} from '@/utils/panelRoles'
 import Login from '@/views/Login.vue'
 import Setup from '@/views/Setup.vue'
 import Data from '@/store/modules/data'
@@ -118,9 +119,13 @@ const routes = [
         component: () => import('@/views/AgentInbounds.vue'),
       },
       {
-        path: '/sdwan',
-        name: 'pages.sdwan',
-        component: () => import('@/views/Sdwan.vue'),
+        path: '/sdwan', redirect: '/sdwan/landings',
+      },
+      ...['domains','landings','relays','policy','diagnostics'].map(section=>({
+        path: '/sdwan/'+section, name:'net.'+section, meta:{section}, component:()=>import('@/views/Sdwan.vue'),
+      })),
+      {
+        path: '/system/overview', name:'net.systemHealth', component:()=>import('@/components/Main.vue'),
       },
     ],
   },
@@ -138,9 +143,6 @@ let intervalId: ReturnType<typeof setInterval> | undefined
 const refreshData = () => {
   if (!document.hidden) void Data().loadData()
 }
-
-const monitorRouteAllowed = (path: string) =>
-  path === '/' || path === '/agents' || /^\/agents\/[^/]+$/.test(path) || path === '/proxy-monitors' || path === '/settings' || path === '/admins'
 
 const stopDataInterval = () => {
   if (!intervalId) return
@@ -173,7 +175,10 @@ router.beforeEach(async (to) => {
   const data = Data()
   await data.loadControllerMode()
   loadDataInterval()
-  if (data.controllerMode.profile === 'monitor' && !monitorRouteAllowed(to.path)) return '/agents'
+  if (!data.controllerModeLoaded) return
+  const profile = data.controllerMode.profile
+  if (profile !== 'full' && to.path === '/system/overview') return '/'
+  if (!roleAllowsPage(profile,to.path)) return profile === 'monitor' || to.path.startsWith('/agents/') ? '/agents' : {path:'/settings',query:{tab:'t0'}}
 })
 
 const loadDataInterval = () => {

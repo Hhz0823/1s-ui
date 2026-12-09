@@ -1,12 +1,12 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="90%" max-width="1200" :loading="loading">
+  <v-dialog transition="dialog-bottom-transition" width="90%" max-width="1200" :loading="loading" :aria-label="$t('basic.log.title')">
     <v-card class="rounded-lg">
       <v-card-title>
         <v-row>
           <v-col>{{ $t('basic.log.title') }}</v-col>
           <v-spacer></v-spacer>
           <v-col cols="auto">
-            <v-icon icon="mdi-close" @click="control.visible = false" />
+            <v-btn icon="mdi-close" variant="text" :aria-label="$t('actions.close')" @click="control.visible = false" />
           </v-col>
         </v-row>
       </v-card-title>
@@ -35,10 +35,10 @@
             <v-btn
               icon="mdi-refresh"
               variant="tonal"
+              :aria-label="$t('actions.update')"
               :loading="loading"
-              @click="loadData">
-              <v-icon  />
-            </v-btn>
+              @click="loadData"
+            />
           </v-col>
         </v-row>
         <v-card class="logs-output" dir="ltr">

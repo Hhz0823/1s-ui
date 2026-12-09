@@ -19,7 +19,7 @@ import (
 )
 
 // The web UI is a release asset of its own (s-ui-frontend.tar.gz) that
-// install.sh unpacks into /usr/local/s-ui/frontend, where nginx serves it.
+// install.sh unpacks into the panel’s frontend directory.
 // The panel updater installs it together with the new binary, and a panel
 // whose UI does not match its own version (for example after an update by a
 // version whose updater left the UI alone) installs the matching UI itself.

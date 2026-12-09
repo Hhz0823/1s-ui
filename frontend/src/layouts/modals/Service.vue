@@ -65,6 +65,7 @@ export default {
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       srv: createSrv("derp",{ "tag": "" }),
       title: "add",
       tab: "t1",
@@ -111,7 +112,7 @@ export default {
 
       // save data
       this.loading = true
-      const success = await Data().save("services", this.$props.id == 0 ? "new" : "edit", this.srv)
+      const success = await Data().save("services", this.$props.id == 0 ? "new" : "edit", this.srv, undefined, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -119,6 +120,7 @@ export default {
   watch: {
     visible(v) {
       if (v) {
+        this.draftRevision = Data().revision
         this.updateData(this.$props.id)
       }
     },

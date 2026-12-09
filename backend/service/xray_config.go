@@ -105,74 +105,45 @@ func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}
 
 	result := make([]map[string]interface{}, 0, len(inbounds))
 	for _, inbound := range inbounds {
-		switch inbound.Type {
-		case "vless":
+		if inbound.Type == "vless" {
 			configs, err := s.buildXrayVlessInbounds(db, inbound)
 			if err != nil {
 				return nil, err
 			}
 			result = append(result, configs...)
+			continue
+		}
+		var config map[string]any
+		var err error
+		switch inbound.Type {
 		case "vmess":
-			config, err := s.buildXrayVMessInbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayVMessInbound(db, inbound)
 		case "trojan":
-			config, err := s.buildXrayTrojanInbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayTrojanInbound(db, inbound)
 		case "shadowsocks":
-			config, err := s.buildXrayShadowsocksInbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayShadowsocksInbound(db, inbound)
 		case "socks":
-			config, err := s.buildXraySocksInbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXraySocksInbound(db, inbound)
 		case "http":
-			config, err := s.buildXrayHTTPInbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayHTTPInbound(db, inbound)
 		case "mixed":
-			config, err := s.buildXrayMixedInbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayMixedInbound(db, inbound)
 		case "hysteria2":
-			config, err := s.buildXrayHysteria2Inbound(db, inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayHysteria2Inbound(db, inbound)
 		case "dokodemo-door":
-			config, err := s.buildXrayDokodemoInbound(inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayDokodemoInbound(inbound)
 		case "wireguard":
-			config, err := s.buildXrayWireGuardInbound(inbound)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, config)
+			config, err = s.buildXrayWireGuardInbound(inbound)
 		default:
 			return nil, common.NewErrorf("xray inbound type <%s> is not supported yet", inbound.Type)
 		}
-		// Apply optional sniffing from inbound options for all protocols.
-		if len(result) > 0 {
-			attachXraySniffing(result[len(result)-1], inbound)
+		if err != nil {
+			return nil, err
 		}
+		if err = applyXrayAdvanced(config, inbound); err != nil {
+			return nil, err
+		}
+		result = append(result, config)
 	}
 	return result, nil
 }
@@ -182,6 +153,9 @@ func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}
 func (s *InboundService) buildXrayVlessInbounds(db *gorm.DB, inbound *model.Inbound) ([]map[string]interface{}, error) {
 	config, err := s.buildXrayVlessInbound(db, inbound)
 	if err != nil {
+		return nil, err
+	}
+	if err = applyXrayAdvanced(config, inbound); err != nil {
 		return nil, err
 	}
 	full, err := inbound.MarshalFull()
@@ -534,9 +508,6 @@ func (s *InboundService) buildXrayDokodemoInbound(inbound *model.Inbound) (map[s
 		"protocol": "dokodemo-door",
 		"settings": settings,
 	}
-	if sniffing, ok := (*full)["sniffing"].(map[string]interface{}); ok && len(sniffing) > 0 {
-		config["sniffing"] = sniffing
-	}
 	return config, nil
 }
 
@@ -644,37 +615,70 @@ func attachOptionalXrayStream(config map[string]interface{}, inbound *model.Inbo
 	return nil
 }
 
-func attachXraySniffing(config map[string]interface{}, inbound *model.Inbound) {
-	if config == nil || inbound == nil {
-		return
-	}
-	if _, exists := config["sniffing"]; exists {
-		return
-	}
+func applyXrayAdvanced(config map[string]any, inbound *model.Inbound) error {
 	full, err := inbound.MarshalFull()
-	if err != nil || full == nil {
-		return
+	if err != nil {
+		return err
 	}
-	if sniffing, ok := (*full)["sniffing"].(map[string]interface{}); ok && len(sniffing) > 0 {
-		// Normalize sing-box-ish keys to Xray sniffing shape when needed.
-		out := map[string]interface{}{}
-		if enabled, ok := sniffing["enabled"].(bool); ok {
-			out["enabled"] = enabled
-		} else {
-			out["enabled"] = true
-		}
-		if dest := toStringSlice(sniffing["destOverride"]); len(dest) > 0 {
-			out["destOverride"] = dest
-		} else if dest := toStringSlice(sniffing["dest_override"]); len(dest) > 0 {
-			out["destOverride"] = dest
-		}
-		if routeOnly, ok := sniffing["routeOnly"].(bool); ok {
-			out["routeOnly"] = routeOnly
-		} else if routeOnly, ok := sniffing["route_only"].(bool); ok {
-			out["routeOnly"] = routeOnly
-		}
-		config["sniffing"] = out
+	if err := checkXrayAdvancedBlocks(*full); err != nil {
+		return fmt.Errorf("inbound %q: %w", inbound.Tag, err)
 	}
+	for _, name := range []string{"settings", "streamSettings"} {
+		extra, _ := (*full)[name].(map[string]any)
+		if len(extra) == 0 {
+			continue
+		}
+		target, _ := config[name].(map[string]any)
+		if target == nil {
+			target = make(map[string]any)
+			config[name] = target
+		}
+		if err := supplementXrayOptions(target, extra, name); err != nil {
+			return fmt.Errorf("inbound %q: %w", inbound.Tag, err)
+		}
+	}
+	if sniffing, ok := (*full)["sniffing"].(map[string]any); ok && len(sniffing) > 0 {
+		if _, ok := sniffing["enabled"]; !ok {
+			sniffing["enabled"] = true
+		}
+		for old, current := range map[string]string{"dest_override": "destOverride", "route_only": "routeOnly"} {
+			if value, ok := sniffing[old]; ok {
+				if _, exists := sniffing[current]; !exists {
+					sniffing[current] = value
+				}
+				delete(sniffing, old)
+			}
+		}
+		config["sniffing"] = sniffing
+	}
+	return nil
+}
+
+// supplementXrayOptions allows extra native fields alongside generated settings.
+func supplementXrayOptions(target, extra map[string]any, path string) error {
+	for key, value := range extra {
+		name := key
+		for generated := range target {
+			if strings.EqualFold(key, generated) {
+				name = generated
+				break
+			}
+		}
+		current, exists := target[name]
+		if !exists {
+			target[name] = value
+			continue
+		}
+		currentObject, currentOK := current.(map[string]any)
+		extraObject, extraOK := value.(map[string]any)
+		if !currentOK || !extraOK {
+			return fmt.Errorf("Xray %s.%s is already set by the panel", path, name)
+		}
+		if err := supplementXrayOptions(currentObject, extraObject, path+"."+name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func xrayFallbacks(value interface{}) []map[string]interface{} {

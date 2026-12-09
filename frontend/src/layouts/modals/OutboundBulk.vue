@@ -76,6 +76,7 @@ export default {
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       loading: false,
       link: "",
       outbounds: <Outbound[]>[],
@@ -129,13 +130,14 @@ export default {
 
       // save data
       this.loading = true
-      this.outbounds.forEach(async (o:Outbound, index:number) => {
-        if (this.outChecks[index] == 2) return
+      for (const [index, o] of this.outbounds.entries()) {
+        if (this.outChecks[index] == 2) continue
         this.outChecks[index] = 3
-        const success = await Data().save("outbounds",  "new", o)
-        if (success) this.outChecks[index] = 1
-        else this.outChecks[index] = 2
-      })
+        const success = await Data().save("outbounds",  "new", o, undefined, this.draftRevision)
+        if (!success) { this.outChecks[index] = 2; break }
+        this.outChecks[index] = 1
+        this.draftRevision = Data().revision
+      }
       this.loading = false
     }
   },
@@ -147,6 +149,7 @@ export default {
   watch: {
     visible(v) {
       if (v) {
+        this.draftRevision = Data().revision
         this.resetData()
       }
     },

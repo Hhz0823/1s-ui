@@ -39,6 +39,8 @@ const (
 )
 
 type SdwanSettings struct {
+	Landings   []SdwanLanding `json:"landings"`
+	RelayLimit int            `json:"relay_limit"`
 	// Enabled routes the entry inbounds through the SD-WAN group. Paths and
 	// the group exist whenever members are configured, so latency can be
 	// checked (and custom rules can use sdwan-auto) before switching traffic.
@@ -94,6 +96,7 @@ type SdwanMemberView struct {
 }
 
 type SdwanNodeOption struct {
+	DNSRelay   bool   `json:"dns_relay"`
 	NodeID     uint   `json:"node_id"`
 	Name       string `json:"name"`
 	Online     bool   `json:"online"`
@@ -104,19 +107,23 @@ type SdwanNodeOption struct {
 }
 
 type SdwanState struct {
-	Settings     SdwanSettings     `json:"settings"`
-	Members      []SdwanMemberView `json:"members"`
-	Nodes        []SdwanNodeOption `json:"nodes"`
-	Inbounds     []string          `json:"inbounds"`
-	Protocols    []string          `json:"protocols"`
-	GroupTag     string            `json:"group_tag"`
-	Active       bool              `json:"active"`
-	Selected     string            `json:"selected,omitempty"`
-	SelectedName string            `json:"selected_name,omitempty"`
-	CoreRunning  bool              `json:"core_running"`
-	CanControl   bool              `json:"can_control"`
-	Warnings     []string          `json:"warnings,omitempty"`
-	Job          *SdwanJob         `json:"job,omitempty"`
+	DomainDNS      *DNSState                       `json:"domain_dns,omitempty"`
+	LandingEntries []sdwanChoice                   `json:"landing_entries"`
+	LandingExits   []sdwanChoice                   `json:"landing_exits"`
+	LandingPaths   map[uint][]core.RelayPathStatus `json:"landing_paths"`
+	Settings       SdwanSettings                   `json:"settings"`
+	Members        []SdwanMemberView               `json:"members"`
+	Nodes          []SdwanNodeOption               `json:"nodes"`
+	Inbounds       []string                        `json:"inbounds"`
+	Protocols      []string                        `json:"protocols"`
+	GroupTag       string                          `json:"group_tag"`
+	Active         bool                            `json:"active"`
+	Selected       string                          `json:"selected,omitempty"`
+	SelectedName   string                          `json:"selected_name,omitempty"`
+	CoreRunning    bool                            `json:"core_running"`
+	CanControl     bool                            `json:"can_control"`
+	Warnings       []string                        `json:"warnings,omitempty"`
+	Job            *SdwanJob                       `json:"job,omitempty"`
 }
 
 type SdwanService struct {
@@ -205,6 +212,9 @@ func validHTTPURL(value string) bool {
 }
 
 func normalizeSdwanSettings(settings *SdwanSettings) error {
+	if err := normalizeLandings(settings); err != nil {
+		return err
+	}
 	settings.Mode = strings.ToLower(strings.TrimSpace(settings.Mode))
 	if settings.Mode == "" {
 		settings.Mode = SdwanModeAuto
@@ -362,8 +372,20 @@ func (s *SdwanService) SdwanState() (*SdwanState, error) {
 		state.Warnings = append(state.Warnings, "invalid stored SD-WAN settings were reset: "+err.Error())
 	}
 	state.Settings = settings
+	state.LandingEntries, state.LandingExits, err = landingChoices(db)
+	if err != nil {
+		return nil, err
+	}
+	state.LandingPaths = map[uint][]core.RelayPathStatus{}
+	for _, b := range settings.Landings {
+		state.LandingPaths[b.OutboundID] = corePtr.RelayPaths(landingTag(b.OutboundID))
+	}
 	if status, statusErr := (&SettingService{}).GetControllerModeStatus(); statusErr == nil {
 		state.CanControl = status.Enabled && status.CanControl
+		if state.CanControl {
+			snap := s.DNSState()
+			state.DomainDNS = &snap
+		}
 	}
 	if corePtr != nil {
 		state.CoreRunning = corePtr.IsRunning()
@@ -446,7 +468,7 @@ func (s *SdwanService) SdwanState() (*SdwanState, error) {
 	for _, node := range nodes {
 		nodeCopy := node
 		state.Nodes = append(state.Nodes, SdwanNodeOption{
-			NodeID: node.Id, Name: node.Name, Online: node.Online, Managed: node.Managed,
+			NodeID: node.Id, Name: node.Name, Online: node.Online, Managed: node.Managed, DNSRelay: slices.Contains(node.Report.Panel.Capabilities, agent.CapabilityDNSRelay),
 			Supported: sdwanNodeSupported(&nodeCopy), PublicHost: ManagedNodePublicHost(&nodeCopy),
 			Member: memberIDs[node.Id],
 		})
@@ -468,8 +490,25 @@ func (s *SdwanService) SaveSdwanSettings(settings SdwanSettings, actor string) (
 	}
 	sdwanMu.Lock()
 	db := database.GetDB()
+	if err := checkLandingIDs(db, settings); err != nil {
+		sdwanMu.Unlock()
+		return nil, err
+	}
 	previous, _ := loadSdwanSettings(db)
-	if err := storeSdwanSettings(db, settings); err != nil {
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := storeSdwanSettings(tx, settings); err != nil {
+			return err
+		}
+		if !settings.Enabled || len(settings.Landings) == 0 {
+			return nil
+		}
+		// Validate generated chains before replacing the running configuration.
+		raw, err := s.config.GetConfigWithDB("", tx)
+		if err != nil {
+			return err
+		}
+		return core.ValidateConfig(*raw)
+	}); err != nil {
 		sdwanMu.Unlock()
 		return nil, err
 	}
@@ -567,6 +606,13 @@ func (s *SdwanService) ResyncSdwan(actor string) (*SdwanState, error) {
 func (s *SdwanService) TestSdwan() (*SdwanState, error) {
 	if corePtr == nil || !corePtr.IsRunning() {
 		return nil, common.NewError("sing-box is not running")
+	}
+	settings, err := loadSdwanSettings(database.GetDB())
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range settings.Landings {
+		corePtr.RequestRelayTest(landingTag(b.OutboundID))
 	}
 	if err := corePtr.GroupCheckNow(SdwanGroupTag); err != nil {
 		return nil, common.NewError("SD-WAN latency test failed: ", err.Error())

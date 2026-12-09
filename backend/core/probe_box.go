@@ -26,12 +26,26 @@ func StartProbeBox(outbounds []map[string]interface{}) (*ProbeBox, error) {
 	if len(outbounds) == 0 {
 		return nil, errors.New("no outbounds to check")
 	}
-	ctx := sb.Context(context.Background(), InboundRegistry(), OutboundRegistry(), EndpointRegistry(), DNSTransportRegistry(), ServiceRegistry())
+	return startIsolatedBox(nil, outbounds, nil)
+}
+
+// StartLandingRelay starts a separate authenticated entry with a single possible exit.
+func StartLandingRelay(port uint16, key string, exit map[string]interface{}, tracker *ConnTracker) (*ProbeBox, error) {
+	return startIsolatedBox([]map[string]interface{}{{"type": "shadowsocks", "tag": "entry", "listen": "::", "listen_port": port, "method": "aes-256-gcm", "password": key}}, []map[string]interface{}{exit}, tracker)
+}
+
+func startIsolatedBox(inbounds, outbounds []map[string]interface{}, tracker *ConnTracker) (*ProbeBox, error) {
+	ctx := newContext(context.Background())
+	route := map[string]interface{}{"default_domain_resolver": "local"}
+	if tracker != nil {
+		route["final"] = "landing"
+	}
 	raw, err := json.Marshal(map[string]interface{}{
+		"inbounds":  inbounds,
 		"log":       map[string]interface{}{"disabled": true},
 		"dns":       map[string]interface{}{"servers": []interface{}{map[string]interface{}{"type": "local", "tag": "local"}}},
 		"outbounds": outbounds,
-		"route":     map[string]interface{}{"default_domain_resolver": "local"},
+		"route":     route,
 	})
 	if err != nil {
 		return nil, err
@@ -44,6 +58,9 @@ func StartProbeBox(outbounds []map[string]interface{}) (*ProbeBox, error) {
 	if err != nil {
 		return nil, err
 	}
+	if tracker != nil {
+		instance.Router().AppendTracker(tracker)
+	}
 	if err := instance.Start(); err != nil {
 		_ = instance.Close()
 		return nil, err
@@ -54,7 +71,7 @@ func StartProbeBox(outbounds []map[string]interface{}) (*ProbeBox, error) {
 // ValidateOutbound reports whether sing-box accepts one outbound's options,
 // so a bad node does not stop the others from being checked.
 func ValidateOutbound(outbound map[string]interface{}) error {
-	ctx := sb.Context(context.Background(), InboundRegistry(), OutboundRegistry(), EndpointRegistry(), DNSTransportRegistry(), ServiceRegistry())
+	ctx := newContext(context.Background())
 	raw, err := json.Marshal(outbound)
 	if err != nil {
 		return err

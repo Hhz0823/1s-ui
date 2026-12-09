@@ -1,3 +1,4 @@
+import { roleAllowsPage } from '@/utils/panelRoles'
 import { computed } from 'vue'
 import Data from '@/store/modules/data'
 
@@ -15,9 +16,20 @@ export interface MenuGroup {
 // Navigation shared by the side menu, the top menu and the header breadcrumb.
 export const allMenuGroups: MenuGroup[] = [
   {
+    label:'net.workspace',
+    items:[
+      {title:'net.overview', icon:'mdi-view-dashboard-outline',path:'/'},
+      {title:'dnsSteer.title',icon:'mdi-dns-outline',path:'/sdwan/domains'},
+      {title:'net.relays',icon:'mdi-server-network',path:'/sdwan/relays'},
+      {title:'dnsSteer.gateway',icon:'mdi-map-marker-outline',path:'/sdwan/landings'},
+      {title:'net.policy',icon:'mdi-tune-variant',path:'/sdwan/policy'},
+      {title:'net.diagnostics',icon:'mdi-speedometer',path:'/sdwan/diagnostics'},
+    ],
+  },
+  {
     label: 'menu.group.overview',
     items: [
-      { title: 'pages.home', icon: 'mdi-view-dashboard-outline', path: '/' },
+      { title: 'net.systemHealth', icon: 'mdi-pulse', path: '/system/overview' },
       { title: 'pages.agents', icon: 'mdi-server-network', path: '/agents' },
       { title: 'pages.proxyMonitors', icon: 'mdi-shield-check-outline', path: '/proxy-monitors' },
       { title: 'pages.portTraffic', icon: 'mdi-chart-timeline-variant', path: '/port-traffic' },
@@ -27,9 +39,9 @@ export const allMenuGroups: MenuGroup[] = [
   {
     label: 'menu.group.proxy',
     items: [
-      { title: 'pages.inbounds', icon: 'mdi-arrow-down-bold-circle-outline', path: '/inbounds' },
-      { title: 'pages.clients', icon: 'mdi-account-group-outline', path: '/clients' },
-      { title: 'pages.outbounds', icon: 'mdi-arrow-up-bold-circle-outline', path: '/outbounds' },
+      { title: 'net.entries', icon: 'mdi-arrow-down-bold-circle-outline', path: '/inbounds' },
+      { title: 'net.subscribers', icon: 'mdi-account-group-outline', path: '/clients' },
+      { title: 'net.exits', icon: 'mdi-arrow-up-bold-circle-outline', path: '/outbounds' },
       { title: 'pages.proxyClient', icon: 'mdi-router-network', path: '/proxy-client' },
       { title: 'pages.endpoints', icon: 'mdi-access-point-network', path: '/endpoints' },
     ],
@@ -52,32 +64,27 @@ export const allMenuGroups: MenuGroup[] = [
   {
     label: 'menu.group.admin',
     items: [
-      { title: 'pages.sdwan', icon: 'mdi-lan-connect', path: '/sdwan' },
       { title: 'pages.admins', icon: 'mdi-account-tie-outline', path: '/admins' },
       { title: 'pages.settings', icon: 'mdi-cog-outline', path: '/settings' },
     ],
   },
 ]
 
-const monitorPaths = new Set(['/', '/agents', '/proxy-monitors', '/admins', '/settings'])
-
-// Monitoring-only controllers show the pages they can use.
 export const useMenuGroups = () => computed(() => {
-  if (Data().controllerMode.profile !== 'monitor') return allMenuGroups
-  return allMenuGroups
-    .map(group => ({ ...group, items: group.items.filter(item => monitorPaths.has(item.path)) }))
-    .filter(group => group.items.length)
+  const profile = Data().controllerMode.profile
+  if (profile === 'full') return allMenuGroups
+  return allMenuGroups.map(group => ({
+    ...group,
+    label: group.label === 'net.workspace' ? 'pages.home' : group.label,
+    items: group.items.filter(item => item.path !== '/system/overview' && roleAllowsPage(profile, item.path))
+      .map(item => item.path === '/' ? {...item, title: profile === 'monitor' ? 'pages.home' : 'net.systemHealth'} : item),
+  })).filter(group => group.items.length)
 })
-
-export const useMenuItems = () => {
-  const groups = useMenuGroups()
-  return computed(() => groups.value.flatMap(group => group.items))
-}
 
 // menuTrail finds the group and item a route belongs to; nested pages such as
 // /agents/3/inbounds belong to their top-level entry.
-export const menuTrail = (path: string): { group?: MenuGroup, item?: MenuItem } => {
-  for (const group of allMenuGroups) {
+export const menuTrail = (path: string, groups: MenuGroup[] = allMenuGroups): { group?: MenuGroup, item?: MenuItem } => {
+  for (const group of groups) {
     const item = group.items.find(entry => entry.path === path)
       ?? group.items.find(entry => entry.path !== '/' && path.startsWith(entry.path + '/'))
     if (item) return { group, item }

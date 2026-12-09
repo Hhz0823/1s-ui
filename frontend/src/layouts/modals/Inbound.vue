@@ -170,7 +170,18 @@
           </v-window>
         </v-container>
       </v-card-text>
-      <v-card-actions>
+      <v-card-actions class="flex-wrap">
+        <ProtocolAdvanced
+          v-if="advancedAvailable !== false"
+          ref="nodeOptions" @close-node="closeModal"
+          :direct="openSettings"
+          :model-value="inbound"
+          mode="inbound"
+          :protocol="inbound.type"
+          :xray="isXray"
+          :disabled="loading"
+          @update:model-value="acceptOptions"
+        />
         <v-spacer></v-spacer>
         <v-btn
           color="primary"
@@ -193,6 +204,7 @@
 </template>
 
 <script lang="ts">
+import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import { CoreTypes, InTypes, createInbound, Addr, ShadowTLS } from '@/types/inbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import Dial from '@/components/Dial.vue'
@@ -222,10 +234,11 @@ import Data from '@/store/modules/data'
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
-  props: ['visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost'],
+  props: ['openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable'],
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       inbound: createInbound("direct",{ id:0, "tag": "" }),
       title: "add",
       loading: false,
@@ -285,6 +298,13 @@ export default {
     }
   },
   methods: {
+    async acceptOptions(options: Record<string, any>) {
+      this.applyAdvanced(options)
+      if (this.openSettings) await this.saveChanges()
+    },
+    applyAdvanced(options: Record<string, any>) {
+      this.inbound = createInbound(this.inbound.type, options, this.effectiveHost)
+    },
     removeCdn() {
       delete (<any>this.inbound).cdn
     },
@@ -293,6 +313,11 @@ export default {
       const inboundArray = this.dataSource?.loadInbounds
         ? await this.dataSource.loadInbounds([id])
         : await Data().loadInbounds([id])
+      if (!this.visible || Number(id) !== Number(this.id)) return
+      if (!inboundArray?.[0]) {
+        this.closeModal()
+        return
+      }
       this.inbound = inboundArray[0]
       if (this.inbound.core_type == CoreTypes.Xray) {
         this.inbound.upload_limit = 0
@@ -304,6 +329,11 @@ export default {
         this.inbound.out_json = {}
       }
       this.loading = false
+      if (this.openSettings) {
+        await this.$nextTick()
+        const editor = this.$refs.nodeOptions as { open: () => void } | undefined
+        editor?.open()
+      }
     },
     updateData(id: number) {
       if (id > 0) {
@@ -407,7 +437,7 @@ export default {
       }
       const success = this.dataSource?.save
         ? await this.dataSource.save(this.$props.id == 0 ? "new" : "edit", this.inbound, clientIds)
-        : await Data().save("inbounds", this.$props.id == 0 ? "new" : "edit", this.inbound, clientIds)
+        : await Data().save("inbounds", this.$props.id == 0 ? "new" : "edit", this.inbound, clientIds, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -415,10 +445,7 @@ export default {
   computed: {
     coreItems() {
       const items = [{ title: 'sing-box', value: CoreTypes.SingBox }]
-      // A lite controller runs sing-box only; keep Xray listed just to show
-      // the core of an existing Xray inbound.
-      const liteController = Boolean(Data().controllerMode?.lite)
-      if (!isOpenWrtLite && (!liteController || this.inbound.core_type == CoreTypes.Xray)) {
+      if (!isOpenWrtLite) {
         items.push({ title: 'Xray-core', value: CoreTypes.Xray })
       }
       return items
@@ -508,11 +535,12 @@ export default {
   watch: {
     visible(newValue) {
       if (newValue) {
+        this.draftRevision = Data().revision
         this.loading = true
       }
     },
   },
-  components: {
+  components: { ProtocolAdvanced,
     Listen, InTls, Hysteria2, Naive, Direct, Shadowsocks,
     Users, Hysteria, ShadowTls, TProxy, Multiplex, Tuic, Tun,
     AnyTls, Transport, XrayTransport, AddrVue, OutJsonVue, Dial, DokodemoDoor, Wireguard, XrayHysteria2

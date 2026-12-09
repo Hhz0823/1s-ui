@@ -1,0 +1,26 @@
+name: Panel regression tests
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GOFLAGS: -tags=with_quic,with_grpc,with_utls,with_acme,with_gvisor,badlinkname,tfogo_checklinkname0,with_tailscale
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '25'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm test && npm run build
+        working-directory: frontend
+      - run: go test -count=1 ./... && go build -o "$RUNNER_TEMP/sui" .
+        working-directory: backend
+      - run: python3 scripts/test-panel-integration.py "$RUNNER_TEMP/sui" frontend/dist

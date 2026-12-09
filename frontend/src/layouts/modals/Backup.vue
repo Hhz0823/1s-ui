@@ -1,12 +1,12 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="90%" max-width="500">
+  <v-dialog transition="dialog-bottom-transition" width="90%" max-width="500" :aria-label="$t('main.backup.title')">
     <v-card class="rounded-lg">
       <v-card-title>
         <v-row>
           <v-col>{{ $t('main.backup.title') }}</v-col>
           <v-spacer></v-spacer>
           <v-col cols="auto">
-            <v-icon icon="mdi-close" @click="control.visible = false" />
+            <v-btn icon="mdi-close" variant="text" :aria-label="$t('actions.close')" @click="control.visible = false" />
           </v-col>
         </v-row>
       </v-card-title>

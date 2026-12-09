@@ -16,8 +16,8 @@
         <div class="text-caption mt-2 opacity-90">{{ $t('hostReq.hint') }}</div>
         <div class="text-caption mt-1">
           {{ $t('hostReq.minLabel') }}:
-          {{ hostReq?.min_cpu_cores ?? 2 }} {{ $t('main.info.core') }} /
-          {{ hostReq?.min_mem_gb ?? 2 }} GB
+          {{ hostReq?.min_cpu_cores ?? 1 }} {{ $t('main.info.core') }} /
+          {{ Math.round((hostReq?.min_mem_bytes ?? 512 * 1024 ** 2) / 1024 ** 2) }} MiB
           ·
           {{ $t('hostReq.current') }}:
           {{ hostReq?.cpu_cores ?? '?' }} {{ $t('main.info.core') }} /
@@ -36,7 +36,12 @@
         <div class="text-subtitle-2 font-weight-bold">{{ $t('uiOutdated.title') }}</div>
         <div class="text-body-2 mt-1">{{ $t('uiOutdated.text', { ui: uiOutdated.ui, panel: uiOutdated.panel }) }}</div>
       </v-alert>
-      <router-view />
+      <v-alert v-if="Data().saveWarning" type="warning" closable @click:close="Data().saveWarning = ''">{{ Data().saveWarning }}</v-alert>
+      <header v-if="resource" class="network-resource-heading">
+        <router-link to="/">{{ $t(Data().controllerMode.profile==='full'?'net.workspace':'pages.home') }}</router-link><h1>{{ $t('net.'+resource) }}</h1><p>{{ $t('net.'+resource+'Hint') }}</p>
+        <router-link v-if="Data().controllerMode.profile==='full'" class="resource-bind" :to="resource==='exits'?'/sdwan/domains':'/sdwan/landings'"><v-icon icon="mdi-routes" size="16"/>{{ $t(resource==='exits'?'dnsSteer.title':'net.landings') }}</router-link>
+      </header>
+      <router-view :key="route.path" />
     </div>
   </v-main>
 </template>
@@ -50,6 +55,7 @@ import { i18n } from '@/locales'
 const hostReq = computed(() => Data().hostRequirements)
 const uiOutdated = computed(() => Data().uiOutdated)
 const route = useRoute()
+const resource=computed(()=>({'/inbounds':'entries','/outbounds':'exits','/clients':'subscribers'}[route.path]))
 const routeAnimating = ref(false)
 let routeAnimationTimer = 0
 
@@ -62,7 +68,7 @@ watch(() => route.path, async () => {
 })
 
 onBeforeUnmount(() => window.clearTimeout(routeAnimationTimer))
-// Only warn when used as cluster control plane (has agents) and under 2c/2G.
+// Only warn when used as cluster control plane (has agents) and below the controller minimum.
 const showHostWarning = computed(() => {
   const r = hostReq.value
   return !!(r && r.applies === true && r.ok === false)
@@ -87,6 +93,9 @@ const hostWarningText = computed(() => {
 </script>
 
 <style>
+.network-resource-heading{position:relative;margin:4px 0 20px;padding-inline-end:120px}.network-resource-heading a{color:rgb(var(--v-theme-primary));text-decoration:none;font-size:.83rem}.network-resource-heading h1{font-size:clamp(26px,3vw,36px);letter-spacing:-.045em;line-height:1.25;margin:5px 0}.network-resource-heading p{font-size:.88rem;color:rgba(var(--v-theme-on-surface),.72)}.resource-bind{display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border:1px solid rgba(var(--v-theme-on-surface),.15);border-radius:12px;position:absolute;inset-inline-end:0;top:16px}
+@media(max-width:550px){.network-resource-heading{padding-inline-end:0}.resource-bind{position:static;margin-top:8px}}
+
 .app-main {
   min-height: 100vh;
   overflow-y: auto;

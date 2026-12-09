@@ -102,6 +102,7 @@ export default {
   components: { Users },
   data() {
     return {
+      draftRevision: null as number | null,
       loading: false,
       actionMode: 'change_limits',
       actionModes: [
@@ -173,12 +174,12 @@ export default {
           })
           break
         case 'delete_bulk':
-          const success = await Data().save("clients", "delbulk", targetClients.map((c: Client) => c.id))
+          const success = await Data().save("clients", "delbulk", targetClients.map((c: Client) => c.id), undefined, this.draftRevision)
           if (success) this.closeModal()
           this.loading = false
           return
       }
-      const success = await Data().save("clients", 'editbulk', targetClients)
+      const success = await Data().save("clients", 'editbulk', targetClients, undefined, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -186,6 +187,7 @@ export default {
   watch: {
     visible(newVal) {
       if (newVal) {
+        this.draftRevision = Data().revision
         this.actionMode = 'change_limits'
         this.editData = { enable: true, addDays: 0, addVolume: 0, inboundTags: [] }
         this.selectedClients = { model: 'none', values: [] }

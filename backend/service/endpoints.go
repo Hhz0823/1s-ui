@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/util/common"
@@ -94,17 +95,28 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 			}
 		}
 
-		if corePtr.IsRunning() {
-			configData, err := endpoint.MarshalJSON()
-			if err != nil {
+		var oldTag string
+		if act == "edit" {
+			var existing model.Endpoint
+			if err := tx.Select("tag").First(&existing, endpoint.Id).Error; err != nil {
 				return err
 			}
-			if act == "edit" {
-				var oldTag string
-				err = tx.Model(model.Endpoint{}).Select("tag").Where("id = ?", endpoint.Id).Find(&oldTag).Error
-				if err != nil {
+			oldTag = existing.Tag
+			if oldTag != endpoint.Tag {
+				if err := checkRouteReferences(tx, "endpoint", oldTag); err != nil {
 					return err
 				}
+			}
+		}
+		configData, err := endpoint.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		if err := core.ValidateEndpointJSON(configData); err != nil {
+			return err
+		}
+		if corePtr != nil && corePtr.IsRunning() {
+			if act == "edit" {
 				err = corePtr.RemoveEndpoint(oldTag)
 				if err != nil && err != os.ErrInvalid {
 					return err
@@ -126,7 +138,10 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 		if err != nil {
 			return err
 		}
-		if corePtr.IsRunning() {
+		if err := checkRouteReferences(tx, "endpoint", tag); err != nil {
+			return err
+		}
+		if corePtr != nil && corePtr.IsRunning() {
 			err = corePtr.RemoveEndpoint(tag)
 			if err != nil && err != os.ErrInvalid {
 				return err

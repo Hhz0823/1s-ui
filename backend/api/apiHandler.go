@@ -62,6 +62,9 @@ func (a *APIHandler) initRouter(g *gin.RouterGroup) {
 	g.POST("/agents/:id/command", a.ApiService.ControlAgent)
 	g.POST("/agents/:id/rotate", a.ApiService.RotateAgent)
 	g.POST("/agents/:id/delete", a.ApiService.DeleteAgent)
+	g.GET("/sdwan/dns", a.ApiService.GetDomainDNS)
+	g.POST("/sdwan/dns", a.ApiService.SaveDomainDNS)
+	g.GET("/sdwan/dns/link", a.ApiService.DomainDNSLink)
 	g.GET("/sdwan", a.ApiService.GetSdwan)
 	g.POST("/sdwan/settings", a.ApiService.PostSdwanSettings)
 	g.POST("/sdwan/resync", a.ApiService.PostSdwanResync)
@@ -113,7 +116,7 @@ func (a *APIHandler) postHandler(c *gin.Context) {
 	case "changePass":
 		a.ApiService.ChangePass(c)
 	case "save":
-		a.ApiService.Save(c, loginUser)
+		a.ApiService.Save(c, loginUser, true)
 	case "restartApp":
 		a.ApiService.RestartApp(c)
 	case "restartSb":

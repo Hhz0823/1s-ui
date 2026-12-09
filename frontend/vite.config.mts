@@ -8,6 +8,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { randomBytes } from 'crypto'
 import { readFileSync } from 'node:fs'
 import postcss from 'postcss'
+import panelIcons from './build/panel-icons.mjs'
 
 // The panel reads version.json to tell whether the installed UI matches it.
 const appVersion: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
@@ -60,14 +61,12 @@ export default defineConfig(({ mode }) => {
   return {
     base: './',
     plugins: [
+      panelIcons(),
       vue({
         template: { transformAssetUrls },
       }),
       vuetify({
         autoImport: true,
-        styles: {
-          configFile: 'src/styles/settings.scss',
-        },
       }),
       preserveStandardBackdropFilter(),
       emitVersionFile(),

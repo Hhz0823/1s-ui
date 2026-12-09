@@ -6,26 +6,8 @@
 
 <script lang="ts">
 import { ref } from 'vue'
-import { Line } from 'vue-chartjs'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Filler,
-} from 'chart.js'
+import Line from '@/components/dashboard/SvgLineChart.vue'
 import { HumanReadable } from '@/plugins/utils'
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Filler
-)
-ChartJS.defaults.font.family = 'Vazirmatn'
 export default {
   components: {
     Line

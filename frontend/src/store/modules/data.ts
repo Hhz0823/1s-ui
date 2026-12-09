@@ -13,24 +13,26 @@ const emptyControllerMode = () => ({
   profile: 'client',
   enabled: false,
   monitor_only: false,
-  can_control: true,
+  can_control: false,
   configured: 'auto',
   inherited: false,
   can_enable: false,
   agent_count: 0,
   cpu_cores: 0,
   memory_bytes: 0,
-  min_cpu_cores: 2,
-  min_memory_bytes: 2 * 1024 ** 3,
+  min_cpu_cores: 1,
+  min_memory_bytes: 512 * 1024 ** 2,
   lite: false,
   singbox_only: false,
   lite_min_cpu_cores: 1,
-  lite_min_memory_bytes: 400 * 1024 ** 2,
+  lite_min_memory_bytes: 512 * 1024 ** 2,
 })
 
 const Data = defineStore('Data', {
   state: () => ({ 
     lastLoad: 0,
+    revision: null as number | null,
+    saveWarning: "",
     reloadItems: localStorage.getItem("reloadItems")?.split(',')?? <string[]>[],
     subURI: "",
     enableTraffic: false,
@@ -71,7 +73,7 @@ const Data = defineStore('Data', {
         profile,
         enabled: raw.enabled ?? profile !== 'client',
         monitor_only: raw.monitor_only ?? profile === 'monitor',
-        can_control: raw.can_control ?? profile !== 'monitor',
+        can_control: raw.can_control ?? profile === 'full',
       }
       this.controllerModeLoaded = true
     },
@@ -92,7 +94,7 @@ const Data = defineStore('Data', {
     async loadData() {
       if (pendingLoadData) return pendingLoadData
       pendingLoadData = (async () => {
-        const msg = await HttpUtils.get('api/load', this.lastLoad > 0 ? { lu: this.lastLoad } : {})
+        const msg = await HttpUtils.get('api/load', this.revision !== null ? { revision: this.revision, lu: this.lastLoad } : {})
         if (msg.success) {
           if (msg.obj.lastUpdate) this.lastLoad = msg.obj.lastUpdate
           if (msg.obj.panelVersion) this.checkPanelVersion(msg.obj.panelVersion)
@@ -110,7 +112,7 @@ const Data = defineStore('Data', {
           }
           this.lastCoreLog = lastCoreLog
 
-          if (msg.obj.config) {
+          if (msg.obj.config && (this.revision === null || msg.obj.revision >= this.revision)) {
             this.setNewData(msg.obj)
           }
         }
@@ -148,9 +150,10 @@ const Data = defineStore('Data', {
       this.uiOutdated = { ui, panel }
     },
     setNewData(data: any) {
+      if (typeof data.revision === "number") this.revision = data.revision
       if (data.hostRequirements) this.hostRequirements = data.hostRequirements
-      if (data.subURI) this.subURI = data.subURI
-      if (data.enableTraffic) this.enableTraffic = data.enableTraffic
+      if (Object.hasOwn(data, 'subURI')) this.subURI = data.subURI ?? ''
+      if (Object.hasOwn(data, 'enableTraffic')) this.enableTraffic = data.enableTraffic
       if (data.config) this.config = data.config
       if (Object.hasOwn(data, 'clients')) this.clients = data.clients ?? []
       if (Object.hasOwn(data, 'inbounds')) this.inbounds = data.inbounds ?? []
@@ -175,22 +178,31 @@ const Data = defineStore('Data', {
       }
       return <Client>{}
     },
-    async save (object: string, action: string, data: any, initUsers?: number[]): Promise<boolean> {
+    async save (object: string, action: string, data: any, initUsers?: number[], draftRevision?: number | null): Promise<boolean> {
+      const expected = draftRevision === undefined ? this.revision : draftRevision
       let postData = {
+        expected_revision: expected,
         object: object,
         action: action,
         data: JSON.stringify(data, null, 2),
         initUsers: initUsers?.join(',') ?? undefined
       }
       const msg = await HttpUtils.post('api/save', postData)
+      if (msg.obj?.conflict) await this.loadData()
       if (msg.success) {
-        const objectName = ['tls', 'config'].includes(object) ? object : object.substring(0, object.length - 1)
-        push.success({
+        const warning = msg.obj?.apply_error || msg.obj?.refresh_error
+        if (warning) {
+          this.saveWarning = i18n.global.t(msg.obj.apply_error ? 'review.applyFailed' : 'review.refreshFailed') + ' · ' + warning
+          push.warning({ message: this.saveWarning })
+        }
+        const objectName = ['tls', 'config', 'settings'].includes(object) ? object : object.substring(0, object.length - 1)
+        if (!warning) push.success({
           title: i18n.global.t('success'),
           duration: 5000,
-          message: i18n.global.t('actions.' + action) + " " + i18n.global.t('objects.' + objectName)
+          message: i18n.global.t('actions.' + action) + " " + i18n.global.t(object === 'settings' ? 'pages.settings' : 'objects.' + objectName)
         })
-        this.setNewData(msg.obj)
+        if (!msg.obj?.refresh_error && this.revision === expected) this.setNewData(msg.obj)
+        else { await this.loadData() }
       }
       return msg.success
     },

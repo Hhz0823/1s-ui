@@ -12,8 +12,6 @@
   unicode-range: U+0600-06FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE80-FEFC, U+0030-0039;
 }
 
-$body-font-family: "Vazirmatn";
-
 $typoOptions: text-h1, text-sm-h1, text-md-h1, text-lg-h1, text-h2, text-sm-h2,
   text-md-h2, text-lg-h2, text-h3, text-sm-h3, text-md-h3, text-lg-h3, text-h4,
   text-sm-h4, text-md-h4, text-lg-h4, text-h5, text-sm-h5, text-md-h5,
@@ -23,15 +21,23 @@ $typoOptions: text-h1, text-sm-h1, text-md-h1, text-lg-h1, text-h2, text-sm-h2,
   text-caption;
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', $body-font-family, sans-serif !important;
+  font-family: var(--ui-font) !important;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 
   @each $typoOption in $typoOptions {
     .#{$typoOption} {
-      font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', $body-font-family, sans-serif !important;
+      font-family: var(--ui-font) !important;
     }
+  }
+}
+
+body:has(:is(.app-root, .login-page):is(.v-theme--ops, .v-theme--opsDark)) {
+  font-optical-sizing: auto;
+
+  .app-root {
+    font-family: inherit;
   }
 }
 
@@ -2485,17 +2491,25 @@ body.ui-style--glass .v-dialog > .v-overlay__content > .v-card > .v-card-actions
   }
 }
 
-/* ===== Panel style (BaoTa / 1Panel) =====
-   Flat server-panel look: labelled side menu, breadcrumb header, full-width
-   light-gray workspace, bordered white cards and tables, 4-6px corners.
-   Dialogs are teleported to body, which also carries the style class. */
+.ops-brand-mark {
+  display: grid;
+  width: var(--ops-mark-size, 30px);
+  aspect-ratio: 1;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 8px;
+  background: rgb(var(--v-theme-primary));
+  color: rgb(var(--v-theme-on-primary));
+}
+
+/* Panel style also applies to dialogs teleported to the body. */
 body.ui-style--panel,
 .ui-style--panel {
   --app-control-radius: 4px;
   --app-control-radius-lg: 4px;
   --app-overlay-radius: 6px;
   --app-list-item-radius: 4px;
-  --app-surface-radius: 6px;
+  --app-surface-radius: 12px;
   --app-section-radius: 4px;
   --app-dialog-radius: 8px;
   --app-dialog-control-radius: 4px;
@@ -2521,6 +2535,38 @@ body.ui-style--panel,
   --panel-sidebar-brand: rgb(var(--v-theme-on-surface));
 }
 
+body.ui-style--panel:has(.app-root:is(.v-theme--ops, .v-theme--opsDark)),
+.ui-style--panel:is(.v-theme--ops, .v-theme--opsDark) {
+  --panel-border: var(--ui-separator);
+  --panel-header-bg: var(--ui-control);
+  --panel-card-shadow: var(--ui-shadow);
+  --panel-overlay-shadow: var(--ui-shadow);
+  --panel-card-hover-shadow: var(--ui-shadow);
+  --panel-card-hover-border: var(--ui-separator);
+  --panel-sidebar-border: var(--ui-separator);
+  --panel-sidebar-bg: var(--ui-chrome);
+  --panel-sidebar-blur: var(--ui-blur);
+  --panel-sidebar-muted: var(--ui-secondary);
+  --panel-sidebar-active-fg: var(--ui-link);
+  --app-new-control-bg: var(--ui-control);
+  --app-new-control-border: var(--ui-separator);
+}
+
+body.ui-radius--auto.ui-style--panel:has(.app-root:is(.v-theme--ops, .v-theme--opsDark)),
+body.ui-radius--auto.ui-style--panel:has(.app-root:is(.v-theme--ops, .v-theme--opsDark)) .v-overlay-container,
+body.ui-radius--auto :is(.ui-style--panel, .login-page, .setup-page):is(.v-theme--ops, .v-theme--opsDark),
+body.ui-radius--auto:has(:is(.setup-page,.login-page):is(.v-theme--ops,.v-theme--opsDark)) .v-overlay-container {
+  --app-control-radius: var(--ui-radius-control);
+  --app-control-radius-lg: 12px;
+  --app-overlay-radius: var(--ui-radius-card);
+  --app-list-item-radius: var(--ui-radius-control);
+  --app-surface-radius: var(--ui-radius-card);
+  --app-section-radius: 12px;
+  --app-dialog-radius: var(--ui-radius-card);
+  --app-dialog-control-radius: var(--ui-radius-control);
+  --app-dialog-button-radius: var(--ui-radius-control);
+}
+
 /* BaoTa: dark side menu, current item filled with the brand green. */
 .ui-style--panel.v-theme--bt {
   --panel-sidebar-bg: #2f353e;
@@ -2541,13 +2587,13 @@ body.ui-style--panel,
 
 .ui-style--panel .app-page {
   width: 100% !important;
-  max-width: none !important;
-  padding: 16px 20px 28px;
+  max-width: 1440px !important;
+  padding: 20px clamp(14px, 2.4vw, 34px) 36px;
 }
 
 @media (max-width: 600px) {
   .ui-style--panel .app-page {
-    padding: 12px 10px 24px;
+    padding: 12px 12px 24px;
   }
 }
 
@@ -2558,8 +2604,8 @@ body.ui-style--panel .app-root .app-drawer.v-navigation-drawer.v-navigation-draw
   color: var(--panel-sidebar-fg) !important;
   border-right: 1px solid var(--panel-sidebar-border) !important;
   box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  backdrop-filter: var(--panel-sidebar-blur, none) !important;
+  -webkit-backdrop-filter: var(--panel-sidebar-blur, none) !important;
 }
 
 .ui-style--panel .app-drawer .drawer-header {
@@ -2652,15 +2698,19 @@ body.ui-style--panel .app-root .app-drawer.v-navigation-drawer.v-navigation-draw
 
 /* --- Header --- */
 .ui-style--panel .app-bar.v-app-bar {
-  background: rgb(var(--v-theme-surface)) !important;
-  border-bottom: 1px solid var(--panel-border) !important;
-  box-shadow: 0 1px 4px rgba(0, 21, 41, 0.04) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background: var(--ops-chrome-fill, rgb(var(--v-theme-surface))) !important;
+  border-bottom: 1px solid var(--ops-chrome-edge, var(--panel-border)) !important;
+  box-shadow: none !important;
+  backdrop-filter: var(--ops-chrome-blur, none) !important;
+  -webkit-backdrop-filter: var(--ops-chrome-blur, none) !important;
 }
 
 .ui-style--panel .app-bar .action-btn {
   opacity: 0.8;
+}
+
+@media (pointer: coarse) {
+  .ui-style--panel .v-field__input { font-size: 1rem; }
 }
 
 /* --- Page toolbars: actions on the left like BaoTa / 1Panel --- */
@@ -2702,8 +2752,8 @@ body.ui-style--panel .app-root .app-drawer.v-navigation-drawer.v-navigation-draw
 .ui-style--panel .app-page .v-card[rounded]:hover,
 .ui-style--panel .app-page .v-card.rounded-xl:hover,
 .ui-style--panel .app-page .v-card.rounded-lg:hover {
-  border-color: rgba(var(--v-theme-primary), 0.3) !important;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05) !important;
+  border-color: var(--panel-card-hover-border, rgba(var(--v-theme-primary), 0.3)) !important;
+  box-shadow: var(--panel-card-hover-shadow, 0 2px 10px rgba(0, 0, 0, 0.05)) !important;
 }
 
 .ui-style--panel .app-page .v-card .v-card {
@@ -2860,7 +2910,7 @@ body.ui-style--panel .v-menu > .v-overlay__content > .v-card,
 body.ui-style--panel .v-menu .menu-card {
   background: rgb(var(--v-theme-surface)) !important;
   border: 1px solid var(--panel-border);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1) !important;
+  box-shadow: var(--panel-overlay-shadow, 0 6px 18px rgba(0, 0, 0, 0.1)) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -2875,8 +2925,8 @@ body.ui-style--panel .v-overlay-container > .v-dialog > .v-overlay__scrim {
 
 body.ui-style--panel .v-dialog > .v-overlay__content > .v-card {
   background: rgb(var(--v-theme-surface)) !important;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08) !important;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18) !important;
+  border: 1px solid var(--panel-border) !important;
+  box-shadow: var(--panel-overlay-shadow, 0 12px 32px rgba(0, 0, 0, 0.18)) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
@@ -2899,7 +2949,7 @@ body.ui-style--panel .v-dialog .v-card-text {
 
 body.ui-style--panel .v-dialog .v-field {
   background: rgb(var(--v-theme-surface)) !important;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.15) !important;
+  border: 1px solid var(--app-new-control-border) !important;
 }
 
 body.ui-style--panel .v-dialog .v-field--focused {
@@ -2919,34 +2969,36 @@ body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions
   border-radius: var(--app-control-radius) !important;
 }
 
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-outlined {
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.2) !important;
-  background: rgb(var(--v-theme-surface)) !important;
-  color: rgba(var(--v-theme-on-surface), 0.85) !important;
-}
+:where(html:not([data-panel-appearance="light"], [data-panel-appearance="dark"])) {
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-outlined {
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.2) !important;
+    background: rgb(var(--v-theme-surface)) !important;
+    color: rgba(var(--v-theme-on-surface), 0.85) !important;
+  }
 
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-outlined:hover {
-  border-color: rgb(var(--v-theme-primary)) !important;
-  background: rgba(var(--v-theme-primary), 0.05) !important;
-  color: rgb(var(--v-theme-primary)) !important;
-}
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-outlined:hover {
+    border-color: rgb(var(--v-theme-primary)) !important;
+    background: rgba(var(--v-theme-primary), 0.05) !important;
+    color: rgb(var(--v-theme-primary)) !important;
+  }
 
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-tonal,
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-flat,
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-elevated {
-  border: 1px solid currentColor !important;
-  background: currentColor !important;
-}
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-tonal,
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-flat,
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-elevated {
+    border: 1px solid currentColor !important;
+    background: currentColor !important;
+  }
 
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-tonal:hover,
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-flat:hover,
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-elevated:hover {
-  background: currentColor !important;
-  filter: brightness(1.08);
-}
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-tonal:hover,
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-flat:hover,
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn.v-btn--variant-elevated:hover {
+    background: currentColor !important;
+    filter: brightness(1.08);
+  }
 
-body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn:is(.v-btn--variant-tonal, .v-btn--variant-flat, .v-btn--variant-elevated) :is(.v-btn__content, .v-btn__prepend, .v-btn__append, .v-btn__loader) {
-  color: #fff;
+  body.ui-style--panel .v-dialog > .v-overlay__content > .v-card > .v-card-actions .v-btn:is(.v-btn--variant-tonal, .v-btn--variant-flat, .v-btn--variant-elevated) :is(.v-btn__content, .v-btn__prepend, .v-btn__append, .v-btn__loader) {
+    color: #fff;
+  }
 }
 
 /* ===== List pages: toolbar + table (all UI styles) ===== */
@@ -3350,4 +3402,20 @@ body.ui-radius--round .v-overlay-container {
   --app-dialog-radius: 26px;
   --app-dialog-control-radius: 14px;
   --app-dialog-button-radius: 14px;
+}
+
+// SVG paints each button surface while the native control owns its focus,
+// keyboard activation, contrast and touch target. Text actions stay quiet at rest.
+:where(button, .v-btn, .mobile-tab) { position: relative; }
+:where(button, .v-btn, .mobile-tab)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: url('@/assets/button-surface.svg') center / 100% 100% no-repeat;
+}
+:where(.v-btn--variant-text, .v-btn--variant-plain):not(:hover,:focus-visible,:active)::before { opacity: 0; }
+@media (forced-colors: active) {
+  :where(button, .v-btn, .mobile-tab)::before { background: none; }
 }

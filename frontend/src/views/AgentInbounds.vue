@@ -56,11 +56,20 @@
           <v-col v-else-if="quickAdd.protocol === 'vless'" cols="12">
             <v-alert type="warning" variant="tonal" density="compact">{{ $t('quickAdd.vlessUpgradeRequired') }}</v-alert>
           </v-col>
+          <v-col v-if="supportsAdvanced" cols="12">
+            <ProtocolAdvanced
+              v-model="quickAdd.advanced"
+              mode="quick"
+              :protocol="quickAdd.protocol"
+              :xray="quickAdd.core_type === CoreTypes.Xray"
+              :disabled="quickAdd.loading"
+            />
+          </v-col>
         </v-row>
       </v-card-text>
       <v-divider />
       <v-card-actions class="quick-add-dialog-actions justify-center">
-        <v-btn class="quick-add-relay-action" color="secondary" variant="tonal" prepend-icon="mdi-ip-network" @click="quickAdd.visible = false; relayModal.visible = true">{{ $t('relay.batchCreate') }}</v-btn>
+        <v-btn class="quick-add-relay-action" color="secondary" variant="tonal" prepend-icon="mdi-ip-network" @click="quickAdd.visible = false; openRelay()">{{ $t('relay.batchCreate') }}</v-btn>
         <v-btn variant="outlined" @click="quickAdd.visible = false">{{ $t('actions.close') }}</v-btn>
         <v-btn color="primary" variant="tonal" :loading="quickAdd.loading" @click="createQuickNodes">{{ $t('actions.save') }}</v-btn>
       </v-card-actions>
@@ -68,6 +77,8 @@
   </v-dialog>
 
   <RelayPool
+    :key="String(relayModal.socksImport)"
+    :socks-import="relayModal.socksImport"
     :visible="relayModal.visible"
     :agent-id="nodeId"
     :connection-host="connectionHost"
@@ -79,10 +90,12 @@
   <InboundVue
     v-model="modal.visible"
     :visible="modal.visible"
+    :open-settings="openSettings"
     :id="modal.id"
     :inTags="inTags"
     :tlsConfigs="tlsConfigs"
     :dataSource="dataSource"
+    :advanced-available="supportsAdvanced"
     :connectionHost="connectionHost"
     @close="closeModal"
   />
@@ -107,14 +120,15 @@
     <div class="remote-actions">
       <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="loadAll">{{ $t('actions.update') }}</v-btn>
       <v-btn color="primary" variant="tonal" prepend-icon="mdi-flash" :disabled="!supportsQuickAdd || !connectionHost" @click="openQuickAdd">{{ $t('pages.quickAddNode') }}</v-btn>
-      <v-btn color="secondary" variant="tonal" prepend-icon="mdi-shuffle-variant" :disabled="!supportsRelay || !connectionHost" @click="relayModal.visible = true">{{ $t('pages.relay') }}</v-btn>
+      <v-btn color="secondary" variant="tonal" prepend-icon="mdi-shuffle-variant" :disabled="!supportsRelay || !connectionHost" @click="openRelay()">{{ $t('pages.relay') }}</v-btn>
+      <v-btn variant="outlined" prepend-icon="mdi-playlist-plus" :disabled="!supportsRelay || !connectionHost" @click="openRelay(true)">{{ $t('relay.importVless') }}</v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!node?.managed || !connectionHost" @click="openModal(0)">{{ $t('actions.add') }}</v-btn>
     </div>
   </header>
 
   <v-alert v-if="node && !node.managed" type="warning" variant="tonal" class="mb-4">{{ $t('agent.notManaged') }}</v-alert>
   <v-alert v-else-if="node && !connectionHost" type="warning" variant="tonal" class="mb-4">{{ $t('agent.publicHostRequired') }}</v-alert>
-  <v-alert v-else-if="node && (!supportsQuickAdd || !supportsRelay)" type="warning" variant="tonal" class="mb-4">{{ $t('agent.remoteUpgradeRequired') }}</v-alert>
+  <v-alert v-else-if="node && (!supportsQuickAdd || !supportsRelay || !supportsAdvanced)" type="warning" variant="tonal" class="mb-4">{{ $t('agent.remoteUpgradeRequired') }}</v-alert>
   <v-alert v-else type="info" variant="tonal" density="compact" class="mb-4">{{ $t('agent.remoteInboundHint') }}</v-alert>
 
   <div class="list-controls">
@@ -135,9 +149,11 @@
       </header>
       <dl>
         <div><dt>{{ $t('in.addr') }}</dt><dd dir="ltr">{{ item.listen || '::' }}</dd></div>
+        <div><dt>{{ $t('review.lastProbe') }}</dt><dd><router-link :to="checksLink(item.id)">{{ lastCheck(item.id) }}</router-link></dd></div>
         <div><dt>TLS</dt><dd>{{ item.tls_id ? $t('enable') : $t('disable') }}</dd></div>
       </dl>
       <footer>
+        <v-btn v-if="supportsAdvanced" icon="mdi-tune-variant" size="small" variant="text" :aria-label="$t('nodeOptions.forNode',{tag:item.tag})" :title="$t('nodeOptions.node')" @click="openModal(item.id,true)" />
         <v-btn icon="mdi-pencil-outline" size="small" variant="text" :title="$t('actions.edit')" @click="openModal(item.id)" />
         <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" :title="$t('actions.del')" @click="askDelete(item)" />
       </footer>
@@ -158,6 +174,9 @@ import RandomUtil from '@/plugins/randomUtil'
 import { CoreTypes } from '@/types/inbounds'
 import { fetchBackendObject as api } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
+import { singBoxProtocolOptions, xrayProtocolOptions, useQuickAddDraft } from '@/utils/quickAddDraft'
+import { useInboundChecks } from '@/utils/inboundChecks'
+import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
 import { createVlessQuickAddOptions, normalizeCdnDomain, normalizeRealityServer, vlessCdnVariants } from '@/types/vless'
@@ -165,6 +184,7 @@ import { createVlessQuickAddOptions, normalizeCdnDomain, normalizeRealityServer,
 const route = useRoute()
 const router = useRouter()
 const nodeId = Number(route.params.id)
+const { lastCheck, checksLink } = useInboundChecks(nodeId)
 const loading = ref(false)
 const node = ref<any>(null)
 const inbounds = ref<any[]>([])
@@ -176,7 +196,11 @@ const page = ref(1)
 const pageSize = 20
 const modal = reactive({ visible: false, id: 0 })
 const remove = reactive<{ visible: boolean, loading: boolean, item?: any }>({ visible: false, loading: false })
-const relayModal = reactive({ visible: false })
+const relayModal = reactive({ visible: false, socksImport: false })
+const openRelay = (socksImport = false) => {
+  relayModal.socksImport = socksImport
+  relayModal.visible = true
+}
 const quickAdd = reactive({
   visible: false,
   loading: false,
@@ -188,6 +212,7 @@ const quickAdd = reactive({
   method: '2022-blake3-aes-256-gcm',
   obfs_password: '',
   naive: createNaiveQuickAddOptions(''),
+  advanced: {} as Record<string, any>,
   vless: createVlessQuickAddOptions(),
 })
 
@@ -198,6 +223,7 @@ const connectionHost = computed(() => {
   return node.value?.report?.ipv4?.[0] || node.value?.report?.ipv6?.[0] || ''
 })
 const capabilities = computed(() => new Set<string>(node.value?.report?.panel?.capabilities || []))
+const supportsAdvanced = computed(() => capabilities.value.has('inbounds.advanced.v1'))
 const supportsQuickAdd = computed(() => Boolean(node.value?.managed) && capabilities.value.has('inbounds.quick_add.v1'))
 const supportsNaiveQuickAdd = computed(() => capabilities.value.has('inbounds.quick_add.naive.v1'))
 // Servers without it build the self-signed TLS node whatever the dialog asks.
@@ -212,21 +238,9 @@ const coreOptions = computed(() => {
   if (xrayAvailable.value) values.push({ title: 'Xray-core', value: CoreTypes.Xray })
   return values
 })
-const singBoxProtocolItems = [
-  { title: 'Mixed', value: 'mixed' }, { title: 'SOCKS', value: 'socks' }, { title: 'HTTP', value: 'http' },
-  { title: 'Shadowsocks', value: 'shadowsocks' }, { title: 'VMess', value: 'vmess' }, { title: 'Trojan', value: 'trojan' },
-  { title: 'VLESS', value: 'vless' }, { title: 'Hysteria2', value: 'hysteria2' },
-  { title: 'TUIC', value: 'tuic' }, { title: 'Naive', value: 'naive' }, { title: 'AnyTLS', value: 'anytls' },
-  { title: 'Direct', value: 'direct' },
-]
-const xrayProtocolOptions = [
-  { title: 'VLESS', value: 'vless' }, { title: 'VMess', value: 'vmess' }, { title: 'Trojan', value: 'trojan' },
-  { title: 'Shadowsocks', value: 'shadowsocks' }, { title: 'SOCKS', value: 'socks' }, { title: 'HTTP', value: 'http' },
-  { title: 'Mixed', value: 'mixed' }, { title: 'Hysteria2', value: 'hysteria2' }, { title: 'Dokodemo-door', value: 'dokodemo-door' },
-]
 const protocolOptions = computed(() => quickAdd.core_type === CoreTypes.Xray
   ? xrayProtocolOptions
-  : singBoxProtocolItems.filter(item => item.value !== 'naive' || supportsNaiveQuickAdd.value))
+  : singBoxProtocolOptions.filter(item => item.value !== 'naive' || supportsNaiveQuickAdd.value))
 const shadowsocksMethods = [
   'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
   '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
@@ -242,6 +256,7 @@ const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageS
 const visible = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 watch(query, () => { page.value = 1 })
 watch(pages, value => { if (page.value > value) page.value = value })
+const clearQuickDrafts = useQuickAddDraft(() => quickAdd)
 watch(() => quickAdd.core_type, (core) => {
   if (core === CoreTypes.Xray && !xrayProtocolOptions.some(item => item.value === quickAdd.protocol)) quickAdd.protocol = 'vless'
   if (core === CoreTypes.Xray && quickAdd.protocol === 'shadowsocks') quickAdd.method = '2022-blake3-aes-256-gcm'
@@ -268,9 +283,10 @@ const loadAll = async () => {
   } finally { loading.value = false }
 }
 
+let editRevision = 0
 const loadEditor = async (id: number) => {
   const result = await api(`api/agents/${nodeId}/inbounds/editor?id=${id || ''}`)
-  revision.value = Number(result?.revision || 0)
+  editRevision = Number(result.revision)
   editorInbound.value = result?.inbound || null
   tlsConfigs.value = result?.tls || []
   dataSource.clients = result?.clients || []
@@ -289,13 +305,14 @@ const dataSource = reactive<any>({
     if (duplicate) push.error({ message: `${i18n.global.t('error.dplData')}: ${i18n.global.t('objects.tag')}` })
     return duplicate
   },
-  save: async (action: string, data: any, initUsers: number[]) => {
+  save: async (action: string, data: any, initUsers: number[], expected = editRevision) => {
     try {
       const result = await api(`api/agents/${nodeId}/inbounds/save`, {
         method: 'POST',
-        body: JSON.stringify({ action, data, init_users: initUsers, expected_revision: revision.value }),
+        body: JSON.stringify({ action, data, init_users: initUsers, expected_revision: expected }),
       })
       revision.value = Number(result?.revision || revision.value)
+      if (result?.apply_error) push.warning({ message: i18n.global.t('review.applyFailed') + ' · ' + result.apply_error })
       await loadAll()
       return true
     } catch (error: any) {
@@ -307,7 +324,9 @@ const dataSource = reactive<any>({
   },
 })
 
-const openModal = async (id: number) => {
+const openSettings = ref(false)
+const openModal = async (id: number, settings=false) => {
+  openSettings.value=settings
   try {
     await loadEditor(id)
     modal.id = id
@@ -329,6 +348,7 @@ const regenerateQuickAdd = () => {
 const openQuickAdd = () => {
   if (!supportsQuickAdd.value) return
   quickAdd.count = 1
+  clearQuickDrafts()
   regenerateQuickAdd()
   quickAdd.visible = true
 }
@@ -383,6 +403,7 @@ const createQuickNodes = async () => {
         tag: quickAdd.tag,
         count: quickAdd.count,
         port,
+        advanced: supportsAdvanced.value ? quickAdd.advanced : undefined,
         method: quickAdd.method,
         obfs_password: quickAdd.obfs_password,
         password: quickAdd.protocol === 'naive' ? quickAdd.naive.password : undefined,
@@ -413,11 +434,12 @@ const createQuickNodes = async () => {
   }
 }
 const closeModal = () => { modal.visible = false; editorInbound.value = null }
-const askDelete = (item: any) => Object.assign(remove, { visible: true, loading: false, item })
+let deleteRevision = 0
+const askDelete = (item: any) => { deleteRevision = revision.value; Object.assign(remove, { visible: true, loading: false, item }) }
 const deleteInbound = async () => {
   if (!remove.item) return
   remove.loading = true
-  const ok = await dataSource.save('del', remove.item.tag, [])
+  const ok = await dataSource.save('del', remove.item.tag, [], deleteRevision)
   if (ok) remove.visible = false
   remove.loading = false
 }

@@ -172,6 +172,15 @@
             :xray-available="xrayAvailable"
             :port="Number(quickAdd.port)"
           />
+          <v-col cols="12">
+            <ProtocolAdvanced
+              v-model="quickAdd.advanced"
+              mode="quick"
+              :protocol="quickAdd.protocol"
+              :xray="quickAdd.core_type === CoreTypes.Xray"
+              :disabled="quickAdd.loading"
+            />
+          </v-col>
         </v-row>
       </v-card-text>
       <v-divider></v-divider>
@@ -187,6 +196,7 @@
   <InboundVue 
     v-model="modal.visible"
     :visible="modal.visible"
+    :open-settings="openSettings"
     :id="modal.id"
     :inTags="inTags"
     :tlsConfigs="tlsConfigs"
@@ -203,19 +213,7 @@
     :visible="relayModal.visible"
     @close="relayModal.visible = false"
   />
-  <v-dialog v-model="deleteDialog.visible" width="min(420px, calc(100vw - 24px))">
-    <v-card :title="$t('actions.del')" rounded="lg">
-      <v-divider />
-      <v-card-text>
-        {{ $t('confirm') }}
-        <div class="delete-target-tag">{{ deleteDialog.tag }}</div>
-      </v-card-text>
-      <v-card-actions class="justify-end">
-        <v-btn color="secondary" variant="outlined" :disabled="deleteDialog.loading" @click="closeDeleteDialog">{{ $t('no') }}</v-btn>
-        <v-btn color="error" variant="tonal" :loading="deleteDialog.loading" @click="confirmDelete">{{ $t('yes') }}</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
   <div class="list-toolbar">
     <div class="list-toolbar__actions">
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
@@ -226,7 +224,7 @@
     <v-text-field
       v-model="inboundQuery"
       class="list-toolbar__search"
-      :placeholder="$t('inboundList.search')"
+      :aria-label="$t('inboundList.search')" :placeholder="$t('inboundList.search')"
       prepend-inner-icon="mdi-magnify"
       clearable
       density="compact"
@@ -246,6 +244,10 @@
     :no-data-text="inboundQuery ? $t('inboundList.noMatch') : $t('noData')"
     hover
   >
+    <template v-if="(inboundQuery || '').trim()" #no-data>
+      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
+      <v-btn variant="text" size="small" @click="inboundQuery = ''">{{ $t('panelUX.clear') }}</v-btn>
+    </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
     </template>
@@ -266,8 +268,10 @@
     <template #item.online="{ item }">
       <span class="list-status" :class="{ 'list-status--on': onlineTags.has(item.tag) }">{{ onlineTags.has(item.tag) ? $t('online') : $t('list.idle') }}</span>
     </template>
+    <template #item.probe="{ item }"><router-link :to="checksLink(item.id)" :aria-label="$t('review.lastProbe') + ' · ' + item.tag">{{ lastCheck(item.id) }}</router-link></template>
     <template #item.actions="{ item }">
       <div class="list-ops">
+        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" :loading="cloneLoadingId === item.id" @click="clone(item.id)">{{ $t('actions.clone') }}</v-btn>
         <v-btn v-if="trafficEnabled" size="small" variant="text" color="primary" @click="showStats(item.tag)">{{ $t('list.traffic') }}</v-btn>
@@ -278,6 +282,9 @@
 </template>
 
 <script lang="ts" setup>
+import DeleteConfirm from '@/components/DeleteConfirm.vue'
+import {onMounted} from 'vue'
+import {useRoute} from 'vue-router'
 import Data from '@/store/modules/data'
 import HttpUtils from '@/plugins/httputil'
 import InboundVue from '@/layouts/modals/Inbound.vue'
@@ -292,6 +299,9 @@ import { push } from 'notivue'
 import RelayPool from '@/layouts/modals/RelayPool.vue'
 import { fetchBackendObject } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
+import { singBoxProtocolOptions, xrayProtocolOptions, useQuickAddDraft } from '@/utils/quickAddDraft'
+import { useInboundChecks } from '@/utils/inboundChecks'
+import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
 import { createVlessQuickAddOptions, normalizeCdnDomain, normalizeRealityServer, vlessCdnVariants } from '@/types/vless'
@@ -327,6 +337,7 @@ const pageSizeItems = computed(() => [
   ...pageSizeOptions.map(value => ({ value, title: String(value) })),
   { value: -1, title: i18n.global.t('list.all') },
 ])
+const { lastCheck, checksLink } = useInboundChecks(0)
 const inboundHeaders = computed(() => [
   { title: i18n.global.t('objects.tag'), key: 'tag' },
   { title: i18n.global.t('list.protocol'), key: 'type' },
@@ -334,6 +345,7 @@ const inboundHeaders = computed(() => [
   { title: 'TLS', key: 'tls_id' },
   { title: i18n.global.t('pages.clients'), key: 'users', sortable: false },
   { title: i18n.global.t('list.status'), key: 'online', sortable: false },
+  { title: i18n.global.t('review.lastProbe'), key: 'probe', sortable: false },
   { title: i18n.global.t('list.actions'), key: 'actions', sortable: false },
 ])
 const listenAddress = (item: any) => {
@@ -376,7 +388,9 @@ const deleteDialog = ref({
   tag: '',
 })
 
-const showModal = (id: number) => {
+const openSettings = ref(false)
+const showModal = (id: number, settings=false) => {
+  openSettings.value=settings
   modal.value.id = id
   modal.value.visible = true
 }
@@ -395,6 +409,7 @@ const quickAdd = ref({
   hasMethod: false,
   hasObfs: false,
   naive: createNaiveQuickAddOptions(location.hostname),
+  advanced: {} as Record<string, any>,
   vless: createVlessQuickAddOptions(),
   loading: false,
 })
@@ -422,14 +437,15 @@ const openXrayCheck = () => {
   runXrayCheck()
 }
 
-// A lite controller runs sing-box only, so Xray-only choices are hidden.
-const xrayAvailable = computed(() => !isOpenWrtLite && !Data().controllerMode?.lite)
+// The OpenWrt Lite build does not include Xray.
+const xrayAvailable = computed(() => !isOpenWrtLite)
 const coreOptions = computed(() => {
   const items = [{ title: 'sing-box', value: CoreTypes.SingBox }]
   if (xrayAvailable.value) items.push({ title: 'Xray-core', value: CoreTypes.Xray })
   return items
 })
 
+const clearQuickDrafts = useQuickAddDraft(() => quickAdd.value)
 watch(() => quickAdd.value.protocol, (val) => {
   quickAdd.value.hasPassword = val === 'shadowsocks'
   quickAdd.value.hasMethod = val === 'shadowsocks' && quickAdd.value.core_type !== CoreTypes.Xray
@@ -464,22 +480,19 @@ const closeModal = () => {
   modal.value.visible = false
 }
 
+let deleteRevision: number | null = null
 const requestDelete = (item: Inbound) => {
+  deleteRevision = Data().revision
   deleteDialog.value.id = item.id
   deleteDialog.value.tag = item.tag
   deleteDialog.value.visible = true
-}
-
-const closeDeleteDialog = () => {
-  if (deleteDialog.value.loading) return
-  deleteDialog.value.visible = false
 }
 
 const confirmDelete = async () => {
   if (!deleteDialog.value.id || !deleteDialog.value.tag) return
   deleteDialog.value.loading = true
   try {
-    const success = await Data().save('inbounds', 'del', deleteDialog.value.tag)
+    const success = await Data().save('inbounds', 'del', deleteDialog.value.tag, undefined, deleteRevision)
     if (success) deleteDialog.value.visible = false
   } finally {
     deleteDialog.value.loading = false
@@ -507,33 +520,6 @@ const clone = async (id: number) => {
 }
 
 
-
-const singBoxProtocolOptions = [
-  { title: 'Mixed', value: 'mixed' },
-  { title: 'SOCKS', value: 'socks' },
-  { title: 'HTTP', value: 'http' },
-  { title: 'Shadowsocks', value: 'shadowsocks' },
-  { title: 'VMess', value: 'vmess' },
-  { title: 'Trojan', value: 'trojan' },
-  { title: 'VLESS', value: 'vless' },
-  { title: 'Hysteria2', value: 'hysteria2' },
-  { title: 'TUIC', value: 'tuic' },
-  { title: 'Naive', value: 'naive' },
-  { title: 'AnyTLS', value: 'anytls' },
-  { title: 'Direct', value: 'direct' },
-]
-
-const xrayProtocolOptions = [
-  { title: 'VLESS', value: 'vless' },
-  { title: 'VMess', value: 'vmess' },
-  { title: 'Trojan', value: 'trojan' },
-  { title: 'Shadowsocks', value: 'shadowsocks' },
-  { title: 'SOCKS', value: 'socks' },
-  { title: 'HTTP', value: 'http' },
-  { title: 'Mixed', value: 'mixed' },
-  { title: 'Hysteria2', value: 'hysteria2' },
-  { title: 'Dokodemo-door', value: 'dokodemo-door' },
-]
 
 const protocolOptions = computed(() => {
   if (quickAdd.value.core_type === CoreTypes.Xray) {
@@ -577,11 +563,15 @@ const regenerateQuickAdd = (resetTag = true) => {
 }
 
 const openQuickAdd = () => {
+  clearQuickDrafts()
   quickAdd.value.count = 1
   quickAdd.value.tagCustomized = false
   regenerateQuickAdd()
   quickAdd.value.visible = true
 }
+const quickRoute=useRoute()
+onMounted(()=>{if(quickRoute.query.create==='quick')openQuickAdd()})
+
 
 const normalizeQuickAddCount = (): number => {
   const value = Number(quickAdd.value.count)
@@ -651,6 +641,7 @@ const createQuickNode = async () => {
         count,
         port,
         password,
+        advanced: quickAdd.value.advanced,
         method: quickAdd.value.method,
         obfs_password: quickAdd.value.obfsPassword,
         naive_username: quickAdd.value.naive.username.trim(),
@@ -714,10 +705,5 @@ const closeStats = () => {
   gap: 8px;
 }
 
-.delete-target-tag {
-  margin-top: 8px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 
 </style>

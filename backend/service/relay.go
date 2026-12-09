@@ -650,6 +650,9 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 		}
 	}
 	for _, item := range items {
+		if item.IPv6 == "" {
+			continue
+		}
 		if err := waitRelayAddressReady(item.Interface, item.IPv6); err != nil {
 			return nil, err
 		}
@@ -752,7 +755,6 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 			items[i].UpstreamServer = upstream.Server
 			items[i].UpstreamPort = upstream.Port
 			items[i].UpstreamUsername = upstream.Username
-			items[i].UpstreamPassword = upstream.Password
 		} else {
 			outbound.Options, err = json.Marshal(relayDirectOutboundOptions(req, items[i]))
 		}
@@ -817,6 +819,9 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 			return nil, common.NewErrorf("relay configuration rejected by sing-box: %v", err)
 		}
 	}
+	// Credentials belong to the outbound, not the audit log.
+	req.UpstreamText = ""
+	req.Upstreams = nil
 	changeData := mustJSON(req)
 	if err := tx.Create(&model.Changes{DateTime: time.Now().Unix(), Actor: actor, Key: "relay", Action: "create", Obj: changeData}).Error; err != nil {
 		return nil, err
@@ -829,7 +834,7 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 	LastUpdate.Store(time.Now().UnixMilli())
 	if corePtr != nil && !corePtr.IsRunning() {
 		if err := s.StartCore(); err != nil {
-			return &pool, common.NewErrorf("relay saved, but core update failed: %v", err)
+			pool.ApplyError = err.Error()
 		}
 	}
 	return &pool, nil
@@ -1114,7 +1119,7 @@ func (s *ConfigService) prepareRelayItems(req RelayCreateRequest) ([]model.Relay
 			if err := validateUpstream(upstream); err != nil {
 				return nil, fmt.Errorf("upstream line %d: %w", i+1, err)
 			}
-			items[i] = model.RelayItem{ListenPort: req.PortStart + i, Username: uniqueRelayUsername(req.UsernamePrefix, i, usedUsernames), Password: common.Random(req.PasswordLength), UpstreamServer: upstream.Server, UpstreamPort: upstream.Port, UpstreamUsername: upstream.Username, UpstreamPassword: upstream.Password}
+			items[i] = model.RelayItem{ListenPort: req.PortStart + i, Username: uniqueRelayUsername(req.UsernamePrefix, i, usedUsernames), Password: common.Random(req.PasswordLength), UpstreamServer: upstream.Server, UpstreamPort: upstream.Port}
 		}
 		return items, nil
 	}
@@ -1538,7 +1543,7 @@ func nextRelayPortRange(used map[int]bool, preferredStart, count int) (int, erro
 
 func updateRelayRouteRules(tx *gorm.DB, items []model.RelayItem, ipv6Only, remove bool) error {
 	var setting model.Setting
-	if err := tx.Where("key = ?", "config").First(&setting).Error; err != nil {
+	if err := tx.Where(model.Setting{Key: "config"}).Attrs(model.Setting{Value: defaultConfig}).FirstOrCreate(&setting).Error; err != nil {
 		return err
 	}
 	var config map[string]interface{}
@@ -1680,6 +1685,9 @@ func uniqueRelayUsername(prefix string, index int, used map[string]bool) string 
 }
 
 func validateUpstream(upstream RelayUpstream) error {
+	if len(upstream.Username) > 255 || len(upstream.Password) > 255 {
+		return common.NewError("SOCKS5 username and password must each fit in 255 bytes")
+	}
 	server := strings.TrimSpace(strings.Trim(upstream.Server, "[]"))
 	if server == "" || upstream.Port < 1 || upstream.Port > 65535 {
 		return common.NewError("SOCKS5 server or port is invalid")
@@ -1696,7 +1704,7 @@ func validateUpstream(upstream RelayUpstream) error {
 func parseRelayUpstreams(text string) ([]RelayUpstream, error) {
 	var result []RelayUpstream
 	for lineNo, raw := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		line := strings.TrimSpace(raw)
+		line := strings.TrimLeft(raw, " \t")
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -1714,7 +1722,7 @@ func parseRelayUpstreams(text string) ([]RelayUpstream, error) {
 
 func parseRelayUpstreamLine(line string) (RelayUpstream, error) {
 	if strings.HasPrefix(strings.ToLower(line), "socks5://") || strings.HasPrefix(strings.ToLower(line), "socks://") {
-		parsed, err := url.Parse(line)
+		parsed, err := url.Parse(strings.TrimSpace(line))
 		if err != nil || parsed.Hostname() == "" || parsed.Port() == "" {
 			return RelayUpstream{}, common.NewError("invalid SOCKS5 URL")
 		}
@@ -1726,19 +1734,34 @@ func parseRelayUpstreamLine(line string) (RelayUpstream, error) {
 		}
 		return RelayUpstream{Server: parsed.Hostname(), Port: port, Username: username, Password: password}, validateUpstream(RelayUpstream{Server: parsed.Hostname(), Port: port, Username: username, Password: password})
 	}
-	parts := strings.Split(line, ":")
-	if len(parts) < 4 {
+	// Brackets delimit IPv6 so the password can contain arbitrary colons.
+	var server, fields string
+	if strings.HasPrefix(line, "[") {
+		var ok bool
+		server, fields, ok = strings.Cut(line[1:], "]:")
+		if ip, err := netip.ParseAddr(server); !ok || err != nil || !ip.Is6() {
+			return RelayUpstream{}, common.NewError("invalid bracketed IPv6 address")
+		}
+	} else {
+		server, fields, _ = strings.Cut(line, ":")
+		// Older imports also accepted unbracketed IPv6 with three trailing fields.
+		parts := strings.Split(line, ":")
+		if len(parts) > 4 {
+			prefix := strings.Join(parts[:len(parts)-3], ":")
+			if ip, err := netip.ParseAddr(prefix); err == nil && ip.Is6() {
+				server, fields = prefix, strings.Join(parts[len(parts)-3:], ":")
+			}
+		}
+	}
+	parts := strings.SplitN(fields, ":", 3)
+	if len(parts) != 3 {
 		return RelayUpstream{}, common.NewError("expected host:port:username:password")
 	}
-	password := parts[len(parts)-1]
-	username := parts[len(parts)-2]
-	port, err := strconv.Atoi(parts[len(parts)-3])
+	port, err := strconv.Atoi(parts[0])
 	if err != nil {
 		return RelayUpstream{}, common.NewError("invalid SOCKS5 port")
 	}
-	server := strings.Join(parts[:len(parts)-3], ":")
-	server = strings.Trim(server, "[]")
-	upstream := RelayUpstream{Server: server, Port: port, Username: username, Password: password}
+	upstream := RelayUpstream{Server: server, Port: port, Username: parts[1], Password: parts[2]}
 	return upstream, validateUpstream(upstream)
 }
 

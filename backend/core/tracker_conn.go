@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofrs/uuid/v5"
 	"github.com/sagernet/sing-box/adapter"
+	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/common/network"
@@ -31,6 +32,12 @@ func NewConnTracker() *ConnTracker {
 	return &ConnTracker{
 		connections: make(map[string]*ConnectionInfo),
 	}
+}
+
+func (c *ConnTracker) ActiveCount() int {
+	c.access.Lock()
+	defer c.access.Unlock()
+	return len(c.connections)
 }
 
 func (c *ConnTracker) Reset() {
@@ -77,6 +84,11 @@ func (c *ConnTracker) RoutedPacketConnection(ctx context.Context, conn network.P
 	c.trackConnection(connID, connInfo)
 
 	return c.createWrappedPacketConn(conn, connID)
+}
+
+// Raw TUN flows are managed by the core; the panel tracks socket connections.
+func (c *ConnTracker) RoutedFlow(context.Context, adapter.InboundContext, adapter.Rule, adapter.Outbound) tun.FlowTracker {
+	return nil
 }
 
 func (c *ConnTracker) CloseConnByInbound(inbound string) int {

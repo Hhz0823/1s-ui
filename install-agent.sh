@@ -189,6 +189,14 @@ tmp_dir=$(mktemp -d /tmp/1s-ui-agent.XXXXXX)
 trap 'rm -rf "$tmp_dir"' EXIT
 archive="$tmp_dir/s-ui.tar.gz"
 asset="s-ui-linux-${arch}.tar.gz"
+sums="$tmp_dir/SHA256SUMS"
+manifest_ok=false
+for source in "${sources[@]}"; do
+    if curl -fsSL --connect-timeout 10 --max-time 20 -o "$sums" "${source}https://github.com/${repo}/releases/download/${version}/SHA256SUMS"; then manifest_ok=true; break; fi
+done
+[[ "$manifest_ok" == true ]] || { echo "Missing release SHA256SUMS" >&2; exit 1; }
+small="s-ui-agent-linux-${arch}.tar.gz"
+if awk -v n="$small" '$2==n || $2=="*"n {found=1} END{exit !found}' "$sums"; then asset="$small"; fi
 url="https://github.com/${repo}/releases/download/${version}/${asset}"
 
 # Each source but the last is dropped when it stays under 64KB/s for 20s.
@@ -214,23 +222,15 @@ if [[ "$downloaded" != "true" ]]; then
     exit 1
 fi
 
-# Releases list their SHA-256 in SHA256SUMS; older ones have none.
-if command -v sha256sum >/dev/null 2>&1; then
-    for source in "${sources[@]}"; do
-        if curl -fsSL --connect-timeout 10 --max-time 20 -o "$tmp_dir/SHA256SUMS" "${source}https://github.com/${repo}/releases/download/${version}/SHA256SUMS" 2>/dev/null; then
-            expected=$(awk -v n="$asset" '$2 == n || $2 == "*" n { print $1; exit }' "$tmp_dir/SHA256SUMS")
-            if [[ -n "$expected" ]]; then
-                actual=$(sha256sum "$archive" | awk '{ print $1 }')
-                if [[ "${actual,,}" != "${expected,,}" ]]; then
-                    echo "Checksum mismatch for ${asset}." >&2
-                    exit 1
-                fi
-                echo "SHA-256 verified."
-            fi
-            break
-        fi
-    done
+# Verify the release archive before replacing the installed agent.
+command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
+expected=$(awk -v n="$asset" '$2 == n || $2 == "*" n { print $1; exit }' "$sums")
+actual=$(sha256sum "$archive" | awk '{ print $1 }')
+if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${actual,,}" != "${expected,,}" ]]; then
+    echo "Missing or mismatched SHA-256 checksum for ${asset}." >&2
+    exit 1
 fi
+echo "SHA-256 verified."
 tar -xzf "$archive" -C "$tmp_dir" s-ui/sui-agent s-ui/s-ui-agent.service
 
 install -d -m 0755 /usr/local/s-ui /etc/default /etc/systemd/system

@@ -34,8 +34,7 @@ type ControllerModeStatus struct {
 	MemoryBytes    uint64 `json:"memory_bytes"`
 	MinCPUCores    int    `json:"min_cpu_cores"`
 	MinMemoryBytes uint64 `json:"min_memory_bytes"`
-	// Lite is true while the controller runs on a host below the cluster
-	// minimum. It then uses sing-box only; proxy and routing work as usual.
+	// Legacy fields remain in the API for older clients.
 	Lite               bool   `json:"lite"`
 	SingboxOnly        bool   `json:"singbox_only"`
 	LiteMinCPUCores    int    `json:"lite_min_cpu_cores"`
@@ -93,17 +92,17 @@ func (s *SettingService) GetControllerModeStatus() (*ControllerModeStatus, error
 		CanControl:     profile == ControllerProfileFull,
 		Configured:     configured,
 		Inherited:      inherited,
-		CanEnable:      meetsClusterRequirements(cpuCount, memoryBytes) || meetsLiteControllerRequirements(cpuCount, memoryBytes),
+		CanEnable:      meetsClusterRequirements(cpuCount, memoryBytes),
 		AgentCount:     agentCount,
 		CPUCores:       cpuCount,
 		MemoryBytes:    memoryBytes,
 		MinCPUCores:    MinClusterCPUCores,
 		MinMemoryBytes: MinClusterMemBytes,
 
-		Lite:               enabled && !meetsClusterRequirements(cpuCount, memoryBytes),
+		Lite:               false,
 		SingboxOnly:        singboxOnlyRuntime(),
-		LiteMinCPUCores:    MinLiteControllerCPUCores,
-		LiteMinMemoryBytes: MinLiteControllerMemBytes,
+		LiteMinCPUCores:    MinClusterCPUCores,
+		LiteMinMemoryBytes: MinClusterMemBytes,
 	}, nil
 }
 
@@ -137,13 +136,6 @@ func (s *SettingService) RequireControllerControl() error {
 	return nil
 }
 
-// liteControllerActive reports whether this panel is a controller running in
-// lite mode, where Xray-core must stay off.
-func liteControllerActive() bool {
-	status, err := (&SettingService{}).GetControllerModeStatus()
-	return err == nil && status.Lite
-}
-
 func (s *SettingService) SetControllerMode(enabled bool) (*ControllerModeStatus, error) {
 	profile := ControllerProfileClient
 	configured := controllerModeDisabled
@@ -168,15 +160,8 @@ func (s *SettingService) setControllerProfile(profile, configured string) (*Cont
 	s.CloseAgentAddressPairing()
 	if profile != ControllerProfileClient {
 		cpuCount, memoryBytes := controllerCapacity()
-		if !meetsClusterRequirements(cpuCount, memoryBytes) {
-			// Lite controller: make sure sing-box is the only proxy core
-			// before the role changes, so Xray never competes for memory.
-			if err := controllerHostError(cpuCount, memoryBytes, true); err != nil {
-				return nil, err
-			}
-			if err := switchToSingboxOnly(); err != nil {
-				return nil, err
-			}
+		if err := controllerHostError(cpuCount, memoryBytes); err != nil {
+			return nil, err
 		}
 		if err := s.setString(controllerModeKey, configured); err != nil {
 			return nil, err

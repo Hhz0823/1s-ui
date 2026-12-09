@@ -19,6 +19,7 @@ type RelayPool struct {
 	PortStart      int             `json:"port_start"`
 	Count          int             `json:"count"`
 	Items          json.RawMessage `json:"items"`
+	ApplyError     string          `json:"apply_error,omitempty" gorm:"-"`
 	CreatedAt      int64           `json:"created_at"`
 }
 

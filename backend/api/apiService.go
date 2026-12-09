@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -85,7 +87,8 @@ func (a *ApiService) UninstallXray(c *gin.Context) {
 }
 
 type createAgentRequest struct {
-	Name string `json:"name"`
+	PanelURL string `json:"panel_url"`
+	Name     string `json:"name"`
 }
 
 type connectLocalAgentRequest struct {
@@ -576,9 +579,25 @@ func (a *ApiService) CreateAgent(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
+	base := strings.TrimSpace(request.PanelURL)
+	if base != "" {
+		u, e := url.Parse(base)
+		if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+			jsonObj(c, nil, common.NewError("invalid reachable panel URL"))
+			return
+		}
+	}
 	enrollment, err := a.AgentService.Create(request.Name)
 	if err != nil {
 		jsonObj(c, nil, err)
+		return
+	}
+	if base != "" {
+		pair := strings.TrimRight(base, "/") + "/agent/v1/pair#" + enrollment.PairCode
+		result := agentConnectionResponse(pair)
+		result["node"] = enrollment.Node
+		result["pair_expires_at"] = enrollment.PairExpiresAt
+		jsonObj(c, result, nil)
 		return
 	}
 	jsonObj(c, a.agentEnrollmentResponse(c, enrollment), nil)
@@ -837,8 +856,8 @@ func openwrtKeyInstallCommand(panelURL, key, mirror, line string) string {
 	return "wget -O /tmp/1s-ui-openwrt.sh " + mirror + openwrtInstallerURL + " && sh /tmp/1s-ui-openwrt.sh" + args
 }
 
-func managedPanelInstallCommand(_ string) string {
-	return "bash <(curl -Ls https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)"
+func managedPanelInstallCommand(connectURL string) string {
+	return "bash <(curl -fsSL " + panelInstallerURL + ") --connect " + shellQuote(connectURL)
 }
 
 func panelURLForRequest(c *gin.Context, webPath string) string {
@@ -866,7 +885,15 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 	data := make(map[string]interface{}, 0)
 	serverTime := time.Now().UnixMilli()
 	lu := c.Query("lu")
+	revision, err := a.ConfigService.CurrentRevision()
+	if err != nil {
+		return nil, err
+	}
+	data["revision"] = revision
 	isUpdated, err := a.ConfigService.CheckChanges(lu)
+	if known := c.Query("revision"); known != "" {
+		isUpdated = isUpdated || known != strconv.FormatUint(revision, 10)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -948,7 +975,14 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 }
 
 func (a *ApiService) LoadPartialData(c *gin.Context, objs []string) error {
-	data := make(map[string]interface{}, 0)
+	revision, err := a.ConfigService.CurrentRevision()
+	if err != nil {
+		return err
+	}
+	return a.loadPartialData(c, objs, gin.H{"revision": revision})
+}
+
+func (a *ApiService) loadPartialData(c *gin.Context, objs []string, data gin.H) error {
 	id := c.Query("id")
 
 	for _, obj := range objs {
@@ -1018,6 +1052,12 @@ func (a *ApiService) GetUsers(c *gin.Context) {
 }
 
 func (a *ApiService) GetSettings(c *gin.Context) {
+	if c.Query("snapshot") == "1" {
+		if err := a.LoadPartialData(c, []string{"settings"}); err != nil {
+			jsonMsg(c, "", err)
+		}
+		return
+	}
 	data, err := a.SettingService.GetAllSetting()
 	if err != nil {
 		jsonMsg(c, "", err)
@@ -1139,7 +1179,13 @@ func (a *ApiService) Login(c *gin.Context) {
 
 func (a *ApiService) SetupStatus(c *gin.Context) {
 	required, err := a.UserService.NeedsSetup()
-	jsonObj(c, map[string]bool{"required": required, "authenticated": IsLogin(c)}, err)
+	state := map[string]any{"required": required, "authenticated": IsLogin(c)}
+	if required {
+		if role, e := a.SettingService.GetControllerModeStatus(); e == nil {
+			state["profile"] = role.Profile
+		}
+	}
+	jsonObj(c, state, err)
 }
 
 func (a *ApiService) Setup(c *gin.Context) {
@@ -1152,7 +1198,20 @@ func (a *ApiService) Setup(c *gin.Context) {
 		jsonMsg(c, "", common.NewError("password confirmation does not match"))
 		return
 	}
-	username, err := a.UserService.InitializeAdmin(c.Request.FormValue("username"), password)
+	var username string
+	var err error
+	switch c.Request.FormValue("authMode") {
+	case "", "password":
+		username, err = a.UserService.InitializeAdmin(c.Request.FormValue("username"), password)
+	case "ssh":
+		if password != "" {
+			err = common.NewError("SSH-only setup does not accept a password")
+		} else {
+			username, err = a.UserService.InitializeSSHAdmin(c.Request.FormValue("username"))
+		}
+	default:
+		err = common.NewError("unsupported administrator login mode")
+	}
 	if err != nil {
 		jsonMsg(c, "", err)
 		return
@@ -1211,20 +1270,47 @@ func (a *ApiService) ChangePass(c *gin.Context) {
 	}
 }
 
-func (a *ApiService) Save(c *gin.Context, loginUser string) {
+func (a *ApiService) Save(c *gin.Context, loginUser string, requireRevision bool) {
 	hostname := getHostname(c)
 	obj := c.Request.FormValue("object")
 	act := c.Request.FormValue("action")
 	data := c.Request.FormValue("data")
 	initUsers := c.Request.FormValue("initUsers")
-	objs, err := a.ConfigService.Save(obj, act, json.RawMessage(data), initUsers, loginUser, hostname)
+	raw := c.Request.FormValue("expected_revision")
+	if raw == "" && !requireRevision { // Existing token API clients can opt in without changing their response shape.
+		objs, err := a.ConfigService.Save(obj, act, json.RawMessage(data), initUsers, loginUser, hostname)
+		if err == nil {
+			err = a.LoadPartialData(c, objs)
+		}
+		if err != nil {
+			jsonMsg(c, "save", err)
+		}
+		return
+	}
+	expected, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil {
+		c.JSON(http.StatusBadRequest, Msg{Msg: "expected_revision is required; reload the configuration"})
+		return
+	}
+	objs, revision, err := a.ConfigService.SaveWithRevision(expected, obj, act, json.RawMessage(data), initUsers, loginUser, hostname)
+	result := gin.H{"revision": revision}
+	var conflict *service.ConfigRevisionConflictError
+	var apply *service.ConfigApplyError
+	switch {
+	case errors.As(err, &conflict):
+		c.JSON(http.StatusConflict, Msg{Msg: err.Error(), Obj: gin.H{"conflict": true, "revision": revision}})
+		return
+	case errors.As(err, &apply):
+		result["apply_error"] = apply.Error()
+	case err != nil:
 		jsonMsg(c, "save", err)
 		return
 	}
-	err = a.LoadPartialData(c, objs)
-	if err != nil {
-		jsonMsg(c, obj, err)
+	result["saved"] = true
+	if err = a.loadPartialData(c, objs, result); err != nil {
+		// The write committed. Never invite a duplicate submission if the subsequent read fails.
+		result["refresh_error"] = err.Error()
+		jsonObj(c, result, nil)
 	}
 }
 

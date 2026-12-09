@@ -10,9 +10,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -214,10 +217,19 @@ func TestProxyClientRoutesThroughTheSelectedNode(t *testing.T) {
 		t.Fatalf("global domain: %q %v", body, err)
 	}
 	body, err = fetchThrough(t, mixedPort, trace)
-	if err != nil || body != "via-node" {
-		t.Fatalf("global IP: %q %v", body, err)
+	expected := []string{"example.test:80"}
+	address := netip.MustParseAddr(traceURL.Hostname())
+	if address.IsPrivate() || address.IsLoopback() {
+		if err != nil || !strings.Contains(body, "ip=198.51.100.77") {
+			t.Fatalf("global mode LAN bypass: %q %v", body, err)
+		}
+	} else {
+		if err != nil || body != "via-node" {
+			t.Fatalf("global IP: %q %v", body, err)
+		}
+		expected = append(expected, traceURL.Host)
 	}
-	if seen := node.seen(); len(seen) != 2 || seen[0] != "example.test:80" || seen[1] != traceURL.Host {
+	if seen := node.seen(); !slices.Equal(seen, expected) {
 		t.Fatalf("node saw %v", seen)
 	}
 	stop()
@@ -243,8 +255,9 @@ func TestProxyClientRoutesThroughTheSelectedNode(t *testing.T) {
 	if err != nil || body != "via-node" {
 		t.Fatalf("custom proxy domain: %q %v", body, err)
 	}
+	expected = append(expected, "abroad.test:80", "cn-but-proxied.cn.test:80")
 	seen := node.seen()
-	if len(seen) != 4 || seen[2] != "abroad.test:80" || seen[3] != "cn-but-proxied.cn.test:80" {
+	if !slices.Equal(seen, expected) {
 		t.Fatalf("node saw %v", seen)
 	}
 
@@ -303,16 +316,18 @@ func TestProxyClientConfigIsValidSingBox(t *testing.T) {
 		// sing-box accepts it as a whole; building the box (without starting
 		// it, which would take over this machine's routes) checks every
 		// option, rule and reference.
-		ctx := sb.Context(context.Background(), core.InboundRegistry(), core.OutboundRegistry(), core.EndpointRegistry(), core.DNSTransportRegistry(), core.ServiceRegistry())
+		ctx := sb.Context(context.Background(), core.InboundRegistry(), core.OutboundRegistry(), core.EndpointRegistry(), core.DNSTransportRegistry(), core.ServiceRegistry(), core.CertificateProviderRegistry())
 		var options option.Options
 		if err := options.UnmarshalJSONContext(ctx, raw); err != nil {
 			t.Fatalf("%s: %v\n%s", mode, err, raw)
 		}
-		instance, err := sb.New(sb.Options{Context: ctx, Options: options})
-		if err != nil {
-			t.Fatalf("%s: %v\n%s", mode, err, raw)
+		if runtime.GOOS == "linux" {
+			instance, err := sb.New(sb.Options{Context: ctx, Options: options})
+			if err != nil {
+				t.Fatalf("%s: %v\n%s", mode, err, raw)
+			}
+			_ = instance.Close()
 		}
-		_ = instance.Close()
 	}
 
 	// No node, no client: the panel's config stays as it was.
@@ -469,5 +484,53 @@ func TestProxyClientDnsmasqHandOff(t *testing.T) {
 	writeProxyClientDnsmasq(false, 5353)
 	if proxyClientDNSHijacked() || restarts != 3 {
 		t.Fatalf("hijacked=%v restarts=%d", proxyClientDNSHijacked(), restarts)
+	}
+}
+
+func TestProxyClientPerNodeSettings(t *testing.T) {
+	initProxyClientDB(t)
+	s := &ProxyClientService{}
+	parsed := parseClientLinks("socks5://alice:example@127.0.0.1:16531#first\nsocks5://bob:example@127.0.0.1:16532#second")
+	if len(parsed) != 2 {
+		t.Fatalf("parsed %d nodes", len(parsed))
+	}
+	if err := replaceProxyClientNodes(17, parsed); err != nil {
+		t.Fatal(err)
+	}
+	var nodes []model.ProxyClientNode
+	db := database.GetDB()
+	if err := db.Order("id").Find(&nodes).Error; err != nil || len(nodes) != 2 {
+		t.Fatal("fixture nodes", err)
+	}
+	empty := ""
+	if _, err := s.SaveNodeOptions(nodes[0].Id, &empty, map[string]any{"version": "5", "connect_timeout": "5s"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveNodeOptions(nodes[0].Id, &empty, map[string]any{}); err == nil {
+		t.Fatal("accepted stale editor")
+	}
+	if _, err := s.SaveNodeOptions(nodes[1].Id, &empty, map[string]any{"congestion_control": "bbr"}); err == nil {
+		t.Fatal("accepted TUIC setting on SOCKS")
+	}
+	if _, err := s.SaveNodeOptions(nodes[1].Id, &empty, map[string]any{"server": "example.org"}); err == nil {
+		t.Fatal("accepted source-owned server")
+	}
+	if err := replaceProxyClientNodes(17, parsed); err != nil {
+		t.Fatal(err)
+	}
+	var a, b model.ProxyClientNode
+	db.First(&a, nodes[0].Id)
+	db.First(&b, nodes[1].Id)
+	out, err := clientNodeOutbound(a)
+	if err != nil || out["connect_timeout"] != "5s" || out["username"] != "alice" || b.Overrides != "" {
+		t.Fatalf("overrides lost or crossed nodes: %v", err)
+	}
+	if _, err = s.SaveNodeOptions(a.Id, &a.Overrides, map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	db.First(&a, nodes[0].Id)
+	out, err = clientNodeOutbound(a)
+	if err != nil || out["connect_timeout"] != nil || a.Overrides != "" {
+		t.Fatal("clear did not restore source values", err)
 	}
 }

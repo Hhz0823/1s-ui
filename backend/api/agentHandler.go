@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -158,7 +159,10 @@ func (h *AgentHandler) WebSocket(c *gin.Context) {
 	}
 	conn.SetReadLimit(2 << 20)
 
-	sessionCtx, unregister := h.AgentService.RegisterSession(nodeID, conn)
+	// Trust a TLS forwarding indication only from a local reverse proxy.
+	peer, _, _ := net.SplitHostPort(c.Request.RemoteAddr)
+	secure := c.Request.TLS != nil || (net.ParseIP(peer).IsLoopback() && strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https"))
+	sessionCtx, unregister := h.AgentService.RegisterSession(nodeID, conn, secure)
 	defer func() {
 		unregister()
 		_ = conn.Close(websocket.StatusNormalClosure, "bye")

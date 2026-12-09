@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/util"
@@ -82,17 +83,35 @@ func (s *OutboundService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 			return err
 		}
 
-		if corePtr.IsRunning() {
-			configData, err := outbound.MarshalJSON()
-			if err != nil {
+		var oldTag string
+		if act == "edit" {
+			var existing model.Outbound
+			if err := tx.Select("tag").First(&existing, outbound.Id).Error; err != nil {
 				return err
 			}
-			if act == "edit" {
-				var oldTag string
-				err = tx.Model(model.Outbound{}).Select("tag").Where("id = ?", outbound.Id).Find(&oldTag).Error
-				if err != nil {
+			oldTag = existing.Tag
+			if !landingType(outbound.Type) {
+				if bound, e := usesLanding(tx, outbound.Id, false); e != nil {
+					return e
+				} else if bound {
+					return common.NewError("a bound SD-WAN landing requires a proxy outbound")
+				}
+			}
+			if oldTag != outbound.Tag {
+				if err := checkRouteReferences(tx, "outbound", oldTag); err != nil {
 					return err
 				}
+			}
+		}
+		configData, err := outbound.MarshalJSON()
+		if err != nil {
+			return err
+		}
+		if err := core.ValidateOutboundJSON(configData); err != nil {
+			return err
+		}
+		if corePtr != nil && corePtr.IsRunning() {
+			if act == "edit" {
 				err = corePtr.RemoveOutbound(oldTag)
 				if err != nil && err != os.ErrInvalid {
 					return err
@@ -114,7 +133,19 @@ func (s *OutboundService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 		if err != nil {
 			return err
 		}
-		if corePtr.IsRunning() {
+		var record model.Outbound
+		if err := tx.Select("id").Where("tag = ?", tag).Find(&record).Error; err != nil {
+			return err
+		}
+		if bound, e := usesLanding(tx, record.Id, false); e != nil {
+			return e
+		} else if bound {
+			return common.NewError("remove the SD-WAN landing binding before deleting this exit")
+		}
+		if err := checkRouteReferences(tx, "outbound", tag); err != nil {
+			return err
+		}
+		if corePtr != nil && corePtr.IsRunning() {
 			err = corePtr.RemoveOutbound(tag)
 			if err != nil && err != os.ErrInvalid {
 				return err

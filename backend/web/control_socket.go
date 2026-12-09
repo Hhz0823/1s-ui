@@ -119,6 +119,11 @@ func (s *Server) startControlSocket() error {
 				callErr = local.DeleteRemoteRelay(payload)
 				result = map[string]bool{"deleted": callErr == nil}
 			}
+		case agent.RPCMethodDNSRelayLease:
+			var lease service.DNSRelayLease
+			if callErr = decodeLocalRPCPayload(request.Payload, &lease); callErr == nil {
+				result, callErr = service.RenewDNSRelay(lease)
+			}
 		case agent.RPCMethodSdwanProvision:
 			var payload service.SdwanProvisionRequest
 			callErr = decodeLocalRPCPayload(request.Payload, &payload)

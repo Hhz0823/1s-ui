@@ -1,7 +1,10 @@
 <template>
-  <Main />
+  <Main v-if="Data().controllerMode.profile!=='full'" />
+  <Sdwan v-else />
 </template>
-
-<script lang="ts" setup>
-  import Main from '@/components/Main.vue'
+<script setup lang="ts">
+import {defineAsyncComponent} from 'vue'
+import Data from '@/store/modules/data'
+import Sdwan from './Sdwan.vue'
+const Main=defineAsyncComponent(()=>import('@/components/Main.vue'))
 </script>

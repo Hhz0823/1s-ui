@@ -358,9 +358,11 @@ func TestClusterRequirementBoundary(t *testing.T) {
 		mem  uint64
 		ok   bool
 	}{
-		{name: "minimum", cpu: 2, mem: 2 * 1024 * 1024 * 1024, ok: true},
-		{name: "one cpu", cpu: 1, mem: 4 * 1024 * 1024 * 1024, ok: false},
-		{name: "under two gib", cpu: 4, mem: 2*1024*1024*1024 - 1, ok: false},
+		{name: "full controller minimum", cpu: 1, mem: 512 << 20, ok: true},
+		{name: "one cpu", cpu: 1, mem: 4 << 30, ok: true},
+		{name: "kernel reservations", cpu: 1, mem: 480 << 20, ok: true},
+		{name: "below reported floor", cpu: 1, mem: (400 << 20) - 1, ok: false},
+		{name: "no cpu", cpu: 0, mem: 1 << 30, ok: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -377,14 +379,14 @@ func TestBuildHostRequirementsKeepsMinimalPanelAvailable(t *testing.T) {
 		t.Fatalf("minimal panel should remain available on 1c512m: %#v", requirements)
 	}
 	if requirements["can_enable_agents"] != true {
-		t.Fatalf("1c512m should allow the lite controller: %#v", requirements)
+		t.Fatalf("1c512m should allow the full controller: %#v", requirements)
 	}
 	if tiny := buildHostRequirements(1, 256*1024*1024, 0); tiny["can_enable_agents"] != false {
 		t.Fatalf("1c256m must not enable the Agent control plane: %#v", tiny)
 	}
 }
 
-func TestAgentCreateOnLowSpecControlPlaneNeedsSingboxOnly(t *testing.T) {
+func TestAgentCreateOnLowSpecControlPlaneSupportsBothCores(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "agent-lite.db")); err != nil {
 		t.Fatal(err)
 	}
@@ -394,8 +396,8 @@ func TestAgentCreateOnLowSpecControlPlaneNeedsSingboxOnly(t *testing.T) {
 	t.Cleanup(func() { singboxOnlyRuntime = previous })
 
 	lowSpec := AgentService{capacityProvider: func() (int, uint64) { return 1, 512 * 1024 * 1024 }}
-	if _, err := lowSpec.Create("edge-xray"); err == nil {
-		t.Fatal("low-spec controller with Xray-core on created a server Agent")
+	if _, err := lowSpec.Create("edge-xray"); err != nil {
+		t.Fatalf("dual-core lite controller rejected an Agent: %v", err)
 	}
 	singboxOnly = true
 	if _, err := lowSpec.Create("edge-lite"); err != nil {

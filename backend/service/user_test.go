@@ -63,3 +63,19 @@ func TestInitializeAdminIsOneTimeAndHashed(t *testing.T) {
 		t.Fatalf("administrator count = %d, want 1", count)
 	}
 }
+
+func TestSSHOnlyAdministrator(t *testing.T) {
+	initProxyClientDB(t)
+	users := UserService{}
+	if _, err := users.InitializeSSHAdmin("ssh-admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, guess := range []string{"", util.SSHOnlyPassword} {
+		if users.CheckUser("ssh-admin", guess, "127.0.0.1") != nil {
+			t.Fatal("SSH-only account accepted a password")
+		}
+	}
+	if _, err := users.InitializeAdmin("second", "longer-password"); !errors.Is(err, ErrSetupAlreadyComplete) {
+		t.Fatal("setup was reusable")
+	}
+}

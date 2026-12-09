@@ -1,9 +1,11 @@
 package migration
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/Hhz0823/1s-ui/config"
 
@@ -12,81 +14,57 @@ import (
 )
 
 func MigrateDb() {
-	// void running on first install
-	path := config.GetDBPath()
-	_, err := os.Stat(path)
-	if err != nil {
-		println("Database not found")
-		return
+	if err := MigrateFile(config.GetDBPath()); err != nil {
+		log.Fatal(err)
 	}
+}
 
+// MigrateFile also accepts a staged upload so a failed migration leaves the
+// live database available.
+func MigrateFile(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
 	db, err := gorm.Open(sqlite.Open(path))
 	if err != nil {
-		log.Fatal(err)
-		return
+		return err
 	}
-	defer func() {
-		if sqlDB, e := db.DB(); e == nil {
-			_ = sqlDB.Close()
-		}
-	}()
-	tx := db.Begin()
-	defer func() {
-		if err == nil {
-			tx.Commit()
-		} else {
-			tx.Rollback()
-		}
-	}()
-	currentVersion := config.GetVersion()
-	dbVersion := ""
-	tx.Raw("SELECT value FROM settings WHERE key = ?", "version").Find(&dbVersion)
-	fmt.Println("Current version:", currentVersion, "\nDatabase version:", dbVersion)
-
-	if currentVersion == dbVersion {
-		fmt.Println("Database is up to date, no need to migrate")
-		return
-	}
-
-	fmt.Println("Start migrating database...")
-
-	// Before 1.2
-	if dbVersion == "" {
-		err = to1_1(tx)
-		if err != nil {
-			log.Fatal("Migration to 1.1 failed: ", err)
-			return
-		}
-		err = to1_2(tx)
-		if err != nil {
-			log.Fatal("Migration to 1.2 failed: ", err)
-			return
-		}
-		dbVersion = "1.2"
-	}
-
-	// Before 1.3
-	if dbVersion[0:3] == "1.2" {
-		err = to1_3(tx)
-		if err != nil {
-			log.Fatal("Migration to 1.3 failed: ", err)
-			return
-		}
-	}
-
-	if dbVersion < "1.5.2" {
-		err = to1_5_2(tx)
-		if err != nil {
-			log.Fatal("Migration to 1.5.2 failed: ", err)
-			return
-		}
-	}
-
-	// Set version
-	err = tx.Exec("UPDATE settings SET value = ? WHERE key = ?", currentVersion, "version").Error
+	sqlDB, err := db.DB()
 	if err != nil {
-		log.Fatal("Update version failed: ", err)
-		return
+		return err
 	}
-	fmt.Println("Migration done!")
+	defer sqlDB.Close()
+	return db.Transaction(func(tx *gorm.DB) error {
+		currentVersion := config.GetVersion()
+		var dbVersion string
+		if err := tx.Raw("SELECT value FROM settings WHERE key = ?", "version").Scan(&dbVersion).Error; err != nil {
+			return err
+		}
+		if currentVersion == dbVersion {
+			return nil
+		}
+		if dbVersion == "" {
+			if err := to1_1(tx); err != nil {
+				return fmt.Errorf("migration to 1.1: %w", err)
+			}
+			if err := to1_2(tx); err != nil {
+				return fmt.Errorf("migration to 1.2: %w", err)
+			}
+			dbVersion = "1.2"
+		}
+		if strings.HasPrefix(dbVersion, "1.2") {
+			if err := to1_3(tx); err != nil {
+				return fmt.Errorf("migration to 1.3: %w", err)
+			}
+		}
+		if dbVersion < "1.5.2" {
+			if err := to1_5_2(tx); err != nil {
+				return fmt.Errorf("migration to 1.5.2: %w", err)
+			}
+		}
+		return tx.Exec("UPDATE settings SET value = ? WHERE key = ?", currentVersion, "version").Error
+	})
 }

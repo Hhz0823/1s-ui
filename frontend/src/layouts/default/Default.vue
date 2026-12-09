@@ -33,12 +33,10 @@
     <default-bar
       :isMobile="isMobile"
       :menuPosition="menuPosition"
-      :menuItems="menuItems"
-      :drawerExpanded="drawerExpanded"
-      :uiStyle="uiStyle"
+      :drawerOpen="drawerOpen"
       @toggleDrawer="toggleDrawer"
     />
-    <default-view />
+    <default-view :inert="isMobile && drawerOpen" />
   </v-app>
 </template>
 
@@ -48,8 +46,7 @@ import DefaultBar from './AppBar.vue'
 import Drawer from './Drawer.vue'
 import DefaultView from './View.vue'
 import { useDisplay, useTheme } from 'vuetify'
-import bgAsset from '@/assets/bg.jpg'
-import { useMenuItems } from './menu'
+import bgAsset from '@/assets/panel-backdrop.svg'
 
 const { smAndDown } = useDisplay()
 const theme = useTheme()
@@ -82,7 +79,7 @@ const normalizeUiChoice = (value: string | null, fallback: string, choices: read
   return value && choices.includes(value) ? value : fallback
 }
 const readUiPrefs = () => ({
-  menuPosition: normalizeUiChoice(localStorage.getItem('menuPosition'), 'side', ['side', 'top']),
+  menuPosition: normalizeUiChoice(localStorage.getItem('menuPosition'), 'top', ['side', 'top']),
   bgPreset: normalizeUiChoice(localStorage.getItem('bgPreset'), localStorage.getItem('bgImage') ? 'custom' : 'default', ['default', 'none', 'custom']),
   bgImage: localStorage.getItem('bgImage') || '',
   bgBlur: localStorage.getItem('bgBlur') || '6',
@@ -255,12 +252,58 @@ watch([smAndDown, menuPosition], ([mobile, position]) => {
   drawerOpen.value = !mobile && position !== 'top'
 }, { immediate: true })
 
-const menuItems = useMenuItems()
 </script>
 
 <style>
 .app-root {
   background: rgb(var(--v-theme-background));
+  --ops-surface: rgb(var(--v-theme-surface));
+  --ops-border: rgba(var(--v-theme-on-surface), 0.115);
+  --ops-muted: rgba(var(--v-theme-on-surface), 0.68);
+  --ops-radius: var(--app-surface-radius, 12px);
+  --ops-gap: clamp(12px, 1.5vw, 22px);
+  --ops-control-fill: rgba(var(--v-theme-on-surface), 0.06);
+  --ops-control-shadow: 0 1px 3px rgba(var(--v-theme-on-surface), 0.12);
+  --ops-press-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ops-card-shadow: 0 2px 5px rgba(20, 37, 48, 0.035), 0 8px 24px rgba(20, 37, 48, 0.045);
+  --ops-chrome-fill: rgb(var(--v-theme-surface));
+  --ops-chrome-blur: none;
+  --ops-chrome-edge: rgba(var(--v-theme-on-surface), 0.09);
+  --ops-chrome-shadow: 0 8px 28px rgba(14, 32, 44, 0.14), 0 1px 3px rgba(14, 32, 44, 0.09);
+}
+
+.app-root.v-theme--ops {
+  --ops-border: rgba(var(--v-theme-outline), 0.62);
+  --ops-muted: rgb(var(--v-theme-secondary));
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-root:where(:not(.ui-style--solid)) {
+    --ops-chrome-fill: rgba(var(--v-theme-surface), 0.88);
+    --ops-chrome-blur: blur(20px) saturate(145%);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .app-root {
+    --ops-chrome-fill: rgb(var(--v-theme-surface));
+    --ops-chrome-blur: none;
+    --ops-chrome-edge: rgba(var(--v-theme-on-surface), 0.28);
+  }
+
+  .app-root .app-bar.v-app-bar {
+    background: var(--ops-chrome-fill) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+.app-root:is(.ui-style--glass, .ui-style--clear) {
+  --ops-surface: rgba(var(--v-theme-surface), 0.70);
+}
+
+.app-root.ui-density--compact {
+  --ops-gap: 10px;
 }
 
 .v-card-subtitle {

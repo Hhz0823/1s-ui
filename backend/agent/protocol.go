@@ -28,12 +28,13 @@ const (
 )
 
 const (
-	CapabilityMetricsV1       = "metrics.v1"
-	CapabilityLatencyV1       = "latency.v1"
-	CapabilityInboundReadV1   = "inbounds.read.v1"
-	CapabilityInboundWriteV1  = "inbounds.write.v1"
-	CapabilityQuickAddV1      = "inbounds.quick_add.v1"
-	CapabilityQuickAddNaiveV1 = "inbounds.quick_add.naive.v1"
+	CapabilityMetricsV1         = "metrics.v1"
+	CapabilityLatencyV1         = "latency.v1"
+	CapabilityInboundReadV1     = "inbounds.read.v1"
+	CapabilityInboundWriteV1    = "inbounds.write.v1"
+	CapabilityQuickAddV1        = "inbounds.quick_add.v1"
+	CapabilityQuickAddNaiveV1   = "inbounds.quick_add.naive.v1"
+	CapabilityInboundAdvancedV1 = "inbounds.advanced.v1"
 	// VLESS quick add understands vless_variant (REALITY, XHTTP, Vision and
 	// VLESS Encryption) and reality_server.
 	CapabilityQuickAddVlessV2 = "inbounds.quick_add.vless.v2"
@@ -47,6 +48,8 @@ const (
 	CapabilityPanelAccessV1    = "panel.access.v1"
 	// SD-WAN uplinks: v2 = multi-protocol uplinks, diagnostics and tuning;
 	// reality/hysteria2 are only advertised when the build supports them.
+	CapabilityDNSRelay       = "sdwan.dns-relay.v1"
+	RPCMethodDNSRelayLease   = "sdwan.dns-relay.lease"
 	CapabilitySdwanV2        = "sdwan.v2"
 	CapabilitySdwanReality   = "sdwan.reality"
 	CapabilitySdwanHysteria2 = "sdwan.hysteria2"

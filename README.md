@@ -77,22 +77,33 @@
 
 ### 安装
 
+完整主控制端从 **1 核 / 标配 512 MiB** 起可用。角色判断沿用 400 MiB 的 Linux 可识别内存下限，为内核预留内存留出余量。小内存主机启动时会复查可用内存和可用 Swap，预算达到 256 MiB 即可，不强制创建 Swap；高并发、庞大规则集和多服务器负载需要额外内存。
+
 适用于 Ubuntu / Debian 等使用 systemd 的 Linux，提供 amd64、arm64、armv7、armv6、armv5、386、s390x 七种架构。用 root 执行：
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
+
+下载与架构匹配的单文件安装器后执行 `sudo bash 1s-ui-linux-amd64.run`。要绑定子服务器，可追加 `--join '一次性配对地址'`。也可以把分拆的安装资料放在同一目录，执行 `sudo bash ./install.sh --bundle .`。面板与 Agent 复用一份可执行文件；支持 xz 时优先下载压缩版，并验证发布清单。仅监控的机器使用独立 Agent 小包。Xray 首次安装仍需下载官方压缩包和摘要。
+
+- 新装默认面向统一管理，运行 sing-box 和 Xray。绑定子服务器使用主控生成的 `--connect` 命令；`--client` 可显式安装客户端。升级保留已有 Xray 禁用设置。未经选择不安装反代。
+- 在 **中转服务器 → 添加子服务器** 填写名称和子服务器可达的主控地址，复制一次性命令到子服务器执行。待上线后返回中转页，选择 **加入组网**。已有面板也可以粘贴一次性连接地址。
+- 初始化时可选择自定义长口令或 **仅使用 SSH 免密登录**。在可信 SSH 会话中执行 `/usr/local/s-ui/sui login-link https://你的面板域名/app/`，得到 60 秒有效、仅能消费一次的管理员链接。也支持已有的 SSH 隧道启动器。不要分享链接。长口令没有应用层字符数上限，仍受 HTTP 请求大小和可用内存约束。
+
 
 中国大陆服务器（GitHub 慢或连不上）改用加速线路，脚本和安装包都经 ghfast.top 等镜像下载：
 
 ```bash
-bash <(curl -Ls https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh) --mirror cn
+bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh) --mirror cn
 ```
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
 - 在命令末尾加上版本号（例如 `v1.7.3`）可以安装指定版本。
-- 安装内容：网页界面（由 nginx 提供）、Go 后端、sing-box 和 Agent。Agent 在绑定主控之前不运行；Xray-core 可以之后在面板里安装。
+- 安装内容包括原生 Web、sing-box、Xray-core 和 Agent。支持 Xray 的 Linux 架构默认同时运行双内核，Agent 绑定后启动。
+
+如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
 
 ### 首次设置
 
@@ -102,8 +113,8 @@ bash <(curl -Ls https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1s-
 
 | 角色 | 用途 | 配置要求 |
 | --- | --- | --- |
-| 客户端（默认） | 单机使用，或作为子服务器被主控纳管 | 1 核 512 MB 起 |
-| 完整主控制端 | 集中监控和管理其它服务器 | 2 核 2 GiB 起；更低的配置（1 核 512 MB 起）以精简模式运行，群控功能不变，只用 sing-box 内核 |
+| 客户端 | 单机使用，或作为子服务器被主控纳管 | 1 核 512 MB 起 |
+| 完整主控制端（符合配置的独立新装默认） | 集中监控和管理其它服务器 | 1 核 / 512 MiB 起，支持 SD-WAN、群控和默认双内核 |
 | 仅监控 | 只看服务器状态和端口流量，后端拒绝终端、命令、远程入站和中转 | 同上 |
 
 ### 访问地址
@@ -115,7 +126,9 @@ bash <(curl -Ls https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1s-
 | 安装时加 `--domain 你的域名`（Caddy 自动申请 HTTPS 证书） | `https://你的域名/app/` |
 | OpenWrt | `http://路由器IP:2095/app/`（打开 `http://路由器IP:2095/` 会自动跳转） |
 
-装了反向代理后，面板只监听 `127.0.0.1:2095`，公网从 80 / 443 的 `/app/` 访问，公网 `IP:2095` 打不开属于正常。订阅地址默认是 `2096` 端口的 `/sub/`，数据在 `/usr/local/s-ui/db`，Go 后端只监听 `127.0.0.1:2097`。
+标准 Linux 安装由 1S-UI 直接在同一端口提供网页和 API。通过安装器启用 Caddy 后，面板绑定到本机，公网从 Caddy 的 80 / 443 端口访问。订阅默认使用 `2096` 端口的 `/sub/`，数据保存在 `/usr/local/s-ui/db`。
+
+旧版升级会保留面板端口和路径，并停用安装器生成的 Nginx 前端站点。现有公网反代仍可转发到同一个面板端口。
 
 ### 常用命令
 
@@ -179,6 +192,12 @@ wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/ma
 在主控的服务器详情点 **打开客户端后台**：主控通过 Agent 连接签发一张 60 秒有效、只能用一次的登录票据，在新窗口进入子服务器自己的面板，不需要也不会共享子服务器的管理员密码。浏览器需要能访问子服务器上报的面板地址。
 
 ## 使用说明
+
+### 单独调整协议和节点
+
+在 **入站、出站或端点 → 节点设置** 中，表单按该节点的协议和内核显示参数。例如，Hysteria2 可以调整上下行带宽，TUIC 可以调整拥塞控制和心跳间隔。保存后只更新选中的节点。同一批一键创建的节点使用相同的初始选项，创建后可以逐个修改。
+
+在 **客户端代理 → 节点** 中，点击节点右侧的设置图标即可调整该节点的代理参数。订阅同步仍能更新原始配置，同一节点的本地设置会保留。清空设置并保存可恢复使用订阅值。
 
 ### 一键创建节点
 
@@ -257,7 +276,7 @@ App 有三个标签：
 
 ## OpenWrt 软路由
 
-OpenWrt 版是给软路由和小内存设备的单进程精简版：面板、sing-box、Agent 和网页界面在同一个进程里，约 50 MB 内存，Go 堆上限为内存的四分之一（48–256 MiB），只用 sing-box 内核。
+OpenWrt 版是给软路由和小内存设备的单进程精简版：面板、sing-box、Agent 和网页界面在同一个进程里，约 50 MB 内存，Go 堆上限为内存的四分之一（48–256 MiB），保留双内核 内核。
 
 - 和 PassWall 一样当透明代理用：订阅、测速、自动选择、三种分流模式、防污染 DNS（经 dnsmasq），透明代理整个局域网。
 - 作为主控的检测点，节点监测和测速从家里的网络发起。
@@ -275,15 +294,15 @@ wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/ma
 
 | 形态 | 建议配置 | 说明 |
 | --- | --- | --- |
-| 单机 / 子服务器 | 1 核 512 MB | 网页面板 + sing-box + Agent；低配时默认不下载 Xray-core |
-| 主控（完整或仅监控） | 2 核 2 GiB | 低于这个配置时以精简模式运行，最低 1 核 512 MB，只用 sing-box |
+| 单机 / 子服务器 | 1 核 512 MB | 网页面板 + sing-box + Xray-core + Agent |
+| 主控（完整或仅监控） | 1 核 / 512 MiB | 完整主控，默认同时运行 sing-box 和 Xray |
 | 飞牛 NAS 等家用 Linux | 与子服务器相同 | 另有代理客户端 |
 | OpenWrt | 建议 256 MB 以上内存 | 单进程约 50 MB |
 
 低配服务器以「安装和运行不会把系统拖到 OOM 或重启」为前提：
 
-- 内存（或 cgroup 内存上限）低于 1.5 GiB 时，安装器默认只启动网页面板和 sing-box，不下载、不自动启动 Xray-core（`SUI_DISABLE_XRAY=true`）；需要时在 **设置 → 前端与后端 → Xray-core 内核** 安装。
-- 这时 sing-box 和 Xray-core 同一时间只运行一个：启动 Xray 前先停止 sing-box，停止、禁用 Xray 或删除最后一个 Xray 入站后自动恢复 sing-box，切换失败会回滚。
+- 支持 Xray 发布包的 Linux 服务器默认同时运行 sing-box 和 Xray。没有 Xray 入站时，Xray 保持待命，不额外开放代理端口。
+- 如需仅使用 sing-box，安装时传入 `--singbox-only`。每个入站仍使用它原先选择的内核。
 - Xray-core 在设置页可以安装 / 更新、启用 / 禁用、启动 / 停止和卸载；还有 Xray 入站时不能卸载，避免节点被悄悄破坏。
 
 ## Docker
@@ -348,23 +367,23 @@ install-openwrt.sh  OpenWrt 安装
 | `SUI_DEBUG` | `false` | 调试模式 |
 | `SUI_DB_FOLDER` | 程序目录下 `db` | 数据库目录 |
 | `SUI_BIN_FOLDER` | 程序目录下 `bin` | 运行时二进制目录 |
-| `SUI_API_LISTEN` | `127.0.0.1` | 后端监听地址；systemd 服务里显式设置 |
-| `SUI_API_PORT` | `2097` | 后端监听端口；与订阅端口 `2096` 分开，不影响数据库里的面板端口 |
+| `SUI_API_LISTEN` | 内置网页使用面板设置，API-only 为 `127.0.0.1` | 显式设置时覆盖面板监听地址 |
+| `SUI_API_PORT` | 内置网页使用面板设置，API-only 为 `2097` | 显式设置时覆盖面板监听端口，订阅仍使用自己的端口 |
 | `SUI_ALLOWED_ORIGINS` | 空 | 允许携带 Cookie 的跨域 Origin，逗号分隔；为空时只允许同源 |
 | `SUI_SESSION_SAME_SITE` | `lax` | 可设为 `none`，此时 Cookie 强制 `Secure` |
 | `SUI_XRAY_PATH` | `$SUI_BIN_FOLDER/xray` | Xray 程序路径 |
 | `SUI_XRAY_CONFIG` | `$SUI_BIN_FOLDER/xray.json` | Xray 配置路径 |
-| `SUI_DISABLE_XRAY` | `false` | 禁止启动 Xray 和创建 Xray 入站；低配默认开启 |
-| `SUI_XRAY_ON_DEMAND` | `false` | 保留 Xray 但不自动启动；低配从设置页安装 Xray 后开启 |
+| `SUI_DISABLE_XRAY` | `false` | 禁止启动 Xray 和创建 Xray 入站；单内核模式开启 |
+| `SUI_XRAY_ON_DEMAND` | `false` | 保留 Xray 但不自动启动；可显式选择按需模式 |
 | `SUI_SKIP_CORE` | `false` | 启动时不自动启动内核，可以稍后在面板里启动；开启客户端代理时仍会启动 sing-box |
 | `SUI_CONTROLLER_MODE` | `false` | 安装时直接设为主控制端（兼容旧版 `--full`），之后以面板设置为准 |
 | `SUI_CONTROL_SOCKET` | `/run/s-ui/control.sock` | 面板的本地控制套接字，Agent 经它转发主控的请求 |
 | `SUI_AGENT_ENV_FILE` | `/etc/default/1s-ui-agent` | 主控连接信息（面板地址、Agent Token），权限 `0600` |
 | `SUI_AGENT_EMBEDDED` | `false` | 在面板进程里运行 Agent，省去单独的 `sui-agent` 进程；OpenWrt 使用 |
-| `SUI_FRONTEND_DIR` | 空 | 由后端直接提供网页界面的目录；OpenWrt 使用，Docker 可选用，Linux 安装由 nginx 提供 |
+| `SUI_FRONTEND_DIR` | 空 | 由后端直接提供网页界面的目录。Linux 安装设为 `/usr/local/s-ui/frontend`，OpenWrt 由启动脚本设置，Docker 可选用 |
 | `GOMEMLIMIT` | 不限 | Go 堆的软上限；OpenWrt 按内存的四分之一自动设置（48–256 MiB） |
 
-数据库里的 `webListen / webPort / webPath / webDomain` 表示用户访问的面板入口。API 路径固定为 `/api`、`/apiv2`、`/agent/v1`，并在 `webPath` 下保留旧路径。Linux 安装由 nginx 提供网页界面和无缓存的运行时配置 `/.well-known/1s-ui/config.js`；设置了 `SUI_FRONTEND_DIR` 时，由后端自己提供。
+数据库中的 `webListen / webPort / webPath / webDomain` 表示面板入口。API 固定使用 `/api`、`/apiv2`、`/agent/v1`，并在 `webPath` 下保留兼容路径。Go 服务提供网页和无缓存的运行时配置 `/.well-known/1s-ui/config.js`。修改监听地址、端口或路径后，重启面板即可应用。
 
 ## 安全建议
 
@@ -400,10 +419,10 @@ An Android app, bound with a monitor key, shows every server of every bound pane
 On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 386, s390x), as root:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.7.3` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: client (default), full controller or monitoring-only controller. A controller needs 2 vCPU / 2 GiB; below that it runs in lite mode (from 1 vCPU / 512 MB) with every fleet feature and sing-box as the only core.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.7.3` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 
@@ -424,12 +443,12 @@ To add a VPS, click **Server Monitor → Add child server** on the controller, w
 
 | Profile | Minimum target | Notes |
 | --- | --- | --- |
-| Managed child / single server | 1 vCPU / 512MB | Web UI + sing-box + agent; Xray-core is not downloaded on small hosts |
-| Full or monitoring controller | 2 vCPU / 2GB | Below that, a lite controller from 1 vCPU / 512MB with sing-box only |
+| Managed child / single server | 1 vCPU / 512MB | Web UI + sing-box + Xray-core + Agent |
+| Full or monitoring controller | 1 vCPU / 512 MiB | Full controller with both proxy cores |
 | Home client (fnOS NAS, Linux) | Same as a managed child | Plus the proxy client |
 | OpenWrt router | 256MB RAM recommended | One process of about 50 MB |
 
-Below 1.5 GiB of memory, sing-box and Xray-core run one at a time: starting Xray stops sing-box, and stopping or disabling Xray brings sing-box back.
+Linux servers run both cores concurrently by default. Use `--singbox-only` for a single-core installation.
 
 ## 日本語
 
@@ -467,3 +486,15 @@ Từ v1.7.1, có thể cài lên NAS fnOS hoặc router OpenWrt để làm proxy
 ## License
 
 [GPL-3.0](LICENSE)
+
+### 开发回归检查
+
+在仓库根目录构建前后端后，可运行 `python3 scripts/test-panel-integration.py /绝对路径/sui frontend/dist`。脚本创建临时数据库，从本机回环地址登录，验证配置冲突、保存后应用失败的提示，以及带进阶参数的 Mixed 节点能否转发真实请求。结束后会停止临时面板并删除测试数据。
+
+本机项目根目录的 `.env` 可记录单独的 SSH 测试服务器。填写 `SSH_HOST`、`SSH_PORT`、`SSH_USER`，使用密钥时将 `SSH_KEY_PATH` 设为私钥文件路径。该文件不纳入 Git 或 Docker 构建，以上回归脚本和 PR 工作流均不会读取 SSH 凭据或连接远端。
+
+网页会话保存配置时会提交开始编辑时的 `expected_revision`。如果另一会话已提交更新，服务端返回 HTTP 409，当前草稿可以复制、重新打开后合并。使用 Token API v2 的现有脚本仍可按旧方式保存。需要相同冲突保护时，从读取配置的响应中取 `obj.revision`，保存时将该值作为 `expected_revision` 表单字段原样传回。成功响应中的 `apply_error` 表示配置已写入，但后续应用失败，请先检查运行状态。
+
+### 在本机通过 SSH 免密打开后台
+
+在 macOS 上双击仓库根目录的 `打开面板后台.command`。它读取权限为 `0600` 的本地 `.env`，使用已信任主机密钥的 SSH 连接，将本机回环端口 22095 转发到服务器上的面板端口 2095，然后在默认浏览器打开后台。SSH 用户需要有权访问面板的本机控制套接字。一次性登录凭证有效期为 60 秒，用过即失效。浏览器会话过期或隧道断开时，再次打开启动器即可。公网后台仍需正常认证。

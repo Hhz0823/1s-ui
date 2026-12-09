@@ -173,33 +173,20 @@
 
 <script lang="ts" setup>
 import Data from '@/store/modules/data'
-import { computed, ref, onBeforeMount } from 'vue'
+import { computed, ref } from 'vue'
 import RuleVue from '@/layouts/modals/Rule.vue'
 import RulesetVue from '@/layouts/modals/Ruleset.vue'
 import RulesetImport from '@/layouts/modals/RulesetImport.vue'
 import RuleImport from '@/layouts/modals/RuleImport.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
-import { Config } from '@/types/config'
+import { useConfigDraft } from '@/utils/configDraft'
 import { actionKeys, ruleset } from '@/types/rules'
 import { FindDiff } from '@/plugins/utils'
 import { i18n } from '@/locales'
 import { matchesQuery, useListTable, useRowReorder } from '@/utils/listTable'
 import { conditionKeys, ruleSummary } from '@/utils/ruleSummary'
 
-const oldConfig = ref({})
-const loading = ref(false)
-const appConfig = computed((): Config => {
-  return <Config> Data().config
-})
-
-onBeforeMount(async () => {
-  loading.value = true
-  while (Data().lastLoad == 0) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  oldConfig.value = JSON.parse(JSON.stringify(Data().config))
-  loading.value = false
-})
+const { appConfig, oldConfig, loading, saveConfig } = useConfigDraft()
 
 const routeMark = computed({
   get() { return route.value.default_mark ?? 0 },
@@ -208,14 +195,6 @@ const routeMark = computed({
 
 const unchanged = computed(() => FindDiff.deepCompare(appConfig.value, oldConfig.value))
 
-const saveConfig = async () => {
-  loading.value = true
-  const success = await Data().save("config", "set", appConfig.value)
-  if (success) {
-    oldConfig.value = JSON.parse(JSON.stringify(Data().config))
-  }
-  loading.value = false
-}
 
 const clients = computed((): string[] => Data().clients.map((c:any) => c.name))
 const route = computed((): any => appConfig.value.route ?? {})

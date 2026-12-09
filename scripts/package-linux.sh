@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Called from the repository root with prebuilt, matching Linux binaries.
+set -euo pipefail
+arch=$1; core=$2; agent=$3; out=$4
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+tmp=$(mktemp -d); trap 'rm -rf -- "$tmp"' EXIT
+mkdir "$tmp/s-ui"
+cp "$agent" "$tmp/s-ui/sui-agent"; cp s-ui-agent.service "$tmp/s-ui/"
+tar -C "$tmp" -czf "$out/s-ui-agent-linux-$arch.tar.gz" s-ui
+cp "$core" "$tmp/s-ui/sui"; cp s-ui.service s-ui.sh install-agent.sh "$tmp/s-ui/"
+tar -C "$tmp" -czf "$out/s-ui-linux-$arch.tar.gz" s-ui
+printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/sui" agent "$@"' > "$tmp/s-ui/sui-agent"
+chmod 755 "$tmp/s-ui/sui-agent"
+XZ_OPT='-5 -T1' tar -C "$tmp" -cJf "$out/s-ui-linux-$arch.tar.xz" s-ui

@@ -2,20 +2,20 @@
   <v-dialog :model-value="visible" transition="dialog-bottom-transition" width="min(980px, calc(100vw - 20px))" scrollable @update:model-value="close">
     <v-card class="relay-dialog">
       <v-card-title class="d-flex align-center">
-        <span>{{ $t('pages.relay') }}</span>
+        <span>{{ $t(socksImport ? 'relay.importVless' : 'pages.relay') }}</span>
         <v-spacer />
         <v-btn icon="mdi-close" variant="text" size="small" @click="close" />
       </v-card-title>
       <v-divider />
       <v-card-text class="relay-dialog-body">
         <v-tabs v-model="tab" align-tabs="center" grow class="mb-3">
-          <v-tab value="ipv6">{{ $t('relay.ipv6Mode') }}</v-tab>
+          <v-tab v-if="!socksImport" value="ipv6">{{ $t('relay.ipv6Mode') }}</v-tab>
           <v-tab value="upstream">{{ $t('relay.upstreamMode') }}</v-tab>
           <v-tab value="pools">{{ $t('relay.pools') }}</v-tab>
         </v-tabs>
 
         <v-window v-model="tab">
-          <v-window-item value="ipv6">
+          <v-window-item v-if="!socksImport" value="ipv6">
             <section class="relay-quick-section">
               <div class="relay-quick-heading">
                 <div>
@@ -57,7 +57,7 @@
                 <v-text-field v-model="form.name" :label="$t('relay.name')" hide-details />
               </v-col>
               <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model="form.public_host" :label="$t('relay.publicHost')" dir="ltr" hide-details />
+                <v-text-field v-model="form.public_host" :readonly="isRemote" :label="$t('relay.publicHost')" dir="ltr" hide-details />
               </v-col>
               <v-col cols="12" sm="6" md="4">
                 <v-select v-model="form.protocol" :items="protocolItems" item-title="title" item-value="value" :label="$t('relay.protocol')" hide-details />
@@ -121,12 +121,12 @@
                 <v-text-field v-model="form.name" :label="$t('relay.name')" hide-details />
               </v-col>
               <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model="form.public_host" :label="$t('relay.publicHost')" dir="ltr" hide-details />
+                <v-text-field v-model="form.public_host" :readonly="isRemote" :label="$t('relay.publicHost')" dir="ltr" hide-details />
               </v-col>
               <v-col cols="12" sm="6" md="4">
                 <v-text-field v-model.number="form.port_start" type="number" min="1" max="65535" :label="$t('relay.portStart')" hide-details />
               </v-col>
-              <v-col cols="12" sm="6" md="4">
+              <v-col v-if="!socksImport" cols="12" sm="6" md="4">
                 <v-select v-model="form.protocol" :items="protocolItems" item-title="title" item-value="value" :label="$t('relay.protocol')" hide-details />
               </v-col>
               <v-col v-if="transportItems.length > 0" cols="12" sm="6" md="4">
@@ -144,22 +144,22 @@
               <v-col cols="12" sm="6" md="4">
                 <v-text-field v-model="form.username_prefix" :label="$t('relay.usernamePrefix')" dir="ltr" hide-details />
               </v-col>
-              <v-col cols="12" sm="6" md="4">
+              <v-col v-if="!socksImport" cols="12" sm="6" md="4">
                 <v-text-field v-model.number="form.password_length" type="number" min="8" max="64" :label="$t('relay.passwordLength')" hide-details />
               </v-col>
               <v-col cols="12">
-                <v-textarea v-model="form.upstream_text" :label="$t('relay.upstreamList')" :hint="$t('relay.upstreamListHint')" persistent-hint rows="9" dir="ltr" hide-details="auto" />
+                <v-textarea v-model="form.upstream_text" autocomplete="off" spellcheck="false" placeholder="192.0.2.10:1080:user:password" :error-messages="upstreamCount > 100 ? [$t('relay.countRange')] : []" :label="$t('relay.upstreamList')" :hint="$t('relay.upstreamListHint')" persistent-hint rows="9" dir="ltr" hide-details="auto" />
               </v-col>
             </v-row>
             <div class="relay-actions">
-              <v-btn color="primary" prepend-icon="mdi-playlist-plus" :loading="loading" @click="create('upstream')">{{ $t('relay.create') }}</v-btn>
+              <v-btn color="primary" prepend-icon="mdi-playlist-plus" :loading="loading" :disabled="upstreamCount < 1 || upstreamCount > 100" @click="create('upstream')">{{ form.protocol === 'vless' ? $t('relay.createVless', { count: upstreamCount }) : $t('relay.create') }}</v-btn>
             </div>
           </v-window-item>
 
           <v-window-item value="pools">
-            <v-alert v-if="pools.length === 0" type="info" variant="tonal">{{ $t('relay.noPools') }}</v-alert>
+            <v-alert v-if="visiblePools.length === 0" type="info" variant="tonal">{{ $t('relay.noPools') }}</v-alert>
             <v-row v-else>
-              <v-col v-for="pool in pools" :key="pool.id" cols="12" md="6">
+              <v-col v-for="pool in visiblePools" :key="pool.id" cols="12" md="6">
                 <v-card variant="outlined" class="relay-pool-card">
                   <v-card-title class="d-flex align-center">
                     <span class="text-truncate">{{ pool.name }}</span>
@@ -169,6 +169,14 @@
                   </v-card-title>
                   <v-card-text>
                     <div class="relay-pool-meta" dir="ltr">{{ poolAddressSummary(pool) }} / {{ pool.count }} {{ $t('relay.items') }}</div>
+                    <details v-if="pool.mode === 'upstream' && pool.protocol === 'vless'" class="mb-2">
+                      <summary>{{ $t('relay.exitMapping') }}</summary>
+                      <ul class="ps-5">
+                        <li v-for="item in pool.items" :key="item.listen_port" dir="ltr">
+                          {{ item.inbound_tag }} · {{ address(pool.listen_host, item.listen_port) }} → {{ item.upstream_username ? item.upstream_username + '@' : '' }}{{ address(item.upstream_server, item.upstream_port) }}
+                        </li>
+                      </ul>
+                    </details>
                     <v-textarea :model-value="exportText(pool)" rows="4" readonly dir="ltr" hide-details />
                   </v-card-text>
                   <v-card-actions class="relay-pool-actions">
@@ -220,12 +228,13 @@ import { copyText } from '@/utils/clipboard'
 import { backendBaseUrl, backendFetch, downloadBackendFile } from '@/utils/backend'
 
 interface IPv6Item { interface: string; address: string; prefix: number }
-interface RelayItem { listen_port: number; username: string; password: string; ipv6?: string; protocol?: string; export?: string }
+interface RelayItem { inbound_tag: string; listen_port: number; username: string; password: string; ipv6?: string; protocol?: string; export?: string; upstream_server?: string; upstream_port?: number; upstream_username?: string }
 interface RelayPool { id: number; name: string; source?: string; mode: string; protocol?: string; domain_strategy?: string; listen_host: string; port_start: number; count: number; items: RelayItem[] }
 interface RelayCapabilities { os: string; can_add_system_ipv6: boolean; unavailable_reason?: string }
 
 const props = defineProps<{
   visible: boolean
+  socksImport?: boolean
   agentId?: number
   connectionHost?: string
   tlsConfigs?: any[]
@@ -243,6 +252,9 @@ const downloading = ref(0)
 const ipv6 = ref<IPv6Item[]>([])
 const pools = ref<RelayPool[]>([])
 const capabilities = ref<RelayCapabilities | null>(null)
+const visiblePools = computed(() => props.socksImport
+  ? pools.value.filter(pool => pool.mode === 'upstream' && pool.protocol === 'vless')
+  : pools.value)
 const isRemote = computed(() => Number.isInteger(props.agentId) && Number(props.agentId) > 0)
 const form = reactive({
   name: '', public_host: new URL(backendBaseUrl()).hostname, port_start: 30000, count: 10,
@@ -250,6 +262,9 @@ const form = reactive({
   ipv6_text: '', upstream_text: '', add_system_addresses: true, protocol: 'socks',
   transport: 'http', tls_id: 0, domain_strategy: 'ipv6_only', shadowsocks_method: '2022-blake3-aes-256-gcm',
 })
+
+const upstreamCount = computed(() => form.upstream_text.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith('#')).length)
+const address = (host = '', port?: number) => `${host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:${port}`
 
 const interfaceItems = computed(() => [...new Set(ipv6.value.map((item) => item.interface))].map((value) => ({ title: value, value })))
 const relayCountValid = computed(() => Number.isInteger(form.count) && form.count >= 1 && form.count <= 100)
@@ -332,6 +347,7 @@ const poolAddressSummary = (pool: RelayPool) => {
 }
 
 const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
+  if (loading.value) return
   if (mode === 'ipv6' && !relayCountValid.value) {
     push.error({ message: i18n.global.t('relay.countRange') })
     return
@@ -350,7 +366,7 @@ const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
     // Keep the raw text as the source of truth so bracketed IPv6 SOCKS5 entries
     // are parsed by the backend without losing their colon-separated address.
     payload.upstreams = []
-    payload.upstream_text = form.upstream_text
+    payload.upstream_text = mode === 'upstream' ? form.upstream_text : ''
     delete payload.ipv6_text
     const endpoint = isRemote.value ? `api/agents/${props.agentId}/relay/create` : 'api/relay/create'
     const response = await backendFetch(endpoint, {
@@ -369,6 +385,9 @@ const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
         push.success({ message: i18n.global.t('relay.createdRange', { start: allocatedStart, end: allocatedEnd }) })
       } else {
         push.success({ message: i18n.global.t('relay.created') })
+      }
+      if (msg.obj?.apply_error) {
+        push.warning({ message: i18n.global.t('review.applyFailed') + ' · ' + msg.obj.apply_error })
       }
       tab.value = 'pools'
       form.name = ''
@@ -455,10 +474,18 @@ const remove = async (id: number) => {
 
 const close = () => emit('close')
 watch(() => props.visible, (visible) => {
-  if (!visible) return
+  if (!visible) {
+    form.upstream_text = ''
+    return
+  }
+  if (props.socksImport) {
+    tab.value = 'upstream'
+    form.protocol = 'vless'
+    form.transport = 'ws'
+  }
   if (isRemote.value && props.connectionHost) form.public_host = props.connectionHost
   loadData()
-})
+}, { immediate: true })
 watch(() => props.connectionHost, (host) => {
   if (isRemote.value && host) form.public_host = host
 })

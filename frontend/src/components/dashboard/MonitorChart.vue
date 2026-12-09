@@ -7,18 +7,8 @@
 <script lang="ts" setup>
 import { computed } from 'vue'
 import { useTheme } from 'vuetify'
-import { Line } from 'vue-chartjs'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Filler,
-  Tooltip,
-} from 'chart.js'
+import Line from '@/components/dashboard/SvgLineChart.vue'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip)
 
 export interface MonitorSeries {
   label: string
@@ -44,8 +34,6 @@ const rgba = (hex: string, alpha: number) => {
   return `rgba(${red}, ${green}, ${blue}, ${alpha})`
 }
 
-// chart.js patches the arrays it is given; plain copies keep it away from
-// Vue's reactive proxies.
 const chartData = computed(() => ({
   labels: [...props.labels],
   datasets: props.series.map(series => ({

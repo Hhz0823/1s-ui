@@ -2,6 +2,7 @@
   <OutboundVue 
     v-model="modal.visible"
     :visible="modal.visible"
+    :open-settings="openSettings"
     :id="modal.id"
     :data="modal.data"
     :tags="outboundTags"
@@ -13,9 +14,11 @@
     :outboundTags="outboundTags"
     @close="closeBulkModal"
   />
+  <RelayPool :visible="showSocksImport" socks-import @close="showSocksImport = false" />
   <EndpointVue
     v-model="endpointModal.visible"
     :visible="endpointModal.visible"
+    :open-settings="openSettings"
     :id="endpointModal.id"
     :data="endpointModal.data"
     :tags="endpointTags"
@@ -28,23 +31,12 @@
     :tag="stats.tag"
     @close="closeStats"
   />
-  <v-dialog v-model="deleteDialog.visible" width="min(420px, calc(100vw - 24px))">
-    <v-card :title="$t('actions.del')" rounded="lg">
-      <v-divider />
-      <v-card-text>
-        {{ $t('confirm') }}
-        <div class="delete-target-tag">{{ deleteDialog.tag }}</div>
-      </v-card-text>
-      <v-card-actions class="justify-end">
-        <v-btn color="secondary" variant="outlined" :disabled="deleteDialog.loading" @click="deleteDialog.visible = false">{{ $t('no') }}</v-btn>
-        <v-btn color="error" variant="tonal" :loading="deleteDialog.loading" @click="confirmDelete">{{ $t('yes') }}</v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
+  <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
   <div class="list-toolbar">
     <div class="list-toolbar__actions">
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
       <v-btn color="primary" variant="outlined" prepend-icon="mdi-playlist-plus" @click="showBulkModal">{{ $t('actions.addbulk') }}</v-btn>
+      <v-btn variant="outlined" prepend-icon="mdi-shuffle-variant" @click="showSocksImport = true">{{ $t('relay.importVless') }}</v-btn>
       <v-btn variant="outlined" prepend-icon="mdi-cloud-sync" :loading="creatingWarp" :disabled="creatingWarp" @click="createWarpOutbound">
         {{ $t('actions.addWarp') }}
         <v-tooltip activator="parent" location="top" :text="$t('out.warpSafeTip')"></v-tooltip>
@@ -56,7 +48,7 @@
     <v-text-field
       v-model="query"
       class="list-toolbar__search"
-      :placeholder="$t('list.search')"
+      :aria-label="$t('list.search')" :placeholder="$t('list.search')"
       prepend-inner-icon="mdi-magnify"
       clearable
       density="compact"
@@ -75,6 +67,10 @@
     :no-data-text="$t('noData')"
     hover
   >
+    <template v-if="(query || '').trim()" #no-data>
+      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
+      <v-btn variant="text" size="small" @click="query = ''">{{ $t('panelUX.clear') }}</v-btn>
+    </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
     </template>
@@ -112,6 +108,7 @@
     </template>
     <template #item.actions="{ item }">
       <div class="list-ops">
+        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="item.kind === 'warp' ? showEndpointModal(item.id,true) : showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="item.kind === 'warp' ? showEndpointModal(item.id) : showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
         <v-btn v-if="Data().enableTraffic" size="small" variant="text" color="primary" @click="showStats(item.tag, item.kind === 'warp' ? 'endpoint' : 'outbound')">{{ $t('list.traffic') }}</v-btn>
         <v-btn size="small" variant="text" color="error" @click="requestDelete(item)">{{ $t('actions.del') }}</v-btn>
@@ -121,10 +118,12 @@
 </template>
 
 <script lang="ts" setup>
+import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import Data from '@/store/modules/data'
 import HttpUtils from '@/plugins/httputil'
 import RandomUtil from '@/plugins/randomUtil'
 import OutboundVue from '@/layouts/modals/Outbound.vue'
+import RelayPool from '@/layouts/modals/RelayPool.vue'
 import OutboundBulk from '@/layouts/modals/OutboundBulk.vue'
 import EndpointVue from '@/layouts/modals/Endpoint.vue'
 import Stats from '@/layouts/modals/Stats.vue'
@@ -141,6 +140,7 @@ interface CheckResult {
   errorMessage?: string
 }
 
+const showSocksImport = ref(false)
 const checkResults = ref<Record<string, CheckResult>>({})
 
 const checkOutbound = async (tag: string) => {
@@ -280,20 +280,24 @@ const filteredRows = computed(() => {
 })
 
 const deleteDialog = ref({ visible: false, loading: false, kind: 'outbound', tag: '' })
+let deleteRevision: number | null = null
 const requestDelete = (row: any) => {
+  deleteRevision = Data().revision
   deleteDialog.value = { visible: true, loading: false, kind: row.kind, tag: row.tag }
 }
 const confirmDelete = async () => {
   deleteDialog.value.loading = true
   try {
     const object = deleteDialog.value.kind === 'warp' ? 'endpoints' : 'outbounds'
-    if (await Data().save(object, 'del', deleteDialog.value.tag)) deleteDialog.value.visible = false
+    if (await Data().save(object, 'del', deleteDialog.value.tag, undefined, deleteRevision)) deleteDialog.value.visible = false
   } finally {
     deleteDialog.value.loading = false
   }
 }
 
-const showModal = (id: number) => {
+const openSettings = ref(false)
+const showModal = (id: number, settings=false) => {
+  openSettings.value=settings
   modal.value.id = id
   modal.value.data = id == 0 ? '' : JSON.stringify(outbounds.value.findLast(o => o.id == id))
   modal.value.visible = true
@@ -319,7 +323,8 @@ const endpointModal = ref({
   data: "",
 })
 
-const showEndpointModal = (id: number) => {
+const showEndpointModal = (id: number, settings=false) => {
+  openSettings.value=settings
   endpointModal.value.id = id
   endpointModal.value.data = id == 0 ? '' : JSON.stringify(warpEndpoints.value.findLast((e: any) => e.id == id))
   endpointModal.value.visible = true

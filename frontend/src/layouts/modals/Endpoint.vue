@@ -1,5 +1,5 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" width="800" @after-enter="openNodeSettings">
     <v-card class="rounded-lg">
       <v-card-title>
         {{ $t('actions.' + title) + " " + $t('objects.endpoint') }}
@@ -32,7 +32,15 @@
         <TailscaleVue v-if="endpoint.type == epTypes.Tailscale" :data="endpoint" />
         <Dial :dial="endpoint" />
       </v-card-text>
-      <v-card-actions>
+      <v-card-actions class="flex-wrap">
+        <ProtocolAdvanced
+          ref="nodeOptions" :direct="openSettings" @close-node="closeModal"
+          :model-value="endpoint"
+          mode="endpoint"
+          :protocol="endpoint.type"
+          :disabled="loading"
+          @update:model-value="applyAdvanced"
+        />
         <v-spacer></v-spacer>
         <v-btn
           color="primary"
@@ -55,6 +63,7 @@
 </template>
 
 <script lang="ts">
+import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import { EpTypes, createEndpoint } from '@/types/endpoints'
 import RandomUtil from '@/plugins/randomUtil'
 import Dial from '@/components/Dial.vue'
@@ -69,10 +78,11 @@ import Data from '@/store/modules/data'
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
-  props: ['visible', 'data', 'id', 'tags'],
+  props: ['openSettings', 'visible', 'data', 'id', 'tags'],
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       endpoint: createEndpoint("wireguard",{ "tag": "" }),
       title: "add",
       tab: "t1",
@@ -88,6 +98,16 @@ export default {
     },
   },
   methods: {
+    openNodeSettings() {
+      if (this.openSettings && this.visible && this.id > 0) {
+        const editor = this.$refs.nodeOptions as { open: () => void } | undefined
+        editor?.open()
+      }
+    },
+    async applyAdvanced(options: Record<string, any>) {
+      this.endpoint = createEndpoint(this.endpoint.type, options)
+      if (this.openSettings) await this.saveChanges()
+    },
     async updateData(id: number) {
       if (id > 0) {
         const newData = JSON.parse(this.$props.data)
@@ -136,7 +156,6 @@ export default {
       this.endpoint = createEndpoint(this.endpoint.type, prevConfig)
     },
     closeModal() {
-      this.updateData(0) // reset
       this.$emit('close')
     },
     async saveChanges() {
@@ -148,7 +167,7 @@ export default {
 
       // save data
       this.loading = true
-      const success = await Data().save("endpoints", this.$props.id == 0 ? "new" : "edit", this.endpoint)
+      const success = await Data().save("endpoints", this.$props.id == 0 ? "new" : "edit", this.endpoint, undefined, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -228,10 +247,11 @@ export default {
   watch: {
     visible(v) {
       if (v) {
+        this.draftRevision = Data().revision
         this.updateData(this.$props.id)
       }
     },
   },
-  components: { Dial, Wireguard, Warp, TailscaleVue }
+  components: { ProtocolAdvanced, Dial, Wireguard, Warp, TailscaleVue }
 }
 </script>

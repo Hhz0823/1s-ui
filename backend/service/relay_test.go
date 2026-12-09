@@ -6,13 +6,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/util"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -24,6 +28,9 @@ func TestParseRelayUpstreamLine(t *testing.T) {
 	}{
 		{name: "colon format", line: "proxy.example:1080:user:pass", want: RelayUpstream{Server: "proxy.example", Port: 1080, Username: "user", Password: "pass"}},
 		{name: "ipv6 colon format", line: "[2001:db8::10]:1080:user:pass", want: RelayUpstream{Server: "2001:db8::10", Port: 1080, Username: "user", Password: "pass"}},
+		{name: "IPv4 with colon password", line: "192.0.2.2:1080:u:p:@ss", want: RelayUpstream{Server: "192.0.2.2", Port: 1080, Username: "u", Password: "p:@ss"}},
+		{name: "bracketed IPv6 with colon password", line: "[::1]:1080:u:p:ss", want: RelayUpstream{Server: "::1", Port: 1080, Username: "u", Password: "p:ss"}},
+		{name: "legacy bare IPv6", line: "2001:db8::1:1080:u:p", want: RelayUpstream{Server: "2001:db8::1", Port: 1080, Username: "u", Password: "p"}},
 		{name: "socks url", line: "socks5://user:p%40ss@[2001:db8::10]:1080", want: RelayUpstream{Server: "2001:db8::10", Port: 1080, Username: "user", Password: "p@ss"}},
 	}
 	for _, test := range tests {
@@ -711,4 +718,94 @@ func mustParseRelayTestAddr(value string) (addr netip.Addr) {
 func mustParseRelayTestPrefix(value string) (prefix netip.Prefix) {
 	prefix, _ = netip.ParsePrefix(value)
 	return prefix
+}
+
+func TestRelayVlessSocksImportRoutesEachLink(t *testing.T) {
+	t.Run("local", func(t *testing.T) { testRelayVlessSocksImport(t, false) })
+	t.Run("managed", func(t *testing.T) { testRelayVlessSocksImport(t, true) })
+}
+
+func testRelayVlessSocksImport(t *testing.T, managed bool) {
+	control := setupQuickAddTest(t)
+	server := corePtr
+	if err := server.Start(buildClientConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Stop() })
+	var lines []string
+	var exits []*recordingProxy
+	for i := 0; i < 2; i++ {
+		exit := startRecordingProxy(t, "127.0.0.1")
+		port := freeTCPPort(t)
+		user, password := fmt.Sprintf("user%d", i), fmt.Sprintf("pass:%d@ ", i)
+		gateway := core.NewCore()
+		if err := gateway.Start(mustJSON(map[string]any{
+			"inbounds":  []any{map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": port, "users": []any{map[string]string{"username": user, "password": password}}}},
+			"outbounds": []any{map[string]any{"type": "socks", "server": "127.0.0.1", "server_port": exit.port()}},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = gateway.Stop() })
+		lines = append(lines, fmt.Sprintf("127.0.0.1:%d:%s:%s", port, user, password))
+		exits = append(exits, exit)
+	}
+
+	request := RelayCreateRequest{Mode: relayModeUpstream, Protocol: "vless", Transport: "ws", PublicHost: "127.0.0.1", PortStart: freeLocalPort(t)}
+	request.UpstreamText = lines[0] + "\n\ninvalid"
+	if _, err := control.ConfigService.CreateRelay(request, "tester", ""); err == nil || !strings.Contains(err.Error(), "line 3") {
+		t.Fatalf("bad row: %v", err)
+	}
+	pools, err := control.ConfigService.GetRelayPools()
+	if err != nil || len(pools) != 0 {
+		t.Fatal("invalid batch should create no pools", err)
+	}
+	request.UpstreamText = strings.Join(lines, "\r\n")
+	var pool *model.RelayPool
+	if managed {
+		request.PublicHost = "controller.example"
+		pool, err = control.CreateRemoteRelay(RemoteRelayCreateRequest{Request: request, Actor: "tester", PublicHost: "127.0.0.1"})
+	} else {
+		pool, err = control.ConfigService.CreateRelay(request, "tester", "")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []model.RelayItem
+	if err := json.Unmarshal(pool.Items, &items); err != nil || len(items) != 2 {
+		t.Fatal("invalid batch", err)
+	}
+	var change model.Changes
+	if err := database.GetDB().Where("key = ?", "relay").Last(&change).Error; err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(pool.Items, []byte("pass:")) || bytes.Contains(change.Obj, []byte("pass:")) {
+		t.Fatal("upstream credentials were copied to the batch result or change log")
+	}
+	if items[0].UUID == items[1].UUID || items[0].ListenPort == items[1].ListenPort {
+		t.Fatal("expected distinct entries")
+	}
+	for i, item := range items {
+		outbound, _, err := util.GetOutbound(item.Export, 0)
+		if err != nil || (*outbound)["type"] != "vless" {
+			t.Fatal("invalid exported link", err)
+		}
+		client := core.NewCore()
+		port := freeTCPPort(t)
+		if err := client.Start(mustJSON(map[string]any{
+			"inbounds":  []any{map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": port}},
+			"outbounds": []any{outbound},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		body, err := fetchThrough(t, port, fmt.Sprintf("http://exit-%d.test/", i))
+		_ = client.Stop()
+		if err != nil || body != "via-node" {
+			t.Fatalf("link %d: %q %v", i, body, err)
+		}
+	}
+	for i, exit := range exits {
+		if got := exit.seen(); !slices.Equal(got, []string{fmt.Sprintf("exit-%d.test:80", i)}) {
+			t.Fatalf("exit %d received %v", i, got)
+		}
+	}
 }
