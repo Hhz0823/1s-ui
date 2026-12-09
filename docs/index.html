@@ -16,27 +16,48 @@
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
-    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5v.5c0 4-4 5-8 5H6"/></symbol>
-    <symbol id="layers" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></symbol>
-    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7.5" rx="2.5"/><rect x="3" y="13.5" width="18" height="7.5" rx="2.5"/><path d="M7 6.8h.1M7 17.3h.1m6-10.5H17m-4 10.5h4"/></symbol>
     <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h2"/></symbol>
+    <symbol id="search-icon" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.75"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="moon-icon" viewBox="0 0 24 24"><path d="M20.5 14.1A8.7 8.7 0 0 1 9.9 3.5a9 9 0 1 0 10.6 10.6Z"/></symbol>
   </svg>
   <header class="bar">
-    <nav class="wrap navigation" aria-label="主导航">
-      <a class="brand" href="#top"><img src="./site/mark.svg" alt="" width="33" height="33">1S-UI</a>
-      <div class="nav-links"><a href="#features">功能</a><a href="#preview">面板预览</a><a href="#install">安装</a></div>
-      <a class="repo" href="https://github.com/Hhz0823/1s-ui">GitHub <svg class="icon"><use href="#external"/></svg></a>
+    <nav class="navigation" aria-label="主导航">
+      <a class="brand" href="#top"><img src="./site/mark.svg" alt="" width="27" height="27">1S-UI</a>
+      <button id="open-search" class="search-trigger" type="button" aria-label="搜索文档入口" aria-haspopup="dialog" hidden><svg class="icon"><use href="#search-icon"/></svg><span>搜索文档</span><kbd>⌘ K</kbd></button>
+      <div class="nav-links"><a href="#top">主页</a><a href="#install">快速开始</a><a href="#features">功能指南</a><a href="#faq">常见问题</a></div>
+      <div class="tools"><button id="theme" class="theme-switch" type="button" aria-label="深色外观" aria-pressed="false" hidden><svg class="icon"><use href="#sun-icon"/></svg></button>
+      <a class="repo" href="https://github.com/Hhz0823/1s-ui">GitHub <svg class="icon"><use href="#external"/></svg></a></div>
     </nav>
   </header>
-
+  <dialog id="search-dialog" aria-labelledby="search-title">
+    <div class="dialog-head"><h2 id="search-title">搜索文档入口</h2><button type="button" id="close-search" aria-label="关闭搜索">关闭</button></div>
+    <input type="search" id="search-input" autocomplete="off" placeholder="搜索安装、选路、VLESS…" aria-label="搜索关键词">
+    <ul id="search-results"></ul><p id="search-empty" role="status" hidden>没有找到匹配的入口。</p>
+  </dialog>
   <main id="main">
+    <aside class="notice wrap" aria-label="发布公告"><span>版本更新</span><p><strong>v1.8.0</strong> 已发布，支持域名选路和 SOCKS5 批量转 VLESS。</p><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0">发布说明 ↗</a></aside>
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <a class="version" href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0"><span class="dot"></span> v1.8.0 正式版 <span aria-hidden="true">↗</span></a>
-        <h1 id="hero-title">一个面板，<br><span>管理多台服务器。</span></h1>
-        <p class="intro">集中管理 sing-box 与 Xray-core 节点。为用户指定落地出口，让 <span class="nowrap">SD-WAN</span> 根据延迟和负载选择中转。</p>
-        <div class="actions"><a class="button primary" href="#install"><svg class="icon"><use href="#download"/></svg>安装 1S-UI</a><a class="button outline" href="#preview">查看面板<svg class="icon"><use href="#arrow"/></svg></a></div>
+        <h1 id="hero-title"><span class="wordmark">1S-UI</span>自托管代理与<br>SD-WAN 管理面板</h1>
+        <p class="intro">集中管理 sing-box 和 Xray-core 节点，让用户通过低延迟中转连接指定的落地出口。</p>
+        <div class="actions"><a class="button primary" href="#install">快速开始</a><a class="button outline" href="#faq">常见问题</a></div>
       </div>
+      <div class="hero-image" aria-hidden="true"><img src="./site/mark.svg" width="260" height="260" alt=""></div>
+    </section>
+    <section class="wrap feature-section" id="features" aria-label="功能指南">
+      <div class="cards">
+        <a href="https://github.com/Hhz0823/1s-ui#资源占用"><h2>双内核运行</h2><p>支持 sing-box 和 Xray-core。完整主控从 1 核、512 MiB 起步，按入站选择内核。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui#纳管服务器和设备"><h2>多服务器管理</h2><p>使用一次性配对命令接入子服务器，在同一处查看状态、流量并编辑远程入站。</p></a>
+        <a href="#routing"><h2>域名自动选路</h2><p>按路径耗时和中转负载回答 DNS 查询。客户端直连中转，出口始终指向指定落地。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui#简介"><h2>SOCKS5 转 VLESS</h2><p>每批最多导入 100 个出口，每条 VLESS 链接拥有独立的 UUID、端口和对应的 SOCKS5 出口。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui#单独调整协议和节点"><h2>协议高级配置</h2><p>按协议调整传输、TLS 和节点参数，创建后仍可在对应节点的设置中修改。</p></a>
+        <a href="#preview"><h2>面板预览</h2><p>查看浅色与深色模式下的网络总览，了解入口域名、中转应答和固定落地如何显示。</p></a>
+      </div>
+    </section>
+    <section class="section wrap routing" id="routing" aria-labelledby="routing-title"><div><h2 id="routing-title">域名选路演示</h2>
+      <p>模拟中转 A 满载，观察新连接如何改走中转 B。实际切换随客户端重新解析域名和重连生效。</p>
+      <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/sdwan-domain-routing.md">阅读配置指南 <svg class="icon"><use href="#arrow"/></svg></a></div>
       <figure class="topology" id="topology">
         <figcaption><span class="signal" aria-hidden="true"><i></i><i></i><i></i></span>SD-WAN 选路演示</figcaption>
         <svg class="network" viewBox="0 0 520 282" role="img" aria-labelledby="network-desc">
@@ -65,22 +86,6 @@
         <div class="demo-controls"><span class="route-status" aria-live="polite"><span class="dot"></span><span id="selected">当前使用中转 A</span></span><button id="capacity" type="button" aria-pressed="false" hidden>模拟 A 满载<span class="switch" aria-hidden="true"></span></button></div>
       </figure>
     </section>
-
-    <div class="specs wrap"><dl>
-      <div><dt>代理内核</dt><dd>sing-box <span>+</span> <b class="nowrap">Xray-core</b></dd></div>
-      <div><dt>完整主控起步配置</dt><dd>1 核 <span>/</span> 512 MiB</dd></div>
-      <div><dt>Linux 安装器</dt><dd>7 种架构</dd></div>
-    </dl></div>
-
-    <section class="section wrap" id="features" aria-labelledby="features-title">
-      <h2 id="features-title">从接入服务器，到交付节点</h2>
-      <div class="cards">
-        <article><svg class="feature-icon"><use href="#server"/></svg><h3>统一管理服务器</h3><p>用一次性配对命令接入子服务器，在主控查看状态、编辑入站，按协议配置传输与 TLS。</p><a href="https://github.com/Hhz0823/1s-ui#纳管服务器和设备">接入指南 <svg class="icon"><use href="#arrow"/></svg></a></article>
-        <article><svg class="feature-icon"><use href="#branch"/></svg><h3>域名自动选路</h3><p>为入口域名绑定落地和候选中转。客户端直连选中的中转，主控负责 DNS 应答和路径探测。</p><a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/sdwan-domain-routing.md">配置域名选路 <svg class="icon"><use href="#arrow"/></svg></a></article>
-        <article><svg class="feature-icon"><use href="#layers"/></svg><h3>SOCKS5 转 VLESS</h3><p>每行导入一个出口，每批最多 100 行。每条 VLESS 链接有独立的 UUID、监听端口和对应的 SOCKS5 出口。</p><a href="https://github.com/Hhz0823/1s-ui#简介">查看导入方式 <svg class="icon"><use href="#arrow"/></svg></a></article>
-      </div>
-    </section>
-
     <section class="preview-section section" id="preview" aria-labelledby="preview-title">
       <div class="wrap"><div class="section-head"><div><h2 id="preview-title">面板预览</h2><p>在网络总览中查看入口域名、当前中转和固定落地。</p></div>
         <div class="segments" role="group" aria-label="预览截图外观" hidden><button type="button" data-mode="light" aria-pressed="true">浅色</button><button type="button" data-mode="dark" aria-pressed="false">深色</button></div>
@@ -95,6 +100,12 @@
       <div class="terminal"><div class="terminal-head"><span>Linux · Bash</span><button type="button" id="copy" hidden><svg class="icon"><use href="#copy-icon"/></svg><span>复制命令</span></button></div>
         <pre><code id="command">curl -fL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.0/install.sh -o /tmp/1s-ui-install.sh &amp;&amp; bash /tmp/1s-ui-install.sh v1.8.0</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
       </div>
+    </section>
+    <section class="section wrap faq" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">常见问题</h2>
+      <details><summary>安装时需要 Nginx 吗？</summary><p>Linux 面板直接提供网页和 API。新装默认访问 <code>http://服务器IP:2095/app/</code>，管理员在首次设置向导中创建。</p></details>
+      <details><summary>域名选路会消耗主控的代理流量吗？</summary><p>域名选路模式下，用户的上传和下载经过中转与落地。主控承担 DNS 查询、管理和路径探测流量。</p></details>
+      <details><summary>如何将已有 SOCKS5 出口分配给 VLESS 节点？</summary><p>在「出站管理」或受管服务器的「入站管理」打开「SOCKS5 转 VLESS」，每行粘贴一个 <code>IP:端口:账号:密码</code>。创建后可以查看逐条对应关系并复制节点链接。</p></details>
     </section>
   </main>
   <footer><div class="wrap"><a class="brand" href="#top"><img src="./site/mark.svg" width="25" height="25" alt="">1S-UI</a><a href="https://github.com/Hhz0823/1s-ui/blob/main/LICENSE">GPL-3.0</a><a href="https://github.com/Hhz0823/1s-ui/releases">版本记录</a></div></footer>

@@ -17,14 +17,12 @@ function setPreview(dark) {
     button.setAttribute('aria-pressed', String((button.dataset.mode === 'dark') === dark));
   }
 }
-function followSystem() { setPreview(systemMode.matches); }
-followSystem();
+let previewPinned = false;
 segments.hidden = false;
-systemMode.addEventListener('change', followSystem);
 segments.addEventListener('click', event => {
   const button = event.target.closest('[data-mode]');
   if (!button) return;
-  systemMode.removeEventListener('change', followSystem);
+  previewPinned = true;
   setPreview(button.dataset.mode === 'dark');
 });
 
@@ -50,3 +48,70 @@ copy.addEventListener('click', async () => {
     copyStatus.textContent = '';
   }, 2200);
 });
+
+const theme = document.querySelector('#theme');
+const root = document.documentElement;
+function setTheme(value) {
+  if (value) root.dataset.theme = value;
+  const dark = value ? value === 'dark' : systemMode.matches;
+  if (!previewPinned) setPreview(dark);
+  theme.setAttribute('aria-pressed', String(dark));
+  theme.querySelector('use').setAttribute('href', dark ? '#moon-icon' : '#sun-icon');
+}
+let savedTheme;
+try { savedTheme = localStorage.getItem('pages-theme'); } catch {}
+setTheme(['light', 'dark'].includes(savedTheme) ? savedTheme : null);
+theme.hidden = false;
+theme.addEventListener('click', () => {
+  const next = theme.getAttribute('aria-pressed') === 'true' ? 'light' : 'dark';
+  setTheme(next);
+  try { localStorage.setItem('pages-theme', next); } catch {}
+});
+systemMode.addEventListener('change', () => setTheme(root.dataset.theme));
+
+const opener = document.querySelector('#open-search');
+const dialog = document.querySelector('#search-dialog');
+const input = document.querySelector('#search-input');
+const results = document.querySelector('#search-results');
+const entries = [...document.querySelectorAll('.cards a, .notice a, .install-links a, .nav-links a')]
+  .map(link => ({ title: (link.querySelector('h2') || link).textContent.trim(),
+    text: link.textContent.toLocaleLowerCase(), href: link.getAttribute('href') }));
+function filterResults() {
+  const query = input.value.trim().toLocaleLowerCase();
+  results.replaceChildren();
+  for (const entry of entries.filter(item => item.text.includes(query))) {
+    const link = document.createElement('a');
+    link.textContent = entry.title;
+    link.href = entry.href;
+    const row = document.createElement('li');
+    row.append(link);
+    results.append(row);
+  }
+  document.querySelector('#search-empty').hidden = results.childElementCount > 0;
+}
+function openSearch() {
+  if (dialog.open) return;
+  input.value = '';
+  filterResults();
+  dialog.showModal();
+  input.focus();
+}
+opener.querySelector('kbd').textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+opener.hidden = false;
+opener.addEventListener('click', openSearch);
+document.addEventListener('keydown', event => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    openSearch();
+  }
+});
+input.addEventListener('input', filterResults);
+input.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.isComposing) {
+    event.preventDefault();
+    dialog.close();
+  }
+  if (event.key === 'Enter' && !event.isComposing) results.querySelector('a')?.click();
+});
+document.querySelector('#close-search').addEventListener('click', () => dialog.close());
+results.addEventListener('click', event => { if (event.target.closest('a')) dialog.close(); });
