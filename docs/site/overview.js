@@ -1,3 +1,11 @@
+const nodeView = document.querySelector('#node-view');
+const nodeTable = document.querySelector('#fleet-table');
+nodeView.hidden = false;
+nodeView.addEventListener('click', () => {
+  const showAgent = nodeTable.classList.toggle('show-agent');
+  nodeView.setAttribute('aria-pressed', String(showAgent));
+});
+
 const capacity = document.querySelector('#capacity');
 const topology = document.querySelector('#topology');
 capacity.hidden = false;
