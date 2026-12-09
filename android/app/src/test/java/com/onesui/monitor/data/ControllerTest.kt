@@ -346,6 +346,9 @@ class ControllerTest {
 
     @Test
     fun comparesVersionsAndFindsReleases() = runBlocking {
+        assertTrue(Versions.isNewer("v1.8.0Q1", "1.8.0"))
+        assertTrue(Versions.isNewer("1.8.1", "1.8.0Q1"))
+        assertTrue(Versions.isNewer("1.8.0Q10", "1.8.0Q2"))
         assertTrue(Versions.isNewer("v1.7.1", "1.7.0"))
         assertTrue(Versions.isNewer("1.10.0", "1.9.9"))
         assertFalse(Versions.isNewer("v1.7.0", "1.7.0"))

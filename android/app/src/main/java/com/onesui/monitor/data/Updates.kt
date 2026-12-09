@@ -32,8 +32,7 @@ data class ReleaseInfo(
 object Versions {
     /**
      * Compares release versions such as "v1.7.0" and "1.6.10" by their numbers.
-     * Suffixes ("1.6.0-boost") do not count, so a build is never offered a
-     * release with the same numbers.
+     * Q revisions follow the base release. Legacy -boost and build suffixes are ignored.
      */
     fun compare(a: String, b: String): Int {
         val left = numbers(a)
@@ -51,6 +50,7 @@ object Versions {
 
     private fun numbers(version: String): List<Int> = version.trim().removePrefix("v").removePrefix("V")
         .substringBefore('-').substringBefore('+')
+        .replace(Regex("Q([1-9][0-9]*)$"), ".$1")
         .split('.')
         .map { part -> part.takeWhile { it.isDigit() } }
         .takeWhile { it.isNotEmpty() }

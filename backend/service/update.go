@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -557,34 +558,38 @@ func releaseVersion(value string) string {
 	return strings.TrimPrefix(value, "v")
 }
 
-func normalizeVersion(value string) string {
-	value = releaseVersion(value)
-	if index := strings.IndexAny(value, "+-"); index >= 0 {
-		value = value[:index]
+// Q revisions sort after the base release and before the next patch.
+// Historical -boost and build metadata suffixes do not affect ordering.
+var panelVersionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(?:Q([1-9][0-9]*))?(?:[-+][0-9A-Za-z._+-]+)?$`)
+
+func versionParts(value string) ([4]int, bool) {
+	var parts [4]int
+	match := panelVersionPattern.FindStringSubmatch(releaseVersion(value))
+	if match == nil {
+		return parts, false
 	}
-	return value
+	for i, part := range match[1:] {
+		if part == "" {
+			continue
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			return [4]int{}, false
+		}
+		parts[i] = n
+	}
+	return parts, true
 }
 
 func validVersion(value string) bool {
-	parts := strings.Split(normalizeVersion(value), ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		if _, err := strconv.Atoi(part); err != nil {
-			return false
-		}
-	}
-	return true
+	_, valid := versionParts(value)
+	return valid
 }
 
 func compareVersions(left, right string) int {
-	leftParts := versionParts(left)
-	rightParts := versionParts(right)
-	for i := 0; i < 3; i++ {
+	leftParts, _ := versionParts(left)
+	rightParts, _ := versionParts(right)
+	for i := range leftParts {
 		if leftParts[i] < rightParts[i] {
 			return -1
 		}
@@ -593,13 +598,4 @@ func compareVersions(left, right string) int {
 		}
 	}
 	return 0
-}
-
-func versionParts(value string) [3]int {
-	var result [3]int
-	parts := strings.Split(normalizeVersion(value), ".")
-	for i := 0; i < len(parts) && i < len(result); i++ {
-		result[i], _ = strconv.Atoi(parts[i])
-	}
-	return result
 }

@@ -2,13 +2,13 @@
 
 1S-UI 是面向多台 VPS 的代理与 SD-WAN 管理面板，基于 [S-UI](https://github.com/alireza0/s-ui) 开发。你可以在同一个网页里绑定服务器、选择落地出口、创建节点，并查看每台中转的延迟与负载。支持 sing-box 和 Xray-core，Linux 面板直接提供网页与 API，无需安装 Nginx。
 
-[项目介绍页](https://hhz0823.github.io/1s-ui/) · [下载 v1.8.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0) · [安装与升级](#安装) · [更新日志](CHANGELOG.md) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
+[项目介绍页](https://hhz0823.github.io/1s-ui/) · [下载 v1.8.0Q1](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0Q1) · [安装与升级](#安装) · [更新日志](CHANGELOG.md) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
 
 ## 简介
 
 **给用户一个固定落地。** 在「域名选路」为入口域名选择落地和候选中转。主控测量经过中转和落地的整条路径，在可用且未满载的中转中优先返回耗时最低者。客户端直连中转，主控承担 DNS、管理和探测流量。DNS 缓存与客户端重连决定切换何时生效。[配置入口域名](docs/sdwan-domain-routing.md)
 
-**把已有 SOCKS5 出口交付为 VLESS 节点。** 打开「网络资源 → 落地出站 → SOCKS5 转 VLESS」，先设置入口地址和端口，再按每行一个 `IP:端口:账号:密码` 粘贴。当前主分支会在粘贴后自动创建节点，空行和以 `#` 开头的注释不计数。v1.8.0 发行包需点击「创建」按钮。每条 `vless://` 链接绑定同一行的 SOCKS5 出口。受管服务器的「入站管理」也有相同入口，每批最多 100 条。
+**把已有 SOCKS5 出口交付为 VLESS 节点。** 打开「网络资源 → 落地出站 → SOCKS5 转 VLESS」，先设置入口地址和端口，再按每行一个 `IP:端口:账号:密码` 粘贴。v1.8.0Q1 会在粘贴后自动创建节点，空行和以 `#` 开头的注释不计数。每条 `vless://` 链接绑定同一行的 SOCKS5 出口。受管服务器的「入站管理」也有相同入口，每批最多 100 条。
 
 **集中运维服务器。** 主控通过一次性配对命令接入子服务器。管理员可以远程编辑入站、按协议配置传输和 TLS、查看流量及在线状态。家中的 Linux、飞牛 NAS 和 OpenWrt 设备也可作为代理客户端，由面板或安卓 App 管理。[设备接入](#纳管服务器和设备) · [OpenWrt 指南](docs/openwrt-lite.md)
 
@@ -68,7 +68,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
-- 在命令末尾加上版本号（例如 `v1.8.0`）可以安装指定版本。
+- 在命令末尾加上版本号（例如 `v1.8.0Q1`）可以安装指定版本。
 - 安装内容包括原生 Web、sing-box、Xray-core 和 Agent。支持 Xray 的 Linux 架构默认同时运行双内核，Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
@@ -141,14 +141,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.0'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.0Q1'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.0'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.0Q1'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -368,7 +368,7 @@ install-openwrt.sh  OpenWrt 安装
 
 ## 更新日志
 
-v1.8.0 新增入口域名选路、SOCKS5 批量转 VLESS、协议高级配置和 Linux 单文件安装器。[版本说明](.github/release-notes/v1.8.0.md) · [历次更新](CHANGELOG.md)
+v1.8.0Q1 支持粘贴 SOCKS5 列表即创建 VLESS 节点。旧版 v1.8.0 用户请使用本版发布说明中的固定版本安装命令升级。[版本说明](.github/release-notes/v1.8.0Q1.md) · [历次更新](CHANGELOG.md)
 
 ---
 
@@ -386,7 +386,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.0` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.0Q1` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 

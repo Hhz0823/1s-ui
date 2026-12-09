@@ -48,8 +48,11 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           VERSION="${TAG#v}"
-          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            CODE=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+          if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(Q([1-9][0-9]?))?$ ]]; then
+            CODE=$(( (10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}) * 100 + 10#${BASH_REMATCH[5]:-0} ))
+          elif [[ -n "$TAG" ]]; then
+            echo "Unsupported Android release version: $TAG" >&2
+            exit 1
           else
             VERSION="0.0.${GITHUB_RUN_NUMBER}"
             CODE=1
