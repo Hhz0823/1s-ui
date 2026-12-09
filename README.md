@@ -1,56 +1,24 @@
-<div align="center">
-  <img src="frontend/src/assets/logo.svg" width="92" alt="1S-UI logo">
-  <h1>1S-UI</h1>
-  <p><strong>sing-box / Xray-core 多服务器群控面板，也是飞牛 NAS 和 OpenWrt 上的代理客户端</strong></p>
-  <p>A multi-server control panel for sing-box / Xray-core, and a proxy client for home NAS boxes and OpenWrt routers.</p>
+# 1S-UI
 
-  [![Release](https://img.shields.io/github/v/release/Hhz0823/1s-ui?label=Release)](https://github.com/Hhz0823/1s-ui/releases/latest)
-  [![Security](https://github.com/Hhz0823/1s-ui/actions/workflows/security.yml/badge.svg)](https://github.com/Hhz0823/1s-ui/actions/workflows/security.yml)
-  [![License](https://img.shields.io/github/license/Hhz0823/1s-ui)](LICENSE)
-  [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8)](backend/go.mod)
-  [![Vue](https://img.shields.io/badge/Vue-3-42b883)](frontend/package.json)
+1S-UI 是面向多台 VPS 的代理与 SD-WAN 管理面板，基于 [S-UI](https://github.com/alireza0/s-ui) 开发。你可以在同一个网页里绑定服务器、选择落地出口、创建节点，并查看每台中转的延迟与负载。支持 sing-box 和 Xray-core，Linux 面板直接提供网页与 API，无需安装 Nginx。
 
-  **[下载 v1.7.3](https://github.com/Hhz0823/1s-ui/releases/tag/v1.7.3)** · **[安装](#安装)** · **[更新日志](CHANGELOG.md)** · **[安卓 App](#安卓-app)** · **[OpenWrt](docs/openwrt-lite.md)** · **[English](#english)**
-</div>
-
-> 1S-UI 基于 [alireza0/s-ui](https://github.com/alireza0/s-ui) 二次开发，仅用于学习、研究与技术交流。请遵守当地法律法规。
-> 1S-UI is a fork of [S-UI](https://github.com/alireza0/s-ui), provided for learning and research. Comply with local laws.
-
-**语言 Languages:** [简体中文](#简介) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
-
-**导航:** [截图](#截图) · [功能](#功能) · [安装](#安装) · [纳管服务器和设备](#纳管服务器和设备) · [使用说明](#使用说明) · [安卓 App](#安卓-app) · [OpenWrt](#openwrt-软路由) · [安全](#安全建议)
-
----
+[下载 v1.8.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0) · [安装与升级](#安装) · [更新日志](CHANGELOG.md) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
 
 ## 简介
 
-1S-UI 是一个代理服务器管理面板，默认内核是 sing-box，每个入站也可以单独选用 Xray-core。同一个安装包有三种用法：
+**给用户一个固定落地。** 在「域名选路」为入口域名选择落地和候选中转。主控测量经过中转和落地的整条路径，在可用且未满载的中转中优先返回耗时最低者。客户端直连中转，主控承担 DNS、管理和探测流量。DNS 缓存与客户端重连决定切换何时生效。[配置入口域名](docs/sdwan-domain-routing.md)
 
-- **单机面板**：管理一台服务器上的入站、用户、出站、路由、DNS、证书和订阅；一键创建 REALITY、Hysteria2、TUIC、AnyTLS、Naive 等节点，分享链接按 v2rayN、v2rayNG、小火箭、PassWall 的解析规则生成。
-- **多服务器群控**：任选一台当主控，集中查看所有服务器的实时和历史状态，远程管理入站、批量创建节点、配置 IPv6 / SOCKS5 中转和 SD-WAN 组网，执行批量命令和网页终端。子服务器主动连接主控，不用开放额外端口；主控离线时，子服务器上的节点照常工作。
-- **家用代理客户端**：装在飞牛 NAS、家里的 Linux 或 OpenWrt 软路由上，像 PassWall / v2rayN 一样订阅、测速、分流，透明代理整个局域网，由主控和手机远程切换节点。这些设备同时是家里的检测点：可以从家里的网络监测节点能不能用、测到 VPS 的线路。
+**把已有 SOCKS5 出口交付为 VLESS 节点。** 打开「出站管理 → SOCKS5 转 VLESS」，每行粘贴一个 `IP:端口:账号:密码`。例如，粘贴两个出口就会得到两条独立的 `vless://` 链接，各自使用对应的出口。受管服务器的「入站管理」也有相同入口，每批最多 100 条。
 
-配套的[安卓 App](#安卓-app) 用监控密钥绑定一个或多个面板：集中查看所有服务器、测速、管理家里设备的代理，服务器离线或节点不可用时通知。
+**集中运维服务器。** 主控通过一次性配对命令接入子服务器。管理员可以远程编辑入站、按协议配置传输和 TLS、查看流量及在线状态。家中的 Linux、飞牛 NAS 和 OpenWrt 设备也可作为代理客户端，由面板或安卓 App 管理。[设备接入](#纳管服务器和设备) · [OpenWrt 指南](docs/openwrt-lite.md)
 
 ## 截图
 
-截图中的服务器、地址和流量都是演示数据（文档专用的示例 IP），不含真实账号、密钥或节点。默认是宝塔绿主题，右上角可换 1Panel 等 28 个主题，「设置 → 界面」还可以改用玻璃、实色或清透风格。
+网络总览展示已配置的入口域名、当前应答中转和固定落地。以下截图使用演示数据，分别展示默认浅色和深色外观。
 
-| 首页 Home | 服务器监控 Server Monitor |
+| 浅色 | 深色 |
 | --- | --- |
-| ![Home dashboard in the BaoTa green theme](docs/screenshots/dashboard-panel.jpg) | ![Server monitor with servers in several regions](docs/screenshots/servers-panel.jpg) |
-
-| 服务器详情 Server Detail | 入站管理 Inbounds |
-| --- | --- |
-| ![One server's metrics over the last day](docs/screenshots/server-detail-panel.jpg) | ![Inbound list with one node per protocol](docs/screenshots/inbounds-panel.jpg) |
-
-| 一键添加节点 Quick Add | 客户端代理 Proxy Client |
-| --- | --- |
-| ![Quick add dialog listing the six VLESS modes](docs/screenshots/quick-add-panel.jpg) | ![Proxy client of a home NAS managed from the controller](docs/screenshots/proxy-client-panel.jpg) |
-
-| 代理与节点监测 Proxy & Node Monitors | 1Panel 暗色主题 1Panel Dark |
-| --- | --- |
-| ![Proxy and node monitors checked from a home NAS](docs/screenshots/monitors-panel.jpg) | ![Home dashboard in the 1Panel dark theme](docs/screenshots/dashboard-onepanel-dark.jpg) |
+| ![浅色网络总览](docs/screenshots/overview-light.png) | ![深色网络总览](docs/screenshots/overview-dark.png) |
 
 ## 功能
 
@@ -66,10 +34,10 @@
 | 代理与节点监测 | 定时检测 SOCKS5 / HTTP 代理和各协议节点能不能用、延迟多少、出口 IP 在哪；可以交给任意一台服务器或家里的设备检测，保留 3 天记录 |
 | 测速 | 手机或另一台服务器到服务器的 TCP / UDP 延迟、丢包、抖动和上下行速度 |
 | 一键中转 | IPv6 出口池或上游 SOCKS5，自动创建入站、出站、用户和路由，可导出 BitBrowser 表格 |
-| SD-WAN | 多台服务器合并为一个入口，按实时延迟走最快的 REALITY（TCP）或 Hysteria2（QUIC）线路，故障约 5 秒内切换，带网络检测和一键调优 |
+| SD-WAN | 入口域名按路径耗时和中转容量返回 DNS 应答，用户直连中转并使用指定落地。也支持经主控转发的入站和组网诊断 |
 | 安卓 App | 所有面板的服务器集中显示，节点、测速、监测和家用设备的代理管理，离线与故障通知，检查更新 |
 | OpenWrt | 单进程精简版，面板、sing-box 和 Agent 共用一个进程，约 50 MB 内存，11 个架构的安装包随 Release 发布 |
-| 界面 | 宝塔 / 1Panel 风格，列表页统一为工具栏 + 表格，路由和 DNS 规则可拖动排序；28 个主题、浅色 / 深色跟随系统、强调色和圆角；简体中文、繁體中文、English、Русский、Tiếng Việt、فارسی |
+| 界面 | 跟随系统的浅色或深色外观、SVG 控件和响应式导航，可调整主题、强调色和圆角；简体中文、繁體中文、English、Русский、Tiếng Việt、فارسی |
 | 下载线路 | 安装、在线更新和子服务器安装都有中国大陆加速线路，GitHub 连不上或太慢时自动切换 |
 | 反向代理 | 在面板里管理 Caddy / Nginx 的状态、域名和配置 |
 
@@ -100,7 +68,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
-- 在命令末尾加上版本号（例如 `v1.7.3`）可以安装指定版本。
+- 在命令末尾加上版本号（例如 `v1.8.0`）可以安装指定版本。
 - 安装内容包括原生 Web、sing-box、Xray-core 和 Agent。支持 Xray 的 Linux 架构默认同时运行双内核，Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
@@ -173,14 +141,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.7.3'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.0'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.7.3'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.0'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -250,14 +218,14 @@ wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/ma
 | 来源 | 本机公网 IPv6 池、上游 SOCKS5 |
 | 协议 | SOCKS5、HTTP、Mixed、Shadowsocks、VLESS、VMess、Trojan、Hysteria2、TUIC、Naive、AnyTLS |
 | 批量 | 每批 1–100 条，已用端口自动跳过 |
-| 导出 | BitBrowser Excel、纯文本 `IP:端口:账号:密码` |
+| 导出 | VLESS 等协议导出分享链接，SOCKS5 / Mixed 支持四段式文本及 BitBrowser 表格 |
 | IPv6 连接方式 | 客户端连接原 VPS 的 IPv4 / 域名，每条代理绑定各自的 IPv6 出口 |
 
 IPv6 池模式只向选定的网卡添加地址，不修改系统默认路由；每个地址都经过 DAD 和公网出口验证，失败会回滚。VPS 必须有服务商已路由或授权的 IPv6 前缀，随便添加 `/64` 里的地址无法绕过源地址过滤。实现参考了 [help660vip/auto-add-ipv6](https://github.com/help660vip/auto-add-ipv6) 的流程，但用的是内置的 Go 代码，不执行第三方脚本。
 
 ### SD-WAN 组网
 
-把主控和多台受管服务器合并成一个入口：用户只连主控的入口入站（订阅不变），主控在每台服务器上部署 VLESS REALITY（TCP）和 Hysteria2（QUIC）上行通道，按实时延迟走最快的线路，当前线路故障后约 5 秒内切换。**SD-WAN 组网** 页面带网络检测（延迟、抖动、丢包、带宽、内核参数、时钟偏差）和一键调优（BBR / fq 内核参数、协议升级、通道修复、自适应切换容差）。需要主控是完整主控制端，详见 [SD-WAN 智能组网](docs/sd-wan.md)。
+域名选路时，用户流量走「客户端 → 中转 → 固定落地」。已有入站也可在主控转发流量，使用 REALITY 或 Hysteria2 上行通道。完整主控制端提供两种配置的网络检测与管理。[域名选路](docs/sdwan-domain-routing.md) · [SD-WAN 组网](docs/sd-wan.md)
 
 ## 安卓 App
 
@@ -400,19 +368,15 @@ install-openwrt.sh  OpenWrt 安装
 
 ## 更新日志
 
-当前版本 **v1.7.3** 让 sing-box 订阅包含 Xray-core 上 sing-box 能用的节点，没有可用节点时给出说明；v1.7.2 让 sing-box App 可以直接导入用户订阅链接。v1.7.1 新增了代理客户端、飞牛 NAS / OpenWrt 用密钥接入、各协议的节点监测、中转测速，以及安卓 App 的客户端页和检查更新。历次更新见 [CHANGELOG.md](CHANGELOG.md) 和 [GitHub Releases](https://github.com/Hhz0823/1s-ui/releases)。
+v1.8.0 新增入口域名选路、SOCKS5 批量转 VLESS、协议高级配置和 Linux 单文件安装器。[版本说明](.github/release-notes/v1.8.0.md) · [历次更新](CHANGELOG.md)
 
 ---
 
 ## English
 
-1S-UI is a proxy server panel built on sing-box, with Xray-core available per inbound. One package covers three uses:
+1S-UI manages sing-box and Xray-core nodes across multiple servers. Assign a fixed exit to an entry domain and the controller returns a healthy relay based on measured path time and capacity. Clients connect directly to that relay. When a relay becomes unavailable, clients can pick up the new route on their next DNS lookup and reconnect.
 
-- **Single-server panel**: inbounds, users, outbounds, routing, DNS, certificates and subscriptions on one server, with one-click REALITY, Hysteria2, TUIC, AnyTLS and Naive nodes whose links import into v2rayN, v2rayNG, Shadowrocket and PassWall.
-- **Fleet control**: one server becomes the controller and manages the others: live and historical metrics, remote inbound management, batch node creation, IPv6 / SOCKS5 relays, SD-WAN, batch commands and a web terminal. Children connect out to the controller, so they open no extra port, and their nodes keep running when the controller is down.
-- **Home proxy client**: on a fnOS NAS, a home Linux box or an OpenWrt router, it works like PassWall / v2rayN (subscriptions, latency tests, automatic selection, bypass-mainland-China / GFW-list / global modes, a TUN transparent proxy for the LAN, split DNS), switched remotely from the controller and the app. These devices also check nodes and run speed tests from the home network.
-
-An Android app, bound with a monitor key, shows every server of every bound panel, runs speed tests, manages the proxy client of home devices and alerts when a server or node goes down.
+To turn an existing SOCKS5 list into VLESS nodes, open **Outbounds → SOCKS5 to VLESS** or use the same action on a managed server. Paste one `host:port:username:password` per line. Each generated link has its own UUID, listening port and route to the corresponding exit.
 
 ### Install
 
@@ -422,7 +386,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.7.3` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.0` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 
@@ -433,9 +397,9 @@ To add a VPS, click **Server Monitor → Add child server** on the controller, w
 - sing-box inbounds (Mixed, SOCKS, HTTP, Shadowsocks, VMess, Trojan, VLESS, Hysteria2, ShadowTLS, TUIC, Naive, AnyTLS, Direct) and Xray-core inbounds (VLESS, VMess, Trojan, Shadowsocks, SOCKS, HTTP, Mixed, Hysteria2, Dokodemo-door, WireGuard) with XHTTP, RAW, mKCP, gRPC, WebSocket and HTTPUpgrade.
 - One-click VLESS in six modes (REALITY + Vision by default, XHTTP, post-quantum VLESS Encryption, XHTTP downloads through a CDN) and NaiveProxy with a private CA; links are checked against the v2rayN, v2rayNG, Anywhere and PassWall parsers. See the [compatibility table](#一键创建节点) and [docs/quick-create.md](docs/quick-create.md) (Chinese).
 - Proxy and node monitors for SOCKS5 / HTTP proxies and nodes of every protocol, checked from any server or home device; phone-to-server and server-to-server TCP / UDP speed tests.
-- SD-WAN: users connect to the controller, which exits through the fastest REALITY or Hysteria2 uplink on the managed servers and fails over within about five seconds; built-in diagnostics and one-click tuning ([docs/sd-wan.md](docs/sd-wan.md), Chinese).
+- SD-WAN supports DNS-selected relays with fixed exits as well as controller-forwarded inbounds with REALITY or Hysteria2 uplinks ([docs/sd-wan.md](docs/sd-wan.md), Chinese).
 - Per-port traffic, per-user traffic ranking, per-inbound speed limits, monthly caps and client IP limits (sing-box inbounds).
-- BaoTa / 1Panel style UI with 28 themes, in Simplified Chinese, Traditional Chinese, English, Russian, Vietnamese and Persian.
+- Responsive UI with system light and dark modes, in Simplified Chinese, Traditional Chinese, English, Russian, Vietnamese and Persian.
 - OpenWrt: a one-process build of about 50 MB of memory for 11 architectures ([docs/openwrt-lite.md](docs/openwrt-lite.md)).
 - Android app: [download the APK](https://github.com/Hhz0823/1s-ui/releases/latest/download/1s-ui-monitor-android.apk) (Android 8.0+), bind it under **Settings → Frontend & Backend → Mobile monitor app**.
 

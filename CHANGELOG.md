@@ -2,6 +2,13 @@
 
 每个版本的完整说明和下载文件见 [GitHub Releases](https://github.com/Hhz0823/1s-ui/releases)。这里汇总 v1.6.0 以来各版本的更新重点。
 
+## v1.8.0
+
+- 支持为入口域名指定落地，按候选中转的路径探测结果和活动连接数选择 DNS 应答。
+- 支持在本机或受管服务器批量导入 SOCKS5 出口，为每行创建独立的 VLESS 入站、用户和路由。
+- Linux 新装默认启用受支持的双内核，提供单文件安装器、独立 Agent 包和一次性配对命令。
+- 更新面板浅深色界面、移动端导航、SVG 控件和协议高级设置。[完整发布说明](.github/release-notes/v1.8.0.md)
+
 ## v1.7.3
 
 - **sing-box 导入报 `initialize outbound[1]: missing tags`**：用户的节点都跑在 Xray-core 上时，sing-box 配置里一个节点都没有，只剩空的自动选择组。现在 Xray-core 上 sing-box 也能连接的节点（REALITY / TLS 走 TCP、WebSocket、gRPC，VMess、Trojan 等）会按用户的分享链接转换后加入；sing-box 不支持的 XHTTP 和 VLESS Encryption 节点不加入。一个可用节点都没有时，订阅返回一段说明，sing-box 会显示它，而不是给出无效配置。

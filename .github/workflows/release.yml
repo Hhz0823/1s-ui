@@ -9,7 +9,7 @@ on:
       tag:
         description: "发布标签"
         required: true
-        default: "v1.7.3"
+        default: "v1.8.0"
         type: string
 
 permissions:
@@ -258,13 +258,13 @@ jobs:
         working-directory: release-assets
         run: |
           shopt -s nullglob
-          sha256sum -- *.tar.gz *.tar.xz *.run *.ipk > SHA256SUMS && cat SHA256SUMS
+          sha256sum -- *.tar.gz *.tar.xz *.run *.ipk *.apk > SHA256SUMS && cat SHA256SUMS
 
       - name: 发布到当前仓库 Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.vars.outputs.tag }}
-          name: s-ui ${{ steps.vars.outputs.tag }}
+          name: 1S-UI ${{ steps.vars.outputs.tag }}
           body_path: ${{ steps.notes.outputs.path }}
           target_commitish: ${{ github.sha }}
           fail_on_unmatched_files: true
