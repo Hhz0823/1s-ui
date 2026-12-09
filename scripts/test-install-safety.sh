@@ -87,6 +87,40 @@ export SUI_INSTALL_SOURCE_ONLY=1
 source "$installer"
 unset SUI_INSTALL_SOURCE_ONLY
 
+(
+    release=ubuntu
+    MEM_TOTAL_MB=3915
+    INSTALL_XRAY=1
+    command() {
+        [[ "$*" != "-v unzip" ]] && builtin command "$@"
+    }
+    apt_calls=""
+    fail_install=0
+    apt-get() {
+        case " $* " in
+            *" install "*) apt_calls+=" install"; [[ "$*" == *"unzip ca-certificates" && "$fail_install" -eq 0 ]] ;;
+            *" update "*) apt_calls+=" update"; return 0 ;;
+            *) fail "unexpected APT operation" ;;
+        esac
+    }
+    timeout() {
+        [[ "$1 $2" == "90s apt-get" ]] || fail "only the index refresh may be timed out"
+        shift
+        "$@"
+    }
+    install_base >"$tmp_dir/apt-output"
+    assert_eq " install" "$apt_calls" "use existing package index first"
+    grep -q unzip "$tmp_dir/apt-output" || fail "missing dependency was not displayed"
+    apt_calls=""
+    fail_install=1
+    if install_base >/dev/null; then fail "persistent APT failure was ignored"; fi
+    assert_eq " install update install" "$apt_calls" "refresh and retry only once"
+    apt_calls=""
+    MEM_TOTAL_MB=512
+    if install_base >/dev/null; then fail "missing dependency on low memory was ignored"; fi
+    assert_eq " install" "$apt_calls" "avoid index refresh on low memory"
+)
+
 MEMINFO_FILE="$tmp_dir/meminfo"
 PROC_SWAPS_FILE="$tmp_dir/swaps"
 FSTAB_FILE="$tmp_dir/fstab"

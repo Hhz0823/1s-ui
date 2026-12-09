@@ -734,20 +734,17 @@ EOF
 install_base() {
     # Only install missing tools. Never full upgrade. Skip apt update when possible
     # (apt update alone can OOM tiny VPS during install).
-    local need=0
-    for bin in curl tar; do
-        command -v "$bin" >/dev/null 2>&1 || need=1
+    local bin required=(curl tar) packages=()
+    [[ "$INSTALL_XRAY" -eq 1 ]] && required+=(unzip)
+    for bin in "${required[@]}"; do
+        command -v "$bin" >/dev/null 2>&1 || packages+=("$bin")
     done
-    if [[ "$INSTALL_XRAY" -eq 1 ]]; then
-        command -v unzip >/dev/null 2>&1 || need=1
-    fi
-    command -v wget >/dev/null 2>&1 || command -v curl >/dev/null 2>&1 || need=1
-    if [[ "$need" -eq 0 ]]; then
+    if [[ "${#packages[@]}" -eq 0 ]]; then
         echo -e "${green}基础工具已就绪，跳过包管理器安装（省内存）${plain}"
         return 0
     fi
-    local packages=(curl tar ca-certificates)
-    [[ "$INSTALL_XRAY" -eq 1 ]] && packages+=(unzip)
+    echo -e "${yellow}缺少基础工具：${packages[*]}。正在用系统包管理器安装…${plain}"
+    packages+=(ca-certificates)
     case "${release}" in
     centos | almalinux | rocky | oracle)
         yum install -y -q "${packages[@]}"
@@ -762,12 +759,15 @@ install_base() {
         zypper -q install -y "${packages[@]}"
         ;;
     *)
-        # Avoid apt-get update on low RAM unless packages missing
-        if [[ "$MEM_TOTAL_MB" -ge 1500 ]]; then
-            apt-get update -qq 2>/dev/null || true
+        local apt_options=(-o DPkg::Lock::Timeout=30 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=0)
+        local apt_install=(apt-get "${apt_options[@]}" install -y --no-install-recommends)
+        if DEBIAN_FRONTEND=noninteractive "${apt_install[@]}" "${packages[@]}"; then
+            return 0
         fi
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${packages[@]}" \
-            || DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${packages[@]}"
+        [[ "$MEM_TOTAL_MB" -ge 1500 ]] || return 1
+        echo -e "${yellow}安装依赖失败，正在刷新 APT 软件源索引（最多 90 秒）…${plain}"
+        timeout 90s apt-get "${apt_options[@]}" update || echo -e "${yellow}索引刷新未完成，将使用可用索引重试一次。${plain}" >&2
+        DEBIAN_FRONTEND=noninteractive "${apt_install[@]}" "${packages[@]}"
         ;;
     esac
 }
