@@ -28,6 +28,7 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v6.0.2
         with:
+          ref: ${{ inputs.tag || github.ref }}
           submodules: recursive
           fetch-depth: 1
 
@@ -71,6 +72,8 @@ jobs:
     steps:
       - name: 检出仓库
         uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: 设置 Go
         uses: actions/setup-go@v6
@@ -101,6 +104,26 @@ jobs:
         run: |
           set -e
           cd ~/cronet-go
+          # OpenWrt moves older SDKs to its official archive. Download a complete
+          # file before extraction so an HTTP error or partial response fails here.
+          patch naiveproxy/src/get-openwrt.sh <<'PATCH'
+          --- get-openwrt.sh
+          +++ get-openwrt.sh
+          @@ -42,6 +42,11 @@
+           rm -rf $SDK_PATH
+          +archive_url=https://archive.openwrt.org/releases/$release/targets/$target/$subtarget/$SDK_PATH.tar.$tarball_suffix
+          +archive_file=$(mktemp)
+          +trap 'rm -f "$archive_file"' EXIT
+          +curl -fLsS --retry 2 "$SDK_URL" -o "$archive_file" ||
+          +  curl -fLsS --retry 2 "$archive_url" -o "$archive_file"
+           if [ $tarball_suffix = xz ]; then
+          -  curl $SDK_URL | tar xJf -
+          +  tar xJf "$archive_file"
+           elif [ $tarball_suffix = zst ]; then
+          -  curl $SDK_URL | tar --zstd -xf -
+          +  tar --zstd -xf "$archive_file"
+           fi
+          PATCH
           go run ./cmd/build-naive --target=linux/${{ matrix.arch }} --libc=musl download-toolchain
           go run ./cmd/build-naive --target=linux/${{ matrix.arch }} --libc=musl env | while IFS= read -r line; do
             line="${line#export }"
@@ -200,6 +223,7 @@ jobs:
         uses: actions/checkout@v6.0.2
         with:
           fetch-depth: 1
+          ref: ${{ inputs.tag || github.ref }}
           sparse-checkout: |
             .github/release-notes
             scripts
