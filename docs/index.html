@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="1S-UI 是开源的双内核代理与 SD-WAN 管理面板。集中管理服务器、自动选择中转，并将 SOCKS5 出口批量配置为独立的 VLESS 节点。">
+  <title>1S-UI · 代理与 SD-WAN 管理面板</title>
+  <link rel="icon" href="./site/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./site/overview.css">
+  <script src="./site/overview.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">跳到主要内容</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5v.5c0 4-4 5-8 5H6"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7.5" rx="2.5"/><rect x="3" y="13.5" width="18" height="7.5" rx="2.5"/><path d="M7 6.8h.1M7 17.3h.1m6-10.5H17m-4 10.5h4"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h2"/></symbol>
+  </svg>
+  <header class="bar">
+    <nav class="wrap navigation" aria-label="主导航">
+      <a class="brand" href="#top"><img src="./site/mark.svg" alt="" width="33" height="33">1S-UI</a>
+      <div class="nav-links"><a href="#features">功能</a><a href="#preview">面板预览</a><a href="#install">安装</a></div>
+      <a class="repo" href="https://github.com/Hhz0823/1s-ui">GitHub <svg class="icon"><use href="#external"/></svg></a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <a class="version" href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0"><span class="dot"></span> v1.8.0 正式版 <span aria-hidden="true">↗</span></a>
+        <h1 id="hero-title">一个面板，<br><span>管理多台服务器。</span></h1>
+        <p class="intro">集中管理 sing-box 与 Xray-core 节点。为用户指定落地出口，让 <span class="nowrap">SD-WAN</span> 根据延迟和负载选择中转。</p>
+        <div class="actions"><a class="button primary" href="#install"><svg class="icon"><use href="#download"/></svg>安装 1S-UI</a><a class="button outline" href="#preview">查看面板<svg class="icon"><use href="#arrow"/></svg></a></div>
+      </div>
+      <figure class="topology" id="topology">
+        <figcaption><span class="signal" aria-hidden="true"><i></i><i></i><i></i></span>SD-WAN 选路演示</figcaption>
+        <svg class="network" viewBox="0 0 520 282" role="img" aria-labelledby="network-desc">
+          <title id="network-desc">客户端经中转 A 或中转 B 访问同一个固定落地，实线表示所选路径。</title>
+          <defs>
+            <pattern id="dots" width="13" height="13" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#819fc7" opacity=".37"/></pattern>
+            <linearGradient id="slab-top" x2=".85" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#a7ddff"/><stop offset=".5" stop-color="#7eb8fc"/><stop offset="1" stop-color="#498de8"/></linearGradient>
+            <linearGradient id="face" x2="1" y2=".1" gradientUnits="objectBoundingBox"><stop stop-color="#3266bb"/><stop offset="1" stop-color="#4e94ed"/></linearGradient>
+            <linearGradient id="side" x2=".15" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#476fac"/><stop offset="1" stop-color="#243e74"/></linearGradient>
+            <g id="slab"><path d="m-35 0 35-18 35 18-35 18Z" fill="url(#slab-top)" stroke="#abd8ff" stroke-width="1"/><path d="m-35 0 35 18v9l-35-18Z" fill="url(#face)" stroke="#5a91d7" stroke-width=".8"/><path d="M0 18 35 0v9L0 27Z" fill="url(#side)" stroke="#608abc" stroke-width=".8"/><path d="m-27 9 7 3.6m3 1.5 4 2" stroke="#bbebff" stroke-width="1.5" stroke-linecap="round"/></g>
+            <g id="stack"><use href="#slab" y="16"/><use href="#slab"/><g fill="none" stroke="#3572b6" stroke-width="2.2" stroke-linecap="round"><path d="m-12-2 6-3m0 5 6-3m0 5 6-3m0 5 6-3"/></g></g>
+            <g id="end"><path d="m-30 0 30-16L30 0 0 16Z" fill="#5477ad" stroke="#9fc1ed"/><path d="m-30 0 30 16L30 0v7L0 23-30 7Z" fill="#2c4773" stroke="#6587b3"/></g>
+          </defs>
+          <rect width="520" height="282" fill="url(#dots)" />
+          <g class="routes" fill="none" stroke-linejoin="round">
+            <path class="route a" d="m76 142 121-66h83l165 67"/>
+            <path class="route b" d="m76 142 121 65h84l164-64"/>
+          </g>
+          <g transform="translate(70 140)"><use href="#end"/><path d="m-12 0 9-5 6 3-9 5zm11-6 5-3 7 4-5 3z" fill="#cfecff"/></g>
+          <g class="node a" transform="translate(243 62)"><use href="#stack"/></g>
+          <g class="node b" transform="translate(243 194)"><use href="#stack"/></g>
+          <g transform="translate(449 131)"><use href="#end" y="10"/><use href="#end"/><path d="M0 2c-3-2-8-6-8-11a8 8 0 0 1 16 0c0 5-5 9-8 11Z" fill="#a7f2e8"/><circle cy="-9" r="2.7" fill="#345075"/></g>
+          <g class="diagram-label" text-anchor="middle"><text x="70" y="188">客户端</text><text x="449" y="188">固定落地</text></g>
+          <g class="diagram-label"><text x="295" y="51">中转 A</text><text class="metric" x="295" y="68">18 ms</text><text x="295" y="225">中转 B</text><text class="metric" x="295" y="242">32 ms</text></g>
+        </svg>
+        <div class="demo-controls"><span class="route-status" aria-live="polite"><span class="dot"></span><span id="selected">当前使用中转 A</span></span><button id="capacity" type="button" aria-pressed="false" hidden>模拟 A 满载<span class="switch" aria-hidden="true"></span></button></div>
+      </figure>
+    </section>
+
+    <div class="specs wrap"><dl>
+      <div><dt>代理内核</dt><dd>sing-box <span>+</span> <b class="nowrap">Xray-core</b></dd></div>
+      <div><dt>完整主控起步配置</dt><dd>1 核 <span>/</span> 512 MiB</dd></div>
+      <div><dt>Linux 安装器</dt><dd>7 种架构</dd></div>
+    </dl></div>
+
+    <section class="section wrap" id="features" aria-labelledby="features-title">
+      <h2 id="features-title">从接入服务器，到交付节点</h2>
+      <div class="cards">
+        <article><svg class="feature-icon"><use href="#server"/></svg><h3>统一管理服务器</h3><p>用一次性配对命令接入子服务器，在主控查看状态、编辑入站，按协议配置传输与 TLS。</p><a href="https://github.com/Hhz0823/1s-ui#纳管服务器和设备">接入指南 <svg class="icon"><use href="#arrow"/></svg></a></article>
+        <article><svg class="feature-icon"><use href="#branch"/></svg><h3>域名自动选路</h3><p>为入口域名绑定落地和候选中转。客户端直连选中的中转，主控负责 DNS 应答和路径探测。</p><a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/sdwan-domain-routing.md">配置域名选路 <svg class="icon"><use href="#arrow"/></svg></a></article>
+        <article><svg class="feature-icon"><use href="#layers"/></svg><h3>SOCKS5 转 VLESS</h3><p>每行导入一个出口，每批最多 100 行。每条 VLESS 链接有独立的 UUID、监听端口和对应的 SOCKS5 出口。</p><a href="https://github.com/Hhz0823/1s-ui#简介">查看导入方式 <svg class="icon"><use href="#arrow"/></svg></a></article>
+      </div>
+    </section>
+
+    <section class="preview-section section" id="preview" aria-labelledby="preview-title">
+      <div class="wrap"><div class="section-head"><div><h2 id="preview-title">面板预览</h2><p>在网络总览中查看入口域名、当前中转和固定落地。</p></div>
+        <div class="segments" role="group" aria-label="预览截图外观" hidden><button type="button" data-mode="light" aria-pressed="true">浅色</button><button type="button" data-mode="dark" aria-pressed="false">深色</button></div>
+      </div>
+      <figure class="screenshot"><a id="full-preview" href="./screenshots/overview-light.png" aria-label="打开原尺寸面板截图"><picture><source id="dark-shot" media="(prefers-color-scheme: dark)" srcset="./screenshots/overview-dark.png"><img src="./screenshots/overview-light.png" width="1280" height="840" loading="lazy" alt="1S-UI 网络总览，演示域名绑定了一个落地和两台中转"></picture></a></figure></div>
+    </section>
+
+    <section class="install section wrap" id="install" aria-labelledby="install-title">
+      <div><h2 id="install-title">安装 1S-UI</h2><p>在使用 systemd 的 Linux 服务器上，以 root 身份执行命令。安装完成后按终端给出的地址打开设置向导。</p>
+        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0">下载 v1.8.0 安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui#安装">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
+      </div>
+      <div class="terminal"><div class="terminal-head"><span>Linux · Bash</span><button type="button" id="copy" hidden><svg class="icon"><use href="#copy-icon"/></svg><span>复制命令</span></button></div>
+        <pre><code id="command">curl -fL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.0/install.sh -o /tmp/1s-ui-install.sh &amp;&amp; bash /tmp/1s-ui-install.sh v1.8.0</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap"><a class="brand" href="#top"><img src="./site/mark.svg" width="25" height="25" alt="">1S-UI</a><a href="https://github.com/Hhz0823/1s-ui/blob/main/LICENSE">GPL-3.0</a><a href="https://github.com/Hhz0823/1s-ui/releases">版本记录</a></div></footer>
+</body>
+</html>

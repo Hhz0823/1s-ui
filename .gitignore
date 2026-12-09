@@ -44,6 +44,7 @@ windows/sui-*.exe
 !docs/screenshots/*.png
 *.html
 !frontend/index.html
+!docs/index.html
 tmp_*
 
 !scripts/test-panel-integration.py

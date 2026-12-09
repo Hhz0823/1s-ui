@@ -2,7 +2,7 @@
 
 1S-UI 是面向多台 VPS 的代理与 SD-WAN 管理面板，基于 [S-UI](https://github.com/alireza0/s-ui) 开发。你可以在同一个网页里绑定服务器、选择落地出口、创建节点，并查看每台中转的延迟与负载。支持 sing-box 和 Xray-core，Linux 面板直接提供网页与 API，无需安装 Nginx。
 
-[下载 v1.8.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0) · [安装与升级](#安装) · [更新日志](CHANGELOG.md) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
+[项目介绍页](https://hhz0823.github.io/1s-ui/) · [下载 v1.8.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.0) · [安装与升级](#安装) · [更新日志](CHANGELOG.md) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
 
 ## 简介
 
