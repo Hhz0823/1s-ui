@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -33,7 +34,10 @@ type browserTerminal struct {
 }
 
 // agentSession holds a live WebSocket to a remote agent for control + telemetry.
+var errDNSRelayTransport = errors.New("DNS relay leases require WSS")
+
 type agentSession struct {
+	secure       bool
 	nodeID       uint
 	conn         *websocket.Conn
 	writeMu      sync.Mutex
@@ -94,9 +98,9 @@ var (
 	agentLatencies = map[uint][]agentLatencySample{}
 )
 
-func (s *AgentService) RegisterSession(nodeID uint, conn *websocket.Conn) (context.Context, func()) {
+func (s *AgentService) RegisterSession(nodeID uint, conn *websocket.Conn, secure bool) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	session := &agentSession{
+	session := &agentSession{secure: secure,
 		nodeID:     nodeID,
 		conn:       conn,
 		pending:    make(map[string]chan agent.CommandResult),
@@ -494,6 +498,9 @@ func (s *AgentService) DispatchRPC(nodeID uint, method string, payload interface
 	if session == nil {
 		return nil, common.NewError("managed server is offline or not connected via WebSocket")
 	}
+	if method == agent.RPCMethodDNSRelayLease && !session.secure {
+		return nil, errDNSRelayTransport
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -565,7 +572,7 @@ func validAgentRPCMethod(method string) bool {
 		agent.RPCMethodPanelAccess,
 		agent.RPCMethodSdwanProvision,
 		agent.RPCMethodSdwanRemove,
-		agent.RPCMethodSdwanDiagnose,
+		agent.RPCMethodSdwanDiagnose, agent.RPCMethodDNSRelayLease,
 		agent.RPCMethodSdwanTune,
 		agent.RPCMethodProxyProbe,
 		agent.RPCMethodSpeedtestStart,

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -111,11 +110,10 @@ func (s *Server) Start() (err error) {
 	if err != nil {
 		return err
 	}
-	port, err := config.GetAPIPort()
+	listenAddr, err := s.settingService.PanelListenAddress()
 	if err != nil {
 		return err
 	}
-	listenAddr := net.JoinHostPort(config.GetAPIListen(), strconv.Itoa(port))
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return err
@@ -130,7 +128,7 @@ func (s *Server) Start() (err error) {
 		logger.Warning("local managed-node control is unavailable: ", err)
 	}
 
-	logger.Info("API server run http on ", listener.Addr())
+	logger.Info("Panel HTTP server listening on ", listener.Addr())
 	go func() {
 		if serveErr := s.httpServer.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			logger.Error("API server stopped: ", serveErr)

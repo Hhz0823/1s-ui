@@ -15,7 +15,7 @@
         <v-alert type="warning" variant="tonal" density="compact" class="mb-3">{{ $t('monitorApp.showOnce') }}</v-alert>
         <v-row>
           <v-col cols="12" md="auto" class="text-center">
-            <QrcodeVue :value="bindCode" :size="220" :margin="1" style="border-radius: .75rem" />
+            <QrcodeVue render-as="svg" :value="bindCode" :size="220" :margin="1" style="border-radius: .75rem" />
           </v-col>
           <v-col cols="12" md>
             <v-text-field :model-value="panelUrl" :label="$t('monitorApp.panelUrl')" readonly hide-details class="mb-3"

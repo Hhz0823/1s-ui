@@ -1,16 +1,71 @@
 <template>
-  <LogVue v-model="logModal.visible" :control="logModal" :visible="logModal.visible" />
-  <Backup v-model="backupModal.visible" :control="backupModal" :visible="backupModal.visible" />
-  <UsageStats v-model:visible="usageStatsModal.visible" />
+  <LogVue v-model="logModal.visible" :control="logModal" :visible="logModal.visible" activator="#dashboard-logs" />
+  <Backup v-model="backupModal.visible" :control="backupModal" :visible="backupModal.visible" activator="#dashboard-backup" />
+  <UsageStats v-model:visible="usageStatsModal.visible" activator="#dashboard-usage" />
   <div class="dash">
+    <header class="dash-heading">
+      <h1>{{ $t('ops.overview') }}</h1>
+      <div class="dash-card__tools">
+        <v-btn id="dashboard-logs" size="small" variant="outlined" prepend-icon="mdi-text-box-outline">{{ $t('basic.log.title') }}</v-btn>
+        <v-btn id="dashboard-usage" size="small" variant="outlined" prepend-icon="mdi-chart-box-outline">{{ $t('main.stats.title') }}</v-btn>
+        <v-btn id="dashboard-backup" size="small" variant="outlined" prepend-icon="mdi-backup-restore">{{ $t('main.backup.title') }}</v-btn>
+      </div>
+    </header>
+
+    <FleetOverview v-if="profile !== 'client'" />
     <section class="dash-card">
       <header class="dash-card__head">
-        <span class="dash-card__title">{{ $t('dash.overview') }}</span>
-        <div class="dash-card__tools">
-          <v-btn size="small" variant="text" prepend-icon="mdi-backup-restore" @click="backupModal.visible = true">{{ $t('main.backup.title') }}</v-btn>
-          <v-btn size="small" variant="text" prepend-icon="mdi-text-box-outline" @click="logModal.visible = true">{{ $t('basic.log.title') }}</v-btn>
-          <v-btn size="small" variant="text" prepend-icon="mdi-chart-box-outline" @click="usageStatsModal.visible = true">{{ $t('main.stats.title') }}</v-btn>
+        <h2 class="dash-card__title">{{ $t('dash.cores') }}</h2>
+      </header>
+      <div class="dash-core">
+        <div class="dash-core__head">
+          <span class="dash-core__name">sing-box</span>
+          <v-chip size="small" variant="flat" :color="status.sbd == null ? 'default' : status.sbd.running ? 'success' : 'error'">
+            {{ status.sbd == null ? '—' : status.sbd.running ? $t('main.info.runningYes') : $t('main.info.runningNo') }}
+          </v-chip>
+          <v-spacer />
+          <v-btn v-if="canManage && status.sbd" size="small" variant="text" color="warning" prepend-icon="mdi-restart" :loading="loading" @click="restartSingbox">
+            {{ $t('actions.restartSb') }}
+          </v-btn>
         </div>
+        <div class="dash-core__stats">
+          <span>{{ $t('main.info.memory') }} <b>{{ HumanReadable.sizeFormat(status.sbd?.stats?.Alloc) }}</b></span>
+          <span>{{ $t('main.info.threads') }} <b>{{ status.sbd?.stats?.NumGoroutine ?? '-' }}</b></span>
+          <span>{{ $t('main.info.uptime') }} <b>{{ HumanReadable.formatSecond(status.sbd?.stats?.Uptime) }}</b></span>
+          <span>{{ $t('online') }} <b>{{ onlineSummary }}</b></span>
+        </div>
+      </div>
+      <div v-if="!isOpenWrtLite" class="dash-core">
+        <div class="dash-core__head">
+          <span class="dash-core__name">Xray-core</span>
+          <v-chip size="small" variant="flat" :color="xrayState.color">{{ xrayState.text }}</v-chip>
+          <v-spacer />
+          <v-btn v-if="canManage && status.xry?.disabled" size="small" variant="text" color="primary" prepend-icon="mdi-cog-outline" @click="goXraySettings">
+            {{ $t('setting.xrayEnable') }}
+          </v-btn>
+          <v-btn v-else-if="canManage && status.xry?.has_inbounds === false" size="small" variant="text" color="primary" prepend-icon="mdi-plus-circle-outline" @click="goXrayInbound">
+            {{ $t('setting.xrayAddInbound') }}
+          </v-btn>
+          <template v-else-if="canManage && status.xry">
+            <v-btn size="small" variant="text" :color="status.xry?.running ? 'warning' : 'success'" :prepend-icon="status.xry?.running ? 'mdi-restart' : 'mdi-play-circle-outline'" :loading="loading" @click="restartXray">
+              {{ status.xry?.running ? $t('actions.restartXray') : $t('setting.xrayStart') }}
+            </v-btn>
+            <v-btn v-if="status.xry?.running" size="small" variant="text" color="error" prepend-icon="mdi-stop-circle-outline" :loading="loading" @click="stopXray">
+              {{ $t('setting.xrayStop') }}
+            </v-btn>
+          </template>
+        </div>
+        <div class="dash-core__stats">
+          <span>{{ $t('main.info.uptime') }} <b>{{ HumanReadable.formatSecond(status.xry?.stats?.Uptime) }}</b></span>
+          <span v-if="status.xry?.path" :title="status.xry?.path">Bin <b>{{ shortPath(status.xry?.path) }}</b></span>
+          <span v-if="status.xry?.last_error" class="text-error" :title="status.xry?.last_error">{{ shortText(status.xry?.last_error) }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="overview.length" class="dash-card">
+      <header class="dash-card__head">
+        <h2 class="dash-card__title">{{ $t('ops.proxyOverview') }}</h2>
       </header>
       <div class="dash-overview">
         <router-link v-for="item in overview" :key="item.key" :to="item.to" class="dash-stat">
@@ -22,7 +77,7 @@
 
     <section class="dash-card">
       <header class="dash-card__head">
-        <span class="dash-card__title">{{ $t('dash.status') }}</span>
+        <h2 class="dash-card__title">{{ $t('ops.localResources') }}</h2>
       </header>
       <div class="dash-gauges">
         <RingGauge
@@ -40,7 +95,7 @@
     <div class="dash-grid">
       <section class="dash-card dash-grid__main">
         <header class="dash-card__head">
-          <span class="dash-card__title">{{ $t('dash.monitor') }}</span>
+          <h2 class="dash-card__title">{{ $t('ops.localMonitor') }}</h2>
           <div class="dash-tabs" role="tablist">
             <button
               v-for="tab in monitorTabs"
@@ -75,8 +130,8 @@
       <div class="dash-grid__side">
         <section class="dash-card">
           <header class="dash-card__head">
-            <span class="dash-card__title">{{ $t('dash.system') }}</span>
-            <v-btn icon="mdi-refresh" size="small" variant="text" :title="$t('actions.update')" @click="loadSystem" />
+            <h2 class="dash-card__title">{{ $t('dash.system') }}</h2>
+            <v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="loadSystem" />
           </header>
           <dl class="dash-info">
             <template v-for="row in systemRows" :key="row.label">
@@ -89,55 +144,7 @@
           </dl>
         </section>
 
-        <section class="dash-card">
-          <header class="dash-card__head">
-            <span class="dash-card__title">{{ $t('dash.cores') }}</span>
-          </header>
-          <div class="dash-core">
-            <div class="dash-core__head">
-              <span class="dash-core__name">sing-box</span>
-              <v-chip size="small" variant="flat" :color="status.sbd?.running ? 'success' : 'error'">
-                {{ status.sbd?.running ? $t('main.info.runningYes') : $t('main.info.runningNo') }}
-              </v-chip>
-              <v-spacer />
-              <v-btn size="small" variant="text" color="warning" prepend-icon="mdi-restart" :loading="loading" @click="restartSingbox">
-                {{ $t('actions.restartSb') }}
-              </v-btn>
-            </div>
-            <div class="dash-core__stats">
-              <span>{{ $t('main.info.memory') }} <b>{{ HumanReadable.sizeFormat(status.sbd?.stats?.Alloc) }}</b></span>
-              <span>{{ $t('main.info.threads') }} <b>{{ status.sbd?.stats?.NumGoroutine ?? '-' }}</b></span>
-              <span>{{ $t('main.info.uptime') }} <b>{{ HumanReadable.formatSecond(status.sbd?.stats?.Uptime) }}</b></span>
-              <span>{{ $t('online') }} <b>{{ onlineSummary }}</b></span>
-            </div>
-          </div>
-          <div v-if="!isOpenWrtLite" class="dash-core">
-            <div class="dash-core__head">
-              <span class="dash-core__name">Xray-core</span>
-              <v-chip size="small" variant="flat" :color="xrayState.color">{{ xrayState.text }}</v-chip>
-              <v-spacer />
-              <v-btn v-if="status.xry?.disabled" size="small" variant="text" color="primary" prepend-icon="mdi-cog-outline" @click="goXraySettings">
-                {{ $t('setting.xrayEnable') }}
-              </v-btn>
-              <v-btn v-else-if="status.xry?.has_inbounds === false" size="small" variant="text" color="primary" prepend-icon="mdi-plus-circle-outline" @click="goXrayInbound">
-                {{ $t('setting.xrayAddInbound') }}
-              </v-btn>
-              <template v-else>
-                <v-btn size="small" variant="text" :color="status.xry?.running ? 'warning' : 'success'" :prepend-icon="status.xry?.running ? 'mdi-restart' : 'mdi-play-circle-outline'" :loading="loading" @click="restartXray">
-                  {{ status.xry?.running ? $t('actions.restartXray') : $t('setting.xrayStart') }}
-                </v-btn>
-                <v-btn v-if="status.xry?.running" size="small" variant="text" color="error" prepend-icon="mdi-stop-circle-outline" :loading="loading" @click="stopXray">
-                  {{ $t('setting.xrayStop') }}
-                </v-btn>
-              </template>
-            </div>
-            <div class="dash-core__stats">
-              <span>{{ $t('main.info.uptime') }} <b>{{ HumanReadable.formatSecond(status.xry?.stats?.Uptime) }}</b></span>
-              <span v-if="status.xry?.path" :title="status.xry?.path">Bin <b>{{ shortPath(status.xry?.path) }}</b></span>
-              <span v-if="status.xry?.last_error" class="text-error" :title="status.xry?.last_error">{{ shortText(status.xry?.last_error) }}</span>
-            </div>
-          </div>
-        </section>
+
       </div>
     </div>
   </div>
@@ -149,6 +156,7 @@ import { HumanReadable } from '@/plugins/utils'
 import Data from '@/store/modules/data'
 import RingGauge from '@/components/dashboard/RingGauge.vue'
 import MonitorChart from '@/components/dashboard/MonitorChart.vue'
+import FleetOverview from '@/components/dashboard/FleetOverview.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useTheme } from 'vuetify'
 import { i18n, locale } from '@/locales'
@@ -247,23 +255,20 @@ onBeforeUnmount(() => {
 })
 
 // ---- Overview ----
+const profile = computed(() => Data().controllerMode.profile)
+const canManage = computed(() => profile.value !== 'monitor')
 const overview = computed(() => {
   const data = Data()
+  if (data.controllerMode?.profile === 'monitor') return []
   const clients: any[] = data.clients || []
   const traffic = clients.reduce((sum, client) => sum + Number(client.up || 0) + Number(client.down || 0), 0)
-  const servers = Number(data.controllerMode?.agent_count || 0)
-  const items = [
+  return [
     { key: 'inbounds', icon: 'mdi-arrow-down-bold-circle-outline', label: t('pages.inbounds'), value: (data.inbounds || []).length, to: '/inbounds' },
     { key: 'clients', icon: 'mdi-account-group-outline', label: t('pages.clients'), value: clients.length, to: '/clients' },
     { key: 'online', icon: 'mdi-account-check-outline', label: t('dash.onlineUsers'), value: data.onlines?.user?.length || 0, to: '/clients' },
     { key: 'outbounds', icon: 'mdi-arrow-up-bold-circle-outline', label: t('pages.outbounds'), value: (data.outbounds || []).length, to: '/outbounds' },
     { key: 'traffic', icon: 'mdi-swap-vertical-bold', label: t('dash.userTraffic'), value: traffic > 0 ? HumanReadable.sizeFormat(traffic) : '0', to: '/user-traffic' },
   ]
-  if (data.controllerMode?.profile !== 'client' || servers > 0) {
-    items.push({ key: 'servers', icon: 'mdi-server-network', label: t('pages.agents'), value: servers, to: '/agents' })
-  }
-  if (data.controllerMode?.profile === 'monitor') return items.filter(item => item.key === 'servers')
-  return items
 })
 
 // ---- Status gauges ----
@@ -310,7 +315,7 @@ const percent = (value: number) => `${Math.round(value)}%`
 const monitor = computed(() => {
   const colors = theme.current.value.colors
   const first = String(colors.primary)
-  const second = String(colors.warning)
+  const second = String(colors.info)
   switch (monitorTab.value) {
     case 'dio':
       return {
@@ -402,6 +407,7 @@ const onlineSummary = computed(() => {
 
 const xrayState = computed(() => {
   const xry = status.value.xry
+  if (!xry) return { color: 'default', text: '—' }
   if (xry?.disabled) return { color: 'warning', text: t('setting.xrayDisabled') }
   if (xry?.running) return { color: 'success', text: t('main.info.runningYes') }
   if (xry?.has_inbounds === false) return { color: 'warning', text: t('setting.xrayNotConfigured') }
@@ -460,15 +466,31 @@ const shortText = (text?: string) => {
 <style scoped>
 .dash {
   display: grid;
-  gap: 16px;
+  gap: var(--ops-gap);
+}
+
+.dash-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding-block: 6px 8px;
+}
+
+.dash-heading h1 {
+  font-size: clamp(1.75rem, 3.2vw, 2.625rem);
+  font-weight: 720;
+  letter-spacing: -0.045em;
+  line-height: 1.16;
 }
 
 .dash-card {
   min-width: 0;
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.09);
-  border-radius: var(--app-surface-radius, 8px);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  background: var(--ops-surface);
+  border: 1px solid var(--ops-border);
+  border-radius: var(--ops-radius);
+  box-shadow: var(--ops-card-shadow);
 }
 
 :global(.ui-style--glass) .dash-card,
@@ -484,14 +506,14 @@ const shortText = (text?: string) => {
   gap: 12px;
   min-height: 50px;
   padding: 6px 12px 6px 20px;
-  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.07);
+  border-bottom: 1px solid var(--ops-border);
 }
 
 .dash-card__title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 1rem;
+  font-weight: 680;
   color: rgb(var(--v-theme-on-surface));
 }
 
@@ -499,10 +521,16 @@ const shortText = (text?: string) => {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
 }
 
-.dash-card__tools :deep(.v-btn),
+.dash-card__tools :deep(.v-btn) {
+  color: var(--ops-muted);
+  background: var(--ops-surface);
+  border-color: var(--ops-border);
+  border-radius: var(--app-control-radius, 10px);
+}
+
 .dash-core__head :deep(.v-btn) {
   min-width: 0 !important;
   min-height: 32px !important;

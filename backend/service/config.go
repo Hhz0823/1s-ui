@@ -43,19 +43,29 @@ type ConfigRevisionConflictError struct {
 }
 
 func (e *ConfigRevisionConflictError) Error() string {
-	return "configuration changed on the managed server; reload before saving"
+	return "configuration changed; reload before saving"
 }
 
+// ConfigApplyError means the database transaction committed before a follow-up operation failed.
+type ConfigApplyError struct{ Err error }
+
+func (e *ConfigApplyError) Error() string { return e.Err.Error() }
+func (e *ConfigApplyError) Unwrap() error { return e.Err }
+
 type SingBoxConfig struct {
-	Log          json.RawMessage   `json:"log"`
-	Dns          json.RawMessage   `json:"dns"`
-	Ntp          json.RawMessage   `json:"ntp"`
-	Inbounds     []json.RawMessage `json:"inbounds"`
-	Outbounds    []json.RawMessage `json:"outbounds"`
-	Services     []json.RawMessage `json:"services"`
-	Endpoints    []json.RawMessage `json:"endpoints"`
-	Route        json.RawMessage   `json:"route"`
-	Experimental json.RawMessage   `json:"experimental"`
+	Log                  json.RawMessage   `json:"log"`
+	Dns                  json.RawMessage   `json:"dns"`
+	Ntp                  json.RawMessage   `json:"ntp"`
+	Inbounds             []json.RawMessage `json:"inbounds"`
+	Outbounds            []json.RawMessage `json:"outbounds"`
+	Services             []json.RawMessage `json:"services"`
+	Endpoints            []json.RawMessage `json:"endpoints"`
+	Route                json.RawMessage   `json:"route"`
+	Experimental         json.RawMessage   `json:"experimental"`
+	Certificate          json.RawMessage   `json:"certificate,omitempty"`
+	CertificateProviders json.RawMessage   `json:"certificate_providers,omitempty"`
+	HTTPClients          json.RawMessage   `json:"http_clients,omitempty"`
+	NetworkNamespaces    json.RawMessage   `json:"network_namespaces,omitempty"`
 }
 
 func NewConfigService(singCore *core.Core) *ConfigService {
@@ -125,6 +135,9 @@ func (s *ConfigService) GetConfigWithDB(data string, db *gorm.DB) (*[]byte, erro
 	}
 	applySdwanConfig(db, &singboxConfig)
 	applyProxyClientConfig(db, &singboxConfig)
+	if err = applyLandingRoutes(db, &singboxConfig); err != nil {
+		return nil, err
+	}
 	rawConfig, err := json.MarshalIndent(singboxConfig, "", "  ")
 	if err != nil {
 		return nil, err
@@ -247,42 +260,6 @@ func (s *ConfigService) restartSingBoxCore() error {
 	return nil
 }
 
-func (s *ConfigService) restartCoreWithConfig(config json.RawMessage) error {
-	startCoreMu.Lock()
-	if startCoreInProgress {
-		startCoreMu.Unlock()
-		return common.NewError("core operation already in progress")
-	}
-	startCoreInProgress = true
-	startCoreMu.Unlock()
-	defer func() {
-		startCoreMu.Lock()
-		startCoreInProgress = false
-		startCoreMu.Unlock()
-	}()
-	if xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning()) {
-		return s.ensureXrayCore(false, false)
-	}
-
-	if corePtr.IsRunning() {
-		if err := corePtr.Stop(); err != nil {
-			logger.Error("restart sing-box err (stop):", err.Error())
-			return err
-		}
-	}
-	rawConfig, err := s.GetConfig(string(config))
-	if err != nil {
-		logger.Error("restart sing-box err (get config):", err.Error())
-		return err
-	}
-	if err := s.startSingBox(*rawConfig); err != nil {
-		logger.Error("restart sing-box err (start):", err.Error())
-		return err
-	}
-	logger.Info("sing-box restarted with new config")
-	return s.ensureXrayCore(false, false)
-}
-
 func (s *ConfigService) StopCore() error {
 	var result error
 	if xrayPtr != nil {
@@ -364,7 +341,8 @@ func (s *ConfigService) ensureXrayCore(restart bool, manual bool) error {
 	if err != nil {
 		return err
 	}
-	if !hasXray {
+	// An installed concurrent core can wait for its first inbound without opening a port.
+	if !hasXray && (isSingboxOnlyRuntime() || config.IsXrayOnDemand()) {
 		if xrayPtr.IsRunning() {
 			return s.stopXrayCoreAndRestoreSingBox()
 		}
@@ -579,7 +557,10 @@ func (s *ConfigService) SaveWithRevision(expected uint64, obj string, act string
 	}
 	objs, err := s.saveLocked(obj, act, data, initUsers, loginUser, hostname)
 	if err != nil {
-		return nil, current, err
+		if len(objs) != 0 {
+			current, _ = s.CurrentRevision()
+		}
+		return objs, current, err
 	}
 	current, err = s.CurrentRevision()
 	return objs, current, err
@@ -599,7 +580,9 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	frontendEntryChanged := false
 	clearTrafficStats := false
 	statsPersistenceLocked := false
-	var configData json.RawMessage
+	var oldSingBoxConfig *[]byte
+	configOperation := false
+	singBoxChanged := false
 
 	db := database.GetDB()
 	tx := db.Begin()
@@ -608,6 +591,13 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	}
 	committed := false
 	defer func() {
+		if configOperation {
+			defer func() {
+				startCoreMu.Lock()
+				startCoreInProgress = false
+				startCoreMu.Unlock()
+			}()
+		}
 		if statsPersistenceLocked {
 			statsPersistenceMu.Unlock()
 		}
@@ -615,7 +605,18 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 			if rollbackErr := tx.Rollback().Error; rollbackErr != nil && err == nil {
 				err = rollbackErr
 			}
-			if err != nil && runtimeMayHaveChanged && corePtr != nil && corePtr.IsRunning() {
+			if singBoxChanged {
+				var restoreErr error
+				if oldSingBoxConfig != nil {
+					restoreErr = s.restoreSingBoxConfig(*oldSingBoxConfig)
+				} else if corePtr.IsRunning() {
+					restoreErr = corePtr.Stop()
+				}
+				if restoreErr != nil {
+					logger.Error("restore sing-box after failed config save:", restoreErr)
+					err = common.NewErrorf("%v; failed to restore sing-box: %v", err, restoreErr)
+				}
+			} else if err != nil && runtimeMayHaveChanged && corePtr != nil && corePtr.IsRunning() {
 				if restoreErr := s.restartSingBoxCore(); restoreErr != nil {
 					logger.Error("restore core after failed save:", restoreErr)
 					err = common.NewErrorf("%v; failed to restore core: %v", err, restoreErr)
@@ -654,6 +655,12 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	case "outbounds":
 		runtimeMayHaveChanged = true
 		err = s.OutboundService.Save(tx, act, data)
+		if err == nil && act == "edit" {
+			var edit struct{ ID uint }
+			if err = json.Unmarshal(data, &edit); err == nil {
+				restartWithConfig, err = usesLanding(tx, edit.ID, false)
+			}
+		}
 	case "services":
 		runtimeMayHaveChanged = true
 		err = s.ServicesService.Save(tx, act, data)
@@ -665,8 +672,6 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		if err != nil {
 			return nil, err
 		}
-		configData = make(json.RawMessage, len(data))
-		copy(configData, data)
 		restartWithConfig = true
 	case "settings":
 		frontendEntryChanged, err = frontendEntrySettingsChanged(data)
@@ -707,6 +712,47 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		return nil, err
 	}
 
+	if restartWithConfig {
+		var newConfig *[]byte
+		source := ""
+		if obj == "config" {
+			source = string(data)
+		}
+		if newConfig, err = s.GetConfigWithDB(source, tx); err != nil {
+			return nil, err
+		}
+		if err = core.ValidateConfig(*newConfig); err != nil {
+			return nil, err
+		}
+		startCoreMu.Lock()
+		if startCoreInProgress {
+			startCoreMu.Unlock()
+			return nil, common.NewError("core operation already in progress")
+		}
+		startCoreInProgress = true
+		configOperation = true
+		startCoreMu.Unlock()
+		singBoxRunning := corePtr != nil && corePtr.IsRunning()
+		exclusiveXray := xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning())
+		if corePtr != nil && !exclusiveXray && (!config.IsSkipCore() || singBoxRunning) {
+			if singBoxRunning {
+				oldSingBoxConfig, err = s.GetConfig("")
+				if err != nil {
+					return nil, err
+				}
+			}
+			singBoxChanged = true
+			if singBoxRunning {
+				if err = corePtr.Stop(); err != nil {
+					return nil, err
+				}
+			}
+			if err = s.startSingBoxWithDB(*newConfig, tx); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	if err = tx.Commit().Error; err != nil {
 		return nil, err
 	}
@@ -719,15 +765,14 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	LastUpdate.Store(time.Now().UnixMilli())
 	if frontendEntryChanged {
 		if err = MarkFrontendEntryApplyRequired(); err != nil {
-			return nil, common.NewErrorf("settings saved, but the frontend entry could not be marked for apply: %v", err)
+			return objs, &ConfigApplyError{common.NewErrorf("settings saved, but the frontend entry could not be marked for apply: %v", err)}
 		}
 	}
 
 	if restartWithConfig {
-		if config.IsSkipCore() && (corePtr == nil || !corePtr.IsRunning()) {
-			logger.Info("configuration saved in safe mode; proxy core remains stopped")
-		} else {
-			err = s.restartCoreWithConfig(configData)
+		if singBoxChanged {
+			logger.Info("sing-box restarted with new config")
+			err = s.ensureXrayCore(false, false)
 		}
 	} else if corePtr != nil && !corePtr.IsRunning() {
 		if shouldReloadRunningXray(restartXray, xrayPtr != nil && xrayPtr.IsRunning()) {
@@ -744,7 +789,7 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		err = s.RestartXrayCoreIfNeeded()
 	}
 	if err != nil {
-		return nil, common.NewErrorf("configuration saved, but core update failed: %v", err)
+		return objs, &ConfigApplyError{common.NewErrorf("configuration saved, but core update failed: %v", err)}
 	}
 	return objs, nil
 }

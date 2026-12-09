@@ -2,368 +2,216 @@ package database
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/cmd/migration"
 	"github.com/Hhz0823/1s-ui/config"
-	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
-	"github.com/Hhz0823/1s-ui/util/common"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
+var importMu sync.Mutex
+
 func GetDb(exclude string) ([]byte, error) {
-	exclude_changes, exclude_stats := false, false
+	temp, err := os.CreateTemp("", config.GetName()+"-backup-*.db")
+	if err != nil {
+		return nil, err
+	}
+	path := temp.Name()
+	defer os.Remove(path)
+	if err := temp.Close(); err != nil {
+		return nil, err
+	}
+	// A SQLite snapshot preserves all tables and sees one consistent version
+	// even while the panel is writing traffic statistics into WAL.
+	if err := db.Exec("VACUUM INTO ?", path).Error; err != nil {
+		return nil, err
+	}
+	if err := trimDatabaseBackup(path, exclude); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path)
+}
+
+func trimDatabaseBackup(path, exclude string) error {
+	tables := make(map[string]bool)
 	for _, table := range strings.Split(exclude, ",") {
-		if table == "changes" {
-			exclude_changes = true
-		} else if table == "stats" {
-			exclude_stats = true
-		}
+		tables[strings.TrimSpace(table)] = true
 	}
-
-	tempFile, err := os.CreateTemp("", config.GetName()+"-backup-*.db")
+	if !tables["stats"] && !tables["changes"] {
+		return nil
+	}
+	backup, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: gormlogger.Discard})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	dbPath := tempFile.Name()
-	if err = tempFile.Close(); err != nil {
-		return nil, err
-	}
-	defer os.Remove(dbPath)
-
-	backupDb, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
+	sqlDB, err := backup.DB()
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	err = backupDb.AutoMigrate(
-		&model.Setting{},
-		&model.Tls{},
-		&model.TlsAuthority{},
-		&model.Inbound{},
-		&model.Outbound{},
-		&model.Service{},
-		&model.Endpoint{},
-		&model.User{},
-		&model.Tokens{},
-		&model.Stats{},
-		&model.Client{},
-		&model.Changes{},
-		&model.RelayPool{},
-		&model.ProxyMonitor{},
-		&model.ProxyClientSubscription{},
-		&model.ProxyClientNode{},
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	var settings []model.Setting
-	var tls []model.Tls
-	var tlsAuthorities []model.TlsAuthority
-	var inbound []model.Inbound
-	var outbound []model.Outbound
-	var services []model.Service
-	var endpoint []model.Endpoint
-	var users []model.User
-	var tokens []model.Tokens
-	var clients []model.Client
-	var stats []model.Stats
-	var changes []model.Changes
-	var relayPools []model.RelayPool
-	var proxyMonitors []model.ProxyMonitor
-	var clientSubscriptions []model.ProxyClientSubscription
-	var clientNodes []model.ProxyClientNode
-
-	// Perform scans and handle errors
-	if err := db.Model(&model.Setting{}).Scan(&settings).Error; err != nil {
-		return nil, err
-	} else if len(settings) > 0 {
-		if err := backupDb.Save(settings).Error; err != nil {
-			return nil, err
+	defer sqlDB.Close()
+	if tables["stats"] {
+		if err := backup.Exec("DELETE FROM stats").Error; err != nil {
+			return err
 		}
 	}
-	if err := db.Model(&model.Tls{}).Scan(&tls).Error; err != nil {
-		return nil, err
-	} else if len(tls) > 0 {
-		if err := backupDb.Save(tls).Error; err != nil {
-			return nil, err
+	if tables["changes"] {
+		if err := backup.Exec("DELETE FROM changes").Error; err != nil {
+			return err
 		}
 	}
-	if err := db.Model(&model.TlsAuthority{}).Scan(&tlsAuthorities).Error; err != nil {
-		return nil, err
-	} else if len(tlsAuthorities) > 0 {
-		if err := backupDb.Save(tlsAuthorities).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.Inbound{}).Scan(&inbound).Error; err != nil {
-		return nil, err
-	} else if len(inbound) > 0 {
-		if err := backupDb.Save(inbound).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.Outbound{}).Scan(&outbound).Error; err != nil {
-		return nil, err
-	} else if len(outbound) > 0 {
-		if err := backupDb.Save(outbound).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.Service{}).Scan(&services).Error; err != nil {
-		return nil, err
-	} else if len(services) > 0 {
-		if err := backupDb.Save(services).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.Endpoint{}).Scan(&endpoint).Error; err != nil {
-		return nil, err
-	} else if len(endpoint) > 0 {
-		if err := backupDb.Save(endpoint).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.User{}).Scan(&users).Error; err != nil {
-		return nil, err
-	} else if len(users) > 0 {
-		if err := backupDb.Save(users).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.Tokens{}).Scan(&tokens).Error; err != nil {
-		return nil, err
-	} else if len(tokens) > 0 {
-		if err := backupDb.Save(tokens).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.Client{}).Scan(&clients).Error; err != nil {
-		return nil, err
-	} else if len(clients) > 0 {
-		if err := backupDb.Save(clients).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.RelayPool{}).Scan(&relayPools).Error; err != nil {
-		return nil, err
-	} else if len(relayPools) > 0 {
-		if err := backupDb.Save(relayPools).Error; err != nil {
-			return nil, err
-		}
-	}
-	// Proxy monitors are settings; their check history stays out of backups.
-	if err := db.Model(&model.ProxyMonitor{}).Scan(&proxyMonitors).Error; err != nil {
-		return nil, err
-	} else if len(proxyMonitors) > 0 {
-		if err := backupDb.Save(proxyMonitors).Error; err != nil {
-			return nil, err
-		}
-	}
-
-	// The proxy client's subscriptions and nodes (with their links).
-	if err := db.Model(&model.ProxyClientSubscription{}).Scan(&clientSubscriptions).Error; err != nil {
-		return nil, err
-	} else if len(clientSubscriptions) > 0 {
-		if err := backupDb.Save(clientSubscriptions).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := db.Model(&model.ProxyClientNode{}).Scan(&clientNodes).Error; err != nil {
-		return nil, err
-	} else if len(clientNodes) > 0 {
-		if err := backupDb.CreateInBatches(clientNodes, 100).Error; err != nil {
-			return nil, err
-		}
-	}
-
-	if !exclude_stats {
-		if err := db.Model(&model.Stats{}).Scan(&stats).Error; err != nil {
-			return nil, err
-		}
-		if len(stats) > 0 {
-			if err := backupDb.Save(stats).Error; err != nil {
-				return nil, err
-			}
-		}
-	}
-	if !exclude_changes {
-		if err := db.Model(&model.Changes{}).Scan(&changes).Error; err != nil {
-			return nil, err
-		}
-		if len(changes) > 0 {
-			if err := backupDb.Save(changes).Error; err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	// Update WAL
-	err = backupDb.Exec("PRAGMA wal_checkpoint;").Error
-	if err != nil {
-		return nil, err
-	}
-
-	bdb, _ := backupDb.DB()
-	bdb.Close()
-
-	// Open the file for reading
-	file, err := os.Open(dbPath)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-
-	// Read the file contents
-	fileContents, err := io.ReadAll(file)
-	if err != nil {
-		return nil, err
-	}
-
-	return fileContents, nil
+	// Remove the deleted rows from the backup file as well as from its tables.
+	return backup.Exec("VACUUM").Error
 }
 
 func ImportDB(file multipart.File) error {
-	// Check if the file is a SQLite database
-	isValidDb, err := IsSQLiteDB(file)
+	importMu.Lock()
+	defer importMu.Unlock()
+	valid, err := IsSQLiteDB(file)
 	if err != nil {
-		return common.NewErrorf("Error checking db file format: %v", err)
+		return fmt.Errorf("check database format: %w", err)
 	}
-	if !isValidDb {
-		return common.NewError("Invalid db file format")
+	if !valid {
+		return errors.New("invalid SQLite database")
+	}
+	if _, err = file.Seek(0, 0); err != nil {
+		return err
 	}
 
-	// Reset the file reader to the beginning
-	_, err = file.Seek(0, 0)
+	path := config.GetDBPath()
+	staged, err := os.CreateTemp(filepath.Dir(path), ".import-*.db")
 	if err != nil {
-		return common.NewErrorf("Error resetting file reader: %v", err)
+		return err
+	}
+	stagedPath := staged.Name()
+	defer os.Remove(stagedPath)
+	defer removeDBSidecars(stagedPath)
+	_, copyErr := io.Copy(staged, file)
+	if err := errors.Join(copyErr, staged.Close()); err != nil {
+		return fmt.Errorf("stage imported database: %w", err)
+	}
+	if err := validateImport(stagedPath); err != nil {
+		return err
+	}
+	if err := migration.MigrateFile(stagedPath); err != nil {
+		return err
 	}
 
-	// Save the file as temporary file
-	tempPath := fmt.Sprintf("%s.temp", config.GetDBPath())
-	// Remove the existing fallback file (if any) before creating one
-	_, err = os.Stat(tempPath)
-	if err == nil {
-		errRemove := os.Remove(tempPath)
-		if errRemove != nil {
-			return common.NewErrorf("Error removing existing temporary db file: %v", errRemove)
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	var busy, pages, checkpointed int
+	if err := sqlDB.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &pages, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return errors.New("the active database is busy; retry the import")
+	}
+	fallback := path + ".backup-" + time.Now().Format("20060102-150405.000000000")
+	if err := sqlDB.Close(); err != nil {
+		return errors.Join(err, OpenDB(path))
+	}
+	if err := removeDBSidecars(path); err != nil {
+		return errors.Join(err, OpenDB(path))
+	}
+	if err := os.Rename(path, fallback); err != nil {
+		return errors.Join(err, OpenDB(path))
+	}
+	if err := os.Rename(stagedPath, path); err != nil {
+		if restoreErr := os.Rename(fallback, path); restoreErr != nil {
+			return errors.Join(err, fmt.Errorf("restore %s: %w", fallback, restoreErr))
+		}
+		return errors.Join(err, OpenDB(path))
+	}
+	if err := InitDB(path); err != nil {
+		if db != nil {
+			if candidate, dbErr := db.DB(); dbErr == nil {
+				_ = candidate.Close()
+			}
+		}
+		sidecarErr := removeDBSidecars(path)
+		if restoreErr := os.Rename(fallback, path); restoreErr != nil {
+			return errors.Join(err, sidecarErr, fmt.Errorf("restore %s: %w", fallback, restoreErr))
+		}
+		return errors.Join(err, sidecarErr, OpenDB(path))
+	}
+
+	logger.Info("database imported; previous database saved at ", fallback)
+	return SendSighup()
+}
+
+func validateImport(path string) error {
+	candidate, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: gormlogger.Discard})
+	if err != nil {
+		return fmt.Errorf("open imported database: %w", err)
+	}
+	sqlDB, err := candidate.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	for _, table := range []string{"settings", "clients", "inbounds"} {
+		if !candidate.Migrator().HasTable(table) {
+			return fmt.Errorf("panel database table %q is missing", table)
 		}
 	}
-	// Create the temporary file
-	tempFile, err := os.Create(tempPath)
-	if err != nil {
-		return common.NewErrorf("Error creating temporary db file: %v", err)
+	var result string
+	if err := sqlDB.QueryRow("PRAGMA quick_check").Scan(&result); err != nil {
+		return err
 	}
-	defer tempFile.Close()
-
-	// Remove temp file before returning
-	defer os.Remove(tempPath)
-
-	// Close old DB
-	old_db, _ := db.DB()
-	old_db.Close()
-
-	// Save uploaded file to temporary file
-	_, err = io.Copy(tempFile, file)
-	if err != nil {
-		return common.NewErrorf("Error saving db: %v", err)
+	if result != "ok" {
+		return fmt.Errorf("database integrity check failed: %s", result)
 	}
+	return nil
+}
 
-	// Check if we can init db or not
-	newDb, err := gorm.Open(sqlite.Open(tempPath), &gorm.Config{})
-	if err != nil {
-		return common.NewErrorf("Error checking db: %v", err)
-	}
-	newDb_db, _ := newDb.DB()
-	newDb_db.Close()
-
-	// Backup the current database for fallback
-	fallbackPath := fmt.Sprintf("%s.backup", config.GetDBPath())
-	// Remove the existing fallback file (if any)
-	_, err = os.Stat(fallbackPath)
-	if err == nil {
-		errRemove := os.Remove(fallbackPath)
-		if errRemove != nil {
-			return common.NewErrorf("Error removing existing fallback db file: %v", errRemove)
+func removeDBSidecars(path string) error {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
-	// Move the current database to the fallback location
-	err = os.Rename(config.GetDBPath(), fallbackPath)
-	if err != nil {
-		return common.NewErrorf("Error backing up temporary db file: %v", err)
-	}
-
-	// Remove the temporary file before returning
-	defer os.Remove(fallbackPath)
-
-	// Move temp to DB path
-	err = os.Rename(tempPath, config.GetDBPath())
-	if err != nil {
-		errRename := os.Rename(fallbackPath, config.GetDBPath())
-		if errRename != nil {
-			return common.NewErrorf("Error moving db file and restoring fallback: %v", errRename)
-		}
-		return common.NewErrorf("Error moving db file: %v", err)
-	}
-
-	// Migrate DB
-	migration.MigrateDb()
-	err = InitDB(config.GetDBPath())
-	if err != nil {
-		errRename := os.Rename(fallbackPath, config.GetDBPath())
-		if errRename != nil {
-			return common.NewErrorf("Error migrating db and restoring fallback: %v", errRename)
-		}
-		return common.NewErrorf("Error migrating db: %v", err)
-	}
-
-	// Restart app
-	err = SendSighup()
-	if err != nil {
-		return common.NewErrorf("Error restarting app: %v", err)
-	}
-
 	return nil
 }
 
 func IsSQLiteDB(file io.Reader) (bool, error) {
 	signature := []byte("SQLite format 3\x00")
 	buf := make([]byte, len(signature))
-	_, err := file.Read(buf)
-	if err != nil {
+	if _, err := io.ReadFull(file, buf); err != nil {
 		return false, err
 	}
 	return bytes.Equal(buf, signature), nil
 }
 
 func SendSighup() error {
-	// Get the current process
 	process, err := os.FindProcess(os.Getpid())
 	if err != nil {
 		return err
 	}
-
-	// Send SIGHUP to the current process
 	go func() {
 		time.Sleep(3 * time.Second)
+		var signalErr error
 		if runtime.GOOS == "windows" {
-			err = process.Kill()
+			signalErr = process.Kill()
 		} else {
-			err = process.Signal(syscall.SIGHUP)
+			signalErr = process.Signal(syscall.SIGHUP)
 		}
-		if err != nil {
-			logger.Error("send signal SIGHUP failed:", err)
+		if signalErr != nil {
+			logger.Error("send signal SIGHUP failed:", signalErr)
 		}
 	}()
 	return nil

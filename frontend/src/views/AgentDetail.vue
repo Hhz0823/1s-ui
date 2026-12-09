@@ -31,7 +31,7 @@
             @keydown.enter="router.push(`/agents/${item.id}`)"
           >
             <i class="status-dot" :class="item.online ? 'dot-online' : 'dot-offline'" />
-            <span v-if="flagEmoji(item.region)">{{ flagEmoji(item.region) }}</span>
+            <span v-if="flagEmoji(item.region)"><RegionFlag :region="item.region" /></span>
             <span class="server-sidebar__name">{{ item.name }}</span>
           </div>
         </template>
@@ -43,12 +43,14 @@
         <v-btn icon="mdi-arrow-left" variant="text" :title="$t('agent.backServers')" @click="router.push('/agents')" />
         <div class="detail-identity">
           <div class="identity-title">
-            <span v-if="flagEmoji(node?.region)" class="identity-flag">{{ flagEmoji(node?.region) }}</span>
+            <span v-if="flagEmoji(node?.region)" class="identity-flag"><RegionFlag :region="node?.region" /></span>
             <h1 class="adaptive-ink">{{ node?.name || ('#' + nodeId) }}</h1>
             <span v-if="node" class="status-badge" :class="node.online ? 'status-badge--on' : 'status-badge--off'">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
           </div>
           <div class="identity-sub">
             <span class="adaptive-ink" dir="ltr">{{ node?.report.hostname || node?.remote_ip || '-' }}</span>
+            <span v-if="node">{{ $t('review.heartbeat') }} · {{ node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '—' }}</span>
+            <router-link v-if="node" :to="{ path: '/proxy-monitors', query: { server: node.id } }">{{ $t('review.checks') }}</router-link>
             <PriceTags v-if="node" :node="node" />
           </div>
         </div>
@@ -206,22 +208,13 @@
 </template>
 
 <script lang="ts" setup>
+import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { push } from 'notivue'
-import { Line } from 'vue-chartjs'
+import Line from '@/components/dashboard/SvgLineChart.vue'
 import { useTheme } from 'vuetify'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Tooltip,
-  Legend,
-  Filler,
-} from 'chart.js'
 import { i18n } from '@/locales'
 import type { AgentMetricPoint, AgentNode } from '@/types/agents'
 import { fetchBackendObject as api, resolveBackendWebSocketUrl } from '@/utils/backend'
@@ -234,7 +227,6 @@ import {
   bytes, ewma, flagEmoji, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, Filler)
 
 const { t } = useI18n()
 const route = useRoute()
@@ -605,7 +597,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .detail-layout { display: flex; align-items: flex-start; gap: 16px; }
-.server-sidebar { position: sticky; top: 8px; flex: 0 0 240px; max-height: calc(100dvh - 32px); display: flex; flex-direction: column; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); overflow: hidden; }
+.server-sidebar { position: sticky; top: 8px; flex: 0 0 240px; max-height: calc(100dvh - 32px); display: flex; flex-direction: column; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); overflow: hidden; }
 .server-sidebar__title { padding: 12px 14px; font-weight: 600; font-size: 0.9rem; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .server-sidebar__list { overflow-y: auto; padding-bottom: 6px; }
 .server-sidebar__group { position: sticky; top: 0; z-index: 1; padding: 6px 14px; font-size: 0.72rem; font-weight: 600; color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.08); backdrop-filter: blur(6px); }
@@ -614,42 +606,42 @@ onBeforeUnmount(() => {
 .server-sidebar__item--active { border-left-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.12); color: rgb(var(--v-theme-primary)); font-weight: 600; }
 .server-sidebar__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.agent-detail-page { flex: 1 1 auto; min-width: 0; display: grid; gap: 14px; padding-bottom: 8px; }
+.agent-detail-page { flex: 1 1 auto; min-width: 0; display: grid; gap: var(--ops-gap); padding-bottom: 8px; }
 :global(.app-main:has(.agent-detail-page)) { height: 100dvh; min-height: 0; overflow-y: auto !important; overscroll-behavior-y: contain; scrollbar-gutter: stable; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
 .detail-header { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .detail-identity { min-width: 0; display: grid; gap: 4px; }
 .identity-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .identity-flag { font-size: 1.5rem; line-height: 1; }
-.identity-title h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.35rem; font-weight: 700; letter-spacing: 0; }
+.identity-title h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -0.025em; }
 .identity-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: rgba(var(--v-theme-on-surface), 0.62); font-size: 0.8rem; }
 .detail-actions, .control-actions, .control-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .status-badge { padding: 1px 8px; border-radius: 4px; font-size: 0.74rem; font-weight: 500; white-space: nowrap; }
-.status-badge--on { color: #218358; background: rgba(48, 164, 108, 0.16); }
-.status-badge--off { color: #ce2c31; background: rgba(229, 72, 77, 0.16); }
+.status-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
+.status-badge--off { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.12); }
 .status-dot { flex-shrink: 0; display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .dot-online { background: rgb(var(--v-theme-success)); }
 .dot-offline { background: rgb(var(--v-theme-error)); }
 
-.details-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; padding: 16px 18px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
+.details-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; padding: 16px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .details-item { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .details-item--wide { grid-column: 1 / -1; }
 .details-item > span { font-size: 0.78rem; font-weight: 600; }
 .details-item > strong { font-size: 0.86rem; font-weight: 400; color: rgba(var(--v-theme-on-surface), 0.78); word-break: break-word; }
 .details-item > small { font-size: 0.72rem; color: rgba(var(--v-theme-on-surface), 0.55); }
 
-.live-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 14px 18px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
+.live-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 14px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .live-fact { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; }
 .live-fact > span { color: rgba(var(--v-theme-on-surface), 0.6); }
 .live-fact > strong { font-weight: 500; }
 .core-line { display: flex; gap: 6px; }
 .core-line span { padding: 0 5px; border-radius: 4px; font-size: 0.68rem; color: rgba(var(--v-theme-on-surface), 0.45); background: rgba(var(--v-theme-on-surface), 0.07); }
-.core-line span.on { color: #218358; background: rgba(48, 164, 108, 0.16); }
+.core-line span.on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
 
 .detail-tabs { border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .range-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; overflow-x: auto; }
 .smooth-switch { flex: 0 0 auto; }
 .chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.chart-panel, .control-panel { min-width: 0; padding: 14px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
+.chart-panel, .control-panel { min-width: 0; padding: 14px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .chart-panel--large { grid-column: 1 / -1; }
 .chart-panel header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
 .chart-panel header span { color: rgba(var(--v-theme-on-surface), 0.65); font-size: 0.82rem; }
@@ -657,7 +649,7 @@ onBeforeUnmount(() => {
 .chart-body { height: 200px; }
 .chart-body--tall { height: 300px; }
 .ping-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.ping-stats > div { padding: 12px 14px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); display: flex; flex-direction: column; gap: 2px; }
+.ping-stats > div { padding: 12px 14px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); display: flex; flex-direction: column; gap: 2px; }
 .ping-stats span { font-size: 0.78rem; color: rgba(var(--v-theme-on-surface), 0.6); }
 .ping-stats strong { font-weight: 500; }
 .control-panel { margin-top: 14px; }

@@ -145,6 +145,16 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 				return err
 			}
 		}
+		if inbound.RuntimeCore() == model.CoreTypeSingBox {
+			raw, marshalErr := inbound.MarshalJSON()
+			if marshalErr != nil {
+				return marshalErr
+			}
+			if err = core.ValidateInboundJSON(raw); err != nil {
+				return err
+			}
+		}
+
 		var oldTag string
 		oldCoreType := model.CoreTypeSingBox
 		if act == "edit" {
@@ -155,6 +165,15 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 			}
 			oldTag = oldInbound.Tag
 			oldCoreType = oldInbound.RuntimeCore()
+			if oldTag != inbound.Tag || oldCoreType != inbound.RuntimeCore() {
+				bound, e := usesLanding(tx, inbound.Id, true)
+				if e != nil {
+					return e
+				}
+				if bound {
+					return common.NewError("remove the SD-WAN landing binding before renaming the entry or changing its core")
+				}
+			}
 			// Usage is counted by the stats job; the editor never sets it.
 			inbound.TrafficUsed = oldInbound.TrafficUsed
 			inbound.TrafficPeriodStart = oldInbound.TrafficPeriodStart

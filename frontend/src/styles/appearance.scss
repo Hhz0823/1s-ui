@@ -1,0 +1,208 @@
+// Vuetify resolves the active light/dark palette before these tokens are used.
+// Host the tokens above #app so teleported fields and menus use the same colors.
+:root {
+  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif;
+  --ui-radius-card: 14px;
+  --ui-radius-control: 10px;
+  --ui-duration: 220ms;
+  --ui-ease: cubic-bezier(.2, .7, .2, 1);
+  --ui-gutter: clamp(16px, 3vw, 40px);
+  --ui-inset: clamp(20px, 2.7vw, 34px);
+  --ui-stat-size: clamp(1.875rem, 1.25rem + 1.5vw, 2.5rem);
+  --ui-stat-label: .75rem;
+  --ui-title: clamp(1.75rem, 1.3rem + 1.5vw, 2.375rem);
+  --ui-body: 1rem;
+  --ui-leading: 1.5;
+  --ui-bg: rgb(var(--v-theme-background));
+  --ui-surface: rgb(var(--v-theme-surface));
+  --ui-label: rgb(var(--v-theme-on-surface));
+  --ui-secondary: rgb(var(--v-theme-secondary));
+  --ui-tertiary: rgb(var(--v-theme-tertiary-label, var(--v-theme-secondary)));
+  --ui-accent: rgb(var(--v-theme-primary));
+  --ui-control: rgb(var(--v-theme-control-fill, var(--v-theme-surface)));
+  --ui-separator: rgba(var(--v-theme-on-surface), .12);
+  --ui-shadow: 0 1px 3px rgb(0 0 0 / .035);
+  --ui-segment-fill: var(--ui-surface);
+  --ui-segment-shadow: 0 1px 3px rgb(0 0 0 / .10);
+  --ui-link: var(--ui-accent);
+  --ui-action: var(--ui-accent);
+  --ui-on-action: white;
+  --ui-chrome: var(--ui-surface);
+  --ui-blur: none;
+}
+:root[data-panel-appearance="light"] {
+  --ui-link: color-mix(in srgb, var(--ui-accent) 78%, black);
+  --ui-separator: rgba(0, 0, 0, .06);
+}
+:root[data-panel-appearance="dark"] {
+  --ui-link: color-mix(in srgb, var(--ui-accent) 72%, white);
+  --ui-separator: rgba(255, 255, 255, .08);
+  --ui-shadow: none;
+  --ui-segment-fill: #48484a;
+  --ui-segment-shadow: none;
+}
+:root[data-custom-accent] {
+  --ui-on-action: rgb(var(--v-theme-on-primary));
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root {
+    --ui-chrome: rgba(var(--v-theme-surface), .82);
+    --ui-blur: blur(20px) saturate(140%);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --ui-chrome: var(--ui-surface);
+    --ui-blur: none;
+  }
+}
+@media (prefers-contrast: more) {
+  :root[data-panel-appearance]:not([data-panel-appearance="custom"]) {
+    --ui-secondary: var(--ui-label);
+    --ui-tertiary: var(--ui-label);
+    --ui-action: color-mix(in srgb, var(--ui-accent) 74%, black);
+    --ui-on-action: white;
+    --ui-separator: rgba(var(--v-theme-on-surface), .52);
+  }
+}
+
+// Limit the new component treatment to the system palettes and default panel style.
+// Alternative palettes, custom backdrops and explicitly chosen glass styles remain available.
+html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:not(:where(.ui-style--glass,.ui-style--clear,.ui-style--solid)) {
+  color: var(--ui-label);
+  background: var(--ui-bg);
+  font-family: var(--ui-font);
+  font-weight: 400;
+  font-size: var(--ui-body);
+  line-height: var(--ui-leading);
+  font-optical-sizing: auto;
+  :is(.v-application, .login-page, .setup-page, .v-overlay-container) { font-family: var(--ui-font); }
+  :is(.app-root, .app-main, .setup-page, .login-page) { transition-property: none !important; }
+  :is(.setup-card,.login-card,.v-menu .menu-card) {
+    background: var(--ui-surface) !important;
+    border-color: var(--ui-separator) !important;
+    box-shadow: var(--ui-shadow) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition-property: none !important;
+  }
+  .app-root {
+    --ops-muted: var(--ui-secondary);
+    --ops-border: var(--ui-separator);
+    --ops-radius: var(--app-surface-radius);
+    --ops-card-shadow: var(--ui-shadow);
+    --ops-control-fill: var(--ui-control);
+    --ops-control-shadow: var(--ui-segment-shadow);
+    --ops-chrome-fill: var(--ui-chrome);
+    --ops-chrome-blur: var(--ui-blur);
+    --ops-chrome-edge: var(--ui-separator);
+    --ops-chrome-shadow: var(--ui-shadow);
+  }
+  .app-page {
+    max-width: 1280px !important;
+    padding: clamp(20px, 3vw, 38px) var(--ui-gutter) 40px;
+  }
+  :is(.desk-header,.dash-heading,.monitor-heading,.network-resource-heading,.step-heading) h1,
+  .login-brand { font-size: var(--ui-title); font-weight: 600; line-height: 1.4; letter-spacing: -.025em; }
+  :is(.app-page,.setup-page) h2 { font-weight: 600; line-height: 1.4; }
+  :is(.desk-header,.dash-heading,.monitor-heading,.domain-head,.network-resource-heading,.step-heading) p,
+  .domain-empty,.domain-footnote { color: var(--ui-secondary); line-height: var(--ui-leading); }
+  :is(.domain-panel,.desk-panel,.net-card,.net-metrics,.launch-card,.path-map,.sdwan-settings,.sdwan-item,.dash-card,.stat-card,.node-card,.summary-card,.details-card,.pm-card,.pc-sub-card,.node-table-wrap) {
+    background-color: var(--ui-surface);
+    border-color: var(--ui-separator);
+    border-radius: var(--app-surface-radius);
+    box-shadow: var(--ui-shadow);
+  }
+  :is(.domain-panel,.desk-panel,.path-map,.launch-card,.net-card,.summary-card) { padding: var(--ui-inset); }
+  :is(.stat-card,.node-card,.pm-card) { padding: clamp(16px, 2vw, 24px); }
+  .dash-card__head { padding-inline: var(--ui-inset); }
+  .domain-metrics,.published li,.domain-form { border-color: var(--ui-separator); }
+  .v-dialog .v-card-actions .v-btn.v-btn--variant-outlined.text-primary,
+  .v-btn:is(.v-btn--variant-tonal,.v-btn--variant-outlined).text-primary {
+    background: var(--ui-control) !important;
+    border: 1px solid var(--ui-separator) !important;
+    box-shadow: none !important;
+    .v-btn__underlay { opacity: 0; }
+  }
+  :is(.domain-metrics dd,.net-metric strong,.summary-value,.pm-summary strong) {
+    font-size: var(--ui-stat-size); font-weight: 450; line-height: 1.4;
+    font-variant-numeric: tabular-nums; letter-spacing: -.035em;
+  }
+  :is(.domain-metrics dt,.net-metric > span,.pm-summary > div > span) {
+    font-size: var(--ui-stat-label); color: var(--ui-secondary); font-weight: 500;
+  }
+  .answer small b { color: var(--ui-tertiary); }
+  :is(.top-nav .nav-item--current.v-btn,.mobile-tab--current,.appearance-quick button[aria-pressed="true"]) {
+    background: var(--ui-segment-fill) !important;
+    box-shadow: var(--ui-segment-shadow) !important;
+    font-weight: 600;
+  }
+  .top-nav .nav-item--current.v-btn { color: var(--ui-label) !important; }
+  .nav-brand { font-weight: 600; }
+
+  a:not(.v-btn,.nav-brand,.net-metric,.mobile-tab,.v-list-item,.binding-name) { text-decoration-thickness: 1px; text-underline-offset: .18em; }
+  .gateway-link,.resource-bind,.network-resource-heading a,.net-card header a,.prereqs a { color: var(--ui-link); }
+  :is(.v-btn, .mobile-tab,.appearance-quick button,.theme-tile) {
+    transition: background-color var(--ui-duration) var(--ui-ease), color var(--ui-duration) var(--ui-ease),
+                transform var(--ui-duration) var(--ui-ease), opacity var(--ui-duration) var(--ui-ease) !important;
+  }
+  .v-btn:hover,.theme-tile:hover { transform: none; }
+  :is(.v-btn:not(:disabled,.v-btn--disabled),.mobile-tab,.appearance-quick button,.theme-tile):active {
+    transform: scale(.98) !important; opacity: .9;
+  }
+  .v-btn:is(.bg-primary,.text-primary)::before { background-image: none; }
+  // Existing dialogs use a primary tonal action to confirm and an outlined action to cancel.
+  .v-dialog .v-card-actions .v-btn.v-btn--variant-tonal.text-primary,
+  .v-dialog .v-card-actions .v-btn.bg-primary:is(.v-btn--variant-flat,.v-btn--variant-elevated),
+  .v-btn.bg-primary:is(.v-btn--variant-flat,.v-btn--variant-elevated) {
+    background-color: var(--ui-action) !important;
+    color: var(--ui-on-action) !important;
+  }
+  .v-btn.text-primary,.mobile-tab--current { color: var(--ui-link) !important; }
+  :is(.v-text-field,.v-select,.v-textarea,.v-combobox,.v-autocomplete,.v-file-input) .v-field {
+    background: var(--ui-control) !important;
+    box-shadow: none !important;
+    transition: border-color var(--ui-duration) var(--ui-ease), box-shadow var(--ui-duration) var(--ui-ease) !important;
+  }
+  :is(.v-text-field,.v-select,.v-textarea,.v-combobox,.v-autocomplete,.v-file-input) .v-field--focused:not(.v-field--error) {
+    border-color: var(--ui-accent) !important;
+    box-shadow: 0 0 0 2px rgba(var(--v-theme-primary), .24) !important;
+  }
+  .v-field:not(.v-field--error,.v-field--disabled) .v-field-label { color: var(--ui-secondary) !important; opacity: 1; }
+  .v-field--error { border-color: rgb(var(--v-theme-error)) !important; }
+  :is(a,button,summary,select,[role="tab"],[role="option"],[tabindex]):focus-visible {
+    outline: 2px solid var(--ui-link) !important;
+    outline-offset: -2px;
+  }
+  .app-page .v-card { clip-path: none; }
+  @media (pointer:coarse) {
+    .v-btn:not(.v-btn--icon),.app-bar .action-btn,.app-page .v-btn--icon,.domain-paths summary { min-height:44px; }
+    .app-bar .action-btn,.app-page .v-btn--icon { min-width:44px; }
+    .v-field input,.v-field textarea { font-size:1rem; }
+  }
+}
+// Important access preferences take precedence over legacy per-component effects.
+@layer accessibility {
+  @media (prefers-reduced-motion: reduce) {
+    html:root {
+      --ui-duration: 0s;
+      &, *, *::before, *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0s !important;
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+      }
+      :is(.v-btn,.mobile-tab,.theme-tile,.appearance-quick button):active { transform:none !important; }
+    }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) {
+      :is(.app-bar.v-app-bar,.app-drawer.v-navigation-drawer,.mobile-dock__items,.v-menu .v-list,.v-menu .v-card,.v-dialog .v-card) {
+        background: var(--ui-surface) !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+      .v-overlay__scrim { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+    }
+  }
+}

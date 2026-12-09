@@ -71,7 +71,7 @@
         density="compact"
         hide-details
       />
-      <v-text-field v-model="query" class="list-toolbar__search" :placeholder="$t('list.search')" prepend-inner-icon="mdi-magnify" clearable density="compact" hide-details />
+      <v-text-field v-model="query" class="list-toolbar__search" :aria-label="$t('list.search')" :placeholder="$t('list.search')" prepend-inner-icon="mdi-magnify" clearable density="compact" hide-details />
     </div>
   </div>
   <v-data-table
@@ -86,6 +86,10 @@
     :no-data-text="$t('noData')"
     hover
   >
+    <template v-if="(query || '').trim() || stateFilter || groupFilter !== '-'" #no-data>
+      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
+      <v-btn variant="text" size="small" @click="() => { query = ''; stateFilter = ''; groupFilter = '-' }">{{ $t('panelUX.clear') }}</v-btn>
+    </template>
     <template v-slot:item.name="{ item }">
       <div class="list-main" :class="{ 'text-disabled': !item.enable }">{{ item.name }}</div>
       <div v-if="item.desc" class="list-sub">{{ item.desc }}</div>
@@ -246,13 +250,15 @@ const closeModal = () => {
 }
 
 const deleteDialog = ref({ visible: false, loading: false, id: 0, name: '' })
+let deleteRevision: number | null = null
 const requestDelete = (client: any) => {
+  deleteRevision = Data().revision
   deleteDialog.value = { visible: true, loading: false, id: client.id, name: client.name }
 }
 const confirmDelete = async () => {
   deleteDialog.value.loading = true
   try {
-    if (await Data().save("clients", "del", deleteDialog.value.id)) deleteDialog.value.visible = false
+    if (await Data().save("clients", "del", deleteDialog.value.id, undefined, deleteRevision)) deleteDialog.value.visible = false
   } finally {
     deleteDialog.value.loading = false
   }

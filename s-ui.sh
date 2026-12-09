@@ -918,6 +918,7 @@ show_menu() {
 
 if [[ $# > 0 ]]; then
     case $1 in
+    "login-link") shift; exec /usr/local/s-ui/sui login-link "$@" ;;
     "start")
         check_install 0 && start s-ui 0
         ;;

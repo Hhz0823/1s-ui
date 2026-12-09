@@ -232,38 +232,17 @@
 <script lang="ts" setup>
 import Data from '@/store/modules/data'
 import Dial from '@/components/Dial.vue'
-import { computed, ref, onBeforeMount } from 'vue'
-import { Config, Ntp } from '@/types/config'
+import { computed, ref } from 'vue'
+import { Ntp } from '@/types/config'
+import { useConfigDraft } from '@/utils/configDraft'
 import { FindDiff } from '@/plugins/utils'
 
-const oldConfig = ref({})
-const loading = ref(false)
-
-const appConfig = computed((): Config => {
-  return <Config> Data().config
-})
-
-onBeforeMount(async () => {
-  loading.value = true
-  while (Data().lastLoad == 0) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  oldConfig.value = JSON.parse(JSON.stringify(Data().config))
-  loading.value = false
-})
+const { appConfig, oldConfig, loading, saveConfig } = useConfigDraft()
 
 const stateChange = computed(() => {
   return FindDiff.deepCompare(appConfig.value,oldConfig.value)
 })
 
-const saveConfig = async () => {
-  loading.value = true
-  const success = await Data().save("config", "set", appConfig.value)
-  if (success) {
-    oldConfig.value = JSON.parse(JSON.stringify(Data().config))
-    loading.value = false
-  }
-}
 
 const inboundTags = computed((): string[] => {
   return [...Data().inbounds?.map((i:any) => i.tag), ...Data().endpoints?.filter((e:any) => e.listen_port > 0).map((e:any) => e.tag)]

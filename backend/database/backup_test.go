@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestGetDbIncludesServicesAndTokens(t *testing.T) {
+func TestGetDbIncludesManagedNodesAndServices(t *testing.T) {
 	dbDir := t.TempDir()
 	t.Setenv("SUI_DB_FOLDER", dbDir)
 	if err := InitDB(filepath.Join(dbDir, "source.db")); err != nil {
@@ -38,6 +38,11 @@ func TestGetDbIncludesServicesAndTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := GetDB().Create(&relayPool).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	agent := model.AgentNode{Name: "backup-agent"}
+	if err := GetDB().Create(&agent).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,4 +80,9 @@ func TestGetDbIncludesServicesAndTokens(t *testing.T) {
 	if relayCount != 1 {
 		t.Fatalf("relay pool count = %d, want 1", relayCount)
 	}
+	var agentCount int64
+	if err := backupDB.Model(&model.AgentNode{}).Where("id = ?", agent.Id).Count(&agentCount).Error; err != nil || agentCount != 1 {
+		t.Fatalf("agent count = %d, want 1: %v", agentCount, err)
+	}
+
 }

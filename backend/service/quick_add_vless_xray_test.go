@@ -294,6 +294,8 @@ func TestQuickAddVlessVariantsCarryTrafficWithRealXray(t *testing.T) {
 			realityPort := localRealityTarget(t)
 			port := freeLocalPort(t)
 			response, err := control.QuickAddLocalInbounds(RemoteQuickAddRequest{
+				Advanced: map[string]any{"streamSettings": map[string]any{"sockopt": map[string]any{"tcpKeepAliveIdle": 45}}},
+
 				CoreType: model.CoreTypeXray, Protocol: "vless", VlessVariant: test.variant,
 				Count: 1, Port: port, PublicHost: "127.0.0.1",
 			}, "admin")

@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -123,6 +124,12 @@ func TestQuickAddXHTTPDownloadsThroughCDN(t *testing.T) {
 				CoreType: model.CoreTypeXray, Protocol: "vless", VlessVariant: variant,
 				Count: 1, Port: port, PublicHost: "127.0.0.1", CDNDomain: fakeCDNDomain, CDNPort: cdnPort,
 			}, "admin")
+			if runtime.GOOS != "linux" {
+				if err == nil || !strings.Contains(err.Error(), "only supported on Linux") {
+					t.Fatalf("expected Linux-only CDN rejection, got %v", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -258,6 +265,9 @@ func TestHostBehindCloudflare(t *testing.T) {
 // TestXHTTPCDNNodeConfiguration checks the Xray configuration of CDN nodes
 // without an Xray binary: the entries hand everything to one XHTTP inbound.
 func TestXHTTPCDNNodeConfiguration(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("CDN downlink requires Linux")
+	}
 	for _, variant := range []string{VlessVariantRealityXHTTP, VlessVariantEncXHTTP} {
 		t.Run(variant, func(t *testing.T) {
 			control := setupXrayQuickAddTest(t, stubXrayBinary(t))

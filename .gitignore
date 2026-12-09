@@ -14,6 +14,7 @@ tmp
 *.tar.gz
 
 # local env files
+.env
 .env.local
 .env.*.local
 
@@ -44,3 +45,5 @@ windows/sui-*.exe
 *.html
 !frontend/index.html
 tmp_*
+
+!scripts/test-panel-integration.py

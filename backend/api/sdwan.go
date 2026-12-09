@@ -82,3 +82,26 @@ func (a *ApiService) PostSdwanOptimize(c *gin.Context) {
 func (a *ApiService) GetSdwanJob(c *gin.Context) {
 	jsonObj(c, a.SdwanService.SdwanJob(), nil)
 }
+
+func (a *ApiService) GetDomainDNS(c *gin.Context) {
+	if e := a.SettingService.RequireControllerMode(); e != nil {
+		jsonObj(c, nil, e)
+		return
+	}
+	jsonObj(c, a.SdwanService.DNSState(), nil)
+}
+func (a *ApiService) SaveDomainDNS(c *gin.Context) {
+	var cfg service.DNSConfig
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	if e := c.ShouldBindJSON(&cfg); e != nil {
+		jsonObj(c, nil, e)
+		return
+	}
+	v, e := a.SdwanService.SaveDNS(cfg)
+	jsonObj(c, v, e)
+}
+func (a *ApiService) DomainDNSLink(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	v, e := a.SdwanService.DNSLink(c.Query("domain"))
+	jsonObj(c, v, e)
+}

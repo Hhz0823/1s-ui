@@ -1,12 +1,11 @@
 <template>
-  <div class="setup-page">
-    <div class="setup-bg-pattern" />
+  <div class="setup-page" :class="themeClasses">
     <main class="setup-shell">
       <v-card class="setup-card" elevation="0">
         <header class="setup-topbar">
           <div class="setup-brand-row">
-            <v-img src="@/assets/logo.svg" :width="44" :height="44" class="setup-logo" />
-            <div><strong>1S-UI</strong><span>{{ $t('setup.guide') }}</span></div>
+            <span class="ops-brand-mark setup-logo" aria-hidden="true"><v-icon icon="mdi-lan-connect" size="24"/></span>
+            <div><strong>1S-UI · SD-WAN</strong><span>{{ $t('setup.guide') }}</span></div>
           </div>
           <v-btn v-if="step < 2" variant="text" size="small" append-icon="mdi-skip-next-outline" @click="skipTutorial">
             {{ $t('setup.skipGuide') }}
@@ -82,8 +81,10 @@
                       prepend-inner-icon="mdi-account-outline"
                       :disabled="adminCreated"
                     />
+                    <v-switch v-model="sshOnly" :disabled="adminCreated" color="primary" :label="$t('installFlow.sshOnly')" hide-details/>
+                    <v-alert v-if="sshOnly" type="info" density="compact" variant="tonal">{{ $t('installFlow.sshHint') }}</v-alert>
                     <v-text-field
-                      v-model="password"
+                      v-if="!sshOnly" v-model="password"
                       :label="$t('setup.password')"
                       :rules="passwordRules"
                       :type="showPassword ? 'text' : 'password'"
@@ -96,7 +97,7 @@
                       @click:append-inner="showPassword = !showPassword"
                     />
                     <v-text-field
-                      v-model="confirmPassword"
+                      v-if="!sshOnly" v-model="confirmPassword"
                       :label="$t('setup.confirmPassword')"
                       :rules="confirmRules"
                       :type="showPassword ? 'text' : 'password'"
@@ -165,7 +166,7 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue'
-import { useLocale } from 'vuetify'
+import { useLocale, useTheme } from 'vuetify'
 import { useRouter } from 'vue-router'
 import { i18n, languages } from '@/locales'
 import HttpUtil from '@/plugins/httputil'
@@ -174,11 +175,13 @@ import { fetchBackendObject, resolveFrontendUrl } from '@/utils/backend'
 type PanelRole = 'client' | 'full' | 'monitor'
 
 const router = useRouter()
+const { themeClasses } = useTheme()
 const locale = useLocale()
 const form = ref<any>(null)
 const step = ref(0)
 const role = ref<PanelRole>('client')
 const username = ref('')
+const sshOnly=ref(false)
 const password = ref('')
 const confirmPassword = ref('')
 const controllerURL = ref('')
@@ -207,13 +210,12 @@ const usernameRules = [
   (value: string) => charCount(value?.trim()) <= 64 || i18n.global.t('setup.usernameRule'),
 ]
 const passwordRules = [
-  (value: string) => charCount(value) >= 8 || i18n.global.t('setup.passwordRule'),
-  (value: string) => charCount(value) <= 128 || i18n.global.t('setup.passwordRule'),
+  (value: string) => charCount(value) >= 8 || i18n.global.t('installFlow.password'),
 ]
 const confirmRules = [(value: string) => value === password.value || i18n.global.t('setup.confirmRule')]
 const controllerRules = [(value: string) => !value?.trim() || /^https?:\/\/[^\s]+$/i.test(value.trim()) || i18n.global.t('setup.controllerRule')]
 
-const skipTutorial = () => { role.value = 'client'; step.value = 2 }
+const skipTutorial = () => { step.value = 2 }
 const enterPanel = () => router.replace('/')
 
 const submit = async () => {
@@ -225,8 +227,9 @@ const submit = async () => {
   if (!adminCreated.value) {
     const response = await HttpUtil.post('api/setup', {
       username: username.value.trim(),
-      password: password.value,
-      confirmPassword: confirmPassword.value,
+      authMode: sshOnly.value?'ssh':'password',
+      password: sshOnly.value?'':password.value,
+      confirmPassword: sshOnly.value?'':confirmPassword.value,
     })
     if (!response.success) {
       loading.value = false
@@ -265,6 +268,7 @@ const changeLocale = (value: any) => {
 
 onMounted(async () => {
   const response = await HttpUtil.get('api/setup-status')
+  if(response.obj?.required && ['client','monitor','full'].includes(response.obj.profile)) role.value=response.obj.profile
   checking.value = false
   if (response.success && response.obj?.required === false) {
     await router.replace(response.obj?.authenticated ? '/' : '/login')
@@ -283,31 +287,21 @@ onMounted(async () => {
   padding: 24px;
   background: rgb(var(--v-theme-background));
 }
-.setup-bg-pattern {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(var(--v-theme-primary), 0.08), transparent 44%),
-    linear-gradient(90deg, rgba(var(--v-theme-on-surface), 0.035) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(var(--v-theme-on-surface), 0.035) 1px, transparent 1px);
-  background-size: auto, 44px 44px, 44px 44px;
-}
 .setup-shell { position: relative; z-index: 1; width: min(100%, 780px); }
 .setup-card {
   overflow: hidden;
   border: 1px solid rgba(var(--v-theme-on-surface), 0.1) !important;
-  border-radius: 8px !important;
-  background: rgba(var(--v-theme-surface), 0.9) !important;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.12), inset 0 1px rgba(255, 255, 255, 0.45) !important;
-  backdrop-filter: blur(18px) saturate(135%);
+  border-radius: var(--app-dialog-radius,16px) !important;
+  background: var(--ui-surface) !important;
+  box-shadow: var(--ui-shadow) !important;
+  backdrop-filter: none !important;
 }
 .setup-topbar { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 22px; }
 .setup-brand-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .setup-brand-row div { display: grid; min-width: 0; }
 .setup-brand-row strong { font-size: 1.1rem; }
 .setup-brand-row span { color: rgba(var(--v-theme-on-surface), 0.58); font-size: 0.76rem; }
-.setup-logo { flex: 0 0 auto; }
+.setup-logo { --ops-mark-size: 40px; flex: 0 0 auto; }
 .setup-content { min-height: 430px; padding: 30px 38px 22px !important; }
 .setup-step { display: grid; align-content: center; gap: 28px; min-height: 350px; }
 .final-step { align-content: start; gap: 20px; }

@@ -6,11 +6,9 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/urltest"
 	"github.com/sagernet/sing-box/option"
+	N "github.com/sagernet/sing/common/network"
 )
-
-var urlTestHistory = urltest.NewHistoryStorage()
 
 type OutboundDelay struct {
 	Delay uint16
@@ -39,6 +37,15 @@ func (c *Core) runningGroup(tag string) (adapter.OutboundGroup, error) {
 	return group, nil
 }
 
+func selectedGroupTag(group adapter.OutboundGroup) string {
+	for _, network := range []string{N.NetworkTCP, N.NetworkUDP} {
+		if outbound := group.Selected(network); outbound != nil {
+			return outbound.Tag()
+		}
+	}
+	return ""
+}
+
 // GroupStatus returns the member currently selected by a group outbound and
 // the latest delay sing-box measured for each member.
 func (c *Core) GroupStatus(tag string) (*OutboundGroupStatus, error) {
@@ -46,9 +53,9 @@ func (c *Core) GroupStatus(tag string) (*OutboundGroupStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	status := &OutboundGroupStatus{Now: group.Now(), Members: group.All(), Delays: map[string]OutboundDelay{}}
+	status := &OutboundGroupStatus{Now: selectedGroupTag(group), Members: group.All(), Delays: map[string]OutboundDelay{}}
 	for _, member := range status.Members {
-		if history := urlTestHistory.LoadURLTestHistory(member); history != nil {
+		if history := c.urlHistory.LoadURLTestHistory(member); history != nil {
 			status.Delays[member] = OutboundDelay{Delay: history.Delay, Time: history.Time}
 		}
 	}
@@ -84,7 +91,7 @@ func (c *Core) GroupHeal(tag string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if now := group.Now(); now != "" && urlTestHistory.LoadURLTestHistory(now) != nil {
+	if now := selectedGroupTag(group); now != "" && c.urlHistory.LoadURLTestHistory(now) != nil {
 		return false, nil
 	}
 	checker, ok := group.(groupChecker)
@@ -116,6 +123,20 @@ func ValidateOutboundJSON(raw []byte) error {
 	ensureGlobalCtx()
 	var outbound option.Outbound
 	return outbound.UnmarshalJSONContext(globalCtx, raw)
+}
+
+// ValidateInboundJSON decodes an inbound with the runtime's protocol registry.
+func ValidateInboundJSON(raw []byte) error {
+	ensureGlobalCtx()
+	var inbound option.Inbound
+	return inbound.UnmarshalJSONContext(globalCtx, raw)
+}
+
+// ValidateEndpointJSON decodes an endpoint with the runtime's protocol registry.
+func ValidateEndpointJSON(raw []byte) error {
+	ensureGlobalCtx()
+	var endpoint option.Endpoint
+	return endpoint.UnmarshalJSONContext(globalCtx, raw)
 }
 
 // HasInbound reports whether the running core serves an inbound with tag.

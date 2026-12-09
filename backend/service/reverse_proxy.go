@@ -96,18 +96,18 @@ func reverseProxyPanelSettings() (*ReverseProxyStatus, error) {
 		PanelListen:           strings.TrimSpace(listen),
 		PanelPort:             port,
 		PanelPath:             path,
-		SplitDeployment:       true,
+		SplitDeployment:       config.GetFrontendDir() == "",
 		APIListen:             apiListenAddress(),
 		FrontendApplyRequired: FrontendEntryApplyRequired(),
 	}, nil
 }
 
 func apiListenAddress() string {
-	port, err := config.GetAPIPort()
+	address, err := (&SettingService{}).PanelListenAddress()
 	if err != nil {
 		return "invalid"
 	}
-	return net.JoinHostPort(config.GetAPIListen(), strconv.Itoa(port))
+	return address
 }
 
 func normalizeReverseProxyDomain(value string) (string, error) {
@@ -257,6 +257,10 @@ server {
 }
 
 func renderCaddyReverseProxy(domain string, panelPort int) string {
+	return renderCaddyPublicEntry(domain, net.JoinHostPort("127.0.0.1", strconv.Itoa(panelPort)))
+}
+
+func renderCaddyPublicEntry(domain, upstream string) string {
 	site := ":80"
 	if domain != "" {
 		site = domain
@@ -264,13 +268,17 @@ func renderCaddyReverseProxy(domain string, panelPort int) string {
 	return fmt.Sprintf(`%s
 %s {
 	encode gzip
-	reverse_proxy 127.0.0.1:%d
+	reverse_proxy %s
 }
 %s
-`, reverseProxyManagedBegin, site, panelPort, reverseProxyManagedEnd)
+`, reverseProxyManagedBegin, site, upstream, reverseProxyManagedEnd)
 }
 
 func renderNginxReverseProxy(domain string, panelPort int) string {
+	return renderNginxPublicEntry(domain, net.JoinHostPort("127.0.0.1", strconv.Itoa(panelPort)))
+}
+
+func renderNginxPublicEntry(domain, upstream string) string {
 	serverName := "_"
 	if domain != "" {
 		serverName = domain
@@ -291,11 +299,11 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
-        proxy_pass http://127.0.0.1:%d;
+        proxy_pass http://%s;
     }
 }
 %s
-`, reverseProxyManagedBegin, serverName, panelPort, reverseProxyManagedEnd)
+`, reverseProxyManagedBegin, serverName, upstream, reverseProxyManagedEnd)
 }
 
 func canReplaceReverseProxyConfig(engine string, content []byte) bool {

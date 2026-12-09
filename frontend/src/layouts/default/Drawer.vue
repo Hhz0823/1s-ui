@@ -1,5 +1,6 @@
 <template>
   <v-navigation-drawer
+    id="panel-navigation"
     v-model="showDrawer"
     :temporary="isMobile"
     :expand-on-hover="false"
@@ -7,13 +8,21 @@
     :permanent="!isMobile"
     :width="isMobile ? 280 : 264"
     :rail-width="72"
+    :inert="isMobile && !displayDrawer"
+    :aria-hidden="isMobile && !displayDrawer ? true : undefined"
+    :retain-focus="isMobile"
+    :tag="isMobile ? 'div' : 'nav'"
+    :role="isMobile ? 'dialog' : undefined"
+    :aria-modal="isMobile && displayDrawer ? 'true' : undefined"
+    :aria-label="$t('ops.navigation')"
     class="app-drawer"
     :class="{ 'app-drawer--expanded': expanded || isMobile, 'app-drawer--rail': !expanded && !isMobile }"
+    @keydown.esc="closeMobileDrawer"
   >
     <div class="drawer-header">
       <div class="drawer-logo">
-        <v-img src="@/assets/logo.svg" :width="36" :height="36" />
-        <span class="drawer-brand">1S-UI</span>
+        <span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" size="19" /></span>
+        <span class="drawer-brand">1S-UI · SD-WAN</span>
       </div>
       <v-btn
         v-if="!isMobile"
@@ -21,11 +30,12 @@
         variant="text"
         size="small"
         class="drawer-toggle"
+        :aria-label="$t('ops.navigation')"
         @click.stop="$emit('toggleDrawer')"
       >
         <v-icon :icon="expanded ? 'mdi-chevron-left' : 'mdi-chevron-right'" size="20" />
       </v-btn>
-      <v-btn v-else icon variant="text" size="small" @click.stop="$emit('closeDrawer')">
+      <v-btn v-else ref="mobileClose" icon variant="text" size="small" :aria-label="$t('actions.close')" @click.stop="$emit('closeDrawer')">
         <v-icon icon="mdi-close" size="20" />
       </v-btn>
     </div>
@@ -98,7 +108,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { logout } from '@/plugins/httputil'
 import { menuTrail, useMenuGroups } from './menu'
@@ -106,6 +116,7 @@ import { menuTrail, useMenuGroups } from './menu'
 const props = defineProps(['isMobile', 'displayDrawer', 'expanded'])
 const emit = defineEmits(['toggleDrawer', 'closeDrawer'])
 const route = useRoute()
+const mobileClose = ref<{ $el: HTMLElement }>()
 
 const showDrawer = computed({
   get: (): boolean => props.displayDrawer,
@@ -115,7 +126,7 @@ const showDrawer = computed({
 })
 
 const menuGroups = useMenuGroups()
-const activePath = computed(() => menuTrail(route.path).item?.path)
+const activePath = computed(() => menuTrail(route.path, menuGroups.value).item?.path)
 
 const Logout = async () => {
   logout()
@@ -124,10 +135,14 @@ const Logout = async () => {
 const closeMobileDrawer = () => {
   if (props.isMobile) emit('closeDrawer')
 }
+
+watch(() => props.isMobile && props.displayDrawer, (open) => {
+  if (open) mobileClose.value?.$el.focus({ preventScroll: true })
+  else if (props.isMobile) document.getElementById('panel-navigation-toggle')?.focus({ preventScroll: true })
+}, { flush: 'post' })
 </script>
 
 <style scoped>
-
 /* ===== Liquid Glass Drawer ===== */
 .app-drawer {
   --drawer-bg-rail: 0.3;
@@ -146,6 +161,10 @@ const closeMobileDrawer = () => {
   background: rgba(var(--v-theme-surface), var(--drawer-bg-rail)) !important;
   border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: 1px 0 0 rgba(255, 255, 255, 0.05), 4px 0 16px rgba(0, 0, 0, 0.06) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-drawer.v-navigation-drawer { transition: none !important; }
 }
 
 /* Expanded (desktop non-rail) -> transparent glass */

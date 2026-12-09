@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/Hhz0823/1s-ui/config"
@@ -30,7 +31,7 @@ func TestCompareVersions(t *testing.T) {
 func TestVersionCheckReadsStableRelease(t *testing.T) {
 	server := httptest.NewServer(httpHandlerFunc(func() string {
 		// A release far ahead of the running version, so the test survives version bumps.
-		return `{"tag_name":"v99.0.0","html_url":"https://github.com/Hhz0823/1s-ui/releases/tag/v99.0.0","published_at":"2026-08-08T00:00:00Z","assets":[{"name":"s-ui-linux-amd64.tar.gz","browser_download_url":"https://example.test/s-ui-linux-amd64.tar.gz","size":123}]}`
+		return strings.ReplaceAll(`{"tag_name":"v99.0.0","html_url":"https://github.com/Hhz0823/1s-ui/releases/tag/v99.0.0","published_at":"2026-08-08T00:00:00Z","assets":[{"name":"PANEL_ASSET","browser_download_url":"https://example.test/PANEL_ASSET","size":123}]}`, "PANEL_ASSET", linuxReleaseAssetName())
 	}))
 	defer server.Close()
 	oldURL, oldClient := panelReleaseAPIURL, panelHTTPClient

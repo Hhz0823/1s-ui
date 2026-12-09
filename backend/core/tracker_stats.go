@@ -12,6 +12,7 @@ import (
 	"github.com/Hhz0823/1s-ui/database/model"
 
 	"github.com/sagernet/sing-box/adapter"
+	tun "github.com/sagernet/sing-tun"
 	SAtomic "github.com/sagernet/sing/common/atomic"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
@@ -367,6 +368,29 @@ func (c *StatsTracker) wrapConnection(ctx context.Context, conn net.Conn, inboun
 
 func (c *StatsTracker) RoutedPacketConnection(ctx context.Context, conn network.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) network.PacketConn {
 	return c.wrapPacketConnection(ctx, conn, metadata.Inbound, matchOutbound.Tag(), metadata.User, metadata.Source.Addr)
+}
+
+func (c *StatsTracker) RoutedFlow(_ context.Context, metadata adapter.InboundContext, _ adapter.Rule, outbound adapter.Outbound) tun.FlowTracker {
+	read, write, _ := c.tracking(metadata.Inbound, outbound.Tag(), metadata.User)
+	return &flowCounters{read: read, write: write}
+}
+
+type flowCounters struct{ read, write []*SAtomic.Int64 }
+
+func (*flowCounters) AttachFlow(tun.FlowHandle)     {}
+func (*flowCounters) FlowEstablished()              {}
+func (*flowCounters) CloseFlow(tun.FlowCloseReason) {}
+
+func (c *flowCounters) CountForward(n int) {
+	for _, counter := range c.read {
+		counter.Add(int64(n))
+	}
+}
+
+func (c *flowCounters) CountReverse(n int) {
+	for _, counter := range c.write {
+		counter.Add(int64(n))
+	}
 }
 
 func (c *StatsTracker) wrapPacketConnection(ctx context.Context, conn network.PacketConn, inbound, outbound, user string, source netip.Addr) network.PacketConn {

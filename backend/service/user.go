@@ -30,18 +30,27 @@ func (s *UserService) NeedsSetup() (bool, error) {
 }
 
 func (s *UserService) InitializeAdmin(username string, password string) (string, error) {
+	return s.initializeAdmin(username, password, false)
+}
+func (s *UserService) InitializeSSHAdmin(username string) (string, error) {
+	return s.initializeAdmin(username, "", true)
+}
+func (s *UserService) initializeAdmin(username, password string, sshOnly bool) (string, error) {
 	username = strings.TrimSpace(username)
 	usernameLength := utf8.RuneCountInString(username)
 	if usernameLength < 3 || usernameLength > 64 || strings.IndexFunc(username, unicode.IsControl) >= 0 {
 		return "", common.NewError("username must contain 3 to 64 valid characters")
 	}
-	passwordLength := utf8.RuneCountInString(password)
-	if passwordLength < 8 || passwordLength > 128 {
-		return "", common.NewError("password must contain 8 to 128 characters")
-	}
-	hashedPass, err := util.HashPassword(password)
-	if err != nil {
-		return "", err
+	hashedPass := util.SSHOnlyPassword
+	if !sshOnly {
+		if utf8.RuneCountInString(password) < 8 {
+			return "", common.NewError("password must contain at least 8 characters")
+		}
+		var err error
+		hashedPass, err = util.HashPassword(password)
+		if err != nil {
+			return "", err
+		}
 	}
 
 	// A single conditional INSERT makes first-run initialization atomic. Two

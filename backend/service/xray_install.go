@@ -33,19 +33,19 @@ const (
 
 	// xrayFallbackTag is installed when GitHub cannot say which release is
 	// the latest: the Xray-core version the panel is tested with.
-	xrayFallbackTag = "v26.3.27"
+	xrayFallbackTag = "v26.11.9"
 )
 
 // xrayFallbackDigests are the SHA2-256 values XTLS published in the .dgst
 // files of xrayFallbackTag, so any mirror can serve those archives.
 var xrayFallbackDigests = map[string]string{
-	"Xray-linux-64.zip":        "23cd9af937744d97776ee35ecad4972cf4b2109d1e0fe6be9930467608f7c8ae",
-	"Xray-linux-32.zip":        "d1eeb0d9a9106eefd286fbb73595c2dfe1c48c56aa91ba1c9aefe04f188d0927",
-	"Xray-linux-arm64-v8a.zip": "4d30283ae614e3057f730f67cd088a42be6fdf91f8639d82cb69e48cde80413c",
-	"Xray-linux-arm32-v5.zip":  "0da9a632e15e82504831f61bf6b46c21e3081bcc79ad46bdc16e7dc2f0dc9088",
-	"Xray-linux-arm32-v6.zip":  "0c6e751e2bba3f3ff09a793dd6a6bc45fd6fd89f49b49dfc0cf6d922dc123bec",
-	"Xray-linux-arm32-v7a.zip": "c7265ae13c63ca0241a037df4ef960ad37938c8a67d984cc08834b2cfdf5654b",
-	"Xray-linux-s390x.zip":     "a209bcea3df9b0dc1ef5938695679ba1308ad9678a671279d7b1b6c5ceec09c7",
+	"Xray-linux-64.zip":        "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82",
+	"Xray-linux-32.zip":        "225343a01db48e23c1d3091e7fa45971b0d12c20943927846a4a87da374e384d",
+	"Xray-linux-arm64-v8a.zip": "64ed6858982a7f5eb85d88b811089063bd4f17561f4c8f44e0f1dc8e6f6430be",
+	"Xray-linux-arm32-v5.zip":  "b6c0ace0208f57a7dfbdd5320566ec92b84d276bdc0d911a239bbc3433e84612",
+	"Xray-linux-arm32-v6.zip":  "955be2b84854ba566b2afc6c20186967e5a0ce7b2078e0f4e9a99e3aac662f38",
+	"Xray-linux-arm32-v7a.zip": "19c51e08a6562705fb1cb032a84fd87df21d7e27b194f035be7e754dbe3a97b3",
+	"Xray-linux-s390x.zip":     "5657912fbd7429d8a0202dccd8815a297fe49d009216a5359af238ebb6f0db4c",
 }
 
 var (
@@ -124,16 +124,13 @@ func baseXrayInstallStatus(supported bool, capability string, cpuCount int, memo
 		CPUCores:     cpuCount,
 		MemoryBytes:  memoryBytes,
 		LowResource:  memoryBytes > 0 && memoryBytes < LowResourceCoreMemBytes,
-		ExclusiveRun: memoryBytes > 0 && memoryBytes < LowResourceCoreMemBytes,
+		ExclusiveRun: config.IsXrayOnDemand() && isLowResourceCoreMemory(memoryBytes),
 		Install:      progress,
 	}
 }
 
 func (s *XrayInstallService) StartInstall() (XrayInstallStatus, error) {
 	status := s.Status()
-	if liteControllerActive() {
-		return status, errLiteControllerSingbox
-	}
 	if !status.Supported {
 		return status, fmt.Errorf("Xray-core installation unavailable: %s", status.Capability)
 	}
@@ -153,7 +150,7 @@ func (s *XrayInstallService) StartInstall() (XrayInstallStatus, error) {
 	}
 	xrayInstallState.Unlock()
 
-	// A fresh install becomes available in on-demand mode. Reinstalling a
+	// A fresh install enables concurrent operation. Reinstalling a
 	// deliberately disabled component preserves that administrator choice.
 	enableAfterInstall := !status.Installed || !status.Disabled
 	go runXrayInstall(enableAfterInstall)
@@ -169,13 +166,11 @@ func (s *XrayInstallService) SetEnabled(enabled bool) (XrayInstallStatus, error)
 		return status, fmt.Errorf("Xray-core is not installed")
 	}
 	if enabled {
-		if liteControllerActive() {
-			return status, errLiteControllerSingbox
-		}
 		if err := persistXrayRuntimeState(true); err != nil {
 			return s.Status(), err
 		}
-		return s.Status(), nil
+		err := (&ConfigService{}).StartXrayCoreIfNeeded()
+		return s.Status(), err
 	}
 	if err := (&ConfigService{}).StopXrayCore(); err != nil {
 		return status, err
@@ -186,8 +181,6 @@ func (s *XrayInstallService) SetEnabled(enabled bool) (XrayInstallStatus, error)
 	return s.Status(), nil
 }
 
-var errLiteControllerSingbox = fmt.Errorf("the lite controller uses sing-box only; Xray-core needs at least %d CPU cores and 2 GiB memory", MinClusterCPUCores)
-
 // isSingboxOnlyRuntime reports whether Xray-core cannot run here: it is
 // turned off, or it is not installed.
 func isSingboxOnlyRuntime() bool {
@@ -196,28 +189,6 @@ func isSingboxOnlyRuntime() bool {
 	}
 	info, err := os.Stat(config.GetXrayPath())
 	return err != nil || !info.Mode().IsRegular()
-}
-
-// switchToSingboxOnly turns Xray-core off so a lite controller runs sing-box
-// only. It refuses while Xray-core still serves inbounds, because turning it
-// off would silently take those nodes down.
-func switchToSingboxOnly() error {
-	if config.IsXrayDisabled() {
-		return nil
-	}
-	hasInbounds, err := (&ConfigService{}).HasXrayInbounds()
-	if err != nil {
-		return err
-	}
-	if hasInbounds {
-		return fmt.Errorf("the lite controller uses sing-box only, but Xray-core still has inbounds; move them to sing-box or delete them first")
-	}
-	service := &XrayInstallService{}
-	if !service.Status().Installed {
-		return nil
-	}
-	_, err = service.SetEnabled(false)
-	return err
 }
 
 func (s *XrayInstallService) Uninstall() (XrayInstallStatus, error) {
@@ -290,7 +261,13 @@ func runXrayInstall(enableAfterInstall bool) {
 		finishXrayInstall("failed", release.TagName, fmt.Sprintf("Xray-core was installed but its runtime state could not be persisted: %v", err))
 		return
 	}
-	message := fmt.Sprintf("%s installed; sing-box remains the default", version)
+	if enableAfterInstall && !config.IsSkipCore() {
+		if err := (&ConfigService{}).StartXrayCoreIfNeeded(); err != nil {
+			finishXrayInstall("failed", release.TagName, fmt.Sprintf("Xray installed but could not start: %v", err))
+			return
+		}
+	}
+	message := fmt.Sprintf("%s installed and enabled", version)
 	if !enableAfterInstall {
 		message = fmt.Sprintf("%s installed; Xray-core remains disabled", version)
 	}
@@ -563,7 +540,7 @@ func persistXrayRuntimeState(enabled bool) error {
 		if err := os.WriteFile(enabledMarker, nil, 0600); err != nil {
 			return err
 		}
-		if err := os.WriteFile(onDemandMarker, nil, 0600); err != nil {
+		if err := os.Remove(onDemandMarker); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	} else {
@@ -579,7 +556,7 @@ func persistXrayRuntimeState(enabled bool) error {
 	}
 	dropIn := []byte("[Service]\nEnvironment=SUI_DISABLE_XRAY=true\nEnvironment=SUI_XRAY_ON_DEMAND=false\n")
 	if enabled {
-		dropIn = []byte("[Service]\nEnvironment=SUI_DISABLE_XRAY=false\nEnvironment=SUI_XRAY_ON_DEMAND=true\n")
+		dropIn = []byte("[Service]\nEnvironment=SUI_DISABLE_XRAY=false\nEnvironment=SUI_XRAY_ON_DEMAND=false\n")
 	}
 	// This file sorts after installer-owned optimize.conf, so Web choices stay
 	// effective after panel restarts and future upgrades.
@@ -593,7 +570,7 @@ func persistXrayRuntimeState(enabled bool) error {
 		if err := os.Setenv("SUI_DISABLE_XRAY", "false"); err != nil {
 			return err
 		}
-		return os.Setenv("SUI_XRAY_ON_DEMAND", "true")
+		return os.Setenv("SUI_XRAY_ON_DEMAND", "false")
 	}
 	if err := os.Setenv("SUI_DISABLE_XRAY", "true"); err != nil {
 		return err

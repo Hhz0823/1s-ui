@@ -44,7 +44,7 @@ func TestSysctlListHas(t *testing.T) {
 func TestManagedPanelInstallCommandUsesUnifiedInstaller(t *testing.T) {
 	connectURL := "https://panel.example.com/app/"
 	command := managedPanelInstallCommand(connectURL)
-	if command != "bash <(curl -Ls https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)" {
+	if command != "bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh) --connect 'https://panel.example.com/app/'" {
 		t.Fatalf("managed install command is not the single public installer: %q", command)
 	}
 }
@@ -55,8 +55,8 @@ func TestChinaCommandUsesMirror(t *testing.T) {
 	if got := chinaCommand(command); got != want {
 		t.Fatalf("chinaCommand = %q", got)
 	}
-	managed := chinaCommand(managedPanelInstallCommand(""))
-	if managed != "bash <(curl -Ls https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh) --mirror cn" {
+	managed := chinaCommand(managedPanelInstallCommand("https://p/app/"))
+	if managed != "bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh) --mirror cn --connect 'https://p/app/'" {
 		t.Fatalf("managed China command = %q", managed)
 	}
 }

@@ -1,0 +1,182 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Hhz0823/1s-ui/core"
+	"github.com/Hhz0823/1s-ui/proxyprobe"
+)
+
+// Only a full controller can renew these listeners through the existing authenticated Agent RPC.
+// A disappeared assignment expires without writing proxy credentials to the managed server's database.
+type DNSRelayLease struct {
+	Port uint16         `json:"port"`
+	Key  string         `json:"key"`
+	Exit map[string]any `json:"exit"`
+}
+type leasedEntry struct {
+	box     *core.ProbeBox
+	tracker *core.ConnTracker
+	hash    [32]byte
+	expires time.Time
+	timer   *time.Timer
+}
+
+var leased = struct {
+	sync.Mutex
+	ports map[uint16]*leasedEntry
+}{ports: map[uint16]*leasedEntry{}}
+
+func publicRelayIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.Zone() == "" && publicAddress(ip) && !(ip.Is4() && ip.As4()[0] == 0)
+}
+
+// Copy only portable proxy options. Never accept filesystem paths, dialer overrides,
+// plugins, certificate files or other host-specific options from a remote manifest.
+func dnsLandingType(typ string) bool {
+	return slices.Contains([]string{"socks", "http", "shadowsocks", "vless", "vmess", "trojan", "hysteria2", "tuic", "anytls"}, typ)
+}
+
+func portableLanding(o map[string]any) error {
+	typ, _ := o["type"].(string)
+	if !dnsLandingType(typ) {
+		return errors.New("unsupported landing protocol for DNS routing")
+	}
+	for k := range o {
+		switch k {
+		case "tag", "type", "server", "server_port", "version", "username", "password", "method", "uuid", "flow", "security", "alter_id", "packet_encoding", "network", "congestion_control", "udp_relay_mode", "up_mbps", "down_mbps", "tls", "transport":
+		default:
+			return errors.New("landing uses a non-portable option: " + k)
+		}
+	}
+	for group, allowed := range map[string][]string{"tls": {"enabled", "server_name", "alpn", "min_version", "max_version", "utls", "reality"}, "transport": {"type", "path", "service_name", "host", "headers", "max_early_data", "early_data_header_name"}} {
+		if v, ok := o[group]; ok && v != nil {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return errors.New("invalid " + group)
+			}
+			for k := range m {
+				if group == "tls" && k == "insecure" && m[k] == false {
+					continue
+				}
+				if !slices.Contains(allowed, k) {
+					return errors.New("unsupported " + group + " option: " + k)
+				}
+			}
+			for k, keys := range map[string][]string{"utls": {"enabled", "fingerprint"}, "reality": {"enabled", "public_key", "short_id"}} {
+				if v, exists := m[k]; exists {
+					sub, ok := v.(map[string]any)
+					if !ok {
+						return errors.New("invalid TLS options")
+					}
+					for field := range sub {
+						if !slices.Contains(keys, field) {
+							return errors.New("unsupported TLS option")
+						}
+					}
+				}
+			}
+		}
+	}
+	return core.ValidateOutbound(o)
+}
+
+type DNSRelayReport struct {
+	Active  int   `json:"active"`
+	ExitRTT int64 `json:"exit_rtt_ms"`
+}
+
+func RenewDNSRelay(l DNSRelayLease) (DNSRelayReport, error) {
+	box, count, err := renewDNSRelay(l)
+	report := DNSRelayReport{Active: count}
+	if err != nil {
+		return report, err
+	}
+	// Measure from the relay itself, using the assigned proxy for the response as well.
+	q := proxyprobe.RunDialer(context.Background(), defaultSdwanTestURL, "", func(ctx context.Context, host, port string) (net.Conn, error) {
+		return box.Dial(ctx, "landing", host, port)
+	})
+	if q.OK && q.Status == 204 {
+		report.ExitRTT = max(int64(1), q.LatencyMs)
+	}
+	return report, nil
+}
+func renewDNSRelay(l DNSRelayLease) (*core.ProbeBox, int, error) {
+	domainDNS.RLock()
+	defer domainDNS.RUnlock()
+	if domainDNS.cfg.Enabled {
+		return nil, 0, errors.New("a DNS selection controller cannot also serve a relay entry")
+	}
+	b, e := base64.RawURLEncoding.DecodeString(l.Key)
+	host, _ := l.Exit["server"].(string)
+	ip, eIP := netip.ParseAddr(host)
+	if e != nil || len(b) != 32 || l.Port < 1024 || eIP != nil || !publicRelayIP(ip) || l.Exit["tag"] != "landing" || linkPort(l.Exit["server_port"]) < 1 {
+		return nil, 0, errors.New("invalid relay lease")
+	}
+	if e = portableLanding(l.Exit); e != nil {
+		return nil, 0, e
+	}
+	raw, e := json.Marshal(l)
+	if e != nil {
+		return nil, 0, e
+	}
+	h := sha256.Sum256(raw)
+	leased.Lock()
+	defer leased.Unlock()
+	now := time.Now()
+	entry := leased.ports[l.Port]
+	if entry != nil && entry.hash != h {
+		entry.timer.Stop()
+		entry.box.Close()
+		delete(leased.ports, l.Port)
+		entry = nil
+	}
+	if entry == nil {
+		if len(leased.ports) >= 16 {
+			return nil, 0, errors.New("relay entry limit reached")
+		}
+		t := core.NewConnTracker()
+		box, e := core.StartLandingRelay(l.Port, l.Key, l.Exit, t)
+		if e != nil {
+			return nil, 0, errors.New("cannot start relay: check listening port and landing configuration")
+		}
+		entry = &leasedEntry{box: box, tracker: t, hash: h}
+		leased.ports[l.Port] = entry
+	}
+	entry.expires = now.Add(3 * time.Minute)
+	if entry.timer != nil {
+		entry.timer.Stop()
+	}
+	entry.timer = time.AfterFunc(time.Until(entry.expires), func() {
+		leased.Lock()
+		defer leased.Unlock()
+		if leased.ports[l.Port] == entry && !time.Now().Before(entry.expires) {
+			entry.box.Close()
+			delete(leased.ports, l.Port)
+		}
+	})
+	count := 0
+	for _, v := range leased.ports {
+		count += v.tracker.ActiveCount()
+	}
+	return entry.box, count, nil
+}
+func stopDNSRelays() {
+	leased.Lock()
+	defer leased.Unlock()
+	for p, v := range leased.ports {
+		v.timer.Stop()
+		v.box.Close()
+		delete(leased.ports, p)
+	}
+}

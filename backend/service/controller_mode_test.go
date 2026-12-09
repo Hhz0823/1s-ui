@@ -144,27 +144,27 @@ func TestDisablingControllerRevokesEnrollmentWithoutDeletingNodes(t *testing.T) 
 	}
 }
 
-func TestLowSpecControllerRunsInLiteMode(t *testing.T) {
+func Test512MiBFullControllerKeepsBothCores(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SUI_DB_FOLDER", dir)
-	t.Setenv("SUI_DISABLE_XRAY", "true")
-	if err := database.InitDB(filepath.Join(dir, "controller-lite.db")); err != nil {
+	t.Setenv("SUI_DISABLE_XRAY", "false")
+	oldRuntime := singboxOnlyRuntime
+	singboxOnlyRuntime = func() bool { return false }
+	t.Cleanup(func() { singboxOnlyRuntime = oldRuntime })
+	if err := database.InitDB(filepath.Join(dir, "controller-512.db")); err != nil {
 		t.Fatal(err)
 	}
 	previous := controllerCapacity
-	controllerCapacity = func() (int, uint64) { return 1, 480 * 1024 * 1024 }
+	controllerCapacity = func() (int, uint64) { return 1, 512 << 20 }
 	t.Cleanup(func() { controllerCapacity = previous })
 
 	settings := &SettingService{}
 	status, err := settings.SetControllerProfile(ControllerProfileFull)
 	if err != nil {
-		t.Fatalf("1c512m host could not become a lite controller: %v", err)
+		t.Fatalf("1c512m host could not become a full controller: %v", err)
 	}
-	if !status.Enabled || !status.CanControl || !status.Lite || !status.SingboxOnly {
-		t.Fatalf("unexpected lite controller status: %#v", status)
-	}
-	if !liteControllerActive() {
-		t.Fatal("lite controller was not reported as active")
+	if !status.Enabled || !status.CanControl || !status.CanEnable || status.Lite || status.SingboxOnly || status.Profile != ControllerProfileFull || status.MinCPUCores != 1 || status.MinMemoryBytes != 512<<20 {
+		t.Fatalf("unexpected full controller status: %#v", status)
 	}
 
 	controllerCapacity = func() (int, uint64) { return 1, 256 * 1024 * 1024 }

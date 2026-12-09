@@ -11,11 +11,12 @@
 import { reactive, watch } from 'vue'
 import type { ThemeInstance } from 'vuetify'
 
-export const defaultTheme = 'bt'
+export const systemTheme = 'system'
 
 export type ThemeChoice = { value: string, icon: string, dark: boolean }
 
 export const themeChoices: ThemeChoice[] = [
+  { value: 'ops', icon: 'mdi-pulse', dark: false },
   { value: 'bt', icon: 'mdi-leaf-circle-outline', dark: false },
   { value: 'onepanel', icon: 'mdi-alpha-p-circle-outline', dark: false },
   { value: 'light', icon: 'mdi-white-balance-sunny', dark: false },
@@ -28,6 +29,7 @@ export const themeChoices: ThemeChoice[] = [
   { value: 'sunset', icon: 'mdi-weather-sunset', dark: false },
   { value: 'sakura', icon: 'mdi-flower', dark: false },
   { value: 'mint', icon: 'mdi-leaf', dark: false },
+  { value: 'opsDark', icon: 'mdi-pulse', dark: true },
   { value: 'btDark', icon: 'mdi-leaf-circle', dark: true },
   { value: 'onepanelDark', icon: 'mdi-alpha-p-circle', dark: true },
   { value: 'dark', icon: 'mdi-moon-waning-crescent', dark: true },
@@ -45,11 +47,10 @@ export const themeChoices: ThemeChoice[] = [
   { value: 'cyberpunk', icon: 'mdi-robot', dark: true },
 ]
 
-export const systemTheme = 'system'
-
 // Accent presets; '' keeps each theme's own primary color.
 export const accentChoices = [
   '',
+  '#007AFF',
   '#2563EB',
   '#0891B2',
   '#0D9488',
@@ -83,9 +84,9 @@ const pick = (value: string | null, fallback: string, choices: readonly string[]
 const readAppearance = (): Appearance => {
   const accent = localStorage.getItem('themeAccent') ?? ''
   return {
-    theme: pick(localStorage.getItem('theme'), defaultTheme, [...themeNames, systemTheme]),
-    themeLight: pick(localStorage.getItem('themeLight'), 'light', lightNames),
-    themeDark: pick(localStorage.getItem('themeDark'), 'dark', darkNames),
+    theme: pick(localStorage.getItem('theme'), systemTheme, [...themeNames, systemTheme]),
+    themeLight: pick(localStorage.getItem('themeLight'), 'ops', lightNames),
+    themeDark: pick(localStorage.getItem('themeDark'), 'opsDark', darkNames),
     accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '',
     radius: pick(localStorage.getItem('uiRadius'), 'auto', radiusChoices),
   }
@@ -144,6 +145,7 @@ export const setupAppearance = (theme: ThemeInstance) => {
     if (theme.global.name.value !== name) theme.change(name)
   }
   const applyAccent = () => {
+    document.documentElement.toggleAttribute('data-custom-accent', !!appearance.accent)
     for (const [name, def] of Object.entries(theme.themes.value)) {
       def.colors.primary = appearance.accent || basePrimary[name]
     }
@@ -153,7 +155,11 @@ export const setupAppearance = (theme: ThemeInstance) => {
     body.remove(...radiusChoices.map(r => `ui-radius--${r}`))
     body.add(`ui-radius--${appearance.radius}`)
   }
-  const applyDark = (dark: boolean) => {
+  const applyPalette = ([name, dark]: readonly [string, boolean]) => {
+    const root = document.documentElement
+    root.dataset.panelAppearance = name === 'ops' ? 'light' : name === 'opsDark' ? 'dark' : 'custom'
+    root.style.colorScheme = dark ? 'dark' : 'light'
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', String(theme.current.value.colors.background))
     body.toggle('theme-dark', dark)
     body.toggle('theme-light', !dark)
   }
@@ -161,11 +167,11 @@ export const setupAppearance = (theme: ThemeInstance) => {
   watch(() => [appearance.theme, appearance.themeLight, appearance.themeDark], applyTheme, { immediate: true })
   watch(() => appearance.accent, applyAccent, { immediate: true })
   watch(() => appearance.radius, applyRadius, { immediate: true })
-  watch(() => theme.current.value.dark, applyDark, { immediate: true })
+  watch(() => [theme.global.name.value, theme.current.value.dark] as const, applyPalette, { immediate: true })
 
   prefersDark?.addEventListener('change', applyTheme)
   // Keep other open tabs of the panel in step.
   window.addEventListener('storage', (e) => {
-    if (e.key && Object.values(storageKeys).includes(e.key)) Object.assign(appearance, readAppearance())
+    if (e.key === null || Object.values(storageKeys).includes(e.key)) Object.assign(appearance, readAppearance())
   })
 }

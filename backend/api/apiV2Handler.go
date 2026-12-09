@@ -53,7 +53,7 @@ func (a *APIv2Handler) postHandler(c *gin.Context) {
 
 	switch action {
 	case "save":
-		a.ApiService.Save(c, username)
+		a.ApiService.Save(c, username, false)
 	case "restartApp":
 		a.ApiService.RestartApp(c)
 	case "restartSb":

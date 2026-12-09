@@ -101,6 +101,11 @@ func Errorf(format string, args ...interface{}) {
 	addToBuffer("ERROR", fmt.Sprintf(format, args...))
 }
 
+// Record adds a message already emitted by a core to the panel log.
+func Record(level, message string) {
+	addToBuffer(level, message)
+}
+
 func addToBuffer(level string, newLog string) {
 	t := time.Now()
 	bufferMu.Lock()

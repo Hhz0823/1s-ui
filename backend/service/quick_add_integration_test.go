@@ -43,6 +43,7 @@ func TestQuickAddNodesAreImportableAndLoadable(t *testing.T) {
 	for _, protocol := range protocols {
 		response, err := control.QuickAddInbounds(RemoteQuickAddRequest{
 			CoreType: model.CoreTypeSingBox, Protocol: protocol, Count: 1, Port: port,
+			Advanced:         map[string]any{"tcp_keep_alive": "45s"},
 			ExpectedRevision: revision, Actor: "test", PublicHost: "198.51.100.50",
 		})
 		if err != nil {
@@ -53,6 +54,14 @@ func TestQuickAddNodesAreImportableAndLoadable(t *testing.T) {
 		if len(response.Created) != 1 || response.Created[0].ClientID == 0 {
 			t.Fatalf("quick add %s must create a user so a share link exists: %#v", protocol, response.Created)
 		}
+		editor, err := control.InboundEditor(response.Created[0].ID)
+		if err != nil {
+			t.Fatalf("read %s through the Agent editor: %v", protocol, err)
+		}
+		if editor.Inbound["tcp_keep_alive"] != "45s" {
+			t.Fatalf("Agent editor lost advanced options for %s: %#v", protocol, editor.Inbound)
+		}
+
 	}
 
 	var clients []model.Client
@@ -140,5 +149,28 @@ func TestVLESSInboundDropsVisionOnWebSocket(t *testing.T) {
 	}
 	if vlessInboundSupportsVision(map[string]interface{}{}) {
 		t.Fatal("plain VLESS must not use Vision")
+	}
+}
+
+func TestQuickAddRejectsInvalidAdvancedOptionsBeforeCreatingRecords(t *testing.T) {
+	control := setupQuickAddTest(t)
+	revision, err := control.ConfigService.CurrentRevision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := RemoteQuickAddRequest{
+		Protocol: "anytls", Count: 1, Port: 42001, PublicHost: "127.0.0.1",
+		ExpectedRevision: revision,
+	}
+	for _, options := range []map[string]any{
+		{"tls_id": 1}, {"tcp_keep_alive": "bad duration"}, {"unrecognized_option": true},
+	} {
+		request.Advanced = options
+		if _, err := control.QuickAddInbounds(request); err == nil {
+			t.Fatalf("accepted invalid advanced options: %v", options)
+		}
+	}
+	if current, err := control.ConfigService.CurrentRevision(); err != nil || current != revision {
+		t.Fatalf("invalid options changed configuration revision from %d to %d: %v", revision, current, err)
 	}
 }

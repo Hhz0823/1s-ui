@@ -662,6 +662,16 @@ func (s *ProxyClientService) Call(call ProxyClientCall) (interface{}, error) {
 			return nil, err
 		}
 		return s.AddNodes(payload.Links)
+	case "nodes.settings":
+		var payload struct {
+			Id       uint           `json:"id"`
+			Expected *string        `json:"expected"`
+			Options  map[string]any `json:"options"`
+		}
+		if err := decode(&payload); err != nil {
+			return nil, err
+		}
+		return s.SaveNodeOptions(payload.Id, payload.Expected, payload.Options)
 	case "nodes.delete":
 		var payload struct {
 			Ids []uint `json:"ids"`

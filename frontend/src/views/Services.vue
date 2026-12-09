@@ -15,7 +15,7 @@
     <div class="list-toolbar__actions">
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
     </div>
-    <v-text-field v-model="query" class="list-toolbar__search" :placeholder="$t('list.search')" prepend-inner-icon="mdi-magnify" clearable density="compact" hide-details />
+    <v-text-field v-model="query" class="list-toolbar__search" :aria-label="$t('list.search')" :placeholder="$t('list.search')" prepend-inner-icon="mdi-magnify" clearable density="compact" hide-details />
   </div>
   <v-data-table
     class="list-table"
@@ -29,6 +29,10 @@
     :no-data-text="$t('noData')"
     hover
   >
+    <template v-if="(query || '').trim()" #no-data>
+      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
+      <v-btn variant="text" size="small" @click="query = ''">{{ $t('panelUX.clear') }}</v-btn>
+    </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
     </template>
@@ -103,13 +107,15 @@ const filteredServices = computed(() => services.value.filter((item: any) =>
   matchesQuery(query.value, item.tag, item.type, item.listen, item.listen_port)))
 
 const deleteDialog = ref({ visible: false, loading: false, tag: '' })
+let deleteRevision: number | null = null
 const requestDelete = (tag: string) => {
+  deleteRevision = Data().revision
   deleteDialog.value = { visible: true, loading: false, tag }
 }
 const confirmDelete = async () => {
   deleteDialog.value.loading = true
   try {
-    if (await Data().save('services', 'del', deleteDialog.value.tag)) deleteDialog.value.visible = false
+    if (await Data().save('services', 'del', deleteDialog.value.tag, undefined, deleteRevision)) deleteDialog.value.visible = false
   } finally {
     deleteDialog.value.loading = false
   }

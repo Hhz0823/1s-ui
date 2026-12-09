@@ -237,6 +237,7 @@ export default {
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       client: createClient(),
       title: "add",
       loading: false,
@@ -287,7 +288,7 @@ export default {
       this.client.links = [
                         ...this.extLinks.filter(l => l.uri != ''),
                         ...this.subLinks.filter(l => l.uri != '')]
-      const success = await Data().save("clients", this.$props.id == 0 ? "new" : "edit", this.client)
+      const success = await Data().save("clients", this.$props.id == 0 ? "new" : "edit", this.client, undefined, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -363,6 +364,7 @@ export default {
   watch: {
     visible(newValue) {
       if (newValue) {
+        this.draftRevision = Data().revision
         this.updateData(this.$props.id)
       }
     },

@@ -464,7 +464,7 @@ func waitGroupReady(t *testing.T, instance *core.Core) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		if status, err := instance.GroupStatus(SdwanGroupTag); err == nil && status.Now != "" {
+		if status, err := instance.GroupStatus(SdwanGroupTag); err == nil && status.Now != "" && len(status.Delays) > 0 {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

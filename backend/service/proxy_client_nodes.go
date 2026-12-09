@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -485,22 +486,24 @@ func (s *ProxyClientService) DeleteNodes(ids []uint) (*ProxyClientState, error) 
 }
 
 // reapplyIfNodesChanged restarts sing-box when the nodes in use changed.
-func (s *ProxyClientService) reapplyIfNodesChanged() {
+func (s *ProxyClientService) reapplyIfNodesChanged() error {
 	settings := loadProxyClientSettings(database.GetDB())
 	if !settings.Enabled || corePtr == nil || !corePtr.IsRunning() {
-		return
+		return nil
 	}
 	nodes := proxyClientSelectedNodes(database.GetDB(), settings)
 	running := corePtr.HasOutbound(proxyClientProxyTag)
 	if len(nodes) == 0 && !running {
-		return
+		return nil
 	}
 	if running && len(nodes) > 0 && proxyClientRunningMatches(nodes) {
-		return
+		return nil
 	}
 	if err := s.ConfigService.RestartCore(); err != nil {
 		logger.Warning("apply proxy client nodes: ", err)
+		return err
 	}
+	return nil
 }
 
 // proxyClientRunning remembers what the running config was built from.
@@ -513,6 +516,7 @@ func proxyClientNodesFingerprint(nodes []model.ProxyClientNode) string {
 		builder.WriteString(":")
 		builder.WriteString(node.Link)
 		builder.WriteString(node.Outbound)
+		builder.WriteString(node.Overrides)
 		builder.WriteString("\n")
 	}
 	return builder.String()
@@ -597,8 +601,109 @@ func clientNodeOutbound(node model.ProxyClientNode) (map[string]interface{}, err
 		}
 		outbound = *parsed
 	}
+	if node.Overrides != "" {
+		var options map[string]any
+		if err := json.Unmarshal([]byte(node.Overrides), &options); err != nil {
+			return nil, err
+		}
+		for k, v := range options {
+			if k == "multiplex" {
+				override, ok := v.(map[string]any)
+				if !ok {
+					return nil, fmt.Errorf("invalid multiplex options")
+				}
+				merged, _ := outbound[k].(map[string]any)
+				if merged == nil {
+					merged = map[string]any{}
+				}
+				for field, value := range override {
+					merged[field] = value
+				}
+				outbound[k] = merged
+			} else {
+				outbound[k] = v
+			}
+		}
+	}
 	outbound["tag"] = proxyClientNodePrefix + strconv.FormatUint(uint64(node.Id), 10)
 	delete(outbound, "detour")
 	outbound["domain_resolver"] = proxyClientDNSDirectTag
 	return outbound, nil
+}
+
+// Only expose transport settings that apply to the source protocol. The
+// imported address, credentials, tags and DNS topology remain source-owned.
+var clientOverrideFields = map[string]string{
+	"socks": "version network", "http": "path", "shadowsocks": "network multiplex",
+	"vmess": "security global_padding", "vless": "packet_encoding network", "trojan": "multiplex network",
+	"naive": "insecure_concurrency udp_over_tcp", "hysteria": "up_mbps down_mbps disable_mtu_discovery",
+	"shadowtls": "version", "tuic": "congestion_control udp_relay_mode zero_rtt_handshake",
+	"hysteria2": "up_mbps down_mbps bbr_profile", "anytls": "idle_session_timeout min_idle_session",
+	"ssh": "user client_version",
+}
+
+// SaveNodeOptions keeps user overrides separate from subscription-owned data.
+// A subscription refresh can replace the source link without discarding them.
+func (s *ProxyClientService) SaveNodeOptions(id uint, expected *string, options map[string]any) (*ProxyClientState, error) {
+	if id == 0 || expected == nil || options == nil {
+		return nil, fmt.Errorf("node id, settings version and options are required")
+	}
+	data, err := json.Marshal(options)
+	if err != nil || len(data) > 8192 {
+		return nil, fmt.Errorf("invalid node overrides")
+	}
+	db := database.GetDB()
+	var node model.ProxyClientNode
+	if err = db.First(&node, id).Error; err != nil {
+		return nil, err
+	}
+	for k, v := range options {
+		if k != "connect_timeout" && k != "tcp_fast_open" && !slices.Contains(strings.Fields(clientOverrideFields[node.Protocol]), k) {
+			return nil, fmt.Errorf("%s does not support the override %q", node.Protocol, k)
+		}
+		switch k {
+		case "connect_timeout", "tcp_fast_open", "network", "version", "path", "security", "global_padding", "packet_encoding", "insecure_concurrency", "udp_over_tcp", "up_mbps", "down_mbps", "disable_mtu_discovery", "congestion_control", "udp_relay_mode", "zero_rtt_handshake", "bbr_profile", "idle_session_timeout", "min_idle_session", "user", "client_version":
+			switch v.(type) {
+			case string, float64, bool:
+			default:
+				return nil, fmt.Errorf("invalid scalar setting %q", k)
+			}
+		case "multiplex":
+			m, ok := v.(map[string]any)
+			if !ok || len(m) != 1 {
+				return nil, fmt.Errorf("invalid multiplex setting")
+			}
+			if _, ok = m["enabled"].(bool); !ok {
+				return nil, fmt.Errorf("multiplex.enabled must be boolean")
+			}
+		default:
+			return nil, fmt.Errorf("unsupported node setting %q", k)
+		}
+	}
+	node.Overrides = string(data)
+	if len(options) == 0 {
+		node.Overrides = ""
+	}
+	outbound, err := clientNodeOutbound(node)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(outbound)
+	if err != nil {
+		return nil, err
+	}
+	if err = core.ValidateOutboundJSON(raw); err != nil {
+		return nil, err
+	}
+	result := db.Model(&model.ProxyClientNode{}).Where("id = ? AND overrides = ?", id, *expected).Updates(map[string]any{"overrides": node.Overrides, "tested_at": 0, "tcp_ms": 0, "delay_ms": 0, "test_error": ""})
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return nil, fmt.Errorf("node settings changed; reopen the editor")
+	}
+	if err = s.reapplyIfNodesChanged(); err != nil {
+		return nil, fmt.Errorf("settings saved, applying configuration failed: %w", err)
+	}
+	return s.State()
 }

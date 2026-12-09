@@ -208,6 +208,16 @@ func (a *ApiService) SetMonitorAppSettings(c *gin.Context) {
 
 func (a *ApiService) GetProxyMonitors(c *gin.Context) {
 	var proxies service.ProxyMonitorService
+	if raw, present := c.GetQuery("inbound_source"); present {
+		id, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			jsonMsg(c, "", err)
+			return
+		}
+		times, err := proxies.InboundCheckTimes(id)
+		jsonObj(c, times, err)
+		return
+	}
 	result, err := proxies.List()
 	jsonObj(c, result, err)
 }

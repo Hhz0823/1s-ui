@@ -135,6 +135,7 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 	delete(allSetting, speedtestPortKey)
 	delete(allSetting, controllerModeKey)
 	delete(allSetting, sdwanConfigKey)
+	delete(allSetting, dnsRoutesKey)
 	delete(allSetting, proxyClientSettingsKey)
 	delete(allSetting, monitorAppClientKey)
 	for key, value := range s.GetDeploymentStatus() {
@@ -144,26 +145,61 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 	return &allSetting, nil
 }
 
+// PanelListenAddress uses the panel entry settings for built-in frontend
+// deployments. Explicit API overrides still work in containers and OpenWrt.
+func (s *SettingService) PanelListenAddress() (string, error) {
+	if config.GetFrontendDir() == "" {
+		port, err := config.GetAPIPort()
+		return net.JoinHostPort(config.GetAPIListen(), strconv.Itoa(port)), err
+	}
+
+	listen, err := s.GetListen()
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(os.Getenv("SUI_API_LISTEN")) != "" {
+		listen = config.GetAPIListen()
+	}
+	var port int
+	if strings.TrimSpace(os.Getenv("SUI_API_PORT")) != "" {
+		port, err = config.GetAPIPort()
+	} else {
+		port, err = s.GetPort()
+	}
+	if err != nil {
+		return "", err
+	}
+	return net.JoinHostPort(listen, strconv.Itoa(port)), nil
+}
+
 func (s *SettingService) GetDeploymentStatus() map[string]string {
-	port, err := config.GetAPIPort()
-	apiListen := "invalid"
-	if err == nil {
-		apiListen = net.JoinHostPort(config.GetAPIListen(), strconv.Itoa(port))
+	listen, err := s.PanelListenAddress()
+	if err != nil {
+		listen = "invalid"
 	}
 	pending := FrontendEntryApplyRequired()
-	message := "frontend entry is applied by the managed nginx gateway"
-	if pending {
-		message = "frontend entry settings changed; apply the managed nginx frontend gateway"
-	}
-	return map[string]string{
+	status := map[string]string{
 		"deploymentMode":            "split",
-		"apiListen":                 apiListen,
+		"apiListen":                 listen,
 		"frontendEntryManagedBy":    "nginx",
 		"frontendApplyRequired":     strconv.FormatBool(pending),
-		"frontendApplyMessage":      message,
+		"frontendApplyMessage":      "frontend entry is applied by the managed nginx gateway",
 		"frontendGatewayConfigPath": "/etc/nginx/sites-available/s-ui-frontend.conf",
 		"frontendRuntimeConfigPath": frontendRuntimeConfigPath,
 	}
+	if config.GetFrontendDir() != "" {
+		status["deploymentMode"] = "native"
+		status["frontendEntryManagedBy"] = "s-ui"
+		status["frontendGatewayConfigPath"] = ""
+		status["frontendRuntimeConfigPath"] = "/.well-known/1s-ui/config.js"
+		status["frontendApplyMessage"] = "the panel serves the frontend and API"
+		if pending {
+			status["frontendApplyMessage"] = "restart the panel to apply the frontend entry settings"
+		}
+	} else if pending {
+		status["frontendApplyMessage"] = "frontend entry settings changed; apply the managed nginx frontend gateway"
+	}
+	return status
 }
 
 func frontendApplyMarkerPath() string {
@@ -179,7 +215,7 @@ func MarkFrontendEntryApplyRequired() error {
 	if err := os.MkdirAll(config.GetDBFolderPath(), 0740); err != nil {
 		return err
 	}
-	return os.WriteFile(frontendApplyMarkerPath(), []byte("apply nginx frontend gateway\n"), 0600)
+	return os.WriteFile(frontendApplyMarkerPath(), []byte("apply frontend entry settings\n"), 0600)
 }
 
 func ClearFrontendEntryApplyRequired() error {
@@ -517,7 +553,7 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 	for key, obj := range settings {
 		if strings.HasPrefix(key, "deployment") || strings.HasPrefix(key, "frontendApply") ||
 			key == "apiListen" || key == "frontendEntryManagedBy" || key == "frontendGatewayConfigPath" || key == "frontendRuntimeConfigPath" ||
-			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey ||
+			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey || key == dnsRoutesKey ||
 			key == monitorAppProxiesKey || key == monitorAppSpeedtestKey || key == speedtestPortKey ||
 			key == proxyClientSettingsKey || key == monitorAppClientKey {
 			continue

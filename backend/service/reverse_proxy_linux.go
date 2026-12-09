@@ -3,6 +3,7 @@
 package service
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,8 +33,11 @@ func reverseProxyStatusPlatform(_ *ReverseProxyService) (*ReverseProxyStatus, er
 	status.Supported = status.Privileged && systemctlErr == nil
 	status.CaddyInstalled = caddyErr == nil
 	status.NginxInstalled = nginxErr == nil
-	status.FrontendConfigPath = nginxFrontendConfigPath
-	status.FrontendApplied = serviceIsActive("nginx") && frontendConfigIsManaged(nginxFrontendConfigPath) && !status.FrontendApplyRequired
+	status.FrontendApplied = !status.FrontendApplyRequired
+	if status.SplitDeployment {
+		status.FrontendConfigPath = nginxFrontendConfigPath
+		status.FrontendApplied = status.FrontendApplied && serviceIsActive("nginx") && frontendConfigIsManaged(nginxFrontendConfigPath)
+	}
 
 	caddyManaged := proxyConfigIsManaged("caddy", caddyConfigPath)
 	nginxManaged := proxyConfigIsManaged("nginx", nginxPublicConfigPath)
@@ -51,9 +55,11 @@ func reverseProxyStatusPlatform(_ *ReverseProxyService) (*ReverseProxyStatus, er
 	case status.CaddyInstalled:
 		status.Engine = "caddy"
 		status.PublicConfigPath = caddyConfigPath
-	default:
+	case status.NginxInstalled:
 		status.Engine = "nginx"
 		status.PublicConfigPath = nginxPublicConfigPath
+	default:
+		status.PublicConfigPath = caddyConfigPath
 	}
 
 	status.Installed = (status.Engine == "caddy" && status.CaddyInstalled) ||
@@ -66,8 +72,10 @@ func reverseProxyStatusPlatform(_ *ReverseProxyService) (*ReverseProxyStatus, er
 		status.Message = "s-ui must run as root to manage the public entry"
 	case systemctlErr != nil:
 		status.Message = "systemd is unavailable; frontend and public entry management is read-only"
-	case !status.NginxInstalled:
+	case status.SplitDeployment && !status.NginxInstalled:
 		status.Message = "nginx is required for the split frontend gateway"
+	case status.FrontendApplyRequired && !status.SplitDeployment:
+		status.Message = "restart the panel to apply the frontend entry settings"
 	case status.FrontendApplyRequired:
 		status.Message = "frontend entry settings changed; apply the managed nginx frontend gateway"
 	case !status.FrontendApplied:
@@ -86,17 +94,25 @@ func applyReverseProxyPlatform(s *ReverseProxyService, proxy ReverseProxyConfig)
 	if !status.Supported {
 		return nil, common.NewError(status.Message)
 	}
-	if !status.NginxInstalled {
+	if status.SplitDeployment && !status.NginxInstalled {
 		return nil, common.NewError("nginx is required for the split frontend gateway")
 	}
 	if proxy.Engine == "caddy" && !status.CaddyInstalled {
-		return nil, common.NewError("Caddy is not installed; install it first or rerun the full installer")
+		return nil, common.NewError("Caddy is not installed")
 	}
-	if proxy.Engine == "caddy" && proxyConfigIsManaged("nginx", nginxPublicConfigPath) {
+	if proxy.Engine == "nginx" && !status.NginxInstalled {
+		return nil, common.NewError("Nginx is not installed")
+	}
+	if proxy.Engine == "caddy" && proxyConfigIsManaged("nginx", nginxPublicConfigPath) &&
+		(status.SplitDeployment || serviceIsActive("nginx")) {
 		return nil, common.NewError("the managed nginx public entry is enabled; remove it before switching to Caddy")
 	}
 	if proxy.Engine == "nginx" && proxyConfigIsManaged("caddy", caddyConfigPath) && serviceIsActive("caddy") {
 		return nil, common.NewError("the managed Caddy public entry is active; stop it before switching to nginx")
+	}
+
+	if !status.SplitDeployment {
+		return applyNativePublicEntry(s, status, proxy)
 	}
 
 	settings := &SettingService{}
@@ -225,6 +241,82 @@ func applyReverseProxyPlatform(s *ReverseProxyService, proxy ReverseProxyConfig)
 		return nil, err
 	}
 	logger.Infof("public entry configured: engine=%s domain=%s frontend=127.0.0.1:%d api=%s", proxy.Engine, proxy.Domain, panelPort, apiListenAddress())
+	return reverseProxyStatusPlatform(s)
+}
+
+func applyNativePublicEntry(s *ReverseProxyService, status *ReverseProxyStatus, proxy ReverseProxyConfig) (*ReverseProxyStatus, error) {
+	if status.FrontendApplyRequired {
+		return nil, common.NewError("restart the panel to apply the frontend entry settings")
+	}
+	host, port, err := net.SplitHostPort(status.APIListen)
+	if err != nil {
+		return nil, common.NewError("panel listener is unavailable")
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	if host != "localhost" && net.ParseIP(host) == nil {
+		return nil, common.NewError("panel listener must be an IP address or localhost")
+	}
+
+	upstream := net.JoinHostPort(host, port)
+	configPath := caddyConfigPath
+	content := renderCaddyPublicEntry(proxy.Domain, upstream)
+	if proxy.Engine == "nginx" {
+		configPath = nginxPublicConfigPath
+		content = renderNginxPublicEntry(proxy.Domain, upstream)
+	}
+	previous, existed, err := readOptionalFile(configPath)
+	if err != nil {
+		return nil, err
+	}
+	if !canReplaceReverseProxyConfig(proxy.Engine, previous) {
+		return nil, common.NewErrorf("%s contains custom configuration; the panel will not overwrite it", configPath)
+	}
+	enabledPath := filepath.Join("/etc/nginx/sites-enabled", filepath.Base(configPath))
+	_, enabledErr := os.Lstat(enabledPath)
+	rollback := func() {
+		restoreProxyConfig(configPath, previous, existed)
+		if proxy.Engine == "nginx" && os.IsNotExist(enabledErr) {
+			_ = os.Remove(enabledPath)
+		}
+		if serviceIsActive(proxy.Engine) {
+			_ = exec.Command("systemctl", "reload", proxy.Engine).Run()
+		}
+	}
+
+	if err := writeAtomicFile(configPath, []byte(content), 0644); err != nil {
+		return nil, err
+	}
+	if proxy.Engine == "nginx" {
+		if err := enableNginxSite(configPath); err != nil {
+			rollback()
+			return nil, err
+		}
+	}
+	if out, err := validateReverseProxy(proxy.Engine, configPath); err != nil {
+		rollback()
+		return nil, common.NewErrorf("%s configuration is invalid: %s", proxy.Engine, commandOutput(out, err))
+	}
+	if err := enableAndReloadService(proxy.Engine); err != nil {
+		rollback()
+		return nil, err
+	}
+	settings := &SettingService{}
+	if err := settings.SetWebDomain(proxy.Domain); err != nil {
+		rollback()
+		return nil, err
+	}
+	publicURL := reverseProxyPublicURL(proxy.Engine, proxy.Domain, status.PanelPath)
+	if err := settings.SetWebURI(publicURL); err != nil {
+		_ = settings.SetWebDomain(status.Domain)
+		rollback()
+		return nil, err
+	}
+	logger.Infof("public entry configured: engine=%s domain=%s upstream=%s", proxy.Engine, proxy.Domain, upstream)
 	return reverseProxyStatusPlatform(s)
 }
 

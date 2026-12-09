@@ -28,7 +28,7 @@ function _handleMsg(msg: any): void {
     } else {
       push.error({
         title: i18n.global.t('failed'),
-        message: msg.msg
+        message: msg.obj?.conflict ? i18n.global.t('review.conflict') : msg.msg
       })
     }
   }
@@ -67,7 +67,7 @@ const HttpUtils = {
         const resp = await api.get(url, { params: data, ...options })
         msg = _respToMsg(resp)
     } catch (e: any) {
-        msg = { success: false, msg: e.toString(), obj: null }
+        msg = e.response && isMsg(e.response.data) ? _respToMsg(e.response) : { success: false, msg: e.toString(), obj: null }
     }
     _handleMsg(msg)
     return msg
@@ -78,7 +78,7 @@ const HttpUtils = {
         const resp = await api.post(url, data, options)
         msg = _respToMsg(resp)
     } catch (e: any) {
-        msg = { success: false, msg: e.toString(), obj: null }
+        msg = e.response && isMsg(e.response.data) ? _respToMsg(e.response) : { success: false, msg: e.toString(), obj: null }
     }
     _handleMsg(msg)
     return msg

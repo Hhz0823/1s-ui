@@ -1,0 +1,27 @@
+{
+  "sing-box": [
+    "Mixed",
+    "SOCKS",
+    "HTTP",
+    "Shadowsocks",
+    "VMess",
+    "Trojan",
+    "VLESS",
+    "Hysteria2",
+    "TUIC",
+    "Naive",
+    "AnyTLS",
+    "Direct"
+  ],
+  "xray": [
+    "VLESS",
+    "VMess",
+    "Trojan",
+    "Shadowsocks",
+    "SOCKS",
+    "HTTP",
+    "Mixed",
+    "Hysteria2",
+    "Dokodemo-door"
+  ]
+}

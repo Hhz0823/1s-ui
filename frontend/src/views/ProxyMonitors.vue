@@ -11,6 +11,7 @@
       </div>
     </header>
 
+    <router-link v-if="server || inbound" to="/proxy-monitors">{{ $t('review.allChecks') }}</router-link>
     <div class="pm-summary">
       <div><span>{{ $t('proxyMonitor.status.up') }}</span><strong class="text-success">{{ count('up') }}</strong></div>
       <div><span>{{ $t('proxyMonitor.status.down') }}</span><strong class="text-error">{{ count('down') }}</strong></div>
@@ -33,6 +34,9 @@
           </span>
         </header>
         <div class="pm-meta" dir="auto">{{ item.host }}:{{ item.port }} · {{ checkedBy(item) }} · {{ every(item.interval) }}</div>
+        <div class="pm-meta">{{ $t('review.lastProbe') }} · {{ item.last?.time ? dateTime(item.last.time) : '—' }}
+          <router-link v-if="item.server_id" @click.stop :to="'/agents/' + item.server_id">{{ checkedBy(item) }}</router-link>
+        </div>
         <div v-if="item.node_inbound_id" class="pm-meta" dir="auto">{{ nodeSource(item) }}</div>
         <div class="pm-strip">
           <span v-for="(point, index) in strip(item)" :key="index" :class="point ? (point.ok ? 'ok' : 'fail') : ''"
@@ -41,7 +45,7 @@
         <footer>
           <span v-if="item.checks">{{ $t('proxyMonitor.uptime24h') }} {{ item.uptime.toFixed(1) }}%</span>
           <span v-if="item.avg_latency > 0">{{ $t('proxyMonitor.avg') }} {{ Math.round(item.avg_latency) }} ms</span>
-          <span v-if="item.last?.exit_ip" dir="ltr">{{ flag(item.last.country) }} {{ item.last.exit_ip }}</span>
+          <span v-if="item.last?.exit_ip" dir="ltr"><RegionFlag :region="item.last.country" /> {{ item.last.exit_ip }}</span>
         </footer>
         <div v-if="item.last && !item.last.ok && item.status !== 'paused'" class="pm-reason" :class="'text-' + statusColor(item.status)">
           {{ reason(item.last) }}
@@ -151,7 +155,7 @@
             <div v-if="chart" class="pm-chart__axis"><span>{{ chart.start }}</span><span>{{ $t('proxyMonitor.peak') }} {{ chart.peak }} ms</span><span>{{ chart.end }}</span></div>
             <h3 v-if="detail.data.exit_ips.length">{{ $t('proxyMonitor.exitIps') }}</h3>
             <div v-for="exit in detail.data.exit_ips" :key="exit.ip" class="pm-row">
-              <span dir="ltr">{{ flag(exit.country) }} {{ exit.ip }}</span>
+              <span dir="ltr"><RegionFlag :region="exit.country" /> {{ exit.ip }}</span>
               <small>{{ exit.checks }} · {{ dateTime(exit.last_seen) }}</small>
             </div>
             <h3 v-if="detail.data.failures.length">{{ $t('proxyMonitor.recentFailures') }}</h3>
@@ -172,7 +176,9 @@
 </template>
 
 <script lang="ts" setup>
+import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
 
@@ -224,7 +230,11 @@ type Detail = Monitor & {
 
 const t = (key: string, values?: Record<string, unknown>) => i18n.global.t(key, values ?? {})
 
-const items = ref<Monitor[]>([])
+const route = useRoute()
+const server = computed(() => Number(route.query.server) || 0)
+const inbound = computed(() => Number(route.query.inbound) || 0)
+const allItems = ref<Monitor[]>([])
+const items = computed(() => inbound.value ? allItems.value.filter(item => item.node_inbound_id === inbound.value && (item.node_server_id ?? 0) === Number(route.query.source)) : server.value ? allItems.value.filter(item => item.server_id === server.value || item.node_server_id === server.value) : allItems.value)
 const servers = ref<{ id: number, name: string, online: boolean }[]>([])
 const loading = ref(true)
 const refreshing = ref(false)
@@ -262,7 +272,7 @@ const load = async () => {
   if (refreshing.value) return
   refreshing.value = true
   try {
-    items.value = await fetchBackendObject<Monitor[]>('api/proxy-monitors') || []
+    allItems.value = await fetchBackendObject<Monitor[]>('api/proxy-monitors') || []
     errorMessage.value = ''
   } catch (error: any) {
     errorMessage.value = error?.message || t('failed')
@@ -327,7 +337,7 @@ const resultLine = (probe: Probe) => [
   `${t('proxyMonitor.connect')} ${probe.connect_ms} ms`,
   probe.handshake_ms ? `${t('proxyMonitor.handshake')} ${probe.handshake_ms} ms` : '',
   probe.tls_ms ? `TLS ${probe.tls_ms} ms` : '',
-  probe.exit_ip ? `${t('proxyMonitor.exit')} ${flag(probe.country)} ${probe.exit_ip}` : '',
+  probe.exit_ip ? `${t('proxyMonitor.exit')} ${probe.country||''} ${probe.exit_ip}` : '',
 ].filter(Boolean).join(' · ')
 
 const openEditor = (item?: Monitor) => {

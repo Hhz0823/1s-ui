@@ -4,14 +4,13 @@ import (
 	"context"
 	"sync"
 
-	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/core/manager"
 
-	sb "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/urltest"
 	_ "github.com/sagernet/sing-box/experimental/clashapi"
 	_ "github.com/sagernet/sing-box/experimental/v2rayapi"
 	"github.com/sagernet/sing-box/log"
-	"github.com/sagernet/sing-box/option"
 	_ "github.com/sagernet/sing-box/transport/v2rayquic"
 	"github.com/sagernet/sing/service"
 )
@@ -19,10 +18,10 @@ import (
 var (
 	globalCtx        context.Context
 	globalCtxOnce    sync.Once
-	inbound_manager  adapter.InboundManager
-	outbound_manager adapter.OutboundManager
-	service_manager  adapter.ServiceManager
-	endpoint_manager adapter.EndpointManager
+	inbound_manager  *manager.InboundManager
+	outbound_manager *manager.OutboundManager
+	service_manager  *manager.ServiceManager
+	endpoint_manager *manager.EndpointManager
 	router           adapter.Router
 	factory          log.Factory
 )
@@ -30,6 +29,8 @@ var (
 type Core struct {
 	isRunning     bool
 	instance      *Box
+	runtimeCtx    context.Context
+	urlHistory    *urltest.HistoryStorage
 	limitsAccess  sync.RWMutex
 	inboundLimits map[string]InboundBandwidthLimit
 }
@@ -93,16 +94,14 @@ func (c *Core) applyInboundLimits() {
 
 func ensureGlobalCtx() {
 	globalCtxOnce.Do(func() {
-		ctx := context.Background()
-		// One URL-test history shared by every group outbound and the Clash API,
-		// so the panel can report the delays sing-box measured itself.
-		ctx = service.ContextWithPtr(ctx, urlTestHistory)
-		ctx = service.ContextWith[adapter.URLTestHistoryStorage](ctx, urlTestHistory)
-		globalCtx = sb.Context(ctx, InboundRegistry(), OutboundRegistry(), EndpointRegistry(), DNSTransportRegistry(), ServiceRegistry())
+		globalCtx = newContext(context.Background())
 	})
 }
 
 func (c *Core) GetCtx() context.Context {
+	if c.runtimeCtx != nil {
+		return c.runtimeCtx
+	}
 	ensureGlobalCtx()
 	return globalCtx
 }
@@ -111,20 +110,24 @@ func (c *Core) GetInstance() *Box {
 	return c.instance
 }
 
+// ValidateConfig builds the configured components without binding ports.
+func ValidateConfig(raw []byte) error {
+	ensureGlobalCtx()
+	ctx := service.ExtendContext(globalCtx)
+	instance, err := newBox(ctx, raw)
+	if err != nil {
+		return err
+	}
+	return instance.Close()
+}
+
 func (c *Core) Start(sbConfig []byte) error {
 	ensureGlobalCtx()
 
-	var opt option.Options
-	err := opt.UnmarshalJSONContext(globalCtx, sbConfig)
-	if err != nil {
-		logger.Error("Unmarshal config err:", err.Error())
-		return err
-	}
-
-	c.instance, err = NewBox(Options{
-		Context: globalCtx,
-		Options: opt,
-	})
+	history := urltest.NewHistoryStorage()
+	ctx := service.ContextWithPtr(service.ExtendContext(globalCtx), history)
+	var err error
+	c.instance, err = newBox(ctx, sbConfig)
 	if err != nil {
 		return err
 	}
@@ -137,12 +140,14 @@ func (c *Core) Start(sbConfig []byte) error {
 		return err
 	}
 
-	globalCtx = service.ContextWith(globalCtx, c)
-	inbound_manager = service.FromContext[adapter.InboundManager](globalCtx)
-	outbound_manager = service.FromContext[adapter.OutboundManager](globalCtx)
-	service_manager = service.FromContext[adapter.ServiceManager](globalCtx)
-	endpoint_manager = service.FromContext[adapter.EndpointManager](globalCtx)
-	router = service.FromContext[adapter.Router](globalCtx)
+	c.runtimeCtx = ctx
+	c.urlHistory = history
+	inbound_manager = c.instance.Inbound()
+	outbound_manager = c.instance.Outbound()
+	service_manager = c.instance.service
+	endpoint_manager = c.instance.Endpoint()
+	router = c.instance.Router()
+	factory = c.instance.LogFactory()
 
 	c.isRunning = true
 	return nil
@@ -150,6 +155,7 @@ func (c *Core) Start(sbConfig []byte) error {
 
 func (c *Core) Stop() error {
 	c.isRunning = false
+	c.runtimeCtx = nil
 	if c.instance == nil {
 		return nil
 	}

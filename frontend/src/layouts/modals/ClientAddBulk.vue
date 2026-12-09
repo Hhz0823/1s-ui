@@ -114,6 +114,7 @@ export default {
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       count: 1,
       clients: <Client[]>[],
       bulkData: {
@@ -183,7 +184,7 @@ export default {
       // Check duplicate names
       const isDuplicateName = Data().checkBulkClientNames(this.clients.map(c => c.name))
       if (isDuplicateName) return
-      const success = await Data().save("clients", "addbulk", this.clients)
+      const success = await Data().save("clients", "addbulk", this.clients, undefined, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -218,6 +219,7 @@ export default {
   watch: {
     visible(newValue) {
       if (newValue) {
+        this.draftRevision = Data().revision
         this.resetData()
       }
     },

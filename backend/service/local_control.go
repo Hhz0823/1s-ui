@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -46,7 +47,8 @@ type RemoteInboundSaveRequest struct {
 }
 
 type RemoteInboundSaveResponse struct {
-	Revision uint64 `json:"revision"`
+	ApplyError string `json:"apply_error,omitempty"`
+	Revision   uint64 `json:"revision"`
 }
 
 func (s *LocalControlService) Capabilities() agent.PanelStatus {
@@ -64,13 +66,14 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		agent.CapabilityInboundWriteV1,
 		agent.CapabilityQuickAddV1,
 		agent.CapabilityQuickAddNaiveV1,
+		agent.CapabilityInboundAdvancedV1,
 		agent.CapabilityQuickAddVlessV2,
 		agent.CapabilityQuickAddVlessXHTTPVision,
 		agent.CapabilityQuickAddVlessCDN,
 		agent.CapabilityRelayV1,
 		agent.CapabilityPortTrafficV1,
 		agent.CapabilityPanelAccessV1,
-		agent.CapabilitySdwanV2,
+		agent.CapabilitySdwanV2, agent.CapabilityDNSRelay,
 		agent.CapabilityProxyProbeV1,
 		agent.CapabilityProxyProbeNodeV1,
 		agent.CapabilityNodeLinkV1,
@@ -131,16 +134,22 @@ func (s *LocalControlService) InboundEditor(id uint) (*RemoteInboundEditor, erro
 		items = *inbounds
 	}
 	result := &RemoteInboundEditor{Revision: revision, Inbounds: items, Tags: []string{}}
-	for i := range items {
-		if tag, ok := items[i]["tag"].(string); ok {
+	for _, item := range items {
+		if tag, ok := item["tag"].(string); ok {
 			result.Tags = append(result.Tags, tag)
 		}
-		if id > 0 && inboundMapID(items[i]) == id {
-			result.Inbound = items[i]
-		}
 	}
-	if id > 0 && result.Inbound == nil {
-		return nil, common.NewError("inbound not found")
+	if id > 0 {
+		// The list only contains display fields. Reload the full row so an
+		// edit through the controller preserves protocol and share options.
+		details, err := s.InboundService.Get(strconv.FormatUint(uint64(id), 10))
+		if err != nil {
+			return nil, err
+		}
+		if details == nil || len(*details) == 0 {
+			return nil, common.NewError("inbound not found")
+		}
+		result.Inbound = (*details)[0]
 	}
 	result.TLS, err = s.TlsService.GetAll()
 	if err != nil {
@@ -212,6 +221,10 @@ func (s *LocalControlService) SaveInbound(request RemoteInboundSaveRequest) (*Re
 		fmt.Sprintf("agent:%s", actor),
 		publicHost,
 	)
+	var apply *ConfigApplyError
+	if errors.As(err, &apply) {
+		return &RemoteInboundSaveResponse{Revision: revision, ApplyError: apply.Error()}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

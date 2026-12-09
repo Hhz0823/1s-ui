@@ -31,14 +31,14 @@
               <v-col style="text-align: center;">
                 <v-chip>{{ item.label }}</v-chip>
                 <div class="qr-hint">{{ item.hint }}</div>
-                <QrcodeVue :value="item.value" :size="size" @click="copyToClipboard(item.value)" :margin="1" style="border-radius: 1rem; cursor: copy;" />
+                <QrcodeVue render-as="svg" :value="item.value" :size="size" @click="copyToClipboard(item.value)" :margin="1" style="border-radius: 1rem; cursor: copy;" />
               </v-col>
             </v-row>
             <v-row>
               <v-col style="text-align: center;">
                 <v-chip>{{ $t('client.singboxImport') }}</v-chip>
                 <div class="qr-hint">{{ $t('client.singboxImportHint') }}</div>
-                <QrcodeVue :value="singbox" :size="size" @click="copyToClipboard(singbox)" :margin="1" style="border-radius: .8rem; cursor: copy;" />
+                <QrcodeVue render-as="svg" :value="singbox" :size="size" @click="copyToClipboard(singbox)" :margin="1" style="border-radius: .8rem; cursor: copy;" />
                 <div><v-btn :href="singbox" variant="tonal" size="small" prepend-icon="mdi-open-in-app" class="mt-2">{{ $t('client.openInSingbox') }}</v-btn></div>
               </v-col>
             </v-row>
@@ -47,7 +47,7 @@
             <v-row v-for="l in clientLinks">
               <v-col style="text-align: center;">
                 <v-chip>{{ linkLabel(l) }}</v-chip><br />
-                <QrcodeVue :value="l.uri" :size="size" @click="copyToClipboard(l.uri)" :margin="1" style="border-radius: .5rem; cursor: copy;" />
+                <QrcodeVue render-as="svg" :value="l.uri" :size="size" @click="copyToClipboard(l.uri)" :margin="1" style="border-radius: .5rem; cursor: copy;" />
               </v-col>
             </v-row>
           </v-window-item>

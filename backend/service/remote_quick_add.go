@@ -3,11 +3,13 @@ package service
 import (
 	"crypto/sha256"
 	"crypto/x509"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -23,19 +25,21 @@ const maxRemoteQuickAddCount = 100
 
 // ShadowTLS is intentionally absent: it only works as a front for a separate
 // Shadowsocks inbound (detour) and no share-link format imports it into v2rayN.
-var remoteQuickAddProtocols = map[string]map[string]bool{
-	model.CoreTypeSingBox: {
-		"mixed": true, "socks": true, "http": true, "shadowsocks": true,
-		"vmess": true, "trojan": true, "vless": true, "hysteria2": true,
-		"tuic": true, "naive": true, "anytls": true,
-		"direct": true,
-	},
-	model.CoreTypeXray: {
-		"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
-		"socks": true, "http": true, "mixed": true, "hysteria2": true,
-		"dokodemo-door": true,
-	},
-}
+//
+//go:embed quick_add_protocols.json
+var quickAddCatalog []byte
+var remoteQuickAddProtocols = func() map[string][]string {
+	var protocols map[string][]string
+	if err := json.Unmarshal(quickAddCatalog, &protocols); err != nil {
+		panic(err)
+	}
+	for _, names := range protocols {
+		for i, name := range names {
+			names[i] = strings.ToLower(name)
+		}
+	}
+	return protocols
+}()
 
 var remoteQuickAddTLSProtocols = map[string]bool{
 	"vmess": true, "vless": true, "trojan": true, "hysteria2": true,
@@ -76,6 +80,7 @@ type RemoteQuickAddRequest struct {
 	ExpectedRevision           uint64            `json:"expected_revision"`
 	Actor                      string            `json:"actor"`
 	PublicHost                 string            `json:"public_host"`
+	Advanced                   map[string]any    `json:"advanced,omitempty"`
 }
 
 type RemoteQuickAddItem struct {
@@ -113,7 +118,7 @@ func (s *LocalControlService) QuickAddLocalInbounds(request RemoteQuickAddReques
 	return s.quickAddInbounds(request, actor)
 }
 
-func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, changeActor string) (*RemoteQuickAddResponse, error) {
+func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, changeActor string) (_ *RemoteQuickAddResponse, err error) {
 	if err := validateRemoteQuickAddRequest(&request); err != nil {
 		return nil, err
 	}
@@ -171,6 +176,17 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 		}
 	}
 
+	// Build and check the node options before creating credentials or a TLS entry.
+	inboundOptions := make([]map[string]any, request.Count)
+	passwords := make([]string, request.Count)
+	for index := range inboundOptions {
+		passwords[index] = quickAddPassword(request, index)
+		inboundOptions[index], err = buildRemoteQuickAddInbound(request, tags[index], ports[index], passwords[index], 0, publicHost)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	revision := request.ExpectedRevision
 	tlsID := uint(0)
 	if remoteQuickAddTLSProtocols[request.Protocol] {
@@ -195,9 +211,40 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 		}
 	}
 
+	var pendingClientID uint
+	// Keep any finished nodes after a partial batch, and clean up generated
+	// records that never got attached to a node. Existing TLS is user-owned.
+	defer func() {
+		if err == nil {
+			return
+		}
+		if pendingClientID > 0 {
+			configSaveMu.Lock()
+			var unused int64
+			readErr := database.GetDB().Model(&model.Client{}).
+				Where("id = ? AND coalesce(json_array_length(inbounds), 0) = 0", pendingClientID).Count(&unused).Error
+			if readErr == nil && unused > 0 {
+				if _, cleanupErr := s.ConfigService.saveLocked("clients", "del", json.RawMessage(fmt.Sprint(pendingClientID)), "", changeActor, publicHost); cleanupErr != nil {
+					err = common.NewErrorf("%v; cleanup of unused client failed: %v", err, cleanupErr)
+				}
+			}
+			configSaveMu.Unlock()
+		}
+		if tlsID > 0 && tlsID != request.NaiveTLSID {
+			var count int64
+			db := database.GetDB()
+			if readErr := db.Model(&model.Inbound{}).Where("tls_id = ?", tlsID).Count(&count).Error; readErr == nil && count == 0 {
+				if _, cleanupErr := s.ConfigService.Save("tls", "del", json.RawMessage(fmt.Sprint(tlsID)), "", changeActor, publicHost); cleanupErr != nil {
+					err = common.NewErrorf("%v; cleanup of unused TLS failed: %v", err, cleanupErr)
+				}
+			}
+		}
+	}()
+
 	created := make([]RemoteQuickAddItem, 0, request.Count)
-	for index := 0; index < request.Count; index++ {
-		password := quickAddPassword(request, index)
+	for index, inbound := range inboundOptions {
+		inbound["tls_id"] = tlsID
+		password := passwords[index]
 		clientID := uint(0)
 		clientName := ""
 		if remoteQuickAddClientProtocols[request.Protocol] {
@@ -215,10 +262,7 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 			}
 		}
 
-		inbound, buildErr := buildRemoteQuickAddInbound(request, tags[index], ports[index], password, tlsID, publicHost)
-		if buildErr != nil {
-			return nil, buildErr
-		}
+		pendingClientID = clientID
 		if cdn != nil {
 			inbound["cdn"] = map[string]interface{}{
 				"domain": request.CDNDomain, "port": cdn.ports[index], "certificate": cdn.certificate, "key": cdn.key,
@@ -241,6 +285,7 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 		if err != nil {
 			return nil, common.NewErrorf("quick add stopped after %d/%d nodes: %v", len(created), request.Count, err)
 		}
+		pendingClientID = 0
 		var saved model.Inbound
 		if err = database.GetDB().Where("tag = ?", tags[index]).First(&saved).Error; err != nil {
 			return nil, err
@@ -266,7 +311,7 @@ func validateRemoteQuickAddRequest(request *RemoteQuickAddRequest) error {
 		request.CoreType = model.CoreTypeSingBox
 	}
 	request.Protocol = strings.ToLower(strings.TrimSpace(request.Protocol))
-	if !remoteQuickAddProtocols[request.CoreType][request.Protocol] {
+	if !slices.Contains(remoteQuickAddProtocols[request.CoreType], request.Protocol) {
 		return common.NewErrorf("protocol %q is not supported by %s", request.Protocol, request.CoreType)
 	}
 	if request.Count < 1 || request.Count > maxRemoteQuickAddCount {
@@ -556,6 +601,9 @@ func buildRemoteQuickAddInbound(request RemoteQuickAddRequest, tag string, port 
 		inbound["sniffing"] = map[string]interface{}{
 			"enabled": true, "destOverride": []string{"http", "tls", "quic"}, "routeOnly": true,
 		}
+	}
+	if err := applyQuickAddAdvanced(request, inbound); err != nil {
+		return nil, err
 	}
 	return inbound, nil
 }

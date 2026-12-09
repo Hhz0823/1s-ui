@@ -35,6 +35,7 @@ type ProxyClientNode struct {
 	// Outbound is the sing-box outbound when the subscription served
 	// sing-box JSON instead of share links.
 	Outbound  string `json:"-" gorm:"type:text;not null;default:''"`
+	Overrides string `json:"overrides" gorm:"type:text;not null;default:''"`
 	SortOrder int    `json:"sort_order" gorm:"not null;default:0"`
 	// Last latency test: TCPing to the server and a real request through it.
 	TcpMs     int64  `json:"tcp_ms" gorm:"not null;default:0"`

@@ -1,6 +1,10 @@
 package core
 
 import (
+	"context"
+
+	sb "github.com/sagernet/sing-box"
+	"github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
 	"github.com/sagernet/sing-box/adapter/inbound"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -36,6 +40,7 @@ import (
 	"github.com/sagernet/sing-box/protocol/wireguard"
 	"github.com/sagernet/sing-box/service/ccm"
 	"github.com/sagernet/sing-box/service/ocm"
+	originca "github.com/sagernet/sing-box/service/origin_ca"
 	"github.com/sagernet/sing-box/service/resolved"
 	"github.com/sagernet/sing-box/service/ssmapi"
 	_ "github.com/sagernet/sing-box/transport/v2rayquic"
@@ -77,6 +82,7 @@ func OutboundRegistry() *outbound.Registry {
 
 	group.RegisterSelector(registry)
 	group.RegisterURLTest(registry)
+	outbound.Register[RelayBalanceOptions](registry, RelayBalanceType, newRelayBalance)
 
 	socks.RegisterOutbound(registry)
 	http.RegisterOutbound(registry)
@@ -135,5 +141,17 @@ func ServiceRegistry() *service.Registry {
 	ccm.RegisterService(registry)
 	ocm.RegisterService(registry)
 
+	return registry
+}
+
+func newContext(ctx context.Context) context.Context {
+	return sb.Context(ctx, InboundRegistry(), OutboundRegistry(), EndpointRegistry(), DNSTransportRegistry(), ServiceRegistry(), CertificateProviderRegistry())
+}
+
+func CertificateProviderRegistry() *certificate.Registry {
+	registry := certificate.NewRegistry()
+	registerACMECertificateProvider(registry)
+	registerTailscaleCertificateProvider(registry)
+	originca.RegisterCertificateProvider(registry)
 	return registry
 }

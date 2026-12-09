@@ -1,6 +1,12 @@
 <template>
   <div class="theme-picker" :class="{ 'theme-picker--compact': compact }">
-    <template v-for="group in groups" :key="group.key">
+    <div v-if="compact" class="appearance-quick" role="group" :aria-label="$t('ops.appearance')">
+      <button v-for="choice in quickModes" :key="choice.name" type="button" :aria-pressed="active === choice.name" @click="choose(choice.name)">
+        <v-icon :icon="choice.icon" size="19"/>{{ $t(choice.label) }}
+      </button>
+    </div>
+    <v-btn v-if="compact && allowPresets" variant="text" block class="mt-2" :aria-expanded="expanded" @click="expanded=!expanded">{{ $t('setting.themeMore') }}</v-btn>
+    <template v-for="group in (compact && !expanded ? [] : groups)" :key="group.key">
       <div class="theme-picker__label">{{ $t(group.label) }}</div>
       <div class="theme-picker__grid">
         <button
@@ -9,7 +15,7 @@
           type="button"
           class="theme-tile"
           :class="{ 'theme-tile--active': active === th.value }"
-          :title="$t('theme.' + th.value)"
+          :aria-pressed="active === th.value" :title="$t('theme.' + th.value)"
           @click="choose(th.value)"
         >
           <span class="theme-tile__preview" :style="previewStyle(th.value)">
@@ -31,15 +37,21 @@
 </template>
 
 <script lang="ts" setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useTheme } from 'vuetify'
 import { appearance, resolveTheme, setAppearance, systemTheme, themeChoices, themeSwatch } from '@/plugins/themes'
 
-defineProps<{ compact?: boolean }>()
+defineProps<{ compact?: boolean; allowPresets?:boolean }>()
+const expanded = ref(false)
 
 const theme = useTheme()
 const active = computed(() => appearance.theme)
 
+const quickModes = [
+  {name:systemTheme, label:'theme.system', icon:'mdi-laptop'},
+  {name:'ops', label:'theme.light', icon:'mdi-white-balance-sunny'},
+  {name:'opsDark', label:'theme.dark', icon:'mdi-moon-waning-crescent'},
+]
 const groups = [
   { key: 'light', label: 'setting.themeLightGroup', items: themeChoices.filter(t => !t.dark) },
   { key: 'dark', label: 'setting.themeDarkGroup', items: themeChoices.filter(t => t.dark) },
@@ -75,6 +87,10 @@ const choose = (name: string) => setAppearance('theme', name)
 </script>
 
 <style scoped>
+.appearance-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:12px;background:rgba(var(--v-theme-on-surface),.06)}
+.appearance-quick button{display:grid;justify-items:center;align-content:center;gap:5px;min-height:52px;padding:4px;border-radius:9px;font:inherit;font-size:.8125rem;color:inherit}
+.appearance-quick button[aria-pressed=true]{background:rgb(var(--v-theme-surface));color:var(--ui-link,rgb(var(--v-theme-primary)));box-shadow:0 1px 4px rgba(0,0,0,.12)}
+
 .theme-picker__label {
   margin: 4px 2px 6px;
   font-size: 12px;

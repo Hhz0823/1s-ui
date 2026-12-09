@@ -8,19 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/logger"
 
 	"github.com/gin-gonic/gin"
 )
 
-// serveFrontend serves the web UI from SUI_FRONTEND_DIR, for installs that
-// run no separate web server (OpenWrt, where one process should do it all):
-// the UI under the panel path, its runtime config, and the UI's index for
-// any other page below that path. Linux installs keep their nginx gateway
-// and leave SUI_FRONTEND_DIR unset. The returned handler answers unrouted
-// requests it owns and reports whether it did.
+// serveFrontend serves the panel's assets, runtime config and client-side routes.
 func serveFrontend(engine *gin.Engine, webPath string) func(*gin.Context) bool {
-	dir := strings.TrimSpace(os.Getenv("SUI_FRONTEND_DIR"))
+	dir := config.GetFrontendDir()
 	if dir == "" {
 		return nil
 	}

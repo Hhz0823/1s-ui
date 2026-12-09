@@ -6,8 +6,11 @@
       <v-card-text>
         <v-alert type="info" variant="tonal" density="compact" class="mb-3">{{ $t('agent.note') }}</v-alert>
         <template v-if="!enroll.pairURL">
+          <v-text-field v-model="pairName" :label="$t('agent.name')" maxlength="80" autocomplete="off"/>
+          <v-text-field v-model="pairBase" :label="$t('installFlow.panel')" dir="ltr" :hint="$t('installFlow.reachable')" persistent-hint/>
+          <v-alert v-if="localBase" type="warning" variant="tonal" density="compact" class="mb-3">{{ $t('installFlow.loopback') }}</v-alert>
           <v-progress-linear v-if="enroll.apiLoading" indeterminate color="primary" class="mb-3" />
-          <v-btn v-else color="primary" variant="tonal" block prepend-icon="mdi-refresh" @click="createEnrollmentAPI">
+          <v-btn v-else color="primary" variant="flat" block prepend-icon="mdi-link-variant" :disabled="!pairName.trim() || !reachableBase" @click="createEnrollmentAPI">
             {{ $t('agent.generateConnectionAPI') }}
           </v-btn>
         </template>
@@ -15,16 +18,16 @@
           <v-alert type="warning" variant="tonal" density="compact" class="mb-3">
             {{ $t('agent.pairSingleUse') }} {{ pairExpiryText }}
           </v-alert>
-          <v-textarea :model-value="enroll.pairURL" :label="$t('agent.simpleAddress')" :hint="$t('agent.simpleAddressHint')" persistent-hint readonly dir="ltr" rows="2" auto-grow class="mb-3">
-            <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.pairURL)" /></template>
-          </v-textarea>
+          <v-textarea :model-value="enroll.managedCommand" :label="$t('agent.managedCommand')" readonly dir="ltr" rows="2" auto-grow hide-details class="mb-2"/>
+          <div class="d-flex flex-wrap ga-2 mb-3"><v-btn color="primary" prepend-icon="mdi-content-copy" @click="copy(enroll.managedCommand)">{{ $t('copyToClipboard') }}</v-btn>
+          <v-btn v-if="pairID && route.query.join==='relay'" variant="tonal" :to="{path:'/sdwan/relays',query:{node:pairID}}">{{ $t('installFlow.checkRelay') }}</v-btn></div>
           <v-expansion-panels v-if="enroll.managedCommand" variant="accordion" class="enroll-commands">
             <v-expansion-panel>
               <v-expansion-panel-title>{{ $t('agent.installCommands') }}</v-expansion-panel-title>
               <v-expansion-panel-text>
-                <v-textarea v-if="enroll.managedCommand" :model-value="enroll.managedCommand" :label="$t('agent.managedCommand')" readonly dir="ltr" rows="3" auto-grow hide-details class="mb-3">
-                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.managedCommand)" /></template>
-                </v-textarea>
+          <v-textarea :model-value="enroll.pairURL" :label="$t('agent.simpleAddress')" :hint="$t('agent.simpleAddressHint')" persistent-hint readonly dir="ltr" rows="2" auto-grow class="mb-3">
+            <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.pairURL)" /></template>
+          </v-textarea>
                 <v-textarea v-if="enroll.cnManagedCommand" :model-value="enroll.cnManagedCommand" :label="$t('agent.cnManagedCommand')" readonly dir="ltr" rows="3" auto-grow hide-details class="mb-3">
                   <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.cnManagedCommand)" /></template>
                 </v-textarea>
@@ -105,7 +108,7 @@
           <v-text-field v-model="edit.publicHost" :label="$t('agent.publicHost')" :hint="$t('agent.publicHostHint')" persistent-hint dir="ltr" class="span-2" />
           <v-combobox v-model="edit.meta.group" :items="groups" :label="$t('monitor.group')" maxlength="40" hide-details />
           <v-text-field v-model="edit.meta.region" :label="$t('monitor.region')" :hint="$t('monitor.regionHint')" persistent-hint maxlength="2" dir="ltr">
-            <template #prepend-inner><span class="flag-preview">{{ flagEmoji(edit.meta.region) }}</span></template>
+            <template #prepend-inner><span class="flag-preview"><RegionFlag :region="edit.meta.region" /></span></template>
           </v-text-field>
           <v-text-field v-model="edit.meta.tags" :label="$t('monitor.tags')" :hint="$t('monitor.tagsHint')" persistent-hint maxlength="255" class="span-2" />
           <v-text-field v-model.number="edit.meta.price" type="number" min="-1" step="0.01" :label="$t('monitor.price')" :hint="$t('monitor.priceHint')" persistent-hint />
@@ -181,7 +184,7 @@
           @click="enableControllerMode"
         >{{ $t('setting.roleEnable') }}</v-btn>
         <v-btn v-else color="primary" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
-        <v-btn icon="mdi-refresh" variant="tonal" :loading="loading" :title="$t('actions.update')" @click="loadNodes" />
+        <v-btn icon="mdi-refresh" variant="tonal" :loading="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? loadNodes() : loadLocalConnection()" />
       </div>
     </header>
 
@@ -192,6 +195,7 @@
       {{ serverRequirementText }}
     </v-alert>
 
+    <template v-if="controllerMode.enabled">
     <section class="stat-card">
       <v-menu :close-on-content-click="false" location="bottom end">
         <template #activator="{ props }">
@@ -267,7 +271,7 @@
       <article v-for="node in filteredNodes" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online }" @click="openDetail(node)">
         <header class="node-card__head">
           <div class="node-card__identity">
-            <span v-if="flagEmoji(node.region)" class="node-flag">{{ flagEmoji(node.region) }}</span>
+            <span v-if="flagEmoji(node.region)" class="node-flag"><RegionFlag :region="node.region" /></span>
             <div class="node-card__title">
               <strong>{{ node.name }}</strong>
               <small class="mobile-only">{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
@@ -356,7 +360,7 @@
               <td class="col-expand"><v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="18" /></td>
               <td class="col-name">
                 <div class="table-name">
-                  <span v-if="flagEmoji(node.region)" class="node-flag">{{ flagEmoji(node.region) }}</span>
+                  <span v-if="flagEmoji(node.region)" class="node-flag"><RegionFlag :region="node.region" /></span>
                   <div>
                     <strong>{{ node.name }}</strong>
                     <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
@@ -401,12 +405,14 @@
         </tbody>
       </table>
     </div>
+    </template>
   </section>
 </template>
 
 <script lang="ts" setup>
+import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
@@ -421,7 +427,10 @@ import {
 } from '@/utils/monitor'
 
 const { t } = useI18n()
-const router = useRouter()
+const router = useRouter(), route=useRoute()
+const pairName=ref(''), pairBase=ref(''), pairID=ref(0)
+const reachableBase=computed(()=>{try{const u=new URL(pairBase.value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}})
+const localBase=computed(()=>{try{return ['localhost','[::1]','0.0.0.0'].includes(new URL(pairBase.value).hostname)||new URL(pairBase.value).hostname.startsWith('127.')}catch{return false}})
 const dataStore = Data()
 const nodes = ref<AgentNode[]>([])
 const loading = ref(false)
@@ -520,14 +529,14 @@ const sum = (list: AgentNode[], pick: (node: AgentNode) => number | undefined) =
 // Summary stats: the first five match the Komari layout, the rest are ours.
 const statDefs = computed(() => {
   const online = onlineNodes.value
-  const regions = new Set(online.map(node => node.region).filter(Boolean)).size
+  const regions = new Set(nodes.value.map(node => node.region).filter(Boolean)).size
   const cores = online.filter(node => node.report.cores?.singbox_running || node.report.cores?.xray_running).length
   const alerts = nodes.value.filter(node => needsAttention(node)).length
   return [
     { key: 'time', title: t('monitor.currentTime'), value: now.value.toLocaleTimeString() },
     { key: 'online', title: t('monitor.currentOnline'), value: `${online.length} / ${nodes.value.length}` },
     { key: 'regions', title: t('monitor.regionOverview'), value: String(regions) },
-    { key: 'traffic', title: t('monitor.trafficOverview'), value: `↑ ${bytes(sum(online, node => node.report.network?.sent))} / ↓ ${bytes(sum(online, node => node.report.network?.recv))}` },
+    { key: 'traffic', title: t('monitor.trafficOverview'), value: `↑ ${bytes(sum(nodes.value, node => node.report.network?.sent))} / ↓ ${bytes(sum(nodes.value, node => node.report.network?.recv))}` },
     { key: 'speed', title: t('monitor.networkSpeed'), value: `↑ ${rate(sum(online, node => node.report.net_rate?.sent))} / ↓ ${rate(sum(online, node => node.report.net_rate?.recv))}` },
     { key: 'period', title: t('monitor.periodTraffic'), value: `↑ ${bytes(sum(nodes.value, node => node.traffic?.sent))} / ↓ ${bytes(sum(nodes.value, node => node.traffic?.recv))}` },
     { key: 'cores', title: t('monitor.proxyCores'), value: `${cores} / ${online.length}` },
@@ -634,7 +643,7 @@ const limitTypeOptions = computed(() => (['sum', 'max', 'min', 'up', 'down'] as 
 const limitTypeLabel = (value?: string) => t(`monitor.limit.${value || 'sum'}`)
 
 const loadNodes = async () => {
-  if (loading.value) return
+  if (!controllerMode.value.enabled || loading.value) return
   loading.value = true
   try {
     nodes.value = await api('api/agents') || []
@@ -657,7 +666,7 @@ const openEnrollment = () => {
   if (!controllerMode.value.enabled) return push.error({ message: i18n.global.t('agent.controllerDisabledHint') })
   if (!serverMonitoringAvailable.value) return push.error({ message: serverRequirementText.value })
   Object.assign(enroll, { visible: true, apiLoading: false, pairURL: '', pairExpiresAt: 0, command: '', managedCommand: '', cnManagedCommand: '' })
-  void createEnrollmentAPI()
+  pairID.value=0;pairName.value='';pairBase.value=resolveFrontendUrl()
   void loadEnrollmentKey()
 }
 const loadEnrollmentKey = async () => {
@@ -696,7 +705,7 @@ const closeEnrollment = () => { enroll.visible = false; if (enroll.pairURL) void
 const createEnrollmentAPI = async () => {
   enroll.apiLoading = true
   try {
-    const result = await api('api/agents/enrollment-link', { method: 'POST', body: '{}' })
+    const result = await api('api/agents', { method:'POST', body:JSON.stringify({name:pairName.value.trim(),panel_url:pairBase.value.trim()}) });pairID.value=Number(result.node?.id)||0
     enroll.pairURL = result.simple_address || result.connect_url || ''
     enroll.pairExpiresAt = Number(result.pair_expires_at || 0)
     enroll.command = result.command || ''
@@ -736,6 +745,7 @@ const enableControllerMode = async () => {
   try {
     const result = await api('api/controller-mode', { method: 'POST', body: JSON.stringify({ profile: 'full' }) })
     dataStore.assignControllerMode(result)
+    void loadNodes()
     push.success({ message: i18n.global.t('setting.roleUpdated') })
   } catch (error: any) {
     push.error({ message: error?.message || serverRequirementText.value })
@@ -868,7 +878,7 @@ const copy = async (value: string) => {
 }
 
 onMounted(() => {
-  void Promise.all([loadControllerMode(), loadLocalConnection(), loadNodes()])
+  void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{if(route.query.join==='relay' && controllerMode.value.enabled) openEnrollment()})
   document.addEventListener('visibilitychange', handleVisibilityChange)
   document.addEventListener('keydown', handleKey)
   refreshTimer = window.setInterval(() => { if (!document.hidden) void loadNodes() }, 5000)
@@ -883,15 +893,15 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.monitor-page { display: grid; gap: 14px; }
+.monitor-page { display: grid; gap: var(--ops-gap); }
 .monitor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.monitor-heading h1 { margin: 0; font-size: 1.35rem; line-height: 1.4; letter-spacing: 0; }
+.monitor-heading h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); line-height: 1.4; letter-spacing: -0.025em; }
 .monitor-heading p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), 0.62); font-size: 0.9rem; }
 .heading-actions, .batch-bar, .list-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
-.stat-card { position: relative; padding: 14px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
-.stat-settings { position: absolute; top: 6px; right: 6px; }
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 12px; padding-right: 22px; }
+.stat-card { position: relative; padding: 14px 16px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
+.stat-settings { position: absolute; top: 6px; inset-inline-end: 6px; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 12px; padding-inline-end: 22px; }
 .stat-item { min-width: 0; display: flex; flex-direction: column; }
 .stat-item span { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.82rem; }
 .stat-item strong { font-weight: 500; font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -909,8 +919,8 @@ onBeforeUnmount(() => {
 .empty-state { padding: 40px 16px; text-align: center; color: rgba(var(--v-theme-on-surface), 0.56); display: grid; gap: 4px; }
 
 .node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.node-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); cursor: pointer; transition: all 0.2s; }
-.node-card:hover { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.1); background: rgba(var(--v-theme-primary), 0.035); }
+.node-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); cursor: pointer; }
+.node-card:hover { border-color: rgba(var(--v-theme-primary), 0.44); background: rgba(var(--v-theme-primary), 0.035); }
 .node-card--offline { opacity: 0.72; }
 .node-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .node-card__identity { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
@@ -920,8 +930,8 @@ onBeforeUnmount(() => {
 .node-card__status { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .node-flag { font-size: 1.3rem; line-height: 1.4; }
 .status-badge { padding: 1px 8px; border-radius: 4px; font-size: 0.74rem; font-weight: 500; white-space: nowrap; }
-.status-badge--on { color: #218358; background: rgba(48, 164, 108, 0.16); }
-.status-badge--off { color: #ce2c31; background: rgba(229, 72, 77, 0.16); }
+.status-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
+.status-badge--off { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.12); }
 .node-card__body { display: flex; flex-direction: column; gap: 8px; }
 .usage-stack { display: flex; flex-direction: column; gap: 6px; }
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.82rem; min-width: 0; }
@@ -931,10 +941,10 @@ onBeforeUnmount(() => {
 .info-row--sub > span { color: rgba(var(--v-theme-on-surface), 0.6); }
 .core-badges { gap: 6px; }
 .core-badge { padding: 0 5px; border-radius: 4px; font-size: 0.68rem; color: rgba(var(--v-theme-on-surface), 0.45); background: rgba(var(--v-theme-on-surface), 0.07); }
-.core-badge--on { color: #218358; background: rgba(48, 164, 108, 0.16); }
+.core-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
 .mobile-only { display: none !important; }
 
-.node-table-wrap { overflow-x: auto; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
+.node-table-wrap { overflow-x: auto; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .node-table { width: 100%; min-width: 1180px; border-collapse: collapse; font-size: 0.82rem; }
 .node-table th { padding: 10px 8px; text-align: left; font-weight: 500; color: rgba(var(--v-theme-on-surface), 0.62); white-space: nowrap; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .node-table td { padding: 9px 8px; white-space: nowrap; border-bottom: 1px solid rgba(var(--v-border-color), calc(var(--v-border-opacity) * 0.7)); }

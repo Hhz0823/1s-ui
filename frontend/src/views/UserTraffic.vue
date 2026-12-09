@@ -163,18 +163,8 @@
 
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Line } from 'vue-chartjs'
+import Line from '@/components/dashboard/SvgLineChart.vue'
 import { useDisplay, useTheme } from 'vuetify'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Tooltip,
-  Legend,
-  Filler,
-} from 'chart.js'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
 
@@ -224,7 +214,6 @@ type TrendResponse = {
   numBuckets: number
 }
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, Filler)
 
 const emptySummary = (): TrafficSummary => ({
   active_users: 0, upload_bytes: 0, download_bytes: 0, total_bytes: 0,

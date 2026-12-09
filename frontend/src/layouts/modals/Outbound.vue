@@ -1,5 +1,5 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" width="800" @after-enter="openNodeSettings">
     <v-card class="rounded-lg">
       <v-card-title>
         {{ $t('actions.' + title) + " " + $t('objects.outbound') }}
@@ -83,7 +83,15 @@
           </v-window>
         </v-container>
       </v-card-text>
-      <v-card-actions>
+      <v-card-actions class="flex-wrap">
+        <ProtocolAdvanced
+          ref="nodeOptions" :direct="openSettings" @close-node="closeModal"
+          :model-value="outbound"
+          mode="outbound"
+          :protocol="outbound.type"
+          :disabled="loading"
+          @update:model-value="applyAdvanced"
+        />
         <v-spacer></v-spacer>
         <v-btn
           color="primary"
@@ -106,6 +114,7 @@
 </template>
 
 <script lang="ts">
+import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import { OutTypes, createOutbound } from '@/types/outbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import Dial from '@/components/Dial.vue'
@@ -136,10 +145,11 @@ import Data from '@/store/modules/data'
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
-  props: ['visible', 'data', 'id', 'tags'],
+  props: ['openSettings', 'visible', 'data', 'id', 'tags'],
   emits: ['close'],
   data() {
     return {
+      draftRevision: null as number | null,
       outbound: createOutbound("direct",{ "tag": "" }),
       title: "add",
       tab: "t1",
@@ -158,6 +168,16 @@ export default {
     },
   },
   methods: {
+    openNodeSettings() {
+      if (this.openSettings && this.visible && this.id > 0) {
+        const editor = this.$refs.nodeOptions as { open: () => void } | undefined
+        editor?.open()
+      }
+    },
+    async applyAdvanced(options: Record<string, any>) {
+      this.outbound = createOutbound(this.outbound.type, options)
+      if (this.openSettings) await this.saveChanges()
+    },
     updateData(id: number) {
       if (id > 0) {
         const newData = JSON.parse(this.$props.data)
@@ -189,7 +209,7 @@ export default {
 
       // save data
       this.loading = true
-      const success = await Data().save("outbounds", this.$props.id == 0 ? "new" : "edit", this.outbound)
+      const success = await Data().save("outbounds", this.$props.id == 0 ? "new" : "edit", this.outbound, undefined, this.draftRevision)
       if (success) this.closeModal()
       this.loading = false
     },
@@ -213,11 +233,12 @@ export default {
   watch: {
     visible(newValue) {
       if (newValue) {
+        this.draftRevision = Data().revision
         this.updateData(this.$props.id)
       }
     },
   },
-  components: { Dial, Multiplex, Transport, OutTLS,
+  components: { ProtocolAdvanced, Dial, Multiplex, Transport, OutTLS,
     Direct, Socks, Http, Shadowsocks, Vmess, Trojan,
     Wireguard, Hysteria, Naive, ShadowTls, Vless, Tuic,
     Hysteria2, AnyTls, Tor, Ssh, Selector, UrlTest }

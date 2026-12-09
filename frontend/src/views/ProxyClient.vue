@@ -41,7 +41,7 @@
           <div class="pc-label">{{ $t('proxyClient.exit') }}</div>
           <div class="pc-exit">
             <span v-if="exit" :class="exit.ok ? '' : 'text-error'" dir="auto">
-              {{ exit.ok ? `${flag(exit.country)} ${exit.ip} · ${exit.delay_ms} ms` : exit.error }}
+              <RegionFlag v-if="exit.ok" :region="exit.country" /> {{ exit.ok ? `${exit.ip} · ${exit.delay_ms} ms` : exit.error }}
             </span>
             <span v-else class="text-medium-emphasis">—</span>
             <v-btn size="small" variant="tonal" :loading="busy === 'exit'" :disabled="!state.applied || !!busy" @click="checkExit">{{ $t('proxyClient.checkExit') }}</v-btn>
@@ -88,6 +88,7 @@
                 <strong v-else-if="node.tested_at" class="text-error">{{ /timed out|timeout/i.test(node.test_error) ? $t('proxyClient.timeout') : $t('proxyClient.failed') }}</strong>
               </div>
               <div class="pc-node__actions">
+                <v-btn v-if="typeof node.overrides==='string'" size="small" variant="text" icon="mdi-tune-variant" :title="$t('nodeOptions.forNode',{tag:node.name})" :aria-label="$t('nodeOptions.forNode',{tag:node.name})" :disabled="!!busy" @click="editNode(node)" />
                 <v-btn size="small" variant="text" icon="mdi-timer-outline" :title="$t('proxyClient.test')" :disabled="!!busy" @click="testNodes([node.id])" />
                 <v-btn size="small" :variant="activeId === node.id ? 'flat' : 'tonal'" color="primary" :disabled="!!busy || (!state.settings.auto && state.settings.node_id === node.id)" @click="select(node.id)">
                   {{ $t('proxyClient.use') }}
@@ -235,6 +236,11 @@
       </v-window>
     </template>
 
+    <v-dialog v-model="nodeEdit.visible" max-width="680" scrollable>
+      <v-card><v-card-title>{{ $t('nodeOptions.forNode',{tag:nodeEdit.name}) }}</v-card-title>
+        <v-card-text><ProtocolFields v-if="nodeEdit.visible" :key="nodeEdit.id" v-model="nodeEdit.options" mode="client" :protocol="nodeEdit.protocol" @valid="nodeEdit.valid=$event" /></v-card-text>
+        <v-card-actions><v-spacer/><v-btn @click="nodeEdit.visible=false">{{ $t('actions.close') }}</v-btn><v-btn color="primary" :disabled="!nodeEdit.valid || !!busy" @click="saveNode">{{ $t('actions.save') }}</v-btn></v-card-actions>
+      </v-card></v-dialog>
     <v-dialog v-model="nodeDialog.visible" max-width="620">
       <v-card>
         <v-card-title>{{ $t('proxyClient.addNodes') }}</v-card-title>
@@ -277,7 +283,9 @@
 </template>
 
 <script lang="ts" setup>
+import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import ProtocolFields from '@/components/ProtocolFields.vue'
 import { useRoute } from 'vue-router'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
@@ -290,6 +298,7 @@ type Settings = {
   bypass_ips: string[], proxy_ips: string[], direct_domains: string[], proxy_domains: string[]
 }
 type Node = {
+  overrides?:string
   id: number, subscription_id: number, subscription?: string, name: string, protocol: string, host: string, port: number
   tcp_ms: number, delay_ms: number, tested_at: number, test_error: string
 }
@@ -322,6 +331,9 @@ const exit = ref<Exit | null>(null)
 const tab = ref('nodes')
 const nodeFilter = ref(-1)
 const search = ref('')
+const nodeEdit=reactive({visible:false,id:0,name:'',protocol:'',expected:'',options:{} as Record<string,any>,valid:true})
+const editNode=(node:Node)=>Object.assign(nodeEdit,{visible:true,id:node.id,name:node.name,protocol:node.protocol,expected:node.overrides??'',options:JSON.parse(node.overrides||'{}'),valid:true})
+const saveNode=async()=>{if(await call('node-settings','nodes.settings',{id:nodeEdit.id,expected:nodeEdit.expected,options:nodeEdit.options}))nodeEdit.visible=false}
 const nodeDialog = reactive({ visible: false, links: '' })
 const emptySubscription = () => ({ id: 0, name: '', url: '', user_agent: '', auto_update: 24, enabled: true, proxy_update: false })
 const subDialog = reactive({ visible: false, form: emptySubscription() })
@@ -467,6 +479,7 @@ const loadDevices = async () => {
 }
 
 const switchDevice = () => {
+  nodeEdit.visible=false
   state.value = null
   form.value = null
   exit.value = null

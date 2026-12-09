@@ -100,7 +100,7 @@ CGROUP_V1_MEMORY_CURRENT_FILE="$tmp_dir/missing-v1-current"
 
 cat >"$MEMINFO_FILE" <<'EOF'
 MemTotal:        1048576 kB
-MemAvailable:     524288 kB
+MemAvailable:      98304 kB
 SwapTotal:        262144 kB
 SwapFree:         131072 kB
 EOF
@@ -172,20 +172,25 @@ if require_mem_budget 400; then
 fi
 FORCE_INSTALL=0
 SWAP_PREPARED=0
-if ensure_swap_if_needed; then
-    fail "cgroup-disabled swap path should stop safely"
-fi
+ensure_swap_if_needed || fail "512 MiB with ample headroom must not require swap"
+assert_eq 256 "$(core_start_budget_mb)" "small-host startup budget"
+printf '419430400\n' >"$CGROUP_V2_MEMORY_CURRENT_FILE"
+SWAP_PREPARED=0
+if ensure_swap_if_needed; then fail "insufficient cgroup headroom without swap should stop safely"; fi
+printf 'inactive_file 209715200\nfile_dirty 10485760\nfile_writeback 10485760\n' >"$tmp_dir/memory.stat"
+assert_eq 292 "$(mem_budget_mb)" "reclaim clean inactive cache after extraction"
+rm "$tmp_dir/memory.stat"
 
 INSTALL_KIND="full"
 CONFIGURE_AGENT=0
 CONNECT_URL=""
 CONTROLLER_URL=""
 AGENT_TOKEN=""
-MEM_TOTAL_MB=1024
+MEM_TOTAL_MB=512
 MEM_AVAIL_MB=384
 SWAP_MB=1024
-CPU_CORES=2
-PROFILE="standard"
+CPU_CORES=1
+PROFILE="low"
 INSTALL_MODE="fresh"
 PORT80_FREE=1
 AUTO_YES=1
@@ -194,17 +199,19 @@ FORCE_XRAY=""
 FORCE_PROXY=""
 FORCE_SKIP_CORE=0
 FORCE_START_CORE=0
-apply_kind_defaults >/dev/null || fail "1c1G full install should become a lite controller"
-assert_eq 1 "$LITE_CONTROLLER" "sub-2c2G full install lite controller"
-assert_eq 1 "$DISABLE_XRAY" "lite controller sing-box only"
-assert_eq 0 "$INSTALL_XRAY" "lite controller skips Xray download"
+apply_kind_defaults >/dev/null || fail "1c512 full controller rejected"
+assert_eq full "$INSTALL_KIND" "1c512 controller role"
+assert_eq 0 "$DISABLE_XRAY" "full controller permits Xray"
+assert_eq 1 "$INSTALL_XRAY" "full controller installs Xray"
+assert_eq 0 "$SKIP_CORE" "full controller starts core"
+assert_eq 0 "$XRAY_ON_DEMAND" "both cores start together"
 
 INSTALL_KIND="full"
 MEM_TOTAL_MB=1024
 FORCE_XRAY=1
-apply_kind_defaults >/dev/null || fail "lite controller with --with-xray should still install"
-assert_eq 1 "$DISABLE_XRAY" "--with-xray cannot re-enable Xray on a lite controller"
-assert_eq 0 "$INSTALL_XRAY" "--with-xray cannot download Xray on a lite controller"
+apply_kind_defaults >/dev/null || fail "small controller with --with-xray should still install"
+assert_eq 0 "$DISABLE_XRAY" "--with-xray enables Xray on a small controller"
+assert_eq 1 "$INSTALL_XRAY" "--with-xray installs Xray on a small controller"
 
 INSTALL_KIND="full"
 MEM_TOTAL_MB=256
@@ -251,11 +258,16 @@ FORCE_SKIP_CORE=0
 FORCE_START_CORE=0
 resolve_install_profile
 apply_kind_defaults >/dev/null
-assert_eq "client" "$INSTALL_KIND" "default install profile"
+assert_eq "full" "$INSTALL_KIND" "default fresh management profile"
 assert_eq 1 "$INSTALL_AGENT" "default client ships dormant Agent"
 assert_eq 0 "$CONFIGURE_AGENT" "default client does not bind Agent"
 assert_eq 0 "$SKIP_CORE" "single-core client starts sing-box with sufficient memory"
-assert_eq 1 "$DISABLE_XRAY" "single-core low profile Xray runtime guard"
+assert_eq 1 "$DISABLE_XRAY" "explicit --no-xray is honored"
+FORCE_XRAY=""
+apply_kind_defaults >/dev/null
+assert_eq 1 "$INSTALL_XRAY" "one CPU server installs Xray by default"
+assert_eq 0 "$DISABLE_XRAY" "one CPU server enables Xray by default"
+assert_eq 0 "$XRAY_ON_DEMAND" "one CPU server starts both cores by default"
 
 INSTALL_KIND="client"
 MEM_TOTAL_MB=1967
@@ -269,8 +281,8 @@ FORCE_START_CORE=0
 apply_kind_defaults >/dev/null
 assert_eq 1 "$INSTALL_XRAY" "low profile honors --with-xray"
 assert_eq 0 "$DISABLE_XRAY" "low profile enables optional Xray"
-assert_eq 1 "$XRAY_ON_DEMAND" "low profile keeps optional Xray on-demand"
-assert_eq 512 "$(core_start_budget_mb)" "low dual-core startup budget remains sing-box sized"
+assert_eq 0 "$XRAY_ON_DEMAND" "low profile starts both cores"
+assert_eq 768 "$(core_start_budget_mb)" "reserve memory for both cores"
 
 INSTALL_KIND="minimal"
 MEM_TOTAL_MB=1024
@@ -287,12 +299,12 @@ assert_eq "client" "$INSTALL_KIND" "legacy minimal alias"
 assert_eq 1 "$INSTALL_AGENT" "legacy minimal alias includes dormant Agent"
 assert_eq 0 "$SKIP_CORE" "1c1G client starts sing-box"
 assert_eq 1 "$DISABLE_XRAY" "1c1G client keeps Xray disabled"
-assert_eq 512 "$(core_start_budget_mb)" "1c1G sing-box startup budget"
+assert_eq 256 "$(core_start_budget_mb)" "1c1G sing-box startup budget"
 
 FORCE_SKIP_CORE=1
 apply_kind_defaults >/dev/null
 assert_eq 1 "$SKIP_CORE" "explicit --skip-core remains panel-only"
-assert_eq 384 "$(core_start_budget_mb)" "panel-only startup budget"
+assert_eq 256 "$(core_start_budget_mb)" "panel-only startup budget"
 FORCE_SKIP_CORE=0
 
 INSTALL_KIND="client"
@@ -311,7 +323,7 @@ apply_kind_defaults >/dev/null
 assert_eq 1 "$INSTALL_AGENT" "1c512 connected client Agent package"
 assert_eq 0 "$SKIP_CORE" "1c512 connected client starts sing-box"
 assert_eq 1 "$DISABLE_XRAY" "1c512 connected client Xray runtime guard"
-assert_eq 512 "$(core_start_budget_mb)" "1c512 connected client startup budget"
+assert_eq 256 "$(core_start_budget_mb)" "1c512 connected client startup budget"
 
 INSTALL_KIND="client"
 CONFIGURE_AGENT=1
@@ -406,8 +418,6 @@ grep -q 'restore_agent_service_state' "$installer" \
     || fail "installer does not restore or configure Agent after upgrade"
 grep -q '/usr/local/s-ui/db/.controller_mode' "$installer" \
     || fail "legacy full installs do not preserve controller mode"
-grep -q 'web_xray_enabled' "$installer" \
-    || fail "upgrades do not preserve the Web-managed Xray choice"
 grep -q '99-xray-runtime.conf' "$installer" \
     || fail "installer does not respect the Web-managed Xray runtime override"
 
@@ -425,50 +435,80 @@ if grep -q 'read -r -p "反代域名' "$installer"; then
 fi
 grep -q '^Environment=SUI_SKIP_CORE=false$' "$repo_root/s-ui.service" \
     || fail "release service unit does not start sing-box by default"
-grep -q '^Environment=SUI_API_LISTEN=127.0.0.1$' "$repo_root/s-ui.service" \
-    || fail "release service unit does not bind the API backend to loopback"
-grep -q '^Environment=SUI_API_PORT=2097$' "$repo_root/s-ui.service" \
-    || fail "release service unit does not pin the internal API port"
-grep -q 'setting -listen 127.0.0.1 -domain - -uri -' "$installer" \
-    || fail "IP-only reverse proxy setup does not clear stale domain settings"
+grep -q '^Environment=SUI_FRONTEND_DIR=/usr/local/s-ui/frontend$' "$repo_root/s-ui.service" \
+    || fail "the service unit does not enable the built-in frontend"
+if grep -Eq '^[[:space:]]*Environment=SUI_API_(LISTEN|PORT)=' "$repo_root/s-ui.service" ||
+   grep -Eq 'install_package nginx|systemctl (start|enable|restart) nginx' "$installer"; then
+    fail "the Linux installer still pins an internal API listener or requires nginx"
+fi
 grep -q 's-ui-frontend.tar.gz' "$installer" \
     || fail "installer does not download the independent frontend artifact"
-grep -q 's-ui-frontend.conf' "$installer" \
-    || fail "installer does not keep the frontend gateway in its own nginx file"
-grep -q 's-ui-public.conf' "$installer" \
-    || fail "installer does not keep the public proxy in its own nginx file"
-grep -q 'location = /.well-known/1s-ui/config.js' "$installer" \
-    || fail "frontend gateway does not expose the fixed runtime config path"
-grep -q 'add_header Cache-Control "no-store" always' "$installer" \
-    || fail "frontend runtime config is cacheable"
-grep -q 'rollback_frontend_gateway' "$installer" \
-    || fail "frontend gateway changes have no rollback path"
 
 FRONTEND_LISTEN="127.0.0.1"
 FRONTEND_PORT=3095
 FRONTEND_PATH="/panel/"
 FRONTEND_DOMAIN="panel.example.com"
 validate_frontend_entry || fail "valid persisted frontend entry was rejected"
+FRONTEND_PATH="/"
+validate_frontend_entry || fail "root panel path was rejected"
 FRONTEND_PATH='/bad path/'
 if validate_frontend_entry; then
     fail "unsafe persisted frontend path was accepted"
 fi
+
+(
+    fixture=$(mktemp -d)
+    trap 'rm -rf "$fixture"' EXIT
+    PANEL_UNIT="$fixture/s-ui.service"
+    PANEL_FRONTEND_CONF="$fixture/frontend.conf"
+    FRONTEND_ROOT="$fixture/frontend"
+    cp "$repo_root/s-ui.service" "$PANEL_UNIT"
+    write_panel_frontend_override || fail "could not configure the panel frontend"
+    grep -Fxq "Environment=SUI_FRONTEND_DIR=$FRONTEND_ROOT" "$PANEL_FRONTEND_CONF" \
+        || fail "built-in frontend is not enabled"
+    if grep -q '^Environment=SUI_API_' "$PANEL_FRONTEND_CONF"; then
+        fail "native panel unit does not use the database listener"
+    fi
+    : >"$PANEL_UNIT"
+    write_panel_frontend_override || fail "could not configure an older unit"
+    grep -Fxq "Environment=SUI_API_LISTEN=127.0.0.1" "$PANEL_FRONTEND_CONF" \
+        || fail "older unit lost its persisted listen address"
+    grep -Fxq "Environment=SUI_API_PORT=3095" "$PANEL_FRONTEND_CONF" \
+        || fail "older unit lost its persisted port"
+
+    LEGACY_FRONTEND_LINK="$fixture/sites-enabled/s-ui-frontend.conf"
+    mkdir -p "$(dirname "$LEGACY_FRONTEND_LINK")" "$fixture/previous"
+    systemctl() {
+        printf '%s\n' "$*" >>"$fixture/calls"
+        return 0
+    }
+    nginx() {
+        printf '%s\n' "nginx $*" >>"$fixture/calls"
+        return 0
+    }
+    port_in_use() { return 1; }
+    retire_legacy_frontend_gateway "$fixture/previous" || fail "new install requires nginx"
+    [[ ! -e "$fixture/calls" ]] || fail "new install touches nginx"
+    printf 'custom frontend\n' >"$fixture/custom.conf"
+    ln -s "$fixture/custom.conf" "$LEGACY_FRONTEND_LINK"
+    retire_legacy_frontend_gateway "$fixture/previous" || fail "custom nginx site was rejected"
+    [[ -L "$LEGACY_FRONTEND_LINK" && ! -e "$fixture/calls" ]] || fail "installer modified a custom nginx site"
+    printf '# BEGIN 1S-UI MANAGED FRONTEND GATEWAY\n# END 1S-UI MANAGED FRONTEND GATEWAY\n' >"$fixture/managed.conf"
+    ln -sfn "$fixture/managed.conf" "$LEGACY_FRONTEND_LINK"
+    retire_legacy_frontend_gateway "$fixture/previous" || fail "managed frontend could not be retired"
+    [[ ! -L "$LEGACY_FRONTEND_LINK" && -L "$fixture/previous/legacy-frontend" ]] \
+        || fail "managed frontend did not move to the rollback directory"
+    grep -Fxq 'reload nginx' "$fixture/calls" || fail "legacy port was not released"
+    AGENT_WAS_ACTIVE=0
+    rollback_panel_install "$fixture/previous" 0
+    [[ -L "$LEGACY_FRONTEND_LINK" ]] || fail "legacy frontend link was not restored"
+)
+
 FRONTEND_PATH="/app/"
 FRONTEND_LISTEN=""
 FRONTEND_PORT=2095
 FRONTEND_DOMAIN=""
-SUBSCRIPTION_PORT=2096
-
-port_in_use() { [[ "$1" -eq 2098 ]]; }
-FRONTEND_PORT=2097
-select_api_port || fail "API port selection failed"
-assert_eq 2099 "$API_PORT" "API port skips frontend and occupied ports"
-FRONTEND_PORT=2095
-SUBSCRIPTION_PORT=2097
-port_in_use() { return 1; }
-select_api_port || fail "API port selection failed with subscription collision"
-assert_eq 2098 "$API_PORT" "API port skips subscription port"
-unset -f port_in_use
+FRONTEND_URI=""
 SUBSCRIPTION_PORT=2096
 
 INSTALL_PROXY=0
@@ -489,9 +529,6 @@ assert_eq "是(caddy，已启动)" "$(proxy_summary_label)" "active Caddy summar
 
 PROXY_DOMAIN="panel.example.com"
 assert_eq "https://panel.example.com/app/" "$(panel_access_url)" "Caddy domain URL"
-
-PROXY_ENGINE="nginx"
-assert_eq "http://panel.example.com/app/" "$(panel_access_url)" "Nginx domain URL"
 
 PROXY_READY=0
 assert_eq "http://203.0.113.42:2095/app/" "$(panel_access_url)" "failed proxy fallback URL"
@@ -521,4 +558,18 @@ detect_public_ip
 assert_eq "10.0.0.25" "$PUBLIC_IP" "local IPv4 fallback"
 assert_eq "local" "$PUBLIC_IP_SOURCE" "local IPv4 source"
 
-echo "PASS: installer swap, disk, and cgroup safety checks"
+(
+    fixture="$tmp_dir/extract-test"
+    mkdir -p "$fixture/package"
+    printf 'panel' >"$fixture/package/sui"
+    printf '[Service]\n' >"$fixture/package/s-ui.service"
+    tar -czf "$fixture/old.tar.gz" -C "$fixture/package" .
+    extract_panel_release "$fixture/old.tar.gz" "$fixture/old" || fail "legacy release layout rejected"
+    : >"$fixture/package/s-ui.service"
+    tar -czf "$fixture/empty.tar.gz" -C "$fixture/package" .
+    if extract_panel_release "$fixture/empty.tar.gz" "$fixture/empty"; then fail "empty systemd unit accepted"; fi
+    # A full filesystem can leave plausible files even when tar returns failure.
+    tar() { mkdir -p "$4/s-ui"; printf 'partial' >"$4/s-ui/sui"; printf 'partial' >"$4/s-ui/s-ui.service"; return 2; }
+    if extract_panel_release "$fixture/old.tar.gz" "$fixture/partial"; then fail "failed extraction accepted"; fi
+)
+echo "PASS: installer safety and archive extraction checks"

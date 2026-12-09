@@ -57,34 +57,12 @@
 import { i18n } from '@/locales'
 import HttpUtils from '@/plugins/httputil'
 import { HumanReadable } from '@/plugins/utils'
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-} from 'chart.js'
 import { ref } from 'vue'
 import { useTheme } from 'vuetify'
-import { Line } from 'vue-chartjs'
+import Line from '@/components/dashboard/SvgLineChart.vue'
 import DatePick from '@/components/DateTime.vue'
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-)
 
-ChartJS.defaults.font.family = 'Vazirmatn'
 
 export default {
   components: {

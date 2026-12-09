@@ -48,6 +48,11 @@ func IsDebug() bool {
 	return os.Getenv("SUI_DEBUG") == "true"
 }
 
+// GetFrontendDir is the directory served by the panel's HTTP server.
+func GetFrontendDir() string {
+	return strings.TrimSpace(os.Getenv("SUI_FRONTEND_DIR"))
+}
+
 func GetAPIListen() string {
 	if listen := strings.TrimSpace(os.Getenv("SUI_API_LISTEN")); listen != "" {
 		return listen
@@ -127,9 +132,8 @@ func IsXrayOnDemand() bool {
 	return false
 }
 
-// IsControllerModeRequested keeps the legacy --full installation behavior
-// while fresh unified installs remain clients. A persisted panel setting can
-// still explicitly disable the controller after installation.
+// IsControllerModeRequested reports the installer default. An explicit panel
+// setting still takes precedence.
 func IsControllerModeRequested() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("SUI_CONTROLLER_MODE"))) {
 	case "1", "true", "yes", "on":
