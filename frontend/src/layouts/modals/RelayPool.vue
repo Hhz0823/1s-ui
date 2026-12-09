@@ -136,7 +136,7 @@
                 <v-select v-model.number="form.tls_id" :items="tlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
               </v-col>
               <v-col v-else-if="supportsOptionalTls" cols="12" sm="6" md="4">
-                <v-select v-model.number="form.tls_id" :items="optionalTlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
+                <v-select v-model.number="form.tls_id" :items="form.protocol === 'vless' ? autoTlsItems : optionalTlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
               </v-col>
               <v-col v-if="form.protocol === 'shadowsocks'" cols="12" sm="6" md="4">
                 <v-select v-model="form.shadowsocks_method" :items="shadowsocksMethods" :label="$t('relay.encryption')" hide-details />
@@ -300,6 +300,7 @@ const transportItems = computed(() => ['vless', 'vmess', 'trojan'].includes(form
 const requiresTls = computed(() => ['trojan', 'hysteria2', 'tuic', 'naive', 'anytls'].includes(form.protocol))
 const supportsOptionalTls = computed(() => ['vless', 'vmess'].includes(form.protocol))
 const tlsItems = computed(() => ((isRemote.value ? props.tlsConfigs : Data().tlsConfigs) ?? []).map((tls: any) => ({ title: tls.name, value: tls.id })))
+const autoTlsItems = computed(() => [{ title: i18n.global.t('types.naive.autoTls'), value: 0 }, ...tlsItems.value])
 const optionalTlsItems = computed(() => [{ title: i18n.global.t('disable'), value: 0 }, ...tlsItems.value])
 const domainStrategyItems = computed(() => [
   { title: i18n.global.t('relay.ipv6Only'), value: 'ipv6_only' },
@@ -379,6 +380,7 @@ const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
   try {
     const payload: any = { ...form, mode, count: mode === 'upstream' ? upstreamCount.value : form.count }
     payload.source = quick ? 'help660vip/auto-add-ipv6' : ''
+    if (mode === 'upstream' && form.protocol === 'vless' && !form.tls_id) payload.source = 'socks5-vless-tls'
     if (quick) {
       payload.protocol = 'socks'
       payload.add_system_addresses = true

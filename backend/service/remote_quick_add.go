@@ -1,12 +1,9 @@
 package service
 
 import (
-	"crypto/sha256"
-	"crypto/x509"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"net"
 	"slices"
@@ -677,38 +674,31 @@ func generatedTLSName(serverName string) (string, error) {
 	return availableTLSName(generatedTLSNamePrefix + cleanName)
 }
 
+func newPinnedTLS(name, serverName string) (*model.Tls, error) {
+	now := time.Now()
+	key, certificate, err := panelutil.GenerateSelfSignedTLS(serverName, now, now.AddDate(0, 12, 0))
+	if err != nil {
+		return nil, err
+	}
+	pin := panelutil.CertSha256Base64(string(certificate))
+	if pin == "" {
+		return nil, common.NewError("generated TLS certificate is invalid")
+	}
+	return &model.Tls{
+		Name:   name,
+		Server: mustJSON(map[string]any{"enabled": true, "server_name": serverName, "key": pemLines(key), "certificate": pemLines(certificate)}),
+		Client: mustJSON(map[string]any{"certificate": pemLines(certificate), "pinned_peer_certificate_sha256": []string{pin}}),
+	}, nil
+}
+
 func (s *LocalControlService) createRemoteQuickAddTLS(serverName string, revision uint64, changeActor, publicHost string) (uint, uint64, error) {
 	name, err := generatedTLSName(serverName)
 	if err != nil {
 		return 0, revision, err
 	}
-	now := time.Now()
-	privateKey, certificate, err := panelutil.GenerateSelfSignedTLS(serverName, now, now.AddDate(0, 12, 0))
+	tlsConfig, err := newPinnedTLS(name, serverName)
 	if err != nil {
 		return 0, revision, err
-	}
-	block, _ := pem.Decode(certificate)
-	if block == nil {
-		return 0, revision, common.NewError("generated TLS certificate is invalid")
-	}
-	parsed, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return 0, revision, err
-	}
-	certificateHash := sha256.Sum256(parsed.Raw)
-	tlsConfig := map[string]interface{}{
-		"id":   0,
-		"name": name,
-		"server": map[string]interface{}{
-			"enabled":     true,
-			"server_name": serverName,
-			"key":         strings.Split(strings.TrimSpace(string(privateKey)), "\n"),
-			"certificate": strings.Split(strings.TrimSpace(string(certificate)), "\n"),
-		},
-		"client": map[string]interface{}{
-			"certificate":                    strings.Split(strings.TrimSpace(string(certificate)), "\n"),
-			"pinned_peer_certificate_sha256": []string{base64.StdEncoding.EncodeToString(certificateHash[:])},
-		},
 	}
 	raw, err := json.Marshal(tlsConfig)
 	if err != nil {

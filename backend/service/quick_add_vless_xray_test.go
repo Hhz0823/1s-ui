@@ -419,3 +419,28 @@ func TestQuickAddXHTTPVisionKeepsOtherNodesUnchanged(t *testing.T) {
 		}
 	}
 }
+
+func TestXrayImportsVlessRelay(t *testing.T) {
+	binary := requireXrayBinary(t)
+	control := setupQuickAddTest(t)
+	if err := corePtr.Start(buildClientConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = corePtr.Stop() })
+	exit := startRecordingProxy(t, "127.0.0.1")
+	pool, err := control.ConfigService.CreateRelay(RelayCreateRequest{
+		Source: "socks5-vless-tls", PublicHost: "127.0.0.1", Transport: "ws", PortStart: freeLocalPort(t),
+		Upstreams: []RelayUpstream{{Server: "127.0.0.1", Port: exit.port()}},
+	}, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []model.RelayItem
+	if err := json.Unmarshal(pool.Items, &items); err != nil || len(items) != 1 {
+		t.Fatal("expected one relay item", err)
+	}
+	port := startXrayClient(t, binary, items[0].Export, "")
+	if body, err := fetchThrough(t, port, "http://relay.test/"); err != nil || body != "via-node" {
+		t.Fatalf("Xray through assigned SOCKS5: %q, %v", body, err)
+	}
+}

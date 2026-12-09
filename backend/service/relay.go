@@ -696,6 +696,27 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 		usedPorts[items[i].ListenPort] = true
 	}
 
+	var relayTLS *model.Tls
+	if req.TlsID > 0 {
+		relayTLS = &model.Tls{}
+		if err := tx.First(relayTLS, req.TlsID).Error; err != nil {
+			return nil, common.NewErrorf("TLS configuration %d was not found", req.TlsID)
+		}
+	} else if req.Mode == relayModeUpstream && req.Protocol == "vless" {
+		relayTLS, err = newPinnedTLS(fmt.Sprintf("relay-%s-%d-%s", publicHost, portStart, common.Random(5)), publicHost)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Create(relayTLS).Error; err != nil {
+			return nil, err
+		}
+		req.TlsID = relayTLS.Id
+	}
+	if req.Mode == relayModeUpstream && req.Protocol == "vless" {
+		if enabled, _ := mapFromRaw(relayTLS.Server)["enabled"].(bool); !enabled {
+			return nil, common.NewError("VLESS relay requires an enabled TLS configuration")
+		}
+	}
 	pool := model.RelayPool{
 		Name:           req.Name,
 		Source:         req.Source,
@@ -709,13 +730,6 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 		PortStart:      req.PortStart,
 		Count:          req.Count,
 		CreatedAt:      time.Now().Unix(),
-	}
-	var relayTLS *model.Tls
-	if req.TlsID > 0 {
-		relayTLS = &model.Tls{}
-		if err := tx.First(relayTLS, req.TlsID).Error; err != nil {
-			return nil, common.NewErrorf("TLS configuration %d was not found", req.TlsID)
-		}
 	}
 	for i := range items {
 		listenAddress := "::"
@@ -871,6 +885,10 @@ func applyRelaySourcePreset(req *RelayCreateRequest) error {
 	req.Source = strings.TrimSpace(req.Source)
 	switch req.Source {
 	case "":
+		return nil
+	case "socks5-vless-tls":
+		req.Mode = relayModeUpstream
+		req.Protocol = "vless"
 		return nil
 	case relaySourceAutoAddIPv6:
 		req.Mode = relayModeIPv6

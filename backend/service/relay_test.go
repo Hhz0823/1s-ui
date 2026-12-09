@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -785,6 +786,10 @@ func testRelayVlessSocksImport(t *testing.T, managed bool) {
 		t.Fatal("expected distinct entries")
 	}
 	for i, item := range items {
+		link, err := url.Parse(item.Export)
+		if err != nil || pool.TlsID == 0 || link.Query().Get("security") != "tls" || len(link.Query().Get("pcs")) != 64 {
+			t.Fatal("VLESS relay export must include TLS and its certificate fingerprint")
+		}
 		outbound, _, err := util.GetOutbound(item.Export, 0)
 		if err != nil || (*outbound)["type"] != "vless" {
 			t.Fatal("invalid exported link", err)
