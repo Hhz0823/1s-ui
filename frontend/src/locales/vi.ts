@@ -968,6 +968,8 @@
     encryption: "Mã hóa",
     ipv6Mode: "Nhóm IPv6 cục bộ",
     importVless: "SOCKS5 sang VLESS",
+    pasteVlessHint: "Chọn địa chỉ đầu vào và cổng bắt đầu, rồi dán một IP:cổng:tài_khoản:mật_khẩu trên mỗi dòng. Mỗi dòng sẽ tạo một nút ngay khi dán.",
+    createdVless: "Đã tạo {count} nút VLESS trên các cổng {start}–{end}.",
     createVless: "Tạo {count} nút VLESS",
     exitMapping: "Xem nút và đầu ra SOCKS5",
     upstreamMode: "SOCKS5 upstream",

@@ -1,0 +1,36 @@
+// Open a signed-in local panel's /outbounds page in Simplified Chinese, then run
+// playwright-cli run-code "$(cat frontend/tests/browser/socks-paste.js)".
+// Reject creation at the API boundary so the test never provisions nodes.
+async page => {
+  const { origin, hostname } = await page.evaluate(() => ({ origin: location.origin, hostname: location.hostname }))
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostname)) throw Error('Use a local test panel')
+  const requests = []
+  const reject = async route => {
+    requests.push(route.request().postDataJSON())
+    await route.fulfill({ json: { success: false, msg: 'Paste regression check' } })
+  }
+  const endpoint = '**/relay/create'
+  await page.route(endpoint, reject)
+  try {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+    await page.getByRole('button', { name: 'SOCKS5 转 VLESS', exact: true }).click()
+    const field = page.getByPlaceholder('192.0.2.10:1080:user:password')
+    const first = '192.0.2.10:1080:user:p:a:ss'
+    const second = 'socks5://user:pass@[2001:db8::11]:1080'
+    await field.fill(first)
+    if (requests.length) throw Error('Typing submitted a batch')
+
+    await field.evaluate(el => el.select())
+    await page.evaluate(text => navigator.clipboard.writeText(text), [first, '', '# comment', second].join('\r\n'))
+    const response = page.waitForResponse(r => r.url().endsWith('/relay/create'), { timeout: 7000 })
+    await field.press('ControlOrMeta+v')
+    await response
+    await page.getByRole('dialog').getByText('Paste regression check', { exact: true }).waitFor()
+    if (requests.length !== 1 || requests[0].count !== 2 || requests[0].protocol !== 'vless' ||
+        requests[0].mode !== 'upstream' || requests[0].upstream_text !== await field.inputValue()) {
+      throw Error('Pasting must submit the edited list exactly once with one node per entry')
+    }
+  } finally {
+    await page.unroute(endpoint, reject)
+  }
+}

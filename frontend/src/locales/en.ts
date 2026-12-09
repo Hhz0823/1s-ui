@@ -1143,6 +1143,8 @@
     encryption: "Encryption",
     ipv6Mode: "Local IPv6 pool",
     importVless: "SOCKS5 to VLESS",
+    pasteVlessHint: "Set the entry address and starting port first. Paste one IP:port:username:password per line to immediately create a node for each entry.",
+    createdVless: "Created {count} VLESS nodes on ports {start}–{end}.",
     createVless: "Create {count} VLESS nodes",
     exitMapping: "Show nodes and their SOCKS5 exits",
     upstreamMode: "Upstream SOCKS5",

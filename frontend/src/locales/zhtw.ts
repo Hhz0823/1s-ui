@@ -1096,6 +1096,8 @@
     encryption: "加密方式",
     ipv6Mode: "本機 IPv6 池",
     importVless: "SOCKS5 轉 VLESS",
+    pasteVlessHint: "先設定入口位址與起始連接埠，再貼上清單。每行一個 IP:連接埠:帳號:密碼，貼上後立即逐行建立。",
+    createdVless: "已建立 {count} 個 VLESS 節點，入口連接埠 {start}–{end}。",
     createVless: "建立 {count} 個 VLESS 節點",
     exitMapping: "查看節點與 SOCKS5 出口對應關係",
     upstreamMode: "上游 SOCKS5",

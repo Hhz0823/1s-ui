@@ -148,7 +148,16 @@
                 <v-text-field v-model.number="form.password_length" type="number" min="8" max="64" :label="$t('relay.passwordLength')" hide-details />
               </v-col>
               <v-col cols="12">
-                <v-textarea v-model="form.upstream_text" autocomplete="off" spellcheck="false" placeholder="192.0.2.10:1080:user:password" :error-messages="upstreamCount > 100 ? [$t('relay.countRange')] : []" :label="$t('relay.upstreamList')" :hint="$t('relay.upstreamListHint')" persistent-hint rows="9" dir="ltr" hide-details="auto" />
+                <v-textarea
+                  v-model="form.upstream_text"
+                  :readonly="loading"
+                  :label="$t('relay.upstreamList')"
+                  :hint="$t(socksImport ? 'relay.pasteVlessHint' : 'relay.upstreamListHint')"
+                  :error-messages="upstreamCount > 100 ? [$t('relay.countRange')] : upstreamError"
+                  placeholder="192.0.2.10:1080:user:password"
+                  autocomplete="off" spellcheck="false" persistent-hint rows="9" dir="ltr" hide-details="auto"
+                  @input="onUpstreamInput"
+                />
               </v-col>
             </v-row>
             <div class="relay-actions">
@@ -263,6 +272,7 @@ const form = reactive({
   transport: 'http', tls_id: 0, domain_strategy: 'ipv6_only', shadowsocks_method: '2022-blake3-aes-256-gcm',
 })
 
+const upstreamError = ref('')
 const upstreamCount = computed(() => form.upstream_text.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith('#')).length)
 const address = (host = '', port?: number) => `${host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:${port}`
 
@@ -346,15 +356,28 @@ const poolAddressSummary = (pool: RelayPool) => {
   return `${pool.listen_host} -> ${addresses[0]}, ${addresses[1]} ... (+${addresses.length - 2} IPv6) / ${mode}`
 }
 
+function onUpstreamInput(event: Event) {
+  upstreamError.value = ''
+  if (!props.socksImport || !props.visible || tab.value !== 'upstream' || loading.value) return
+  if (!(event instanceof InputEvent) || event.isComposing || event.inputType !== 'insertFromPaste') return
+  if (!(event.target instanceof HTMLTextAreaElement)) return
+
+  // Read the browser's final text, including any selection replaced by the paste.
+  form.upstream_text = event.target.value
+  void create('upstream')
+}
+
 const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
   if (loading.value) return
+  if (mode === 'upstream' && (upstreamCount.value < 1 || upstreamCount.value > 100)) return
+  upstreamError.value = ''
   if (mode === 'ipv6' && !relayCountValid.value) {
     push.error({ message: i18n.global.t('relay.countRange') })
     return
   }
   loading.value = true
   try {
-    const payload: any = { ...form, mode }
+    const payload: any = { ...form, mode, count: mode === 'upstream' ? upstreamCount.value : form.count }
     payload.source = quick ? 'help660vip/auto-add-ipv6' : ''
     if (quick) {
       payload.protocol = 'socks'
@@ -382,7 +405,8 @@ const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
       if (Number.isInteger(allocatedStart) && Number.isInteger(allocatedCount) && allocatedStart > 0 && allocatedCount > 0) {
         const allocatedEnd = allocatedStart + allocatedCount - 1
         if (allocatedEnd < 65535) form.port_start = allocatedEnd + 1
-        push.success({ message: i18n.global.t('relay.createdRange', { start: allocatedStart, end: allocatedEnd }) })
+        const message = props.socksImport ? 'relay.createdVless' : 'relay.createdRange'
+        push.success({ message: i18n.global.t(message, { count: allocatedCount, start: allocatedStart, end: allocatedEnd }) })
       } else {
         push.success({ message: i18n.global.t('relay.created') })
       }
@@ -397,6 +421,7 @@ const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
       if (isRemote.value) emit('changed')
       else await Data().loadData()
     } else {
+      if (mode === 'upstream') upstreamError.value = msg.msg || i18n.global.t('relay.createFailed')
       const egressMatch = String(msg.msg || '').match(/relay_ipv6_egress_unreachable\|([^|]+)\|/)
       push.error({
         message: egressMatch
@@ -475,6 +500,7 @@ const remove = async (id: number) => {
 const close = () => emit('close')
 watch(() => props.visible, (visible) => {
   if (!visible) {
+    upstreamError.value = ''
     form.upstream_text = ''
     return
   }

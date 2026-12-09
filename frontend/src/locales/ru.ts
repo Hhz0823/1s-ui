@@ -969,6 +969,8 @@
     encryption: "Шифрование",
     ipv6Mode: "Локальный пул IPv6",
     importVless: "Из SOCKS5 в VLESS",
+    pasteVlessHint: "Укажите адрес входа и начальный порт, затем вставьте список в формате IP:порт:логин:пароль. Для каждой строки сразу создаётся узел.",
+    createdVless: "Создано узлов VLESS: {count}. Входные порты: {start}–{end}.",
     createVless: "Создать узлы VLESS ({count})",
     exitMapping: "Показать узлы и их выходы SOCKS5",
     upstreamMode: "Вышестоящий SOCKS5",

@@ -1143,6 +1143,8 @@
     encryption: "加密方式",
     ipv6Mode: "本机 IPv6 池",
     importVless: "SOCKS5 转 VLESS",
+    pasteVlessHint: "先设置入口地址和起始端口，再粘贴列表。每行一个 IP:端口:账号:密码，粘贴后立即按行创建。",
+    createdVless: "已创建 {count} 个 VLESS 节点，入口端口 {start}–{end}。",
     createVless: "创建 {count} 个 VLESS 节点",
     exitMapping: "查看节点与 SOCKS5 出口对应关系",
     upstreamMode: "上游 SOCKS5",

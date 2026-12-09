@@ -968,6 +968,8 @@
     encryption: "رمزگذاری",
     ipv6Mode: "استخر IPv6 محلی",
     importVless: "تبدیل SOCKS5 به VLESS",
+    pasteVlessHint: "ابتدا نشانی ورودی و درگاه آغازین را تعیین کنید. در هر خط یک IP:port:username:password وارد کنید. با چسباندن فهرست برای هر خط یک گره ساخته می‌شود.",
+    createdVless: "تعداد {count} گره VLESS روی درگاه‌های {start} تا {end} ساخته شد.",
     createVless: "ساخت {count} گره VLESS",
     exitMapping: "نمایش گره‌ها و خروجی SOCKS5 آن‌ها",
     upstreamMode: "SOCKS5 بالادستی",
