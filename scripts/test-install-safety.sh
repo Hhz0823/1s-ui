@@ -444,7 +444,7 @@ fi
 if grep -q '默认登录：admin / admin' "$installer"; then
     fail "installer still advertises a default Web password"
 fi
-grep -q '首次打开面板将在 Web 页面创建管理员账号和密码' "$installer" \
+grep -q '首次打开面板.*Web 向导创建管理员.*SSH 免密登录' "$installer" \
     || fail "installer does not direct fresh installs to first-run Web setup"
 grep -q 'capture_agent_service_state' "$installer" \
     || fail "installer does not preserve the Agent service state before upgrade"

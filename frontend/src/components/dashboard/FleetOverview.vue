@@ -145,7 +145,8 @@ import type { AgentNode } from '@/types/agents'
 import { fetchBackendObject } from '@/utils/backend'
 import { bytes, flagEmoji, osIcon, osName, rate, usagePercent } from '@/utils/monitor'
 
-const maxPreview = 9
+const props = defineProps<{fullList?: boolean}>()
+const maxPreview = computed(() => props.fullList ? Infinity : 9)
 const nodes = ref<AgentNode[]>([])
 const loading = ref(false)
 const failed = ref(false)

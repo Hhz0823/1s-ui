@@ -47,7 +47,7 @@
           </v-form>
           <details class="ssh-help">
             <summary><v-icon icon="mdi-key-outline" size="16"/> {{ $t('installFlow.sshOnly') }}</summary>
-            <p>{{ $t('installFlow.sshHint') }}</p><code dir="ltr">{{ sshCommand }}</code>
+            <SSHLoginHelp />
           </details>
 
           <div class="login-settings">
@@ -84,8 +84,7 @@
 </template>
 
 <script lang="ts" setup>
-import { resolveFrontendUrl } from '@/utils/backend'
-const sshCommand="/usr/local/s-ui/sui login-link '"+resolveFrontendUrl().replaceAll("'","'\\''")+"'"
+import SSHLoginHelp from '@/components/SSHLoginHelp.vue'
 import { onMounted, ref } from "vue"
 import { useLocale, useTheme } from 'vuetify'
 import { i18n, languages } from '@/locales'

@@ -1962,7 +1962,7 @@ install_s-ui() {
         fi
     else
         echo -e "${green}全新安装：跳过 migrate/admin CLI（避免无意义的 90MB 进程峰值）${plain}"
-        echo -e "${yellow}首次打开面板将在 Web 页面创建管理员账号和密码。${plain}"
+        echo -e "${yellow}首次打开面板后可在 Web 向导创建管理员，选择密码或 SSH 免密登录。${plain}"
     fi
 
     systemctl daemon-reload || exit 1

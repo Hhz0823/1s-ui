@@ -72,12 +72,20 @@ export const allMenuGroups: MenuGroup[] = [
 
 export const useMenuGroups = () => computed(() => {
   const profile = Data().controllerMode.profile
+  if (profile === 'full' && Data().controllerMode.configured === 'commerce') {
+    return allMenuGroups.map(group => ({...group, items:group.items.map(item =>
+      item.path === '/' ? {...item, title:'workspace.commerce'} : item)}))
+  }
   if (profile === 'full') return allMenuGroups
   return allMenuGroups.map(group => ({
     ...group,
     label: group.label === 'net.workspace' ? 'pages.home' : group.label,
     items: group.items.filter(item => item.path !== '/system/overview' && roleAllowsPage(profile, item.path))
-      .map(item => item.path === '/' ? {...item, title: profile === 'monitor' ? 'pages.home' : 'net.systemHealth'} : item),
+      .map(item => {
+        if (item.path === '/') return {...item, title:profile === 'monitor' ? 'pages.home' : 'net.systemHealth'}
+        if (profile === 'monitor' && item.path === '/agents') return {...item, title:'ops.manageServers'}
+        return item
+      }),
   })).filter(group => group.items.length)
 })
 

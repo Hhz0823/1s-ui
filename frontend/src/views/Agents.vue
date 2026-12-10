@@ -11,17 +11,20 @@
           <v-alert v-if="localBase" type="warning" variant="tonal" density="compact" class="mb-3">{{ $t('installFlow.loopback') }}</v-alert>
           <v-progress-linear v-if="enroll.apiLoading" indeterminate color="primary" class="mb-3" />
           <v-btn v-else color="primary" variant="flat" block prepend-icon="mdi-link-variant" :disabled="!pairName.trim() || !reachableBase" @click="createEnrollmentAPI">
-            {{ $t('agent.generateConnectionAPI') }}
+            {{ $t(monitorEnrollment ? 'workspace.generateCommand' : 'agent.generateConnectionAPI') }}
           </v-btn>
         </template>
         <template v-else>
           <v-alert type="warning" variant="tonal" density="compact" class="mb-3">
             {{ $t('agent.pairSingleUse') }} {{ pairExpiryText }}
           </v-alert>
-          <v-textarea :model-value="enroll.managedCommand" :label="$t('agent.managedCommand')" readonly dir="ltr" rows="2" auto-grow hide-details class="mb-2"/>
-          <div class="d-flex flex-wrap ga-2 mb-3"><v-btn color="primary" prepend-icon="mdi-content-copy" @click="copy(enroll.managedCommand)">{{ $t('copyToClipboard') }}</v-btn>
+          <v-textarea :model-value="primaryCommand" :label="$t(monitorEnrollment ? 'workspace.agentCommand' : 'agent.managedCommand')" readonly dir="ltr" rows="2" auto-grow hide-details class="mb-2"/>
+          <div class="d-flex flex-wrap ga-2 mb-3"><v-btn color="primary" prepend-icon="mdi-content-copy" @click="copy(primaryCommand)">{{ $t('copyToClipboard') }}</v-btn>
           <v-btn v-if="pairID && route.query.join==='relay'" variant="tonal" :to="{path:'/sdwan/relays',query:{node:pairID}}">{{ $t('installFlow.checkRelay') }}</v-btn></div>
-          <v-expansion-panels v-if="enroll.managedCommand" variant="accordion" class="enroll-commands">
+          <v-alert v-if="monitorEnrollment && pairID" role="status" :type="pairedOnline ? 'success' : 'info'" variant="tonal" density="compact" class="mb-3">
+            {{ $t(pairedOnline ? 'workspace.connected' : 'workspace.waiting') }}
+          </v-alert>
+          <v-expansion-panels v-if="enroll.managedCommand && !monitorEnrollment" variant="accordion" class="enroll-commands">
             <v-expansion-panel>
               <v-expansion-panel-title>{{ $t('agent.installCommands') }}</v-expansion-panel-title>
               <v-expansion-panel-text>
@@ -446,7 +449,7 @@ const controllerModeLoading = ref(false)
 const controllerMode = computed(() => dataStore.controllerMode)
 const canControl = computed(() => controllerMode.value.can_control !== false)
 const localConnection = reactive({ supported: false, installed: false, configured: false, running: false, panel_url: '', public_url: '', insecure: false })
-const serverMonitoringAvailable = computed(() => controllerMode.value.enabled && hostRequirements.value?.can_enable_agents === true)
+const serverMonitoringAvailable = computed(() => controllerMode.value.enabled && (hostRequirements.value?.can_enable_agents ?? controllerMode.value.can_enable) === true)
 const currentHostMemoryGiB = computed(() => {
   const value = Number(hostRequirements.value?.mem_total_bytes || 0)
   return value > 0 ? (value / (1024 ** 3)).toFixed(2) : '?'
@@ -701,6 +704,9 @@ const revokeEnrollmentKey = async () => {
   } catch (error: any) { push.error({ message: error?.message || i18n.global.t('agent.createFailed') }) }
   finally { enrollKey.loading = false }
 }
+const monitorEnrollment = computed(() => controllerMode.value.monitor_only)
+const primaryCommand = computed(() => monitorEnrollment.value ? enroll.command : enroll.managedCommand)
+const pairedOnline = computed(() => nodes.value.some(node => node.id === pairID.value && node.online))
 const closeEnrollment = () => { enroll.visible = false; if (enroll.pairURL) void loadNodes() }
 const createEnrollmentAPI = async () => {
   enroll.apiLoading = true
@@ -717,6 +723,7 @@ const createEnrollmentAPI = async () => {
 const rotateNode = async (node: AgentNode) => {
   try {
     const result = await api(`api/agents/${node.id}/rotate`, { method: 'POST', body: '{}' })
+    pairID.value = node.id
     Object.assign(enroll, {
       visible: true,
       apiLoading: false,
@@ -878,7 +885,7 @@ const copy = async (value: string) => {
 }
 
 onMounted(() => {
-  void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{if(route.query.join==='relay' && controllerMode.value.enabled) openEnrollment()})
+  void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{if((route.query.join==='relay' || route.query.join==='server') && controllerMode.value.enabled) openEnrollment()})
   document.addEventListener('visibilitychange', handleVisibilityChange)
   document.addEventListener('keydown', handleKey)
   refreshTimer = window.setInterval(() => { if (!document.hidden) void loadNodes() }, 5000)

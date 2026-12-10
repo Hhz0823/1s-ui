@@ -64,7 +64,7 @@
             {{ $t('setting.roleResourceBlocked') }}
           </v-alert>
           <div class="role-actions">
-            <v-btn-toggle :model-value="controllerMode.profile" color="primary" mandatory divided class="role-profile-toggle">
+            <v-btn-toggle :model-value="selectedProfile" color="primary" mandatory divided class="role-profile-toggle">
               <v-btn
                 v-for="option in controllerProfileOptions"
                 :key="option.value"
@@ -990,18 +990,21 @@ let xrayInstallPollTimer: number | undefined
 const router = useRouter()
 const dataStore = Data()
 const controllerMode = computed(() => dataStore.controllerMode)
+const selectedProfile = computed(() => controllerMode.value.configured === 'commerce' ? 'commerce' : controllerMode.value.profile)
 const controllerProfileOptions = computed(() => [
   { value: 'client', title: i18n.global.t('setting.roleClient'), icon: 'mdi-server-outline' },
   { value: 'full', title: i18n.global.t('setting.roleFull'), icon: 'mdi-server-network' },
-  { value: 'monitor', title: i18n.global.t('setting.roleMonitor'), icon: 'mdi-monitor-eye' },
+  { value: 'monitor', title: i18n.global.t('workspace.monitor'), icon: 'mdi-monitor-eye' },
+  { value: 'commerce', title: i18n.global.t('workspace.commerce'), icon: 'mdi-swap-vertical' },
 ])
 const controllerProfileLabel = computed(() => {
+  if (selectedProfile.value === 'commerce') return i18n.global.t('workspace.commerce')
   const label = i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}`)
   return controllerMode.value.lite ? `${label} · ${i18n.global.t('setting.roleLite')}` : label
 })
 const controllerMinimumLabel = computed(() =>
   `${controllerMode.value.min_cpu_cores} CPU / ${Math.round(controllerMode.value.min_memory_bytes / 1024 / 1024)} MiB`)
-const controllerProfileHint = computed(() => i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}Hint`))
+const controllerProfileHint = computed(() => selectedProfile.value === 'commerce' ? i18n.global.t('workspace.commerceHint') : i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}Hint`))
 
 const xrayInstallRunning = computed(() => ['downloading', 'installing'].includes(xrayInstall.value.install.state))
 const xrayInstallActionLoading = computed(() => xrayInstallAction.value !== '')
@@ -1292,7 +1295,7 @@ const loadControllerMode = async () => {
 }
 
 const setControllerMode = async (profile: string) => {
-  if (profile === controllerMode.value.profile) return
+  if (profile === selectedProfile.value) return
   if (profile === 'client' && controllerMode.value.agent_count > 0) {
     const confirmed = window.confirm(i18n.global.t('setting.roleDisableConfirm', { count: controllerMode.value.agent_count }))
     if (!confirmed) return

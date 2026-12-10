@@ -22,7 +22,7 @@
     <div class="drawer-header">
       <div class="drawer-logo">
         <span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" size="19" /></span>
-        <span class="drawer-brand">1S-UI · SD-WAN</span>
+        <span class="drawer-brand">1S-UI · {{ Data().controllerMode.configured === 'commerce' ? $t('workspace.commerce') : Data().controllerMode.monitor_only ? $t('workspace.fleet') : 'SD-WAN' }}</span>
       </div>
       <v-btn
         v-if="!isMobile"
@@ -109,6 +109,7 @@
 
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue'
+import Data from '@/store/modules/data'
 import { useRoute } from 'vue-router'
 import { logout } from '@/plugins/httputil'
 import { menuTrail, useMenuGroups } from './menu'

@@ -1183,6 +1183,7 @@ func (a *ApiService) SetupStatus(c *gin.Context) {
 	if required {
 		if role, e := a.SettingService.GetControllerModeStatus(); e == nil {
 			state["profile"] = role.Profile
+			state["can_enable"] = role.CanEnable
 		}
 	}
 	jsonObj(c, state, err)
@@ -1198,20 +1199,7 @@ func (a *ApiService) Setup(c *gin.Context) {
 		jsonMsg(c, "", common.NewError("password confirmation does not match"))
 		return
 	}
-	var username string
-	var err error
-	switch c.Request.FormValue("authMode") {
-	case "", "password":
-		username, err = a.UserService.InitializeAdmin(c.Request.FormValue("username"), password)
-	case "ssh":
-		if password != "" {
-			err = common.NewError("SSH-only setup does not accept a password")
-		} else {
-			username, err = a.UserService.InitializeSSHAdmin(c.Request.FormValue("username"))
-		}
-	default:
-		err = common.NewError("unsupported administrator login mode")
-	}
+	username, err := a.UserService.InitializePanel(c.Request.FormValue("username"), password, c.Request.FormValue("authMode"), c.Request.FormValue("profile"))
 	if err != nil {
 		jsonMsg(c, "", err)
 		return

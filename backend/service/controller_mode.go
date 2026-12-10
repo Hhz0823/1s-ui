@@ -7,6 +7,7 @@ import (
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/util/common"
+	"gorm.io/gorm"
 )
 
 const (
@@ -15,9 +16,10 @@ const (
 	controllerModeEnabled  = "enabled"
 	controllerModeDisabled = "disabled"
 
-	ControllerProfileClient  = "client"
-	ControllerProfileFull    = "full"
-	ControllerProfileMonitor = "monitor"
+	ControllerProfileClient     = "client"
+	ControllerProfileFull       = "full"
+	ControllerProfileMonitor    = "monitor"
+	ControllerWorkspaceCommerce = "commerce"
 )
 
 type ControllerModeStatus struct {
@@ -64,7 +66,7 @@ func (s *SettingService) GetControllerModeStatus() (*ControllerModeStatus, error
 	profile := ControllerProfileClient
 	inherited := false
 	switch configured {
-	case ControllerProfileFull, controllerModeEnabled:
+	case ControllerProfileFull, controllerModeEnabled, ControllerWorkspaceCommerce:
 		profile = ControllerProfileFull
 	case ControllerProfileMonitor:
 		profile = ControllerProfileMonitor
@@ -148,42 +150,45 @@ func (s *SettingService) SetControllerMode(enabled bool) (*ControllerModeStatus,
 
 func (s *SettingService) SetControllerProfile(profile string) (*ControllerModeStatus, error) {
 	profile = strings.ToLower(strings.TrimSpace(profile))
-	switch profile {
-	case ControllerProfileClient, ControllerProfileFull, ControllerProfileMonitor:
-	default:
-		return nil, common.NewError("controller profile must be client, full, or monitor")
-	}
 	return s.setControllerProfile(profile, profile)
 }
 
-func (s *SettingService) setControllerProfile(profile, configured string) (*ControllerModeStatus, error) {
-	s.CloseAgentAddressPairing()
-	if profile != ControllerProfileClient {
-		cpuCount, memoryBytes := controllerCapacity()
-		if err := controllerHostError(cpuCount, memoryBytes); err != nil {
-			return nil, err
-		}
-		if err := s.setString(controllerModeKey, configured); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := s.setString(controllerModeKey, configured); err != nil {
-			return nil, err
-		}
-		// Revoke reusable and outstanding one-time enrollment credentials while
-		// preserving node records, names, and monitoring history for re-enable.
-		if err := s.setString(agentEnrollmentKey, ""); err != nil {
-			return nil, err
-		}
-		if db := database.GetDB(); db != nil {
-			if err := db.Model(&model.AgentNode{}).Where("1 = 1").Updates(map[string]interface{}{
-				"pair_code_hash":  "",
-				"pair_expires_at": 0,
-			}).Error; err != nil {
-				return nil, err
-			}
-		}
+func validateControllerProfile(profile string) error {
+	switch profile {
+	case ControllerProfileClient:
+		return nil
+	case ControllerProfileMonitor, ControllerProfileFull, ControllerWorkspaceCommerce:
+		cpu, memory := controllerCapacity()
+		return controllerHostError(cpu, memory)
+	default:
+		return common.NewError("unknown controller profile")
 	}
+}
+
+// Persist the role and invalidate outstanding enrollment credentials together.
+func storeControllerProfile(tx *gorm.DB, profile, configured string) error {
+	if err := tx.Where(&model.Setting{Key: controllerModeKey}).Assign(model.Setting{Value: configured}).FirstOrCreate(&model.Setting{}).Error; err != nil {
+		return err
+	}
+	if profile != ControllerProfileClient {
+		return nil
+	}
+	if err := tx.Model(&model.Setting{}).Where("key = ?", agentEnrollmentKey).Update("value", "").Error; err != nil {
+		return err
+	}
+	return tx.Model(&model.AgentNode{}).Where("1 = 1").Updates(map[string]interface{}{
+		"pair_code_hash": "", "pair_expires_at": 0,
+	}).Error
+}
+
+func (s *SettingService) setControllerProfile(profile, configured string) (*ControllerModeStatus, error) {
+	if err := validateControllerProfile(profile); err != nil {
+		return nil, err
+	}
+	if err := database.GetDB().Transaction(func(tx *gorm.DB) error { return storeControllerProfile(tx, profile, configured) }); err != nil {
+		return nil, err
+	}
+	s.CloseAgentAddressPairing()
 	invalidateHostRequirementsCache()
 	return s.GetControllerModeStatus()
 }

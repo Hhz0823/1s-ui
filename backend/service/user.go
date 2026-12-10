@@ -13,6 +13,7 @@ import (
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/util"
 	"github.com/Hhz0823/1s-ui/util/common"
+	"gorm.io/gorm"
 )
 
 type UserService struct {
@@ -30,19 +31,24 @@ func (s *UserService) NeedsSetup() (bool, error) {
 }
 
 func (s *UserService) InitializeAdmin(username string, password string) (string, error) {
-	return s.initializeAdmin(username, password, false)
+	return s.InitializePanel(username, password, "password", "")
 }
 func (s *UserService) InitializeSSHAdmin(username string) (string, error) {
-	return s.initializeAdmin(username, "", true)
+	return s.InitializePanel(username, "", "ssh", "")
 }
-func (s *UserService) initializeAdmin(username, password string, sshOnly bool) (string, error) {
+func (s *UserService) InitializePanel(username, password, authMode, profile string) (string, error) {
 	username = strings.TrimSpace(username)
 	usernameLength := utf8.RuneCountInString(username)
 	if usernameLength < 3 || usernameLength > 64 || strings.IndexFunc(username, unicode.IsControl) >= 0 {
 		return "", common.NewError("username must contain 3 to 64 valid characters")
 	}
 	hashedPass := util.SSHOnlyPassword
-	if !sshOnly {
+	switch authMode {
+	case "ssh":
+		if password != "" {
+			return "", common.NewError("SSH-only setup does not accept a password")
+		}
+	case "", "password":
 		if utf8.RuneCountInString(password) < 8 {
 			return "", common.NewError("password must contain at least 8 characters")
 		}
@@ -51,17 +57,37 @@ func (s *UserService) initializeAdmin(username, password string, sshOnly bool) (
 		if err != nil {
 			return "", err
 		}
+	default:
+		return "", common.NewError("unsupported administrator login mode")
+	}
+	if profile != "" {
+		if err := validateControllerProfile(profile); err != nil {
+			return "", err
+		}
 	}
 
 	// A single conditional INSERT makes first-run initialization atomic. Two
 	// concurrent setup submissions cannot replace or create a second admin.
-	result := database.GetDB().Exec(`INSERT INTO users (username, password, last_logins)
-		SELECT ?, ?, '' WHERE NOT EXISTS (SELECT 1 FROM users LIMIT 1)`, username, hashedPass)
-	if result.Error != nil {
-		return "", result.Error
+	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(`INSERT INTO users (username, password, last_logins)
+			SELECT ?, ?, '' WHERE NOT EXISTS (SELECT 1 FROM users LIMIT 1)`, username, hashedPass)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrSetupAlreadyComplete
+		}
+		if profile == "" {
+			return nil
+		}
+		return storeControllerProfile(tx, profile, profile)
+	})
+	if err != nil {
+		return "", err
 	}
-	if result.RowsAffected != 1 {
-		return "", ErrSetupAlreadyComplete
+	if profile != "" {
+		(&SettingService{}).CloseAgentAddressPairing()
+		invalidateHostRequirementsCache()
 	}
 	return username, nil
 }

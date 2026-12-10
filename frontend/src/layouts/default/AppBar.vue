@@ -3,7 +3,7 @@
     <template #prepend>
       <router-link v-if="isMobile || menuPosition === 'top'" to="/" class="nav-brand">
         <span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" size="19" /></span>
-        <span>1S-UI <small class="product-type">SD-WAN</small></span>
+        <span>1S-UI <small class="product-type">{{ workspaceBadge }}</small></span>
       </router-link>
     </template>
 
@@ -148,7 +148,9 @@ const groups = useMenuGroups()
 const trail = computed(() => menuTrail(route.path, groups.value))
 const activePath = computed(() => trail.value.item?.path)
 const crumbGroup = computed(() => route.path === '/' ? '' : trail.value.group?.label)
-const mainPaths = computed(()=>new Set(primaryPages(Data().controllerMode.profile)))
+const workspaceBadge = computed(() => Data().controllerMode.configured === 'commerce' ? t('workspace.commerce') : Data().controllerMode.monitor_only ? t('workspace.fleet') : 'SD-WAN')
+const mainPaths = computed(() => new Set(Data().controllerMode.configured === 'commerce'
+  ? ['/', '/agents', '/outbounds'] : primaryPages(Data().controllerMode.profile)))
 const mobileLabels: Record<string, string> = {
   '/sdwan/domains':'dnsSteer.title', '/sdwan/landings':'net.mobileExits', '/sdwan/relays':'net.mobileRelays',
   '/agents': 'ops.mobileServers',
@@ -167,7 +169,7 @@ const sections = computed(() => {
   ].filter(section => section.groups.length)
 })
 
-const { locale: i18nLocale } = useI18n()
+const { locale: i18nLocale, t } = useI18n()
 const vuetifyLocale = useLocale()
 
 const changeLocale = (language: string) => {
