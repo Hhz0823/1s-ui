@@ -121,7 +121,7 @@ const routes = [
       {
         path: '/sdwan', redirect: '/sdwan/landings',
       },
-      ...['domains','landings','relays','policy','diagnostics'].map(section=>({
+      ...['overview','domains','landings','relays','policy','diagnostics'].map(section=>({
         path: '/sdwan/'+section, name:'net.'+section, meta:{section}, component:()=>import('@/views/Sdwan.vue'),
       })),
       {
@@ -177,6 +177,9 @@ router.beforeEach(async (to) => {
   loadDataInterval()
   if (!data.controllerModeLoaded) return
   const profile = data.controllerMode.profile
+  if (to.path === '/' && profile === 'full' && data.controllerMode.configured !== 'commerce') {
+    return { path: '/agents', query: to.query, hash: to.hash }
+  }
   if (profile !== 'full' && to.path === '/system/overview') return '/'
   if (!roleAllowsPage(profile,to.path)) return profile === 'monitor' || to.path.startsWith('/agents/') ? '/agents' : {path:'/settings',query:{tab:'t0'}}
 })

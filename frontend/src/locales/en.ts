@@ -349,6 +349,8 @@
     searchPlaceholder: "Search name, OS, region, tags… press / to focus",
     viewMode: "View",
     viewGrid: "Cards",
+    cardsPerRow: "Cards per row",
+    autoGrid: "Auto",
     viewTable: "Table",
     tryDifferent: "Try a different search",
     searchResults: "{n} servers found",

@@ -337,6 +337,8 @@
     searchPlaceholder: "搜尋名稱、系統、地區、標籤… 按 / 聚焦",
     viewMode: "檢視",
     viewGrid: "卡片檢視",
+    cardsPerRow: "每列卡片數",
+    autoGrid: "自動",
     viewTable: "表格檢視",
     tryDifferent: "換個關鍵字試試",
     searchResults: "找到 {n} 台伺服器",

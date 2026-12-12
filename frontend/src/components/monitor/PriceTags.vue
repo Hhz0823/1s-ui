@@ -10,18 +10,18 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AgentNode } from '@/types/agents'
-import { cycleKey, daysLeft, parseTags, tagPalette } from '@/utils/monitor'
+import { cycleKey, daysLeft, ipFamilyLabel, parseTags, tagPalette } from '@/utils/monitor'
 
-const props = withDefaults(defineProps<{ node: AgentNode, showIp?: boolean }>(), { showIp: true })
+const props = defineProps<{ node: AgentNode }>()
 const { t } = useI18n()
 
 // Tags follow the monitor card: IP families, price, expiry, then custom tags.
 const items = computed(() => {
   const node = props.node
   const result: { key: string, label: string, color: string, dot?: boolean }[] = []
-  if (props.showIp) {
-    if (node.report.ipv4?.length) result.push({ key: 'v4', label: 'V4', color: tagPalette.green, dot: true })
-    if (node.report.ipv6?.length) result.push({ key: 'v6', label: 'V6', color: tagPalette.green, dot: true })
+  for (const [family, addresses] of [['V4', node.report.ipv4], ['V6', node.report.ipv6]] as const) {
+    const label = ipFamilyLabel(family, addresses)
+    if (label) result.push({ key: family, label, color: tagPalette.green, dot: true })
   }
   const price = Number(node.price || 0)
   if (price === -1) result.push({ key: 'price', label: t('monitor.free'), color: tagPalette.iris })

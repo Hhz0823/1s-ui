@@ -108,7 +108,7 @@
       <v-card-text>
         <div class="edit-grid">
           <v-text-field v-model="edit.name" :label="$t('agent.name')" maxlength="80" hide-details class="span-2" />
-          <v-text-field v-model="edit.publicHost" :label="$t('agent.publicHost')" :hint="$t('agent.publicHostHint')" persistent-hint dir="ltr" class="span-2" />
+          <v-text-field v-model="edit.publicHost" @focus="($event.target as HTMLInputElement).select()" :label="$t('agent.publicHost')" :hint="$t('agent.publicHostHint')" persistent-hint dir="ltr" class="span-2" />
           <v-combobox v-model="edit.meta.group" :items="groups" :label="$t('monitor.group')" maxlength="40" hide-details />
           <v-text-field v-model="edit.meta.region" :label="$t('monitor.region')" :hint="$t('monitor.regionHint')" persistent-hint maxlength="2" dir="ltr">
             <template #prepend-inner><span class="flag-preview"><RegionFlag :region="edit.meta.region" /></span></template>
@@ -235,6 +235,16 @@
         <span class="control-label">{{ $t('monitor.viewMode') }}</span>
         <v-btn icon="mdi-view-grid-outline" size="small" :variant="viewMode === 'grid' ? 'flat' : 'tonal'" :color="viewMode === 'grid' ? 'primary' : undefined" :title="$t('monitor.viewGrid')" @click="setViewMode('grid')" />
         <v-btn icon="mdi-table" size="small" :variant="viewMode === 'table' ? 'flat' : 'tonal'" :color="viewMode === 'table' ? 'primary' : undefined" :title="$t('monitor.viewTable')" @click="setViewMode('table')" />
+        <v-select
+          v-if="viewMode === 'grid'"
+          :model-value="gridColumns"
+          :items="gridOptions"
+          :label="$t('monitor.cardsPerRow')"
+          density="compact"
+          hide-details
+          class="grid-columns"
+          @update:model-value="setGridColumns"
+        />
       </div>
     </div>
 
@@ -270,11 +280,15 @@
       <small v-if="nodes.length">{{ $t('monitor.tryDifferent') }}</small>
     </div>
 
-    <div v-else-if="viewMode === 'grid'" class="node-grid">
+    <div
+      v-else-if="viewMode === 'grid'"
+      class="node-grid"
+      :class="{ 'node-grid--fixed': gridColumns, 'node-grid--wide': gridColumns >= 5 }"
+      :style="{ '--columns': Math.min(gridColumns, filteredNodes.length) }"
+    >
       <article v-for="node in filteredNodes" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online }" @click="openDetail(node)">
         <header class="node-card__head">
           <div class="node-card__identity">
-            <span v-if="flagEmoji(node.region)" class="node-flag"><RegionFlag :region="node.region" /></span>
             <div class="node-card__title">
               <strong>{{ node.name }}</strong>
               <small class="mobile-only">{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
@@ -298,6 +312,7 @@
             </v-menu>
           </div>
         </header>
+        <ServerLocation :node="node" />
         <v-divider />
         <div class="node-card__body">
           <div class="info-row desktop-only">
@@ -322,7 +337,10 @@
           </div>
           <div class="info-row">
             <span>{{ $t('monitor.networkSpeed') }}</span>
-            <strong dir="ltr">↑ {{ node.online ? rate(node.report.net_rate?.sent) : '-' }} ↓ {{ node.online ? rate(node.report.net_rate?.recv) : '-' }}</strong>
+            <strong class="network-rates" dir="ltr">
+              <span>↑ {{ node.online ? rate(node.report.net_rate?.sent) : '-' }}</span>
+              <span>↓ {{ node.online ? rate(node.report.net_rate?.recv) : '-' }}</span>
+            </strong>
           </div>
           <div class="info-row">
             <span>{{ $t('agent.uptime') }}</span>
@@ -363,9 +381,9 @@
               <td class="col-expand"><v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="18" /></td>
               <td class="col-name">
                 <div class="table-name">
-                  <span v-if="flagEmoji(node.region)" class="node-flag"><RegionFlag :region="node.region" /></span>
                   <div>
                     <strong>{{ node.name }}</strong>
+                    <ServerLocation :node="node" />
                     <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
                   </div>
                 </div>
@@ -375,7 +393,7 @@
               <td class="col-bar"><UsageBar compact :value="node.online ? node.report.cpu_percent : undefined" /></td>
               <td class="col-bar"><UsageBar compact :value="node.online ? usagePercent(node.report.memory) : undefined" /></td>
               <td class="col-bar"><UsageBar compact :value="node.online ? usagePercent(node.report.disk) : undefined" /></td>
-              <td class="col-tags"><PriceTags :node="node" :show-ip="false" /></td>
+              <td class="col-tags"><PriceTags :node="node" /></td>
               <td dir="ltr">↑{{ node.online ? rate(node.report.net_rate?.sent) : '-' }}</td>
               <td dir="ltr">↓{{ node.online ? rate(node.report.net_rate?.recv) : '-' }}</td>
               <td dir="ltr">↑{{ bytes(node.report.network?.sent) }}</td>
@@ -424,12 +442,14 @@ import type { AgentNode, AgentNodeMeta, TrafficLimitType } from '@/types/agents'
 import { copyText } from '@/utils/clipboard'
 import { fetchBackendObject as api, resolveFrontendUrl } from '@/utils/backend'
 import UsageBar from '@/components/monitor/UsageBar.vue'
+import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  billingCycles, bytes, cycleKey, flagEmoji, osIcon, osName, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  billingCycles, bytes, cycleKey, flagEmoji, maskedAddress, maxGridColumns, monitorAddresses, monitorGridColumns,
+  osIcon, osName, publicHostForSave, rate, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter(), route=useRoute()
 const pairName=ref(''), pairBase=ref(''), pairID=ref(0)
 const reachableBase=computed(()=>{try{const u=new URL(pairBase.value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}})
@@ -467,6 +487,15 @@ const writePref = (key: string, value: string) => {
   try { localStorage.setItem(key, value) } catch { /* private mode */ }
 }
 const viewMode = ref<'grid' | 'table'>(readPref('monitorViewMode', 'grid') === 'table' ? 'table' : 'grid')
+const gridColumns = ref(monitorGridColumns(Number(readPref('monitorGridColumns', '0'))))
+const gridOptions = computed(() => [
+  { title: t('monitor.autoGrid'), value: 0 },
+  ...Array.from({ length: maxGridColumns }, (_, i) => ({ title: String(i + 1), value: i + 1 })),
+])
+const setGridColumns = (value: number) => {
+  gridColumns.value = monitorGridColumns(value)
+  writePref('monitorGridColumns', String(gridColumns.value))
+}
 const selectedGroup = ref(readPref('monitorGroup', 'all'))
 const setViewMode = (mode: 'grid' | 'table') => { viewMode.value = mode; writePref('monitorViewMode', mode) }
 const saveGroup = () => writePref('monitorGroup', selectedGroup.value)
@@ -515,7 +544,7 @@ const keyCommands = computed(() => keyCommandList[keyKind.value]
   .map(item => ({ ...item, value: enrollKey[item.name] }))
   .filter(item => item.value))
 const connect = reactive({ visible: false, loading: false, url: '', insecure: false })
-const edit = reactive({ visible: false, loading: false, id: 0, name: '', publicHost: '', meta: defaultMeta(), expireDate: '', trafficLimitGiB: 0 })
+const edit = reactive({ visible: false, loading: false, id: 0, name: '', publicHost: '', originalHost: '', meta: defaultMeta(), expireDate: '', trafficLimitGiB: 0 })
 const removeDialog = reactive<{ visible: boolean, loading: boolean, node?: AgentNode }>({ visible: false, loading: false })
 const batch = reactive<{ loading: boolean, shell: string, results: any[], resultVisible: boolean }>({ loading: false, shell: '', results: [], resultVisible: false })
 let refreshTimer: number | undefined
@@ -604,7 +633,7 @@ const filteredNodes = computed(() => {
     if (!needle) return true
     if (status !== undefined) return node.online === status
     return [node.name, node.report.hostname, node.remote_ip, node.public_host, node.report.os, node.report.platform, node.report.arch,
-      node.region, flagEmoji(node.region), node.group, node.tags, node.remark, node.price ? String(node.price) : '']
+      node.region, regionName(node.region, locale.value), monitorAddresses(node).join(' '), flagEmoji(node.region), node.group, node.tags, node.remark, node.price ? String(node.price) : '']
       .some(value => String(value || '').toLowerCase().includes(needle))
   })
   const value = (node: AgentNode): number | string => {
@@ -798,7 +827,8 @@ const openEdit = (node: AgentNode) => {
   }
   if (!meta.billing_cycle) meta.billing_cycle = 30
   Object.assign(edit, {
-    visible: true, loading: false, id: node.id, name: node.name, publicHost: node.public_host || '', meta,
+    visible: true, loading: false, id: node.id, name: node.name, originalHost: node.public_host || '',
+    publicHost: maskedAddress(node.public_host) || node.public_host || '', meta,
     expireDate: toDateInput(node.expire_at), trafficLimitGiB: node.traffic_limit ? +(node.traffic_limit / 1024 ** 3).toFixed(2) : 0,
   })
 }
@@ -814,7 +844,9 @@ const saveNode = async () => {
       expire_at: edit.expireDate ? Math.floor(new Date(`${edit.expireDate}T23:59:59`).getTime() / 1000) : 0,
       traffic_limit: Math.max(0, Math.round((Number(edit.trafficLimitGiB) || 0) * 1024 ** 3)),
     }
-    await api(`api/agents/${edit.id}`, { method: 'PATCH', body: JSON.stringify({ name: edit.name.trim(), public_host: edit.publicHost.trim(), meta }) })
+    const public_host = publicHostForSave(edit.publicHost, edit.originalHost)
+    if (public_host === undefined) throw new Error(t('review.invalidIP'))
+    await api(`api/agents/${edit.id}`, { method: 'PATCH', body: JSON.stringify({ name: edit.name.trim(), public_host, meta }) })
     edit.visible = false
     push.success({ message: i18n.global.t('agent.updateSuccess') })
     await loadNodes()
@@ -876,7 +908,7 @@ const nodeFacts = (node: AgentNode) => [
   { label: t('monitor.swap'), value: usageText(node.report.swap) },
   { label: t('agent.disk'), value: usageText(node.report.disk) },
   { label: t('monitor.loadConns'), value: loadText(node) },
-  { label: t('agent.addresses'), value: [...(node.report.ipv4 || []), ...(node.report.ipv6 || [])].join(', ') || node.remote_ip || '-' },
+  { label: t('agent.addresses'), value: monitorAddresses(node).join(', ') },
   { label: t('agent.lastSeen'), value: node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '-' },
 ]
 const copy = async (value: string) => {
@@ -900,7 +932,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.monitor-page { display: grid; gap: var(--ops-gap); }
+.monitor-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ops-gap); }
 .monitor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .monitor-heading h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); line-height: 1.4; letter-spacing: -0.025em; }
 .monitor-heading p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), 0.62); font-size: 0.9rem; }
@@ -917,6 +949,7 @@ onBeforeUnmount(() => {
 .search-field { flex: 1 1 240px; max-width: 448px; }
 .control-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sort-field { width: 150px; }
+.grid-columns { flex: 0 0 124px; }
 .control-label { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.82rem; white-space: nowrap; }
 .group-bar { display: flex; align-items: center; gap: 10px; overflow-x: auto; margin-top: -4px; }
 .group-toggle { flex-shrink: 0; }
@@ -925,7 +958,10 @@ onBeforeUnmount(() => {
 .batch-shell { flex: 1 1 190px; max-width: 260px; }
 .empty-state { padding: 40px 16px; text-align: center; color: rgba(var(--v-theme-on-surface), 0.56); display: grid; gap: 4px; }
 
-.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+:global(.app-page:has(.monitor-page .node-grid--wide)) { width: 100%; max-width: 1920px !important; }
+.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px; }
+.node-grid--fixed { grid-template-columns: repeat(var(--columns), minmax(min(160px, 100%), 1fr)); overflow-x: auto; gap: 12px; }
+.node-grid--fixed .node-card { container-type: inline-size; padding: 14px; }
 .node-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); cursor: pointer; }
 .node-card:hover { border-color: rgba(var(--v-theme-primary), 0.44); background: rgba(var(--v-theme-primary), 0.035); }
 .node-card--offline { opacity: 0.72; }
@@ -935,7 +971,6 @@ onBeforeUnmount(() => {
 .node-card__title strong { font-size: 1.05rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-card__title small { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.74rem; }
 .node-card__status { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.node-flag { font-size: 1.3rem; line-height: 1.4; }
 .status-badge { padding: 1px 8px; border-radius: 4px; font-size: 0.74rem; font-weight: 500; white-space: nowrap; }
 .status-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
 .status-badge--off { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.12); }
@@ -946,6 +981,8 @@ onBeforeUnmount(() => {
 .info-row > strong { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; }
 .info-row--sub { margin-top: -4px; font-size: 0.72rem; }
 .info-row--sub > span { color: rgba(var(--v-theme-on-surface), 0.6); }
+.network-rates { gap: 4px; }
+.network-rates span { white-space: nowrap; }
 .core-badges { gap: 6px; }
 .core-badge { padding: 0 5px; border-radius: 4px; font-size: 0.68rem; color: rgba(var(--v-theme-on-surface), 0.45); background: rgba(var(--v-theme-on-surface), 0.07); }
 .core-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
@@ -978,6 +1015,18 @@ onBeforeUnmount(() => {
 .reset-field { flex: 0 0 110px; }
 .flag-preview { min-width: 1.2em; font-size: 1.1rem; }
 
+@container (max-width: 265px) {
+  .info-row, .info-row > strong { flex-wrap: wrap; gap: 3px 6px; white-space: normal; }
+  .info-row.desktop-only > strong { display: block; }
+  .info-row > span { white-space: normal; }
+}
+@container (max-width: 185px) {
+  .node-card__head { flex-direction: column; gap: 4px; }
+  .node-card__identity { width: 100%; }
+  .node-card__status { width: 100%; justify-content: space-between; }
+  .node-card :deep(.price-tag) { white-space: normal; overflow-wrap: anywhere; }
+}
+
 @media (max-width: 800px) {
   .monitor-heading { flex-wrap: wrap; justify-content: center; }
   .monitor-heading > div:first-child { text-align: center; flex: 1; }
@@ -989,12 +1038,13 @@ onBeforeUnmount(() => {
   .search-field { max-width: none; flex-basis: 100%; }
   .control-bar, .control-right { justify-content: space-between; width: 100%; }
   .sort-field { flex: 1 1 120px; width: auto; }
+  .grid-columns { flex: 1 1 124px; }
   .node-grid { gap: 8px; }
   .desktop-only { display: none !important; }
   .mobile-only { display: flex !important; }
   .node-card__title small.mobile-only { display: block !important; }
-  .usage-stack { flex-direction: row; gap: 14px; }
-  .usage-stack > * { flex: 1 1 0; }
+  .node-grid:not(.node-grid--fixed) .usage-stack { flex-direction: row; gap: 14px; }
+  .node-grid:not(.node-grid--fixed) .usage-stack > * { flex: 1 1 0; }
   .usage-stack :deep(.usage-bar__detail) { display: none; }
   .edit-grid { grid-template-columns: minmax(0, 1fr); }
 }

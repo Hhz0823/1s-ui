@@ -97,7 +97,8 @@
             </span>
             <div class="node-identity">
               <strong>{{ item.name }}</strong>
-              <small v-if="item.region || item.group || osName(item)"><RegionFlag :region="item.region" decorative /> {{ [item.region, item.group, osName(item)].filter(Boolean).join(' · ') }}</small>
+              <ServerLocation :node="item" />
+              <small v-if="osName(item)">{{ osName(item) }}</small>
             </div>
             <span class="node-state" :class="{ 'node-state--offline': !item.online }">
               <i class="state-dot" :class="item.online ? 'state-dot--online' : 'state-dot--offline'" />
@@ -137,6 +138,7 @@
 </template>
 
 <script setup lang="ts">
+import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'

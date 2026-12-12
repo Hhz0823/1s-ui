@@ -349,6 +349,8 @@
     searchPlaceholder: "搜索名称、系统、地区、标签… 按 / 聚焦",
     viewMode: "视图",
     viewGrid: "卡片视图",
+    cardsPerRow: "每行卡片数",
+    autoGrid: "自动",
     viewTable: "表格视图",
     tryDifferent: "换个关键词试试",
     searchResults: "找到 {n} 台服务器",

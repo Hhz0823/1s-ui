@@ -2,6 +2,11 @@ import type { AgentNode, AgentUsage } from '@/types/agents'
 
 // Formatting and display helpers shared by the server monitor pages.
 
+// Zero keeps the responsive grid.
+export const maxGridColumns = 10
+export const monitorGridColumns = (value: number) =>
+  Number.isInteger(value) && value > 0 ? Math.min(value, maxGridColumns) : 0
+
 export const usagePercent = (value?: AgentUsage) => value?.total ? Number(value.used || 0) * 100 / value.total : undefined
 
 export const clampPercent = (value?: number) => Math.max(0, Math.min(100, Number(value) || 0))
@@ -52,6 +57,43 @@ export const flagEmoji = (region?: string) => {
   const code = String(region || '').toUpperCase()
   if (!/^[A-Z]{2}$/.test(code)) return ''
   return String.fromCodePoint(...[...code].map(char => 0x1f1e6 + char.charCodeAt(0) - 65))
+}
+
+// Format addresses only at display time. Routing and edits need their original values.
+export const maskedAddress = (value = '') => {
+  const ip = value.trim().replace(/^\[([^\]]+)\](?::\d+)?$/, '$1').split('%')[0]
+  const v4 = ip.match(/(?:^|:)(\d{1,3})\.\d{1,3}\.\d{1,3}\.(\d{1,3})(?::\d+)?$/)
+  if (v4) return v4[1] + '.XXX.XXX.' + v4[2]
+  const parts = ip.split(':')
+  if (parts.length >= 3) return (parts[0] || '0') + ':XXXX:…:XXXX:' + (parts.at(-1) || '0')
+  return ''
+}
+
+export function publicHostForSave(input: string, original: string) {
+  const host = input.trim()
+  if (host && host === maskedAddress(original)) return original
+  if (host !== original && (/^\d{1,3}\.[\dx.]*x[\dx.]*$/i.test(host) || /:XXXX:|…/i.test(host))) return undefined
+  return host
+}
+
+export function monitorAddresses(node: AgentNode) {
+  const ips = [node.public_host, ...(node.report.ipv4 ?? []), ...(node.report.ipv6 ?? [])]
+  const addresses = [...new Set(ips.map(maskedAddress).filter(Boolean))]
+  return addresses.length ? addresses : [maskedAddress(node.remote_ip) || '—']
+}
+
+// Count before masking, since different addresses can share the same visible ends.
+export function ipFamilyLabel(family: 'V4' | 'V6', addresses?: string[]) {
+  const count = new Set(addresses).size
+  if (!count) return ''
+  return count === 1 ? family : `${family} ×${count}`
+}
+
+export const regionName = (code: string | undefined, locale: string) => {
+  const region = code?.trim().toUpperCase()
+  if (!region || !/^[A-Z]{2}$/.test(region)) return ''
+  const language = locale.replace(/^zh(Hans|Hant)$/, 'zh-$1')
+  return new Intl.DisplayNames(language, { type: 'region' }).of(region) || region
 }
 
 const osIcons: [RegExp, string][] = [

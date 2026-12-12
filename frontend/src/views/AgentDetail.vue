@@ -43,12 +43,12 @@
         <v-btn icon="mdi-arrow-left" variant="text" :title="$t('agent.backServers')" @click="router.push('/agents')" />
         <div class="detail-identity">
           <div class="identity-title">
-            <span v-if="flagEmoji(node?.region)" class="identity-flag"><RegionFlag :region="node?.region" /></span>
             <h1 class="adaptive-ink">{{ node?.name || ('#' + nodeId) }}</h1>
             <span v-if="node" class="status-badge" :class="node.online ? 'status-badge--on' : 'status-badge--off'">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
           </div>
           <div class="identity-sub">
-            <span class="adaptive-ink" dir="ltr">{{ node?.report.hostname || node?.remote_ip || '-' }}</span>
+            <ServerLocation v-if="node" :node="node" />
+            <span v-if="node?.report.hostname && !maskedAddress(node.report.hostname)" dir="ltr">{{ node.report.hostname }}</span>
             <span v-if="node">{{ $t('review.heartbeat') }} · {{ node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '—' }}</span>
             <router-link v-if="node" :to="{ path: '/proxy-monitors', query: { server: node.id } }">{{ $t('review.checks') }}</router-link>
             <PriceTags v-if="node" :node="node" />
@@ -222,9 +222,10 @@ import Data from '@/store/modules/data'
 import PortTraffic from '@/components/PortTraffic.vue'
 import RelaySpeedtest from '@/components/RelaySpeedtest.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
+import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  bytes, ewma, flagEmoji, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  bytes, ewma, flagEmoji, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 
@@ -342,7 +343,7 @@ const details = computed(() => {
     { label: t('agent.disk'), value: bytes(report.disk?.total) },
     { label: t('agent.uptime'), value: value.online ? uptimeText(report.uptime, t) : '-' },
     { label: t('monitor.lastUpdated'), value: value.last_seen ? new Date(value.last_seen * 1000).toLocaleString() : '-' },
-    { label: t('agent.addresses'), value: [...(report.ipv4 || []), ...(report.ipv6 || [])].join(', ') || value.remote_ip || '-', wide: true },
+    { label: t('agent.addresses'), value: monitorAddresses(value).join(', '), wide: true },
     { label: t('agent.connection'), value: connectionLabel(value), sub: `${t('monitor.agentVersion')}: ${value.version || '-'}` },
     ...(value.remark ? [{ label: t('monitor.remark'), value: value.remark, wide: true }] : []),
   ]
@@ -611,7 +612,6 @@ onBeforeUnmount(() => {
 .detail-header { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .detail-identity { min-width: 0; display: grid; gap: 4px; }
 .identity-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.identity-flag { font-size: 1.5rem; line-height: 1; }
 .identity-title h1 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: clamp(22px, 2.4vw, 30px); font-weight: 700; letter-spacing: -0.025em; }
 .identity-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: rgba(var(--v-theme-on-surface), 0.62); font-size: 0.8rem; }
 .detail-actions, .control-actions, .control-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
