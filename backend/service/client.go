@@ -31,7 +31,7 @@ func (s *ClientService) getById(id string) (*[]model.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-
+	presentClientLinks(client)
 	return &client, nil
 }
 

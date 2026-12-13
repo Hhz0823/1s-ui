@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Hhz0823/1s-ui/core/manager"
 
@@ -27,6 +28,7 @@ var (
 )
 
 type Core struct {
+	activeTracker atomic.Pointer[ConnTracker]
 	isRunning     bool
 	instance      *Box
 	runtimeCtx    context.Context
@@ -149,11 +151,20 @@ func (c *Core) Start(sbConfig []byte) error {
 	router = c.instance.Router()
 	factory = c.instance.LogFactory()
 
+	c.activeTracker.Store(c.instance.ConnTracker())
 	c.isRunning = true
 	return nil
 }
 
+func (c *Core) RouteCounts() map[RouteTags]int {
+	if c == nil {
+		return nil
+	}
+	return c.activeTracker.Load().RouteCounts()
+}
+
 func (c *Core) Stop() error {
+	c.activeTracker.Store(nil)
 	c.isRunning = false
 	c.runtimeCtx = nil
 	if c.instance == nil {

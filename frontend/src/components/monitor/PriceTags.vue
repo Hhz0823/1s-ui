@@ -10,18 +10,18 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AgentNode } from '@/types/agents'
-import { cycleKey, daysLeft, parseTags, tagPalette } from '@/utils/monitor'
+import { cycleKey, daysLeft, ipFamilyLabel, parseTags, tagPalette } from '@/utils/monitor'
 
-const props = withDefaults(defineProps<{ node: AgentNode, showIp?: boolean }>(), { showIp: true })
+const props = defineProps<{ node: AgentNode }>()
 const { t } = useI18n()
 
 // Tags follow the monitor card: IP families, price, expiry, then custom tags.
 const items = computed(() => {
   const node = props.node
   const result: { key: string, label: string, color: string, dot?: boolean }[] = []
-  if (props.showIp) {
-    if (node.report.ipv4?.length) result.push({ key: 'v4', label: 'V4', color: tagPalette.green, dot: true })
-    if (node.report.ipv6?.length) result.push({ key: 'v6', label: 'V6', color: tagPalette.green, dot: true })
+  for (const [family, addresses] of [['V4', node.report.ipv4], ['V6', node.report.ipv6]] as const) {
+    const label = ipFamilyLabel(family, addresses)
+    if (label) result.push({ key: family, label, color: tagPalette.green, dot: true })
   }
   const price = Number(node.price || 0)
   if (price === -1) result.push({ key: 'price', label: t('monitor.free'), color: tagPalette.iris })
@@ -43,6 +43,6 @@ const items = computed(() => {
 
 <style scoped>
 .price-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.price-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; line-height: 1.5; white-space: nowrap; color: var(--tag); background: color-mix(in srgb, var(--tag) 14%, transparent); }
+.price-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; line-height: 1.5; white-space: nowrap; color: color-mix(in srgb, var(--tag) 67%, var(--ui-label)); background: color-mix(in srgb, var(--tag) 14%, transparent); }
 .price-tag__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tag); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tag) 30%, transparent); }
 </style>

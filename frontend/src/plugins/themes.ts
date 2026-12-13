@@ -30,6 +30,7 @@ export const themeChoices: ThemeChoice[] = [
   { value: 'sakura', icon: 'mdi-flower', dark: false },
   { value: 'mint', icon: 'mdi-leaf', dark: false },
   { value: 'opsDark', icon: 'mdi-pulse', dark: true },
+  { value: 'orbit', icon: 'mdi-orbit', dark: true },
   { value: 'btDark', icon: 'mdi-leaf-circle', dark: true },
   { value: 'onepanelDark', icon: 'mdi-alpha-p-circle', dark: true },
   { value: 'dark', icon: 'mdi-moon-waning-crescent', dark: true },
@@ -157,6 +158,7 @@ export const setupAppearance = (theme: ThemeInstance) => {
   }
   const applyPalette = ([name, dark]: readonly [string, boolean]) => {
     const root = document.documentElement
+    root.dataset.panelTheme = name
     root.dataset.panelAppearance = name === 'ops' ? 'light' : name === 'opsDark' ? 'dark' : 'custom'
     root.style.colorScheme = dark ? 'dark' : 'light'
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', String(theme.current.value.colors.background))

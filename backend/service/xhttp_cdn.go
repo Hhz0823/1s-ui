@@ -344,14 +344,7 @@ func hostBehindCloudflare(host string) bool {
 		return false
 	}
 	for _, ip := range ips {
-		inside := false
-		for _, network := range cloudflareNetworks {
-			if network.Contains(ip) {
-				inside = true
-				break
-			}
-		}
-		if !inside {
+		if !cfNetwork(ip) {
 			return false
 		}
 	}

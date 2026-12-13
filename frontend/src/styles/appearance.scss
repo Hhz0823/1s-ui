@@ -99,13 +99,13 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
     --ops-chrome-shadow: var(--ui-shadow);
   }
   .app-page {
-    max-width: 1280px !important;
-    padding: clamp(20px, 3vw, 38px) var(--ui-gutter) 40px;
+    max-width: 1440px !important;
+    padding: clamp(16px, 2vw, 26px) var(--ui-gutter) 40px;
   }
-  :is(.desk-header,.dash-heading,.monitor-heading,.network-resource-heading,.step-heading) h1,
+  :is(.desk-header,.dash-heading,.network-resource-heading,.step-heading) h1,
   .login-brand { font-size: var(--ui-title); font-weight: 600; line-height: 1.4; letter-spacing: -.025em; }
   :is(.app-page,.setup-page) h2 { font-weight: 600; line-height: 1.4; }
-  :is(.desk-header,.dash-heading,.monitor-heading,.domain-head,.network-resource-heading,.step-heading) p,
+  :is(.desk-header,.dash-heading,.domain-head,.network-resource-heading,.step-heading) p,
   .domain-empty,.domain-footnote { color: var(--ui-secondary); line-height: var(--ui-leading); }
   :is(.domain-panel,.desk-panel,.net-card,.net-metrics,.launch-card,.path-map,.sdwan-settings,.sdwan-item,.dash-card,.stat-card,.node-card,.summary-card,.details-card,.pm-card,.pc-sub-card,.node-table-wrap) {
     background-color: var(--ui-surface);
@@ -114,7 +114,7 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
     box-shadow: var(--ui-shadow);
   }
   :is(.domain-panel,.desk-panel,.path-map,.launch-card,.net-card,.summary-card) { padding: var(--ui-inset); }
-  :is(.stat-card,.node-card,.pm-card) { padding: clamp(16px, 2vw, 24px); }
+  :is(.stat-card,.pm-card) { padding: clamp(16px, 2vw, 24px); }
   .dash-card__head { padding-inline: var(--ui-inset); }
   .domain-metrics,.published li,.domain-form { border-color: var(--ui-separator); }
   .v-dialog .v-card-actions .v-btn.v-btn--variant-outlined.text-primary,

@@ -13,12 +13,15 @@ export interface MenuGroup {
   items: MenuItem[]
 }
 
+const servers = { title: 'pages.agents', icon: 'mdi-server-network', path: '/agents' }
+
 // Navigation shared by the side menu, the top menu and the header breadcrumb.
 export const allMenuGroups: MenuGroup[] = [
   {
     label:'net.workspace',
     items:[
       {title:'net.overview', icon:'mdi-view-dashboard-outline',path:'/'},
+      {title:'topo.title',icon:'mdi-lan',path:'/topology'},
       {title:'dnsSteer.title',icon:'mdi-dns-outline',path:'/sdwan/domains'},
       {title:'net.relays',icon:'mdi-server-network',path:'/sdwan/relays'},
       {title:'dnsSteer.gateway',icon:'mdi-map-marker-outline',path:'/sdwan/landings'},
@@ -30,7 +33,8 @@ export const allMenuGroups: MenuGroup[] = [
     label: 'menu.group.overview',
     items: [
       { title: 'net.systemHealth', icon: 'mdi-pulse', path: '/system/overview' },
-      { title: 'pages.agents', icon: 'mdi-server-network', path: '/agents' },
+      servers,
+      { title: 'networkCenter.title', icon: 'mdi-shield-outline', path: '/network-center' },
       { title: 'pages.proxyMonitors', icon: 'mdi-shield-check-outline', path: '/proxy-monitors' },
       { title: 'pages.portTraffic', icon: 'mdi-chart-timeline-variant', path: '/port-traffic' },
       { title: 'pages.userTraffic', icon: 'mdi-trophy-outline', path: '/user-traffic' },
@@ -76,7 +80,11 @@ export const useMenuGroups = () => computed(() => {
     return allMenuGroups.map(group => ({...group, items:group.items.map(item =>
       item.path === '/' ? {...item, title:'workspace.commerce'} : item)}))
   }
-  if (profile === 'full') return allMenuGroups
+  if (profile === 'full') return allMenuGroups.map(group => ({
+    ...group,
+    items: group.items.filter(item => item !== servers).flatMap(item =>
+      item.path === '/' ? [servers, { ...item, path: '/sdwan/overview' }] : [item]),
+  }))
   return allMenuGroups.map(group => ({
     ...group,
     label: group.label === 'net.workspace' ? 'pages.home' : group.label,

@@ -1,3 +1,5 @@
+import {topologyZh,topologyEn} from './topology'
+import {networkCenterZh,networkCenterEn} from './networkCenter'
 import { createI18n } from 'vue-i18n'
 import en from './en'
 import fa from './fa'
@@ -40,12 +42,12 @@ export const i18n = createI18n({
   locale: initialLocale,
   fallbackLocale: 'zhHans',
   messages: {
-    en: en,
-    fa: fa,
-    vi: vi,
-    zhHans: zhcn,
-    zhHant: zhtw,
-    ru: ru
+    en: {...en, topo:topologyEn, networkCenter:networkCenterEn},
+    fa: {...fa, topo:topologyEn, networkCenter:networkCenterEn},
+    vi: {...vi, topo:topologyEn, networkCenter:networkCenterEn},
+    zhHans: {...zhcn, topo:topologyZh, networkCenter:networkCenterZh},
+    zhHant: {...zhtw, topo:topologyZh, networkCenter:networkCenterZh},
+    ru: {...ru, topo:topologyEn, networkCenter:networkCenterEn}
   },
 })
 

@@ -4,14 +4,14 @@
       <v-card-title class="d-flex align-center">
         <span>{{ $t(socksImport ? 'relay.importVless' : 'pages.relay') }}</span>
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" @click="close" />
+        <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('actions.close')" @click="close" />
       </v-card-title>
       <v-divider />
       <v-card-text class="relay-dialog-body">
         <v-tabs v-model="tab" align-tabs="center" grow class="mb-3">
           <v-tab v-if="!socksImport" value="ipv6">{{ $t('relay.ipv6Mode') }}</v-tab>
           <v-tab value="upstream">{{ $t('relay.upstreamMode') }}</v-tab>
-          <v-tab value="pools">{{ $t('relay.pools') }}</v-tab>
+          <v-tab value="pools">{{ $t(socksImport ? 'relay.mappings' : 'relay.pools') }}</v-tab>
         </v-tabs>
 
         <v-window v-model="tab">
@@ -116,7 +116,7 @@
           </v-window-item>
 
           <v-window-item value="upstream">
-            <v-row>
+            <v-row :class="{ 'import-fields': socksImport }">
               <v-col cols="12" sm="6" md="4">
                 <v-text-field v-model="form.name" :label="$t('relay.name')" hide-details />
               </v-col>
@@ -155,7 +155,7 @@
                   :hint="$t(socksImport ? 'relay.pasteVlessHint' : 'relay.upstreamListHint')"
                   :error-messages="upstreamCount > 100 ? [$t('relay.countRange')] : upstreamError"
                   placeholder="192.0.2.10:1080:user:password"
-                  autocomplete="off" spellcheck="false" persistent-hint rows="9" dir="ltr" hide-details="auto"
+                  autocomplete="off" spellcheck="false" persistent-hint :rows="socksImport ? 6 : 9" dir="ltr" hide-details="auto"
                   @input="onUpstreamInput"
                 />
               </v-col>
@@ -166,19 +166,40 @@
           </v-window-item>
 
           <v-window-item value="pools">
-            <v-alert v-if="visiblePools.length === 0" type="info" variant="tonal">{{ $t('relay.noPools') }}</v-alert>
+            <v-progress-linear v-if="refreshing" indeterminate color="primary" />
+            <v-alert v-if="checkError" type="warning" density="compact" variant="tonal">{{ $t('relay.checksError') }}</v-alert>
+            <v-alert v-if="!refreshing && visiblePools.length === 0" type="info" variant="tonal">{{ $t('relay.noPools') }}</v-alert>
             <v-row v-else>
-              <v-col v-for="pool in visiblePools" :key="pool.id" cols="12" md="6">
-                <v-card variant="outlined" class="relay-pool-card">
+              <v-col v-for="pool in visiblePools" :key="pool.id" cols="12" :md="socksImport ? 12 : 6">
+                <v-card variant="outlined" class="relay-pool-card" :class="{ 'mapping-card': socksImport }">
                   <v-card-title class="d-flex align-center">
-                    <span class="text-truncate">{{ pool.name }}</span>
+                    <span class="text-truncate" :title="pool.name">{{ pool.name }}</span>
                     <v-spacer />
                     <v-chip v-if="pool.source" size="small" color="primary" variant="tonal">auto-add-ipv6</v-chip>
-                    <v-chip size="small" :color="pool.mode === 'ipv6' ? 'info' : 'secondary'" variant="tonal">{{ pool.mode }}</v-chip>
+                    <v-chip size="small" :color="pool.mode === 'ipv6' ? 'info' : 'secondary'" variant="tonal">
+                      <bdi v-if="socksImport" dir="ltr">VLESS → SOCKS5 · {{ pool.count }}</bdi>
+                      <template v-else>{{ pool.mode }}</template>
+                    </v-chip>
                   </v-card-title>
                   <v-card-text>
-                    <div class="relay-pool-meta" dir="ltr">{{ poolAddressSummary(pool) }} / {{ pool.count }} {{ $t('relay.items') }}</div>
-                    <details v-if="pool.mode === 'upstream' && pool.protocol === 'vless'" class="mb-2">
+                    <div v-if="!socksImport" class="relay-pool-meta" dir="ltr">{{ poolAddressSummary(pool) }} / {{ pool.count }} {{ $t('relay.items') }}</div>
+                    <div v-if="socksImport" class="mapping-list" role="region" tabindex="0" :aria-label="$t('relay.exitMapping')">
+                      <div class="mapping-head"><span>VLESS</span><span>SOCKS5</span><span>{{ $t('relay.latestCheck') }}</span></div>
+                      <div v-for="item in pool.items" :key="item.listen_port" class="mapping-row">
+                        <div><strong dir="auto">{{ item.inbound_tag }}</strong><bdi>{{ address(pool.listen_host, item.listen_port) }}</bdi></div>
+                        <div class="mapping-exit">
+                          <v-icon icon="mdi-arrow-right" size="16" />
+                          <bdi>{{ address(item.upstream_server, item.upstream_port) }}</bdi>
+                        </div>
+                        <router-link v-if="item.inbound_id" :to="inboundChecksLink(agentId ?? 0, item.inbound_id)"
+                          :class="['mapping-check', checks?.get(item.inbound_id)?.status]" @click="close">
+                          {{ checkLabel(item.inbound_id) }}
+                          <small v-if="checks?.get(item.inbound_id)?.last">{{ checkTime(item.inbound_id) }}</small>
+                        </router-link>
+                        <span v-else>—</span>
+                      </div>
+                    </div>
+                    <details v-else-if="pool.mode === 'upstream' && pool.protocol === 'vless'" class="mb-2">
                       <summary>{{ $t('relay.exitMapping') }}</summary>
                       <ul class="ps-5">
                         <li v-for="item in pool.items" :key="item.listen_port" dir="ltr">
@@ -186,7 +207,11 @@
                         </li>
                       </ul>
                     </details>
-                    <v-textarea :model-value="exportText(pool)" rows="4" readonly dir="ltr" hide-details />
+                    <details v-if="socksImport" class="mapping-links">
+                      <summary>{{ $t('relay.showLinks') }}</summary>
+                      <v-textarea :model-value="exportText(pool)" rows="4" readonly dir="ltr" hide-details />
+                    </details>
+                    <v-textarea v-else :model-value="exportText(pool)" rows="4" readonly dir="ltr" hide-details />
                   </v-card-text>
                   <v-card-actions class="relay-pool-actions">
                     <v-btn variant="tonal" prepend-icon="mdi-content-copy" @click="copy(exportText(pool))">{{ $t('relay.copy') }}</v-btn>
@@ -212,7 +237,7 @@
                 </v-card>
               </v-col>
             </v-row>
-            <div class="relay-actions">
+            <div v-if="!socksImport" class="relay-actions">
               <v-btn variant="text" prepend-icon="mdi-refresh" :loading="refreshing" @click="loadData">{{ $t('actions.update') }}</v-btn>
             </div>
           </v-window-item>
@@ -220,6 +245,7 @@
       </v-card-text>
       <v-divider />
       <v-card-actions>
+        <v-btn v-if="socksImport && tab === 'pools'" variant="text" prepend-icon="mdi-refresh" :loading="refreshing" @click="loadData">{{ $t('actions.update') }}</v-btn>
         <v-spacer />
         <v-btn variant="text" @click="close">{{ $t('actions.close') }}</v-btn>
       </v-card-actions>
@@ -234,16 +260,19 @@ import HttpUtils from '@/plugins/httputil'
 import Data from '@/store/modules/data'
 import { i18n } from '@/locales'
 import { copyText } from '@/utils/clipboard'
-import { backendBaseUrl, backendFetch, downloadBackendFile } from '@/utils/backend'
+import { backendBaseUrl, backendFetch, downloadBackendFile, fetchBackendObject } from '@/utils/backend'
+import { inboundChecksLink } from '@/utils/inboundChecks'
+import { latestInboundChecks, type InboundCheck } from '@/utils/monitor'
 
 interface IPv6Item { interface: string; address: string; prefix: number }
-interface RelayItem { inbound_tag: string; listen_port: number; username: string; password: string; ipv6?: string; protocol?: string; export?: string; upstream_server?: string; upstream_port?: number; upstream_username?: string }
+interface RelayItem { inbound_id: number; inbound_tag: string; listen_port: number; username: string; password: string; ipv6?: string; protocol?: string; export?: string; upstream_server?: string; upstream_port?: number; upstream_username?: string }
 interface RelayPool { id: number; name: string; source?: string; mode: string; protocol?: string; domain_strategy?: string; listen_host: string; port_start: number; count: number; items: RelayItem[] }
 interface RelayCapabilities { os: string; can_add_system_ipv6: boolean; unavailable_reason?: string }
 
 const props = defineProps<{
   visible: boolean
   socksImport?: boolean
+  initialTab?: 'upstream' | 'pools'
   agentId?: number
   connectionHost?: string
   tlsConfigs?: any[]
@@ -274,7 +303,37 @@ const form = reactive({
 
 const upstreamError = ref('')
 const upstreamCount = computed(() => form.upstream_text.split(/\r?\n/).filter(line => line.trim() && !line.trimStart().startsWith('#')).length)
-const address = (host = '', port?: number) => `${host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:${port}`
+const address = (host = '', port?: number) => host && port
+  ? `${host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host}:${port}` : '—'
+
+const checks = ref<Map<number, InboundCheck>>()
+const checkError = ref(false)
+// Fetch once for all displayed pools, only when the mappings tab is open.
+watch(() => props.visible && props.socksImport && tab.value === 'pools' && !refreshing.value
+  ? visiblePools.value : undefined, async (list, _, onCleanup) => {
+  checks.value = undefined
+  checkError.value = false
+  if (!list?.length) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const items = await fetchBackendObject<InboundCheck[]>('api/proxy-monitors', {signal: controller.signal})
+    if (!controller.signal.aborted) checks.value = latestInboundChecks(items ?? [], props.agentId ?? 0)
+  } catch {
+    if (!controller.signal.aborted) checkError.value = true
+  }
+})
+const checkLabel = (id: number) => {
+  if (!checks.value) return checkError.value ? '—' : '…'
+  const check = checks.value.get(id)
+  if (!check) return i18n.global.t('relay.untested')
+  const label = i18n.global.t('proxyMonitor.status.' + check.status)
+  return check.status === 'up' && check.last ? `${label} · ${check.last.latency_ms} ms` : label
+}
+const checkTime = (id: number) => {
+  const time = checks.value?.get(id)?.last?.time
+  return time ? new Date(time * 1000).toLocaleString() : ''
+}
 
 const interfaceItems = computed(() => [...new Set(ipv6.value.map((item) => item.interface))].map((value) => ({ title: value, value })))
 const relayCountValid = computed(() => Number.isInteger(form.count) && form.count >= 1 && form.count <= 100)
@@ -507,7 +566,7 @@ watch(() => props.visible, (visible) => {
     return
   }
   if (props.socksImport) {
-    tab.value = 'upstream'
+    tab.value = props.initialTab ?? 'upstream'
     form.protocol = 'vless'
     form.transport = 'ws'
   }
@@ -545,12 +604,58 @@ watch(() => props.connectionHost, (host) => {
 .relay-actions { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
 .relay-pool-meta { opacity: 0.7; margin-bottom: 10px; overflow-wrap: anywhere; }
 .relay-pool-card { height: 100%; }
+.import-fields :deep(.v-messages__message) { line-height: 1.45; }
+.mapping-card { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.mapping-card > :deep(.v-card-text) { grid-area: 2 / 1 / 3 / -1; padding-block: 0 !important; }
+.mapping-card .relay-pool-actions { grid-area: 1 / 2; grid-template-columns: auto 40px; }
+.mapping-card .relay-delete-button { grid-area: 1 / 2; }
+.mapping-list {
+  max-height: min(44vh, 440px);
+  overflow: auto;
+  border-block: 1px solid var(--ui-separator);
+  font-size: .825rem;
+  font-variant-numeric: tabular-nums;
+}
+.mapping-head, .mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(140px,.6fr);
+  gap: 12px;
+  padding: 10px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.mapping-head { position: sticky; top: 0; z-index: 1; color: var(--ui-secondary); background: var(--ui-control); }
+.mapping-head span:last-child, .mapping-check { text-align: end; }
+.mapping-row + .mapping-row { border-top: 1px solid var(--ui-separator); }
+.mapping-row strong, .mapping-check small { display: block; }
+.mapping-row bdi { direction: ltr; font-family: ui-monospace, monospace; }
+.mapping-row strong + bdi, .mapping-check small, .mapping-check { color: var(--ui-secondary); }
+.mapping-exit { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mapping-exit .v-icon, .mapping-links summary { color: var(--ui-link); }
+.mapping-check { text-decoration: none; }
+.mapping-check:hover { text-decoration: underline; }
+.mapping-check.up { color: rgb(var(--v-theme-success)); }
+.mapping-check.down { color: rgb(var(--v-theme-error)); }
+.mapping-check.unknown { color: rgb(var(--v-theme-warning)); }
+.mapping-links summary { cursor: pointer; padding: 10px 0; font-size: .85rem; }
+@media (max-width: 700px) {
+  .mapping-card { grid-template-columns: minmax(0,1fr); }
+  .mapping-card .relay-pool-actions { grid-area: 2 / 1; padding-top: 0; grid-template-columns: minmax(0,1fr) 40px; }
+  .mapping-card > :deep(.v-card-text) { grid-row: 3; }
+  .mapping-head { display: none; }
+  .mapping-row { grid-template-columns: minmax(0,1fr); gap: 5px; padding-inline: 0; }
+  .mapping-check { text-align: start; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding-block: 4px; }
+}
 
 @media (max-width: 959px) {
   .relay-quick-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 600px) {
+  .import-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); gap: 10px; margin: 0; }
+  .import-fields > :deep(.v-col) { width: auto; max-width: none; padding: 0; }
+  .import-fields > :deep(.v-col:last-child) { grid-column: 1 / -1; }
+  .import-fields :deep(.v-select__selection-text) { overflow-wrap: anywhere; white-space: normal; }
   .relay-quick-fields { grid-template-columns: minmax(0, 1fr); }
   .relay-dialog { max-height: calc(100vh - 20px); }
   .relay-dialog > :deep(.v-card-title) { justify-content: center; padding-inline: 48px !important; }

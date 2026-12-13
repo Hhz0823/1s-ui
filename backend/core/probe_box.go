@@ -30,8 +30,15 @@ func StartProbeBox(outbounds []map[string]interface{}) (*ProbeBox, error) {
 }
 
 // StartLandingRelay starts a separate authenticated entry with a single possible exit.
-func StartLandingRelay(port uint16, key string, exit map[string]interface{}, tracker *ConnTracker) (*ProbeBox, error) {
-	return startIsolatedBox([]map[string]interface{}{{"type": "shadowsocks", "tag": "entry", "listen": "::", "listen_port": port, "method": "aes-256-gcm", "password": key}}, []map[string]interface{}{exit}, tracker)
+func StartLandingRelay(listen string, port uint16, key, probeKey string, exit map[string]interface{}, tracker *ConnTracker) (*ProbeBox, error) {
+	entry := map[string]any{"type": "shadowsocks", "tag": "entry", "listen": listen, "listen_port": port, "method": "aes-256-gcm"}
+	if probeKey == "" {
+		entry["password"] = key
+	} else {
+		entry["users"] = []map[string]string{{"name": "client", "password": key}, {"name": "health", "password": probeKey}}
+		tracker.health = NewConnTracker()
+	}
+	return startIsolatedBox([]map[string]any{entry}, []map[string]any{exit}, tracker)
 }
 
 func startIsolatedBox(inbounds, outbounds []map[string]interface{}, tracker *ConnTracker) (*ProbeBox, error) {

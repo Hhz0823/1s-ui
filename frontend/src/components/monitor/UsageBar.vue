@@ -1,5 +1,5 @@
 <template>
-  <div class="usage-bar" :class="{ 'usage-bar--compact': compact }">
+  <div class="usage-bar" :data-metric="metric" :class="{ 'usage-bar--compact': compact }">
     <div v-if="!compact" class="usage-bar__head">
       <span>{{ label }}</span>
       <strong>{{ valueText }}</strong>
@@ -17,7 +17,7 @@
 import { computed } from 'vue'
 import { clampPercent, percent, usageTone } from '@/utils/monitor'
 
-const props = defineProps<{ label?: string, value?: number, detail?: string, compact?: boolean, text?: string }>()
+const props = defineProps<{ label?: string, metric?: 'memory' | 'disk', value?: number, detail?: string, compact?: boolean, text?: string }>()
 const fill = computed(() => clampPercent(props.value))
 const tone = computed(() => props.value == null ? 'idle' : usageTone(props.value))
 const valueText = computed(() => props.text ?? percent(props.value))
@@ -30,7 +30,9 @@ const valueText = computed(() => props.text ?? percent(props.value))
 .usage-bar__head strong { font-weight: 500; white-space: nowrap; }
 .usage-bar__track { display: block; height: 8px; border-radius: 4px; overflow: hidden; }
 .usage-bar--compact .usage-bar__track { height: 6px; border-radius: 3px; }
-.usage-bar__fill--success { fill: #30a46c; }
+.usage-bar[data-metric=memory] { --meter-color: #7166df; }
+.usage-bar[data-metric=disk] { --meter-color: #13ae86; }
+.usage-bar__fill--success { fill: var(--meter-color, var(--ui-accent)); }
 .usage-bar__fill--warning { fill: #f76b15; }
 .usage-bar__fill--error { fill: #e5484d; }
 .usage-bar__fill--idle { fill: transparent; }

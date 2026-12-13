@@ -1,5 +1,5 @@
 <template>
-  <v-app-bar :elevation="0" class="app-bar" :height="isMobile ? 56 : 68" :inert="isMobile && drawerOpen">
+  <v-app-bar :elevation="0" class="app-bar" :height="isMobile ? 54 : 62" :inert="isMobile && drawerOpen">
     <template #prepend>
       <router-link v-if="isMobile || menuPosition === 'top'" to="/" class="nav-brand">
         <span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" size="19" /></span>
@@ -52,7 +52,7 @@
       <v-icon v-if="crumbGroup" icon="mdi-chevron-right" size="15" class="crumb-sep" />
       <strong>{{ $t(trail.item?.path===route.path ? trail.item.title : String(route.name)) }}</strong>
     </div>
-    <span v-else-if="route.path !== '/'" class="mobile-title">{{ $t(trail.item?.path===route.path ? trail.item.title : String(route.name)) }}</span>
+    <span v-else-if="route.path !== '/' && route.path !== '/agents'" class="mobile-title">{{ $t(trail.item?.path===route.path ? trail.item.title : String(route.name)) }}</span>
 
     <template #append>
       <div class="app-bar-actions">
@@ -227,8 +227,8 @@ const changeLocale = (language: string) => {
 
 .top-nav .nav-item.v-btn {
   min-width: auto;
-  min-height: 36px;
-  height: 36px;
+  min-height: 34px;
+  height: 34px;
   padding-inline: 12px !important;
   border: 0 !important;
   border-radius: var(--app-control-radius-lg, 12px) !important;
@@ -241,7 +241,7 @@ const changeLocale = (language: string) => {
 }
 
 .nav-item__icon {
-  margin-inline-end: 2px;
+  margin-inline-end: 4px;
 }
 
 .top-nav .nav-item--current.v-btn {

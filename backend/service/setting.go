@@ -110,7 +110,9 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 	allSetting := map[string]string{}
 
 	for _, setting := range settings {
-		allSetting[setting.Key] = setting.Value
+		if !strings.HasPrefix(setting.Key, topologyKey) {
+			allSetting[setting.Key] = setting.Value
+		}
 	}
 
 	for key, defaultValue := range defaultValueMap {
@@ -136,6 +138,8 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 	delete(allSetting, controllerModeKey)
 	delete(allSetting, sdwanConfigKey)
 	delete(allSetting, dnsRoutesKey)
+	delete(allSetting, networkGuardKey)
+	delete(allSetting, networkEdgeKey)
 	delete(allSetting, proxyClientSettingsKey)
 	delete(allSetting, monitorAppClientKey)
 	for key, value := range s.GetDeploymentStatus() {
@@ -553,7 +557,8 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 	for key, obj := range settings {
 		if strings.HasPrefix(key, "deployment") || strings.HasPrefix(key, "frontendApply") ||
 			key == "apiListen" || key == "frontendEntryManagedBy" || key == "frontendGatewayConfigPath" || key == "frontendRuntimeConfigPath" ||
-			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey || key == dnsRoutesKey ||
+			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey || key == dnsRoutesKey || strings.HasPrefix(key, topologyKey) ||
+			key == networkGuardKey || key == networkEdgeKey ||
 			key == monitorAppProxiesKey || key == monitorAppSpeedtestKey || key == speedtestPortKey ||
 			key == proxyClientSettingsKey || key == monitorAppClientKey {
 			continue

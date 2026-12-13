@@ -138,6 +138,24 @@ func (s *ConfigService) GetRelayData() (*RelayData, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfReady() {
+		for i := range pools {
+			var items []model.RelayItem
+			if json.Unmarshal(pools[i].Items, &items) != nil {
+				continue
+			}
+			changed := false
+			for j, item := range items {
+				if link := CFShareLink(item.Export); link != item.Export {
+					items[j].Export = link
+					changed = true
+				}
+			}
+			if changed {
+				pools[i].Items, _ = json.Marshal(items)
+			}
+		}
+	}
 	ipv6, err := s.GetRelayIPv6()
 	if err != nil {
 		return nil, err

@@ -9,7 +9,7 @@
 
     <div class="net-split">
       <section class="path-map">
-        <header><div><span class="panel-kicker"><v-icon icon="mdi-routes" size="17" aria-hidden="true"/></span><h2>{{ $t('net.topology') }}</h2></div>
+        <header><div><span class="panel-kicker"><v-icon icon="mdi-routes" size="17" aria-hidden="true"/></span><h2><router-link to="/topology">{{ $t('topo.title') }} <v-icon icon="mdi-chevron-right" size="16"/></router-link></h2></div>
           <span class="map-status"><svg width="6" height="6" viewBox="0 0 6 6" aria-hidden="true"><circle cx="3" cy="3" r="3" :fill="mapStatus==='available'?'rgb(var(--v-theme-success))':'currentColor'"/></svg>{{ $t('net.'+mapStatus) }}</span>
         </header>
         <label v-if="bindings.length" class="map-chooser"><span>{{ $t('net.viewEntry') }}</span>

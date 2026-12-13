@@ -30,6 +30,7 @@ import 'notivue/notification.css'
 import 'notivue/animations.css'
 import '@/styles/settings.scss'
 import '@/styles/appearance.scss'
+import '@/styles/orbit.scss'
 const notivue = createNotivue({
   position: 'bottom-center',
   limit: 4,

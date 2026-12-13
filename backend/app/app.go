@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"log"
 
 	"github.com/Hhz0823/1s-ui/config"
@@ -23,6 +24,7 @@ type APP struct {
 	cronJob       *cronjob.CronJob
 	logger        *logging.Logger
 	core          *core.Core
+	stopNetwork   context.CancelFunc
 }
 
 func NewApp() *APP {
@@ -84,13 +86,18 @@ func (a *APP) Start() error {
 		return err
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopNetwork = cancel
+	service.StartNetworkCenter(ctx)
 	err = a.webServer.Start()
 	if err != nil {
+		cancel()
 		return err
 	}
 
 	err = a.subServer.Start()
 	if err != nil {
+		cancel()
 		return err
 	}
 
@@ -129,6 +136,9 @@ func (a *APP) Start() error {
 }
 
 func (a *APP) Stop() {
+	if a.stopNetwork != nil {
+		a.stopNetwork()
+	}
 	service.StopDomainDNS()
 	service.StopEmbeddedAgent()
 	a.cronJob.Stop()

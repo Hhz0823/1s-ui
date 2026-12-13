@@ -24,3 +24,8 @@ test('only show confirmed non-expired server answers, including separate address
  assert.deepEqual(currentAnswers({...s,listening:false},'entry',30),[])
  assert.deepEqual(currentAnswers({...s,answers:undefined},'entry',30),[])
 })
+
+test('full controllers keep the SD-WAN overview accessible from monitoring', () => {
+  assert.equal(primaryPages('full')[0], '/agents')
+  assert.ok(roleAllowsPage('full','/sdwan/overview'))
+})

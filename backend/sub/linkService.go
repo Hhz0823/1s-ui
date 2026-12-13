@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/service"
 	"github.com/Hhz0823/1s-ui/util"
 )
 
@@ -40,7 +41,7 @@ func (s *LinkService) GetLinks(linkJson *json.RawMessage, types string, clientIn
 			}
 		case "local":
 			if types == "all" {
-				result = append(result, s.addClientInfo(link.Uri, clientInfo))
+				result = append(result, s.addClientInfo(service.CFShareLink(link.Uri), clientInfo))
 			}
 		}
 	}
