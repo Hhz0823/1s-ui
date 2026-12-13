@@ -83,6 +83,15 @@ export default createVuetify({
           error: '#FF858B', success: '#74D99A', warning: '#FFBC64', info: '#72B7FF',
         },
       },
+      orbit: {
+        dark: true,
+        colors: {
+          background: '#0C1016', surface: '#121820', primary: '#79DFEA',
+          'on-background': '#F3F6FA', 'on-surface': '#E5EBF2', 'surface-variant': '#202A35',
+          secondary: '#A7B3C1', 'tertiary-label': '#8D9BAB', outline: '#29333D', 'control-fill': '#19212B',
+          success: '#75DBB8', error: '#FF8177', warning: '#FFBF70', info: '#8FCEED',
+        },
+      },
       // Server-panel themes after BaoTa (宝塔) and 1Panel.
       bt: {
         dark: false,

@@ -104,6 +104,15 @@ func (s *Server) startControlSocket() error {
 			if callErr == nil {
 				result, callErr = local.QuickAddInbounds(payload)
 			}
+		case agent.RPCMethodNetworkGuard:
+			var payload service.GuardRequest
+			if callErr = decodeLocalRPCPayload(request.Payload, &payload); callErr == nil {
+				result, callErr = service.LocalGuard(payload)
+			}
+		case agent.RPCMethodProxyInventory:
+			result, callErr = service.ProxyInventory(r.Context())
+		case agent.RPCMethodRelayTopology:
+			result, callErr = local.ConfigService.RelayTopology()
 		case agent.RPCMethodRelayGet:
 			result, callErr = local.ConfigService.GetRelayData()
 		case agent.RPCMethodRelayCreate:
@@ -119,6 +128,8 @@ func (s *Server) startControlSocket() error {
 				callErr = local.DeleteRemoteRelay(payload)
 				result = map[string]bool{"deleted": callErr == nil}
 			}
+		case agent.RPCMethodDNSRelayLoad:
+			result = service.ReadDNSRelayLoad()
 		case agent.RPCMethodDNSRelayLease:
 			var lease service.DNSRelayLease
 			if callErr = decodeLocalRPCPayload(request.Payload, &lease); callErr == nil {

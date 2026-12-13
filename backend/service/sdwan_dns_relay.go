@@ -19,9 +19,10 @@ import (
 // Only a full controller can renew these listeners through the existing authenticated Agent RPC.
 // A disappeared assignment expires without writing proxy credentials to the managed server's database.
 type DNSRelayLease struct {
-	Port uint16         `json:"port"`
-	Key  string         `json:"key"`
-	Exit map[string]any `json:"exit"`
+	Port     uint16         `json:"port"`
+	Key      string         `json:"key"`
+	ProbeKey string         `json:"probe_key,omitempty"`
+	Exit     map[string]any `json:"exit"`
 }
 type leasedEntry struct {
 	box     *core.ProbeBox
@@ -91,14 +92,42 @@ func portableLanding(o map[string]any) error {
 	return core.ValidateOutbound(o)
 }
 
+// ReadDNSRelayLoad never renews a lease, starts a listener or sends a probe.
+// An absent port is not evidence that a route has spare capacity.
+type DNSRelayLoad struct {
+	requested time.Time      // controller clock, never sent over the wire
+	Entries   map[uint16]int `json:"entries"`
+	Probes    int            `json:"probes"`
+}
+
+func ReadDNSRelayLoad() DNSRelayLoad {
+	leased.Lock()
+	defer leased.Unlock()
+	return relayLoadLocked()
+}
+
+func relayLoadLocked() DNSRelayLoad {
+	load := DNSRelayLoad{Entries: make(map[uint16]int, len(leased.ports))}
+	now := time.Now()
+	for port, v := range leased.ports {
+		if now.Before(v.expires) {
+			load.Entries[port] = v.tracker.ActiveCount()
+		}
+		load.Probes += v.tracker.HealthCount()
+	}
+	return load
+}
+
 type DNSRelayReport struct {
-	Active  int   `json:"active"`
+	Active      int  `json:"active"`
+	EntryActive *int `json:"entry_active,omitempty"`
+	CanRecheck  bool `json:"can_recheck,omitempty"`
+	DNSRelayLoad
 	ExitRTT int64 `json:"exit_rtt_ms"`
 }
 
 func RenewDNSRelay(l DNSRelayLease) (DNSRelayReport, error) {
-	box, count, err := renewDNSRelay(l)
-	report := DNSRelayReport{Active: count}
+	box, report, err := renewDNSRelay(l)
 	if err != nil {
 		return report, err
 	}
@@ -111,24 +140,30 @@ func RenewDNSRelay(l DNSRelayLease) (DNSRelayReport, error) {
 	}
 	return report, nil
 }
-func renewDNSRelay(l DNSRelayLease) (*core.ProbeBox, int, error) {
+func renewDNSRelay(l DNSRelayLease) (*core.ProbeBox, DNSRelayReport, error) {
 	domainDNS.RLock()
 	defer domainDNS.RUnlock()
 	if domainDNS.cfg.Enabled {
-		return nil, 0, errors.New("a DNS selection controller cannot also serve a relay entry")
+		return nil, DNSRelayReport{}, errors.New("a DNS selection controller cannot also serve a relay entry")
 	}
 	b, e := base64.RawURLEncoding.DecodeString(l.Key)
 	host, _ := l.Exit["server"].(string)
 	ip, eIP := netip.ParseAddr(host)
 	if e != nil || len(b) != 32 || l.Port < 1024 || eIP != nil || !publicRelayIP(ip) || l.Exit["tag"] != "landing" || linkPort(l.Exit["server_port"]) < 1 {
-		return nil, 0, errors.New("invalid relay lease")
+		return nil, DNSRelayReport{}, errors.New("invalid relay lease")
+	}
+	if l.ProbeKey != "" {
+		key, err := base64.RawURLEncoding.Strict().DecodeString(l.ProbeKey)
+		if err != nil || len(key) != 32 || l.Key == l.ProbeKey {
+			return nil, DNSRelayReport{}, errors.New("invalid relay probe key")
+		}
 	}
 	if e = portableLanding(l.Exit); e != nil {
-		return nil, 0, e
+		return nil, DNSRelayReport{}, e
 	}
 	raw, e := json.Marshal(l)
 	if e != nil {
-		return nil, 0, e
+		return nil, DNSRelayReport{}, e
 	}
 	h := sha256.Sum256(raw)
 	leased.Lock()
@@ -143,12 +178,12 @@ func renewDNSRelay(l DNSRelayLease) (*core.ProbeBox, int, error) {
 	}
 	if entry == nil {
 		if len(leased.ports) >= 16 {
-			return nil, 0, errors.New("relay entry limit reached")
+			return nil, DNSRelayReport{}, errors.New("relay entry limit reached")
 		}
 		t := core.NewConnTracker()
-		box, e := core.StartLandingRelay(l.Port, l.Key, l.Exit, t)
+		box, e := core.StartLandingRelay("::", l.Port, l.Key, l.ProbeKey, l.Exit, t)
 		if e != nil {
-			return nil, 0, errors.New("cannot start relay: check listening port and landing configuration")
+			return nil, DNSRelayReport{}, errors.New("cannot start relay: check listening port and landing configuration")
 		}
 		entry = &leasedEntry{box: box, tracker: t, hash: h}
 		leased.ports[l.Port] = entry
@@ -165,11 +200,18 @@ func renewDNSRelay(l DNSRelayLease) (*core.ProbeBox, int, error) {
 			delete(leased.ports, l.Port)
 		}
 	})
-	count := 0
-	for _, v := range leased.ports {
-		count += v.tracker.ActiveCount()
+	report := DNSRelayReport{DNSRelayLoad: relayLoadLocked()}
+	for _, active := range report.Entries {
+		report.Active += active
 	}
-	return entry.box, count, nil
+	if l.ProbeKey != "" {
+		active := report.Entries[l.Port]
+		report.EntryActive = &active
+		report.CanRecheck = true
+	} else {
+		report.Entries = nil
+	}
+	return entry.box, report, nil
 }
 func stopDNSRelays() {
 	leased.Lock()

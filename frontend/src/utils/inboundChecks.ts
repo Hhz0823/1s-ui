@@ -1,6 +1,10 @@
 import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { fetchBackendObject } from '@/utils/backend'
 
+export const inboundChecksLink = (source: number, inbound: number) => ({
+  path: '/proxy-monitors', query: { source, inbound },
+})
+
 export function useInboundChecks(source: number) {
   const times = ref<Record<number, number>>({})
   let timer = 0, busy = false
@@ -15,6 +19,6 @@ export function useInboundChecks(source: number) {
   onBeforeUnmount(() => window.clearInterval(timer))
   return {
     lastCheck: (id: number) => times.value[id] ? new Date(times.value[id] * 1000).toLocaleString() : '—',
-    checksLink: (id: number) => ({ path: '/proxy-monitors', query: { source, inbound: id } }),
+    checksLink: (id: number) => inboundChecksLink(source, id),
   }
 }

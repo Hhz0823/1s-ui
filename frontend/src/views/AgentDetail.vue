@@ -51,6 +51,7 @@
             <span v-if="node?.report.hostname && !maskedAddress(node.report.hostname)" dir="ltr">{{ node.report.hostname }}</span>
             <span v-if="node">{{ $t('review.heartbeat') }} · {{ node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '—' }}</span>
             <router-link v-if="node" :to="{ path: '/proxy-monitors', query: { server: node.id } }">{{ $t('review.checks') }}</router-link>
+            <router-link v-if="node" :to="{path:'/topology',query:{server:node.id}}">{{ $t('topo.link') }}</router-link>
             <PriceTags v-if="node" :node="node" />
           </div>
         </div>

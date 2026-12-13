@@ -1,44 +1,5 @@
 <template>
-  <div class="fleet-summary">
-    <section class="summary-card summary-card--nodes">
-      <h2><span class="summary-symbol"><v-icon icon="mdi-server-outline" size="18" /></span>{{ $t('ops.totalServers') }}</h2>
-      <strong class="summary-value">{{ updatedAt ? nodes.length : '—' }}</strong>
-      <div class="summary-health">
-        <span><i class="state-dot state-dot--online" />{{ $t('online') }} <b>{{ updatedAt ? online.length : '—' }}</b></span>
-        <span><i class="state-dot state-dot--offline" />{{ $t('agent.offline') }} <b>{{ updatedAt ? nodes.length - online.length : '—' }}</b></span>
-      </div>
-      <svg v-if="nodes.length" class="summary-health__bar" width="100%" aria-hidden="true">
-        <rect height="100%" :width="(100 * online.length / nodes.length) + '%'" />
-      </svg>
-    </section>
-
-    <section class="summary-card summary-card--traffic">
-      <h2><span class="summary-symbol"><v-icon icon="mdi-swap-vertical" size="19" /></span>{{ $t('ops.fleetTraffic') }}</h2>
-      <div class="summary-rates">
-        <div v-for="direction in directions" :key="direction.key">
-          <span class="rate-label"><v-icon :icon="direction.icon" :color="direction.color" size="15" />{{ $t(direction.title) }}</span>
-          <strong dir="ltr">{{ displayRate(sumTraffic('net_rate', direction.key)) }}</strong>
-          <small :title="$t('review.trafficHint')">
-            {{ $t(direction.total) }}
-            <bdi>{{ displayBytes(sumTraffic('network', direction.key)) }}</bdi>
-          </small>
-        </div>
-      </div>
-    </section>
-
-    <section class="summary-card">
-      <h2><span class="summary-symbol"><v-icon icon="mdi-earth" size="18" /></span>{{ $t('monitor.regionOverview') }}</h2>
-      <strong class="summary-value">{{ updatedAt ? regions.length : '—' }}</strong>
-      <div v-if="regions.length" class="summary-regions">
-        <button
-          v-for="entry in regions.slice(0, 3)" :key="entry.code"
-          type="button" class="region-button" :aria-pressed="region === entry.code"
-          @click="region = region === entry.code ? '' : entry.code"
-        ><span><RegionFlag :region="entry.code" decorative /> {{ entry.code }}</span> <b>{{ entry.count }}</b></button>
-      </div>
-      <div v-else class="summary-muted">{{ $t('ops.noRegions') }}</div>
-    </section>
-  </div>
+  <FleetSummary v-model:region="region" :nodes="nodes" :regions="regions" :ready="!!updatedAt" />
 
   <section class="fleet-section">
     <header class="fleet-heading">
@@ -72,7 +33,7 @@
       </label>
       <select v-if="regions.length" v-model="region" class="fleet-select" :aria-label="$t('monitor.region')">
         <option value="">{{ $t('monitor.region') }} · {{ $t('monitor.all') }}</option>
-        <option v-for="entry in regions" :key="entry.code" :value="entry.code">{{ entry.code }}</option>
+        <option v-for="entry in regions" :key="entry.code" :value="entry.code">{{ entry.code }} ({{ entry.count }})</option>
       </select>
       <select v-model="sort" class="fleet-select" :aria-label="$t('ops.sortServers')">
         <option value="default">{{ $t('agent.sortDefault') }}</option>
@@ -97,7 +58,6 @@
             </span>
             <div class="node-identity">
               <strong>{{ item.name }}</strong>
-              <ServerLocation :node="item" />
               <small v-if="osName(item)">{{ osName(item) }}</small>
             </div>
             <span class="node-state" :class="{ 'node-state--offline': !item.online }">
@@ -105,15 +65,16 @@
               {{ $t(item.online ? 'online' : 'agent.offline') }}
             </span>
           </div>
+          <ServerLocation :node="item" />
           <div class="fleet-node__meters">
             <UsageBar label="CPU" :value="item.online ? item.report.cpu_percent : undefined" />
-            <UsageBar :label="$t('monitor.ram')" :value="item.online ? usagePercent(item.report.memory) : undefined" />
-            <UsageBar :label="$t('agent.disk')" :value="item.online ? usagePercent(item.report.disk) : undefined" />
+            <UsageBar metric="memory" :label="$t('monitor.ram')" :value="item.online ? usagePercent(item.report.memory) : undefined" />
+            <UsageBar metric="disk" :label="$t('agent.disk')" :value="item.online ? usagePercent(item.report.disk) : undefined" />
           </div>
           <div class="fleet-node__network">
-            <span :title="$t('dash.download')"><v-icon icon="mdi-arrow-down" color="success" size="15" /><bdi>{{ displayRate(item.online ? item.report.net_rate?.recv : undefined) }}</bdi></span>
-            <span :title="$t('dash.upload')"><v-icon icon="mdi-arrow-up" color="info" size="15" /><bdi>{{ displayRate(item.online ? item.report.net_rate?.sent : undefined) }}</bdi></span>
-            <span :title="$t('agent.latency')"><v-icon icon="mdi-timer-outline" size="15" /><bdi>{{ item.online && item.latency?.last_ms != null ? `${item.latency.last_ms} ms` : '—' }}</bdi></span>
+            <span :title="$t('dash.download')"><v-icon icon="mdi-arrow-down" color="primary" size="15" /><bdi>{{ displayRate(item.online ? item.report.net_rate?.recv : undefined) }}</bdi></span>
+            <span :title="$t('dash.upload')"><v-icon icon="mdi-arrow-up" color="success" size="15" /><bdi>{{ displayRate(item.online ? item.report.net_rate?.sent : undefined) }}</bdi></span>
+            <span :title="$t('agent.latency')" :class="latencyClass(item)"><v-icon icon="mdi-timer-outline" size="15" /><bdi>{{ item.online && item.latency?.last_ms != null ? `${item.latency.last_ms} ms` : '—' }}</bdi></span>
           </div>
         </router-link>
       </li>
@@ -139,13 +100,13 @@
 
 <script setup lang="ts">
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
-import RegionFlag from '@/components/RegionFlag.vue'
+import FleetSummary from '@/components/monitor/FleetSummary.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import { locale } from '@/locales'
 import type { AgentNode } from '@/types/agents'
 import { fetchBackendObject } from '@/utils/backend'
-import { bytes, flagEmoji, osIcon, osName, rate, usagePercent } from '@/utils/monitor'
+import { latencyClass, monitorRegions, osIcon, osName, rate, regionCode, usagePercent } from '@/utils/monitor'
 
 const props = defineProps<{fullList?: boolean}>()
 const maxPreview = computed(() => props.fullList ? Infinity : 9)
@@ -167,35 +128,13 @@ const modes = [
   { value: 'grid', title: 'monitor.viewGrid', icon: 'mdi-view-grid-outline' },
   { value: 'list', title: 'ops.viewList', icon: 'mdi-view-list-outline' },
 ] as const
-const directions = [
-  { key: 'recv', title: 'dash.download', total: 'dash.totalRecv', icon: 'mdi-arrow-down', color: 'success' },
-  { key: 'sent', title: 'dash.upload', total: 'dash.totalSent', icon: 'mdi-arrow-up', color: 'info' },
-] as const
-
 const setView = (mode: 'grid' | 'list') => {
   view.value = mode
   localStorage.setItem('fleetOverviewView', mode)
 }
 
-const online = computed(() => nodes.value.filter(node => node.online))
-const regionCode = (node: AgentNode) => node.region?.trim().toUpperCase() ?? ''
-const regions = computed(() => {
-  const counts = new Map<string, number>()
-  for (const node of nodes.value) {
-    const code = regionCode(node)
-    if (code) counts.set(code, (counts.get(code) ?? 0) + 1)
-  }
-  return [...counts].map(([code, count]) => ({ code, count }))
-    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
-})
-
-const sumTraffic = (field: 'network' | 'net_rate', key: 'recv' | 'sent') => {
-  const values = (field === 'net_rate' ? online.value : nodes.value).filter(node => node.last_seen > 0).map(node => node.report[field]?.[key]).filter(value => typeof value === 'number')
-  return values.length ? values.reduce((sum, value) => sum + value, 0) : undefined
-}
-
+const regions = computed(() => monitorRegions(nodes.value))
 const displayRate = (value?: number) => value == null ? '—' : rate(value)
-const displayBytes = (value?: number) => value == null ? '—' : bytes(value)
 
 const filtered = computed(() => {
   const needle = query.value.trim().toLocaleLowerCase()
@@ -246,14 +185,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.fleet-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr);
-  gap: var(--ops-gap);
-}
-
-.summary-card,
 .fleet-section {
+  container-type: inline-size;
   min-width: 0;
   border: 1px solid var(--ops-border);
   border-radius: var(--ops-radius);
@@ -261,86 +194,19 @@ onBeforeUnmount(() => {
   box-shadow: var(--ops-card-shadow);
 }
 
-.summary-card {
-  min-height: 150px;
-  padding: 16px 20px;
-}
-
-.summary-card--nodes {
-  --summary-ink: var(--ops-muted);
-  --summary-online: rgb(var(--v-theme-success));
-  --summary-offline: rgb(var(--v-theme-error));
-  --summary-track: rgba(var(--v-theme-on-surface), .10);
-  background: var(--ops-surface);
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.summary-card--nodes .state-dot--online { color: var(--summary-online, #70dfb1); }
-.summary-card--nodes .state-dot--offline { color: var(--summary-offline, #f69da6); }
-
-.summary-card--nodes .summary-health__bar {
-  background: var(--summary-track, #a15c64);
-}
-
-.summary-card--nodes .summary-health__bar rect {
-  fill: var(--summary-online, #70dfb1);
-}
-
-.summary-card h2,
 .fleet-heading h2 {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 1.0625rem;
-  font-weight: 680;
+  font-weight: 600;
 }
 
-.summary-card h2 {
-  color: var(--ops-muted);
-  font-size: 0.875rem;
-}
-
-.summary-symbol {
-  display: grid;
-  width: 30px;
-  aspect-ratio: 1;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: var(--app-control-radius, 8px);
-  background: rgba(var(--v-theme-primary), 0.1);
-  color: rgb(var(--v-theme-primary));
-}
-
-.summary-value {
-  display: block;
-  margin-block: 8px 5px;
-  font-size: clamp(1.875rem, 2.8vw, 2.375rem);
-  font-weight: 680;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.045em;
-  line-height: 1.12;
-}
-
-.summary-health,
-.summary-regions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 12px;
-  font-size: 12px;
-  color: var(--ops-muted);
-}
-
-.summary-health > span,
 .fleet-time {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-}
-
-.summary-card--nodes h2,
-.summary-card--nodes .summary-health {
-  color: var(--summary-ink, #dceee8);
 }
 
 .state-dot {
@@ -355,78 +221,13 @@ onBeforeUnmount(() => {
 .state-dot--online { color: rgb(var(--v-theme-success)); }
 .state-dot--offline { color: rgb(var(--v-theme-error)); }
 
-.summary-health__bar {
-  height: 4px;
-  margin-top: 8px;
-  overflow: hidden;
-  border-radius: 3px;
-  background: rgba(var(--v-theme-error), 0.26);
-}
-
-.summary-health__bar rect {
-  fill: rgb(var(--v-theme-success));
-}
-
-.summary-rates {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 8px;
-  padding-block: 4px;
-}
-
-.summary-rates > div + div {
-  padding-inline-start: 14px;
-  border-inline-start: 1px solid var(--ops-border);
-}
-
-.summary-rates strong {
-  display: block;
-  margin-block: 2px 1px;
-  font-size: clamp(17px, 1.65vw, 25px);
-  font-variant-numeric: tabular-nums;
-  font-weight: 660;
-  line-height: 1.3;
-  letter-spacing: -0.035em;
-}
-
-.rate-label,
-.summary-rates small,
-.summary-muted {
-  color: var(--ops-muted);
-  font-size: 12px;
-}
-
-.rate-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.region-button {
-  display: inline-flex;
-  gap: 5px;
-  padding: 2px 7px;
-  border: 0;
-  border-radius: var(--app-control-radius, 7px);
-  background: var(--ops-control-fill);
-}
-
-.region-button[aria-pressed='true'] {
-  color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.11);
-}
-
-.fleet-section {
-  container-type: inline-size;
-}
-
 .fleet-heading,
 .fleet-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 13px 16px;
 }
 
 .fleet-time {
@@ -463,6 +264,7 @@ onBeforeUnmount(() => {
   background: var(--ops-control-fill);
 }
 
+.status-filter button::before { content: none; }
 .status-filter button {
   display: grid;
   min-width: 32px;
@@ -483,8 +285,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--ops-control-shadow);
 }
 
-.status-filter button,
-.region-button { touch-action: manipulation; }
+.status-filter button { touch-action: manipulation; }
 
 .fleet-search {
   min-width: min(100%, 150px);
@@ -521,7 +322,7 @@ onBeforeUnmount(() => {
 
 .fleet-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(290px,100%),1fr));
   list-style: none;
   gap: 12px;
   margin: 0;
@@ -535,6 +336,7 @@ onBeforeUnmount(() => {
 .fleet-node {
   display: grid;
   height: 100%;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 12px;
   color: inherit;
@@ -545,8 +347,7 @@ onBeforeUnmount(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .status-filter button:not([aria-pressed='true']):hover,
-  .region-button:not([aria-pressed='true']):hover {
+  .status-filter button:not([aria-pressed='true']):hover {
     background: rgba(var(--v-theme-primary), 0.07);
   }
 
@@ -557,8 +358,7 @@ onBeforeUnmount(() => {
 }
 
 .fleet-node:focus-visible,
-.status-filter button:focus-visible,
-.region-button:focus-visible {
+.status-filter button:focus-visible {
   outline: 2px solid rgb(var(--v-theme-primary));
   outline-offset: 2px;
 }
@@ -631,6 +431,7 @@ onBeforeUnmount(() => {
 
 .fleet-node__network {
   justify-content: space-between;
+  flex-wrap: wrap;
   padding-top: 8px;
   border-top: 1px solid var(--ops-border);
   color: var(--ops-muted);
@@ -647,12 +448,18 @@ onBeforeUnmount(() => {
 .fleet-list--rows { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 
 .fleet-list--rows .fleet-node {
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.35fr) minmax(160px, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(170px, 1fr);
   align-items: center;
   gap: 16px;
 }
 
 .fleet-list--rows .fleet-node__network { padding: 0; border: 0; }
+@container (min-width: 661px) {
+  .fleet-list--rows .fleet-node { row-gap: 5px; }
+  .fleet-list--rows .fleet-node__head, .fleet-list--rows .server-location { grid-column: 1; }
+  .fleet-list--rows .fleet-node__meters { grid-column: 2; grid-row: 1/3; }
+  .fleet-list--rows .fleet-node__network { grid-column: 3; grid-row: 1/3; flex-wrap: wrap; }
+}
 
 .fleet-empty,
 .fleet-footer {
@@ -678,7 +485,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px;
-  padding: 10px 16px;
+  padding: 13px 16px;
   border-top: 1px solid var(--ops-border);
 }
 
@@ -694,6 +501,10 @@ onBeforeUnmount(() => {
 @container (max-width: 490px) {
   .fleet-list:not(.fleet-list--rows) { grid-template-columns: minmax(0, 1fr); }
   .fleet-controls, .fleet-heading { padding-inline: 10px; }
+  .fleet-controls { gap: 6px; }
+  .fleet-search { order: 1; flex-basis: 100%; max-width: none; }
+  .fleet-select { order: 2; flex: 1 1 0; min-width: 0; }
+  .view-switch { margin-inline-start: auto; }
   .fleet-time { order: 1; flex-basis: 100%; margin-inline-start: 0; }
   .fleet-list { padding-inline: 10px; }
 }
@@ -702,25 +513,6 @@ onBeforeUnmount(() => {
   .status-filter button,
   .fleet-heading :deep(.v-btn--icon) { min-width: 44px; }
   .fleet-heading :deep(.v-btn--icon) { min-height: 44px; }
-  .region-button { min-width: 44px; min-height: 28px; align-items: center; }
   .fleet-search input, .fleet-select { font-size: 1rem; }
-}
-@media (max-width: 760px) {
-  .fleet-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .summary-card--traffic { grid-column: 1 / -1; grid-row: 2; min-height: auto; }
-  .summary-card { min-height: 104px; padding: 12px; }
-  .summary-value { font-size: 27px; }
-  .summary-regions { gap: 4px; }
-}
-@media (min-width: 360px) and (max-width: 760px) {
-  .summary-card--traffic {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
-    align-items: center;
-    gap: 10px;
-  }
-
-  .summary-card--traffic h2 { flex-wrap: wrap; }
-  .summary-rates { margin-top: 0; padding-block: 0; }
 }
 </style>

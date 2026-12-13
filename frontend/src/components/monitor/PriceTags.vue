@@ -43,6 +43,6 @@ const items = computed(() => {
 
 <style scoped>
 .price-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.price-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; line-height: 1.5; white-space: nowrap; color: var(--tag); background: color-mix(in srgb, var(--tag) 14%, transparent); }
+.price-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; line-height: 1.5; white-space: nowrap; color: color-mix(in srgb, var(--tag) 67%, var(--ui-label)); background: color-mix(in srgb, var(--tag) 14%, transparent); }
 .price-tag__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tag); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tag) 30%, transparent); }
 </style>

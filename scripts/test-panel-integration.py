@@ -80,6 +80,19 @@ def run(binary, dist, tmp):
                 raise RuntimeError("test panel did not start")
             for s in (a, b):
                 api(s, "login", {"user": "test-admin", "pass": secret})
+            # Isolated test instance only. Never ask the host to change firewall rules.
+            center = api(a, "network-center")
+            initial = center["guard"]
+            assert not initial["policy"]["web_rps"] and not initial["policy"]["udp_ports"]
+            assert not api(a, "network-center/live")["options"]["lan"]
+            policy = dict(web_rps=200, udp_ports=[], per_source=0, total=0)
+            preview = api(a, "network-center/node", body=dict(target=0, action="preview", policy=policy))
+            assert preview["policy"] == initial["policy"]
+            applied = api(a, "network-center/node", body=dict(target=0, action="apply", policy=policy, revision=preview["revision"]))
+            assert api(b, "network-center")["guard"]["policy"]["web_rps"] == 200
+            api(b, "network-center/node", body=dict(target=0, action="apply", policy=initial["policy"], revision=applied["revision"]))
+            assert api(a, "network-center")["guard"]["policy"] == initial["policy"]
+            print("PASS: network protection preview, apply and restore")
             if xray:
                 for _ in range(60):
                     status = api(a, "status?r=sbd,xry")
@@ -88,6 +101,15 @@ def run(binary, dist, tmp):
                 assert status["sbd"]["running"] and status["xry"]["running"] and not status["xry"]["has_inbounds"]
                 assert not status["xry"]["exclusive_run"] and not status["xry"].get("on_demand"), status["xry"]
             x, y = api(a, "config"), api(b, "config")
+            graph = api(a, "topology")
+            assert "local" in graph["nodes"] and graph["edges"] == graph["paths"] == []
+            overlay = graph["overlay"]
+            overlay["items"] = [dict(id="manual:local→external:lab", level="strong",
+                                     to="external:lab", note="lab", hidden=True, **{"from": "local"})]
+            saved = api(a, "topology/overlay", body=overlay)
+            assert api(b, "topology")["overlay"] == saved and saved["items"] == overlay["items"]
+            assert api(b, "config")["revision"] == y["revision"]
+            print("PASS: topology annotations persist independently of proxy configuration")
             def save(s, snap, status=200):
                 # Status becomes visible while the real Xray process is still in its startup grace period.
                 for attempt in range(30):
@@ -116,6 +138,11 @@ def run(binary, dist, tmp):
             saved = api(a, "inbounds?id=" + str(node["id"]))["inbounds"][0]
             assert (saved["listen"], saved["tcp_keep_alive"]) == ("127.0.0.1", "45s")
             api(a, "restartSb", {})
+            inventory = api(a, "network-center/node", body=dict(target=0, action="inventory"))
+            assert any(r.get("tag") == saved["tag"] and r["port"] == proxy and
+                       r["protocol"] == "mixed" and r["evidence"] == "listening" for r in inventory)
+            assert secret not in json.dumps(inventory)
+            print("PASS: local proxy inventory matched the mixed listener without exposing credentials")
             endpoints = [(proxy, node)]
             if xray:
                 xnode = api(a, "inbounds/quick-add", body={"core_type": "xray", "protocol": "http", "tag": "test-xray",

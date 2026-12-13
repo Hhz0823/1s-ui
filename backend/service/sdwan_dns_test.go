@@ -98,3 +98,51 @@ func TestDomainStatusSnapshot(t *testing.T) {
 		t.Fatal("inactive DNS still advertises an answer")
 	}
 }
+
+func TestDNSCapacityRecheck(t *testing.T) {
+	now := time.Unix(1000, 0)
+	p := DNSPath{Node: 1, IP: "192.0.2.11", At: 990, RTT: 35, Active: 2, canRecheck: true}
+	other := p
+	other.Node = 2
+	other.IP = "192.0.2.12"
+	failed := p
+	failed.Error = "unreachable"
+	stale := p
+	stale.At = 900
+	d := routeDNS{loads: make(map[uint]DNSRelayLoad), cfg: DNSConfig{Limit: 2, Routes: []DNSRoute{
+		{Domain: "a", Port: 23001}, {Domain: "b", Port: 23002}, {Domain: "c", Port: 23003}, {Domain: "d", Port: 23004}, {Domain: "missing", Port: 23005},
+	}}, paths: map[string][]DNSPath{"a": {p, other}, "b": {p}, "c": {failed}, "d": {stale}, "missing": {p}}}
+	check := func(label string, ok bool) {
+		t.Helper()
+		if _, available := bestDNSPath(d.paths[label], dns.TypeA, d.cfg.Limit, now); available != ok {
+			t.Fatalf("%s availability = %v, want %v", label, available, ok)
+		}
+	}
+	check("a", false)
+	if !d.applyRelayLoad(1, DNSRelayLoad{requested: now.Add(-time.Second), Entries: map[uint16]int{23001: 1, 23002: 1}}) {
+		t.Fatal("full relay should be checked again")
+	}
+	check("a", false)
+	if d.applyRelayLoad(1, DNSRelayLoad{requested: now, Entries: map[uint16]int{23001: 0, 23002: -1}}) {
+		t.Fatal("invalid count kept recheck alive")
+	}
+	check("a", false)
+	d.applyRelayLoad(1, DNSRelayLoad{requested: now, Entries: map[uint16]int{23001: 0, 23002: 1, 23003: 0, 23004: 0}, Probes: 3})
+	// A slow probe completes after capacity was freed on both entries.
+	d.paths["a"][0] = p
+	if d.applyRelayLoad(1, DNSRelayLoad{requested: now.Add(-time.Second), Entries: map[uint16]int{23001: 1, 23002: 1}}) {
+		t.Fatal("older sample marked the shared relay full again")
+	}
+	check("a", true)
+	check("b", true)
+	check("c", false)
+	check("d", false)
+	check("missing", false)
+	a, b := d.paths["a"][0], d.paths["b"][0]
+	if a.Active != 1 || b.Active != 1 || *a.EntryActive != 0 || *b.EntryActive != 1 || a.Probes != 3 || a.At != p.At || a.RTT != p.RTT || d.paths["a"][1].Active != 2 {
+		t.Fatalf("unexpected recheck result %+v", d.paths)
+	}
+	if d.applyRelayLoad(1, DNSRelayLoad{requested: now.Add(time.Minute), Entries: map[uint16]int{23001: 2, 23002: 0}}) {
+		t.Fatal("expired paths kept recheck alive")
+	}
+}

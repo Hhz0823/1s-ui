@@ -479,6 +479,9 @@ func (s *AgentService) DispatchCommand(nodeID uint, cmdType string, args map[str
 }
 
 func (s *AgentService) DispatchRPC(nodeID uint, method string, payload interface{}, actor string) (*agent.RPCResponse, error) {
+	return s.dispatchRPC(nodeID, method, payload, actor, false)
+}
+func (s *AgentService) dispatchRPC(nodeID uint, method string, payload interface{}, actor string, requireSecure bool) (*agent.RPCResponse, error) {
 	if !validAgentRPCMethod(method) {
 		return nil, common.NewError("unsupported managed-node RPC method")
 	}
@@ -498,7 +501,13 @@ func (s *AgentService) DispatchRPC(nodeID uint, method string, payload interface
 	if session == nil {
 		return nil, common.NewError("managed server is offline or not connected via WebSocket")
 	}
-	if method == agent.RPCMethodDNSRelayLease && !session.secure {
+	if requireSecure && !session.secure {
+		return nil, common.NewError("upgrade the managed server for topology support or use WSS")
+	}
+	if (method == agent.RPCMethodNetworkGuard || method == agent.RPCMethodProxyInventory) && !session.secure {
+		return nil, common.NewError("network management requires WSS")
+	}
+	if (method == agent.RPCMethodDNSRelayLease || method == agent.RPCMethodDNSRelayLoad) && !session.secure {
 		return nil, errDNSRelayTransport
 	}
 	raw, err := json.Marshal(payload)
@@ -565,14 +574,15 @@ func validAgentRPCMethod(method string) bool {
 		agent.RPCMethodInboundEdit,
 		agent.RPCMethodInboundSave,
 		agent.RPCMethodInboundQuickAdd,
-		agent.RPCMethodRelayGet,
+		agent.RPCMethodRelayGet, agent.RPCMethodRelayTopology,
+		agent.RPCMethodNetworkGuard, agent.RPCMethodProxyInventory,
 		agent.RPCMethodRelayCreate,
 		agent.RPCMethodRelayDelete,
 		agent.RPCMethodRelayExport,
 		agent.RPCMethodPanelAccess,
 		agent.RPCMethodSdwanProvision,
 		agent.RPCMethodSdwanRemove,
-		agent.RPCMethodSdwanDiagnose, agent.RPCMethodDNSRelayLease,
+		agent.RPCMethodSdwanDiagnose, agent.RPCMethodDNSRelayLease, agent.RPCMethodDNSRelayLoad,
 		agent.RPCMethodSdwanTune,
 		agent.RPCMethodProxyProbe,
 		agent.RPCMethodSpeedtestStart,
@@ -620,6 +630,8 @@ func agentRPCTimeout(method string) time.Duration {
 
 func agentRPCMutatesConfig(method string) bool {
 	switch method {
+	case agent.RPCMethodNetworkGuard:
+		return true
 	case agent.RPCMethodInboundSave, agent.RPCMethodInboundQuickAdd, agent.RPCMethodRelayCreate, agent.RPCMethodRelayDelete,
 		agent.RPCMethodSdwanProvision, agent.RPCMethodSdwanRemove, agent.RPCMethodSdwanTune, agent.RPCMethodClientCall:
 		return true

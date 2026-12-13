@@ -21,6 +21,7 @@ export const allMenuGroups: MenuGroup[] = [
     label:'net.workspace',
     items:[
       {title:'net.overview', icon:'mdi-view-dashboard-outline',path:'/'},
+      {title:'topo.title',icon:'mdi-lan',path:'/topology'},
       {title:'dnsSteer.title',icon:'mdi-dns-outline',path:'/sdwan/domains'},
       {title:'net.relays',icon:'mdi-server-network',path:'/sdwan/relays'},
       {title:'dnsSteer.gateway',icon:'mdi-map-marker-outline',path:'/sdwan/landings'},
@@ -33,6 +34,7 @@ export const allMenuGroups: MenuGroup[] = [
     items: [
       { title: 'net.systemHealth', icon: 'mdi-pulse', path: '/system/overview' },
       servers,
+      { title: 'networkCenter.title', icon: 'mdi-shield-outline', path: '/network-center' },
       { title: 'pages.proxyMonitors', icon: 'mdi-shield-check-outline', path: '/proxy-monitors' },
       { title: 'pages.portTraffic', icon: 'mdi-chart-timeline-variant', path: '/port-traffic' },
       { title: 'pages.userTraffic', icon: 'mdi-trophy-outline', path: '/user-traffic' },

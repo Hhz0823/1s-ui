@@ -271,6 +271,9 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 		outTags = append(outTags, tag)
 		outbounds = append(outbounds, *outbound)
 	}
+	for _, outbound := range outbounds {
+		service.CFOutbound(outbound)
+	}
 	return &outbounds, &outTags, nil
 }
 

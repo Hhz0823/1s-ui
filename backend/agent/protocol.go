@@ -43,12 +43,19 @@ const (
 	CapabilityQuickAddVlessXHTTPVision = "inbounds.quick_add.vless.xhttp_vision"
 	// XHTTP downloads through a CDN domain (cdn_domain, cdn_port).
 	CapabilityQuickAddVlessCDN = "inbounds.quick_add.vless.cdn"
+	CapabilityTopology         = "relay.topology.v1"
+	RPCMethodRelayTopology     = "relay.topology"
+	CapabilityNetworkGuard     = "network.guard.v1"
+	RPCMethodNetworkGuard      = "network.guard"
+	RPCMethodProxyInventory    = "network.proxy_inventory"
 	CapabilityRelayV1          = "relay.v1"
 	CapabilityPortTrafficV1    = "port.traffic.v1"
 	CapabilityPanelAccessV1    = "panel.access.v1"
 	// SD-WAN uplinks: v2 = multi-protocol uplinks, diagnostics and tuning;
 	// reality/hysteria2 are only advertised when the build supports them.
+	CapabilityDNSProbe       = "sdwan.dns-probe.v1"
 	CapabilityDNSRelay       = "sdwan.dns-relay.v1"
+	RPCMethodDNSRelayLoad    = "sdwan.dns-relay.load"
 	RPCMethodDNSRelayLease   = "sdwan.dns-relay.lease"
 	CapabilitySdwanV2        = "sdwan.v2"
 	CapabilitySdwanReality   = "sdwan.reality"

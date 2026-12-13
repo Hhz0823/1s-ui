@@ -20,12 +20,14 @@ type ConnectionInfo struct {
 	Conn       net.Conn
 	PacketConn network.PacketConn
 	Inbound    string
+	Outbound   string
 	Type       string // "tcp" or "udp"
 }
 
 type ConnTracker struct {
 	access      sync.Mutex
 	connections map[string]*ConnectionInfo
+	health      *ConnTracker // Only set before starting an isolated, dual-credential DNS relay.
 }
 
 func NewConnTracker() *ConnTracker {
@@ -38,6 +40,30 @@ func (c *ConnTracker) ActiveCount() int {
 	c.access.Lock()
 	defer c.access.Unlock()
 	return len(c.connections)
+}
+
+func (c *ConnTracker) HealthCount() int {
+	if c.health == nil {
+		return 0
+	}
+	return c.health.ActiveCount()
+}
+
+// Only aggregate authenticated, routed sessions. No client or destination
+// addresses leave the tracker, and a detour through another tag is not counted.
+type RouteTags struct{ Inbound, Outbound string }
+
+func (c *ConnTracker) RouteCounts() map[RouteTags]int {
+	if c == nil {
+		return nil
+	}
+	counts := make(map[RouteTags]int)
+	c.access.Lock()
+	defer c.access.Unlock()
+	for _, v := range c.connections {
+		counts[RouteTags{v.Inbound, v.Outbound}]++
+	}
+	return counts
 }
 
 func (c *ConnTracker) Reset() {
@@ -59,6 +85,10 @@ func (c *ConnTracker) generateConnectionID() string {
 }
 
 func (c *ConnTracker) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
+	// Only the authenticated, dedicated probe account can bypass business capacity.
+	if c.health != nil && metadata.User == "health" {
+		c = c.health
+	}
 	connID := c.generateConnectionID()
 	connInfo := &ConnectionInfo{
 		ID:      connID,
@@ -67,12 +97,19 @@ func (c *ConnTracker) RoutedConnection(ctx context.Context, conn net.Conn, metad
 		Type:    "tcp",
 	}
 
+	if matchOutbound != nil {
+		connInfo.Outbound = matchOutbound.Tag()
+	}
 	c.trackConnection(connID, connInfo)
 
 	return c.createWrappedConn(conn, connID)
 }
 
 func (c *ConnTracker) RoutedPacketConnection(ctx context.Context, conn network.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) network.PacketConn {
+	// Only the authenticated, dedicated probe account can bypass business capacity.
+	if c.health != nil && metadata.User == "health" {
+		c = c.health
+	}
 	connID := c.generateConnectionID()
 	connInfo := &ConnectionInfo{
 		ID:         connID,
@@ -81,6 +118,9 @@ func (c *ConnTracker) RoutedPacketConnection(ctx context.Context, conn network.P
 		Type:       "udp",
 	}
 
+	if matchOutbound != nil {
+		connInfo.Outbound = matchOutbound.Tag()
+	}
 	c.trackConnection(connID, connInfo)
 
 	return c.createWrappedPacketConn(conn, connID)

@@ -29,6 +29,12 @@ const routes = [
         component: () => import('@/views/Home.vue'),
       },
       {
+        path: '/topology', name: 'topo.title', component: () => import('@/views/Topology.vue'),
+      },
+      {
+        path: '/network-center', name: 'networkCenter.title', component: () => import('@/views/NetworkCenter.vue'),
+      },
+      {
         path: '/inbounds',
         name: 'pages.inbounds',
         component: () => import('@/views/Inbounds.vue'),

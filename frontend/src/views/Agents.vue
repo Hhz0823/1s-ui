@@ -168,15 +168,19 @@
 
   <section class="monitor-page">
     <header class="monitor-heading">
-      <div>
-        <h1 class="adaptive-ink">{{ $t('pages.agents') }}</h1>
-        <p class="adaptive-ink">{{ $t('agent.overviewHint') }}</p>
+      <div class="monitor-title">
+        <h1>{{ $t('pages.agents') }}</h1>
+        <time v-if="controllerMode.enabled && statVisible.time !== false" :title="$t('monitor.currentTime')">
+          <v-icon icon="mdi-clock-outline" size="15" />{{ now.toLocaleTimeString() }}
+        </time>
+        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? loadNodes() : loadLocalConnection()" />
       </div>
       <div class="heading-actions">
+        <v-btn variant="outlined" prepend-icon="mdi-lan" to="/topology">{{ $t('topo.title') }}</v-btn>
         <v-chip v-if="localConnection.configured" color="success" prepend-icon="mdi-link-variant" size="small">
           {{ $t('agent.localConnected') }}
         </v-chip>
-        <v-btn variant="tonal" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ $t('agent.connectController') }}</v-btn>
+        <v-btn variant="outlined" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ $t('agent.connectController') }}</v-btn>
         <v-btn
           v-if="controllerMode.profile === 'client'"
           color="primary"
@@ -187,7 +191,6 @@
           @click="enableControllerMode"
         >{{ $t('setting.roleEnable') }}</v-btn>
         <v-btn v-else color="primary" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
-        <v-btn icon="mdi-refresh" variant="tonal" :loading="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? loadNodes() : loadLocalConnection()" />
       </div>
     </header>
 
@@ -199,73 +202,82 @@
     </v-alert>
 
     <template v-if="controllerMode.enabled">
-    <section class="stat-card">
-      <v-menu :close-on-content-click="false" location="bottom end">
-        <template #activator="{ props }">
-          <v-btn v-bind="props" icon="mdi-cog-outline" size="x-small" variant="text" class="stat-settings" :title="$t('monitor.statusSettings')" />
-        </template>
-        <v-card min-width="260" class="pa-3">
-          <div class="text-subtitle-2 mb-2">{{ $t('monitor.statusSettings') }}</div>
-          <v-switch v-for="item in statDefs" :key="item.key" v-model="statVisible[item.key]" :label="item.title" density="compact" hide-details color="primary" inset @update:model-value="saveStatVisible" />
-        </v-card>
-      </v-menu>
-      <div class="stat-grid">
-        <div v-for="item in shownStats" :key="item.key" class="stat-item">
-          <span>{{ item.title }}</span>
-          <strong dir="ltr">{{ item.value }}</strong>
+    <FleetSummary v-model:region="region" :nodes="nodes" :regions="regions" :ready="loaded" :visible="statVisible" />
+
+    <div v-if="nodes.length" class="control-bar">
+      <div class="segments status-picker" role="group" :aria-label="$t('agent.status')">
+        <button v-for="item in statuses" :key="item.key" type="button"
+          :aria-pressed="statusFilter === item.key" @click="statusFilter = item.key">
+          {{ $t(item.title) }} <span>{{ item.count }}</span>
+        </button>
+      </div>
+      <label class="search-field">
+        <v-icon icon="mdi-magnify" size="18" />
+        <input ref="searchField" v-model="query" type="search" :aria-label="$t('ops.searchServers')"
+          :placeholder="$t('ops.searchServers')" aria-keyshortcuts="/" @keydown.esc="query = ''" />
+        <kbd v-if="!query">/</kbd>
+      </label>
+      <div class="filters">
+        <label v-if="regions.length" class="picker" :class="{ active: region }">
+          <v-icon icon="mdi-earth" size="16" />
+          <span>{{ region ? regionName(region, locale) || region : $t('monitor.region') }}</span>
+          <v-icon icon="mdi-chevron-down" size="16" />
+          <select v-model="region" :aria-label="$t('monitor.region')">
+            <option value="">{{ $t('monitor.all') }}</option>
+            <option v-for="r in regions" :key="r.code" :value="r.code">{{ regionName(r.code, locale) || r.code }} ({{ r.count }})</option>
+          </select>
+        </label>
+        <label v-if="groups.length" class="picker" :class="{ active: selectedGroup !== 'all' }">
+          <v-icon icon="mdi-folder-outline" size="16" />
+          <span>{{ selectedGroup === 'all' ? $t('monitor.group') : selectedGroup }}</span>
+          <v-icon icon="mdi-chevron-down" size="16" />
+          <select v-model="selectedGroup" :aria-label="$t('monitor.group')" @change="saveGroup">
+            <option value="all">{{ $t('monitor.all') }}</option>
+            <option v-for="group in groups" :key="group" :value="group">{{ group }}</option>
+          </select>
+        </label>
+        <div class="sort-field">
+          <label class="picker">
+            <span>{{ sortOptions.find(o => o.value === sortKey)?.title }}</span>
+            <v-icon icon="mdi-chevron-down" size="16" />
+            <select v-model="sortKey" :aria-label="$t('ops.sortServers')">
+              <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{ option.title }}</option>
+            </select>
+          </label>
+          <button type="button" :title="$t('agent.sortDirection')" :aria-label="$t('agent.sortDirection')" :aria-pressed="sortDesc" @click="sortDesc = !sortDesc">
+            <v-icon :icon="sortDesc ? 'mdi-sort-descending' : 'mdi-sort-ascending'" size="19"/>
+          </button>
         </div>
       </div>
-    </section>
-
-    <div class="control-bar">
-      <v-text-field
-        ref="searchField"
-        v-model="query"
-        prepend-inner-icon="mdi-magnify"
-        :placeholder="$t('monitor.searchPlaceholder')"
-        density="compact"
-        hide-details
-        clearable
-        class="search-field"
-        @keydown.esc="query = ''"
-      />
-      <div class="control-right">
-        <v-select v-model="sortKey" :items="sortOptions" item-title="title" item-value="value" density="compact" hide-details class="sort-field" />
-        <v-btn :icon="sortDesc ? 'mdi-sort-descending' : 'mdi-sort-ascending'" variant="tonal" size="small" :title="$t('agent.sortDirection')" @click="sortDesc = !sortDesc" />
-        <span class="control-label">{{ $t('monitor.viewMode') }}</span>
-        <v-btn icon="mdi-view-grid-outline" size="small" :variant="viewMode === 'grid' ? 'flat' : 'tonal'" :color="viewMode === 'grid' ? 'primary' : undefined" :title="$t('monitor.viewGrid')" @click="setViewMode('grid')" />
-        <v-btn icon="mdi-table" size="small" :variant="viewMode === 'table' ? 'flat' : 'tonal'" :color="viewMode === 'table' ? 'primary' : undefined" :title="$t('monitor.viewTable')" @click="setViewMode('table')" />
-        <v-select
-          v-if="viewMode === 'grid'"
-          :model-value="gridColumns"
-          :items="gridOptions"
-          :label="$t('monitor.cardsPerRow')"
-          density="compact"
-          hide-details
-          class="grid-columns"
-          @update:model-value="setGridColumns"
-        />
+      <div class="view-actions">
+        <div class="segments view-picker" role="group" :aria-label="$t('monitor.viewMode')">
+          <button v-for="mode in views" :key="mode.key" type="button" :aria-label="$t(mode.title)" :title="$t(mode.title)"
+            :aria-pressed="viewMode === mode.key" @click="setViewMode(mode.key)"><v-icon :icon="mode.icon" size="18"/></button>
+        </div>
+        <v-menu :close-on-content-click="false" location="bottom end">
+          <template #activator="{ props }">
+            <button v-bind="props" type="button" class="tool" :title="$t('monitor.statusSettings')" :aria-label="$t('monitor.statusSettings')"><v-icon icon="mdi-tune-variant" size="19"/></button>
+          </template>
+          <v-card min-width="244" class="pa-4">
+            <v-select v-if="viewMode === 'grid'" :model-value="gridColumns" :items="gridOptions"
+              :label="$t('monitor.cardsPerRow')" density="compact" hide-details @update:model-value="setGridColumns" />
+            <div class="text-subtitle-2 my-2">{{ $t('monitor.statusSettings') }}</div>
+            <v-switch v-for="(title,key) in statDefs" :key="key" :model-value="statVisible[key] !== false"
+              :label="$t(title)" density="compact" hide-details color="primary" inset
+              @update:model-value="statVisible[key] = !!$event; saveStatVisible()" />
+          </v-card>
+        </v-menu>
+        <button v-if="canControl" type="button" class="tool" :title="$t('agent.selectOnline')" :aria-label="$t('agent.selectOnline')"
+          :disabled="!filteredNodes.some(node => node.controllable)" @click="selectAllControllable">
+          <v-icon icon="mdi-checkbox-multiple-marked-outline" size="18" />
+        </button>
       </div>
     </div>
-
-    <div v-if="groups.length" class="group-bar">
-      <span class="control-label">{{ $t('monitor.group') }}</span>
-      <v-btn-toggle v-model="selectedGroup" mandatory density="compact" variant="outlined" divided color="primary" class="group-toggle" @update:model-value="saveGroup">
-        <v-btn value="all" size="small">{{ $t('monitor.all') }}</v-btn>
-        <v-btn v-for="group in groups" :key="group" :value="group" size="small">{{ group }}</v-btn>
-      </v-btn-toggle>
-    </div>
-
-    <div class="list-summary">
-      <span>{{ summaryText }}</span>
-      <template v-if="canControl">
-        <v-btn size="small" variant="text" prepend-icon="mdi-checkbox-multiple-marked" @click="selectAllControllable">{{ $t('agent.selectOnline') }}</v-btn>
-        <v-btn v-if="selected.length" size="small" variant="text" @click="selected = []">{{ $t('agent.clearSelection') }}</v-btn>
-      </template>
-    </div>
+    <span class="d-sr-only" role="status">{{ summaryText }}</span>
 
     <div v-if="canControl && selected.length" class="batch-bar">
       <strong>{{ $t('agent.batchSelected', { n: selected.length }) }}</strong>
+      <v-btn size="small" variant="text" @click="selected = []">{{ $t('agent.clearSelection') }}</v-btn>
       <v-btn size="small" variant="tonal" :loading="batch.loading" @click="batchCmd('report_now')">{{ $t('agent.cmdReportNow') }}</v-btn>
       <v-btn size="small" variant="tonal" :loading="batch.loading" @click="batchCmd('ping')">{{ $t('agent.cmdPing') }}</v-btn>
       <v-btn size="small" variant="tonal" color="warning" :loading="batch.loading" @click="batchCmd('restart_singbox')">{{ $t('agent.cmdRestartSingBox') }}</v-btn>
@@ -274,10 +286,12 @@
       <v-btn size="small" color="primary" variant="tonal" :loading="batch.loading" :disabled="!batch.shell.trim()" @click="batchCmd('exec', { command: batch.shell.trim() })">{{ $t('agent.cmdExec') }}</v-btn>
     </div>
 
-    <v-progress-linear v-if="loading && !nodes.length" indeterminate />
-    <div v-if="!loading && filteredNodes.length === 0" class="empty-state">
-      <div>{{ nodes.length ? $t('agent.noMatch') : $t('agent.noNodes') }}</div>
-      <small v-if="nodes.length">{{ $t('monitor.tryDifferent') }}</small>
+    <v-progress-linear v-if="loading && !loaded" indeterminate />
+    <div v-else-if="!filteredNodes.length" class="empty-state">
+      <v-icon :icon="nodes.length ? 'mdi-magnify' : 'mdi-server-outline'" size="30" />
+      <strong>{{ $t(!loaded ? 'ops.readError' : nodes.length ? 'agent.noMatch' : 'agent.noNodes') }}</strong>
+      <button v-if="nodes.length" type="button" @click="clearFilters">{{ $t('topo.clear') }}</button>
+      <span v-else-if="loaded">{{ $t('ops.emptyHint') }}</span>
     </div>
 
     <div
@@ -286,22 +300,21 @@
       :class="{ 'node-grid--fixed': gridColumns, 'node-grid--wide': gridColumns >= 5 }"
       :style="{ '--columns': Math.min(gridColumns, filteredNodes.length) }"
     >
-      <article v-for="node in filteredNodes" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online }" @click="openDetail(node)">
+      <article v-for="node in filteredNodes" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online, 'node-card--selected': selected.includes(node.id) }" @click="openDetail(node)">
         <header class="node-card__head">
           <div class="node-card__identity">
-            <div class="node-card__title">
-              <strong>{{ node.name }}</strong>
-              <small class="mobile-only">{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
-              <PriceTags :node="node" class="desktop-only" />
-            </div>
+            <RegionFlag v-if="node.region" :region="node.region" decorative />
+            <v-icon v-else :icon="osIcon(node)" size="20" />
+            <router-link :to="'/agents/' + node.id" :title="node.name" @click.stop>{{ node.name }}</router-link>
           </div>
           <div class="node-card__status" @click.stop>
-            <v-checkbox-btn v-if="canControl && node.controllable" density="compact" :model-value="selected.includes(node.id)" @update:model-value="toggleSelect(node.id, $event)" />
-            <span class="status-badge" :class="node.online ? 'status-badge--on' : 'status-badge--off'">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
+            <v-checkbox-btn v-if="canControl && node.controllable" density="compact" :aria-label="node.name" :model-value="selected.includes(node.id)" @update:model-value="toggleSelect(node.id, $event)" />
+            <span class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
             <v-menu location="bottom end">
               <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :title="$t('actions.action')" /></template>
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-information-outline" :title="$t('agent.detail')" @click="openDetail(node)" />
+                <v-list-item prepend-icon="mdi-lan" :title="$t('topo.link')" :to="{path:'/topology',query:{server:node.id}}" @click.stop />
                 <template v-if="canControl">
                   <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                   <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
@@ -312,17 +325,12 @@
             </v-menu>
           </div>
         </header>
-        <ServerLocation :node="node" />
-        <v-divider />
+        <ServerLocation :node="node" hide-flag />
         <div class="node-card__body">
-          <div class="info-row desktop-only">
-            <span>{{ $t('monitor.os') }}</span>
-            <strong><v-icon :icon="osIcon(node)" size="18" class="me-1" />{{ osName(node) || '-' }}<template v-if="node.report.arch"> / {{ node.report.arch }}</template></strong>
-          </div>
           <div class="usage-stack">
             <UsageBar label="CPU" :value="node.online ? node.report.cpu_percent : undefined" :detail="node.report.cpu_cores ? $t('monitor.coresN', { n: node.report.cpu_cores }) : ''" />
-            <UsageBar :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
-            <UsageBar :label="$t('agent.disk')" :value="node.online ? usagePercent(node.report.disk) : undefined" :detail="usageText(node.report.disk)" />
+            <UsageBar metric="memory" :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
+            <UsageBar metric="disk" :label="$t('agent.disk')" :value="node.online ? usagePercent(node.report.disk) : undefined" :detail="usageText(node.report.disk)" />
           </div>
           <template v-if="node.traffic_limit">
             <UsageBar :label="$t('monitor.periodTraffic')" :value="trafficPercent(node)" />
@@ -331,46 +339,54 @@
               <span dir="ltr">{{ limitTypeLabel(node.traffic_limit_type) }}({{ bytes(node.traffic_limit) }})</span>
             </div>
           </template>
-          <div v-else class="info-row">
-            <span>{{ $t('monitor.totalTraffic') }}</span>
-            <strong dir="ltr">↑ {{ bytes(node.report.network?.sent) }} ↓ {{ bytes(node.report.network?.recv) }}</strong>
+          <div class="network-rates">
+            <bdi :title="$t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="15" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</bdi>
+            <bdi :title="$t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="15" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</bdi>
+            <bdi :class="latencyClass(node)" :title="$t('agent.latency')"><v-icon icon="mdi-signal" size="14" />{{ latencyLabel(node) }}</bdi>
           </div>
-          <div class="info-row">
-            <span>{{ $t('monitor.networkSpeed') }}</span>
-            <strong class="network-rates" dir="ltr">
-              <span>↑ {{ node.online ? rate(node.report.net_rate?.sent) : '-' }}</span>
-              <span>↓ {{ node.online ? rate(node.report.net_rate?.recv) : '-' }}</span>
-            </strong>
+          <div class="info-row specs">
+            <span><v-icon :icon="osIcon(node)" size="15" /> {{ osName(node) || '—' }} {{ node.report.arch }}</span>
+            <span :title="$t('agent.uptime')">{{ node.online ? uptimeText(node.report.uptime, t) : '—' }}</span>
           </div>
-          <div class="info-row">
-            <span>{{ $t('agent.uptime') }}</span>
-            <strong :class="{ 'text-medium-emphasis': !node.online }">{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</strong>
+          <div class="node-footer" @click.stop>
+            <PriceTags :node="node" />
+            <button type="button" :aria-expanded="expanded.includes(node.id)" :aria-label="$t('ops.more') + ' · ' + node.name" @click="toggleExpand(node.id)">
+              <v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18"/>
+            </button>
           </div>
-          <div class="info-row">
-            <span>{{ $t('monitor.loadConns') }}</span>
-            <strong dir="ltr">{{ node.online ? loadText(node) : '-' }}</strong>
-          </div>
-          <div class="info-row">
-            <span>{{ $t('monitor.pingProxy') }}</span>
-            <strong class="core-badges">
-              <span dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</span>
-              <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.singbox_running }">sing-box</span>
-              <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.xray_running }">Xray</span>
-            </strong>
-          </div>
-          <PriceTags :node="node" class="mobile-only" />
+          <template v-if="expanded.includes(node.id)">
+            <div class="info-row">
+              <span>{{ $t('monitor.totalTraffic') }}</span>
+              <strong dir="ltr">↓ {{ bytes(node.report.network?.recv) }} ↑ {{ bytes(node.report.network?.sent) }}</strong>
+            </div>
+            <div class="info-row">
+              <span>{{ $t('monitor.loadConns') }}</span>
+              <strong dir="ltr">{{ node.online ? loadText(node) : '—' }}</strong>
+            </div>
+            <div class="info-row">
+              <span>{{ $t('monitor.pingProxy') }}</span>
+              <strong class="core-badges">
+                <span dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</span>
+                <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.singbox_running }">sing-box</span>
+                <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.xray_running }">Xray</span>
+              </strong>
+            </div>
+          </template>
         </div>
       </article>
     </div>
 
-    <div v-else class="node-table-wrap">
+    <div v-else class="node-table-wrap" role="region" :aria-label="$t('monitor.serverList')" tabindex="0">
       <table class="node-table">
         <thead>
           <tr>
             <th class="col-expand" />
-            <th v-for="column in tableColumns" :key="column.key" :class="column.class" @click="sortBy(column.key)">
-              <span>{{ column.title }}</span>
-              <v-icon v-if="sortKey === column.key" :icon="sortDesc ? 'mdi-chevron-down' : 'mdi-chevron-up'" size="14" />
+            <th v-for="column in tableColumns" :key="column.key" :class="column.class"
+              :aria-sort="sortKey === column.key ? (sortDesc ? 'descending' : 'ascending') : undefined">
+              <button type="button" @click="sortBy(column.key)">
+                {{ column.title }}
+                <v-icon v-if="sortKey === column.key" :icon="sortDesc ? 'mdi-chevron-down' : 'mdi-chevron-up'" size="14" />
+              </button>
             </th>
             <th v-if="canControl" class="col-menu" />
           </tr>
@@ -378,31 +394,37 @@
         <tbody>
           <template v-for="node in filteredNodes" :key="node.id">
             <tr class="node-row" :class="{ 'node-row--open': expanded.includes(node.id), 'node-row--offline': !node.online }" @click="toggleExpand(node.id)">
-              <td class="col-expand"><v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="18" /></td>
+              <td class="col-expand">
+                <button type="button" :aria-expanded="expanded.includes(node.id)" :aria-label="node.name" @click.stop="toggleExpand(node.id)">
+                  <v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="18" />
+                </button>
+              </td>
               <td class="col-name">
                 <div class="table-name">
-                  <div>
-                    <strong>{{ node.name }}</strong>
-                    <ServerLocation :node="node" />
-                    <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
-                  </div>
+                  <strong :title="node.name">{{ node.name }}</strong>
+                  <ServerLocation :node="node" />
+                  <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
                 </div>
               </td>
               <td><v-icon :icon="osIcon(node)" size="18" :title="osName(node)" /></td>
-              <td><span class="status-badge" :class="node.online ? 'status-badge--on' : 'status-badge--off'">{{ node.online ? $t('online') : $t('agent.offline') }}</span></td>
+              <td><span class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</span></td>
               <td class="col-bar"><UsageBar compact :value="node.online ? node.report.cpu_percent : undefined" /></td>
-              <td class="col-bar"><UsageBar compact :value="node.online ? usagePercent(node.report.memory) : undefined" /></td>
-              <td class="col-bar"><UsageBar compact :value="node.online ? usagePercent(node.report.disk) : undefined" /></td>
+              <td class="col-bar"><UsageBar compact metric="memory" :value="node.online ? usagePercent(node.report.memory) : undefined" /></td>
+              <td class="col-bar"><UsageBar compact metric="disk" :value="node.online ? usagePercent(node.report.disk) : undefined" /></td>
               <td class="col-tags"><PriceTags :node="node" /></td>
-              <td dir="ltr">↑{{ node.online ? rate(node.report.net_rate?.sent) : '-' }}</td>
-              <td dir="ltr">↓{{ node.online ? rate(node.report.net_rate?.recv) : '-' }}</td>
-              <td dir="ltr">↑{{ bytes(node.report.network?.sent) }}</td>
-              <td dir="ltr">↓{{ bytes(node.report.network?.recv) }}</td>
+              <td class="traffic-pair" dir="ltr">
+                <span><v-icon icon="mdi-arrow-down" size="14" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</span>
+                <span><v-icon icon="mdi-arrow-up" size="14" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</span>
+              </td>
+              <td class="traffic-pair" dir="ltr">
+                <span><v-icon icon="mdi-arrow-down" size="14" />{{ bytes(node.report.network?.recv) }}</span>
+                <span><v-icon icon="mdi-arrow-up" size="14" />{{ bytes(node.report.network?.sent) }}</span>
+              </td>
               <td dir="ltr">{{ bytes(trafficUsed(node)) }}<template v-if="node.traffic_limit"> / {{ bytes(node.traffic_limit) }}</template></td>
               <td dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</td>
               <td v-if="canControl" class="col-menu" @click.stop>
                 <v-menu location="bottom end">
-                  <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" /></template>
+                  <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :aria-label="$t('actions.action')" /></template>
                   <v-list density="compact">
                     <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                     <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
@@ -419,6 +441,7 @@
                 </div>
                 <div class="expand-actions">
                   <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-chart-line" @click="openDetail(node)">{{ $t('agent.detail') }}</v-btn>
+                  <v-btn size="small" variant="text" prepend-icon="mdi-lan" :to="{path:'/topology',query:{server:node.id}}">{{ $t('topo.link') }}</v-btn>
                 </div>
               </td>
             </tr>
@@ -441,12 +464,13 @@ import Data from '@/store/modules/data'
 import type { AgentNode, AgentNodeMeta, TrafficLimitType } from '@/types/agents'
 import { copyText } from '@/utils/clipboard'
 import { fetchBackendObject as api, resolveFrontendUrl } from '@/utils/backend'
+import FleetSummary from '@/components/monitor/FleetSummary.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  billingCycles, bytes, cycleKey, flagEmoji, maskedAddress, maxGridColumns, monitorAddresses, monitorGridColumns,
-  osIcon, osName, publicHostForSave, rate, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, maxGridColumns, monitorAddresses, monitorGridColumns,
+  monitorRegions, osIcon, osName, publicHostForSave, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 const { t, locale } = useI18n()
@@ -462,7 +486,14 @@ const sortKey = ref('default')
 const sortDesc = ref(false)
 const selected = ref<number[]>([])
 const expanded = ref<number[]>([])
-const searchField = ref<any>(null)
+const searchField = ref<HTMLInputElement>()
+const region = ref('')
+const loaded = ref(false)
+const statusFilter = ref<'all' | 'online' | 'offline'>('all')
+const views = [
+  { key:'grid', title:'monitor.viewGrid', icon:'mdi-view-grid-outline' },
+  { key:'table', title:'monitor.viewTable', icon:'mdi-view-list-outline' },
+] as const
 const now = ref(new Date())
 const hostRequirements = computed(() => dataStore.hostRequirements)
 const controllerModeLoading = ref(false)
@@ -556,43 +587,37 @@ const pairExpiryText = computed(() => enroll.pairExpiresAt
 
 const groups = computed(() => [...new Set(nodes.value.map(node => node.group || '').filter(Boolean))].sort((a, b) => a.localeCompare(b)))
 const onlineNodes = computed(() => nodes.value.filter(node => node.online))
-const sum = (list: AgentNode[], pick: (node: AgentNode) => number | undefined) => list.reduce((total, node) => total + Number(pick(node) || 0), 0)
-
-// Summary stats: the first five match the Komari layout, the rest are ours.
-const statDefs = computed(() => {
-  const online = onlineNodes.value
-  const regions = new Set(nodes.value.map(node => node.region).filter(Boolean)).size
-  const cores = online.filter(node => node.report.cores?.singbox_running || node.report.cores?.xray_running).length
-  const alerts = nodes.value.filter(node => needsAttention(node)).length
-  return [
-    { key: 'time', title: t('monitor.currentTime'), value: now.value.toLocaleTimeString() },
-    { key: 'online', title: t('monitor.currentOnline'), value: `${online.length} / ${nodes.value.length}` },
-    { key: 'regions', title: t('monitor.regionOverview'), value: String(regions) },
-    { key: 'traffic', title: t('monitor.trafficOverview'), value: `↑ ${bytes(sum(nodes.value, node => node.report.network?.sent))} / ↓ ${bytes(sum(nodes.value, node => node.report.network?.recv))}` },
-    { key: 'speed', title: t('monitor.networkSpeed'), value: `↑ ${rate(sum(online, node => node.report.net_rate?.sent))} / ↓ ${rate(sum(online, node => node.report.net_rate?.recv))}` },
-    { key: 'period', title: t('monitor.periodTraffic'), value: `↑ ${bytes(sum(nodes.value, node => node.traffic?.sent))} / ↓ ${bytes(sum(nodes.value, node => node.traffic?.recv))}` },
-    { key: 'cores', title: t('monitor.proxyCores'), value: `${cores} / ${online.length}` },
-    { key: 'alerts', title: t('monitor.attention'), value: String(alerts) },
-  ]
-})
+const regions = computed(() => monitorRegions(nodes.value))
+const statuses = computed(() => [
+  { key:'all', title:'monitor.all', count:nodes.value.length },
+  { key:'online', title:'online', count:onlineNodes.value.length },
+  { key:'offline', title:'agent.offline', count:nodes.value.length - onlineNodes.value.length },
+] as const)
+const statDefs = {
+  time:'monitor.currentTime', online:'monitor.currentOnline', regions:'monitor.regionOverview',
+  traffic:'monitor.trafficOverview', speed:'monitor.networkSpeed', period:'monitor.periodTraffic',
+  cores:'monitor.proxyCores', alerts:'monitor.attention',
+}
 const statVisible = reactive<Record<string, boolean>>((() => {
-  try { return JSON.parse(localStorage.getItem('monitorStatVisible') || '{}') } catch { return {} }
+  try { return JSON.parse(localStorage.getItem('monitorStatVisible') || '{}') ?? {} } catch { return {} }
 })())
 const saveStatVisible = () => writePref('monitorStatVisible', JSON.stringify(statVisible))
-const shownStats = computed(() => statDefs.value.filter(item => statVisible[item.key] !== false))
-
-// needsAttention flags offline servers, high usage, nearly used traffic and
-// servers that expire within a week.
-const needsAttention = (node: AgentNode) => {
-  if (!node.online) return true
-  if (Number(node.report.cpu_percent || 0) >= 90 || Number(usagePercent(node.report.memory) || 0) >= 90 || Number(usagePercent(node.report.disk) || 0) >= 90) return true
-  if (Number(trafficPercent(node) || 0) >= 90) return true
-  return Boolean(node.expire_at && node.expire_at * 1000 - Date.now() < 7 * 86400000)
+const clearFilters = () => {
+  query.value = ''
+  selectedGroup.value = 'all'
+  saveGroup()
+  region.value = ''
+  statusFilter.value = 'all'
 }
 
 const sortOptions = computed(() => [
   { title: i18n.global.t('agent.sortDefault'), value: 'default' },
   { title: i18n.global.t('agent.name'), value: 'name' },
+  { title: t('monitor.os'), value: 'os' },
+  { title: t('agent.status'), value: 'status' },
+  { title: t('monitor.price'), value: 'price' },
+  { title: t('monitor.totalUp'), value: 'totalUp' },
+  { title: t('monitor.totalDown'), value: 'totalDown' },
   { title: 'CPU', value: 'cpu' },
   { title: i18n.global.t('agent.memory'), value: 'memory' },
   { title: i18n.global.t('agent.disk'), value: 'disk' },
@@ -609,11 +634,9 @@ const tableColumns = computed(() => [
   { key: 'cpu', title: 'CPU', class: 'col-bar' },
   { key: 'memory', title: t('monitor.ram'), class: 'col-bar' },
   { key: 'disk', title: t('agent.disk'), class: 'col-bar' },
-  { key: 'price', title: t('monitor.price'), class: 'col-tags' },
-  { key: 'upload', title: t('monitor.upSpeed'), class: '' },
-  { key: 'download', title: t('monitor.downSpeed'), class: '' },
-  { key: 'totalUp', title: t('monitor.totalUp'), class: '' },
-  { key: 'totalDown', title: t('monitor.totalDown'), class: '' },
+  { key: 'price', title: t('monitor.tags'), class: 'col-tags' },
+  { key: 'download', title: t('monitor.networkSpeed'), class: '' },
+  { key: 'totalDown', title: t('monitor.totalTraffic'), class: '' },
   { key: 'period', title: t('monitor.periodTraffic'), class: '' },
   { key: 'latency', title: 'Ping', class: '' },
 ])
@@ -629,6 +652,8 @@ const filteredNodes = computed(() => {
   const needle = query.value?.trim().toLowerCase() || ''
   const status = ['online', '在线', '在線'].includes(needle) ? true : ['offline', '离线', '離線'].includes(needle) ? false : undefined
   const result = nodes.value.filter(node => {
+    if (statusFilter.value !== 'all' && node.online !== (statusFilter.value === 'online')) return false
+    if (region.value && regionCode(node) !== region.value) return false
     if (selectedGroup.value !== 'all' && (node.group || '') !== selectedGroup.value) return false
     if (!needle) return true
     if (status !== undefined) return node.online === status
@@ -666,7 +691,7 @@ const filteredNodes = computed(() => {
 })
 const summaryText = computed(() => {
   if (query.value?.trim()) return t('monitor.searchResults', { n: filteredNodes.value.length })
-  const list = selectedGroup.value === 'all' ? nodes.value : filteredNodes.value
+  const list = filteredNodes.value
   return t('monitor.totalNodes', { total: list.length, online: list.filter(node => node.online).length })
 })
 
@@ -679,6 +704,8 @@ const loadNodes = async () => {
   loading.value = true
   try {
     nodes.value = await api('api/agents') || []
+    loaded.value = true
+    if (region.value && !regions.value.some(r => r.code === region.value)) region.value = ''
     selected.value = canControl.value ? selected.value.filter(id => nodes.value.some(node => node.id === id && node.controllable)) : []
     if (selectedGroup.value !== 'all' && !groups.value.includes(selectedGroup.value)) selectedGroup.value = 'all'
   } catch (error: any) {
@@ -698,7 +725,9 @@ const openEnrollment = () => {
   if (!controllerMode.value.enabled) return push.error({ message: i18n.global.t('agent.controllerDisabledHint') })
   if (!serverMonitoringAvailable.value) return push.error({ message: serverRequirementText.value })
   Object.assign(enroll, { visible: true, apiLoading: false, pairURL: '', pairExpiresAt: 0, command: '', managedCommand: '', cnManagedCommand: '' })
-  pairID.value=0;pairName.value='';pairBase.value=resolveFrontendUrl()
+  pairID.value=0
+  pairName.value=typeof route.query.lan === 'string' ? route.query.lan.slice(0,80) : ''
+  pairBase.value=resolveFrontendUrl()
   void loadEnrollmentKey()
 }
 const loadEnrollmentKey = async () => {
@@ -874,7 +903,7 @@ const toggleSelect = (id: number, enabled: boolean | null) => {
 const toggleExpand = (id: number) => {
   expanded.value = expanded.value.includes(id) ? expanded.value.filter(value => value !== id) : [...expanded.value, id]
 }
-const selectAllControllable = () => { selected.value = nodes.value.filter(node => node.controllable).map(node => node.id) }
+const selectAllControllable = () => { selected.value = filteredNodes.value.filter(node => node.controllable).map(node => node.id) }
 const batchCmd = async (type: string, args?: Record<string, any>) => {
   if (!canControl.value || !selected.value.length) return
   batch.loading = true
@@ -888,11 +917,6 @@ const batchCmd = async (type: string, args?: Record<string, any>) => {
 }
 
 const latencyLabel = (node: AgentNode) => node.online && node.latency?.last_ms != null ? `${node.latency.last_ms} ms` : '-'
-const latencyClass = (node: AgentNode) => {
-  if (!node.online || node.latency?.last_ms == null) return 'text-medium-emphasis'
-  const loss = Number(node.latency.loss_pct || 0)
-  return loss >= 20 || node.latency.last_ms >= 250 ? 'text-error' : loss > 0 || node.latency.last_ms >= 100 ? 'text-warning' : 'text-success'
-}
 const loadText = (node: AgentNode) => {
   const load = node.report.load?.load1
   const parts = [load == null ? '-' : load.toFixed(2)]
@@ -932,74 +956,150 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.monitor-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ops-gap); }
-.monitor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.monitor-heading h1 { margin: 0; font-size: clamp(22px, 2.4vw, 30px); line-height: 1.4; letter-spacing: -0.025em; }
-.monitor-heading p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), 0.62); font-size: 0.9rem; }
-.heading-actions, .batch-bar, .list-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-
-.stat-card { position: relative; padding: 14px 16px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
-.stat-settings { position: absolute; top: 6px; inset-inline-end: 6px; }
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 12px; padding-inline-end: 22px; }
-.stat-item { min-width: 0; display: flex; flex-direction: column; }
-.stat-item span { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.82rem; }
-.stat-item strong { font-weight: 500; font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.control-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.search-field { flex: 1 1 240px; max-width: 448px; }
-.control-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.sort-field { width: 150px; }
-.grid-columns { flex: 0 0 124px; }
-.control-label { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.82rem; white-space: nowrap; }
-.group-bar { display: flex; align-items: center; gap: 10px; overflow-x: auto; margin-top: -4px; }
-.group-toggle { flex-shrink: 0; }
-.list-summary { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.84rem; margin-top: -4px; }
-.batch-bar { padding: 10px 12px; border: 1px solid rgba(var(--v-theme-primary), 0.25); border-radius: 8px; background: rgba(var(--v-theme-primary), 0.06); }
+.monitor-page {
+  --caption: rgba(var(--v-theme-on-surface),.66);
+  --line: rgba(var(--v-theme-on-surface),.09);
+  --control-height: 38px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.monitor-heading, .monitor-title, .heading-actions, .batch-bar,
+.control-bar, .filters, .view-actions, .segments, .picker, .search-field, .sort-field {
+  display: flex; align-items: center; gap: 8px;
+}
+.monitor-heading, .heading-actions, .batch-bar, .control-bar { flex-wrap: wrap; }
+.monitor-heading { justify-content: space-between; gap: 12px; }
+.monitor-title { gap: 16px; }
+.monitor-title h1 { margin: 0; line-height: 1.3; font-size: 1.85rem; font-weight: 600; letter-spacing: -.025em; }
+.monitor-title time { display: flex; align-items: center; gap: 5px; color: var(--caption); font-size: .84rem; }
+.heading-actions .v-btn--variant-outlined { background: var(--ops-surface) !important; border: 1px solid var(--line) !important; }
+.control-bar { gap: 10px; min-width: 0; margin-block: 5px 0; font-size: .84rem; }
+.segments { gap: 2px; padding: 3px; background: rgba(var(--v-theme-on-surface),.065); border-radius: 11px; }
+:where(.monitor-page) button:where(:not(.v-btn, .tool)), .search-field input { border: 0; background: transparent; font: inherit; padding: 0; }
+.control-bar button::before, .node-footer button::before, .node-table button::before { content: none; }
+.segments button, .tool, .sort-field button, .node-footer button, .col-expand button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 6px;
+  color: var(--caption); border-radius: 8px;
+  transition: color var(--ui-duration) var(--ui-ease), background-color var(--ui-duration) var(--ui-ease);
+}
+.segments button { height: calc(var(--control-height) - 6px); min-width: 36px; padding-inline: 8px; font-weight: 500; }
+.status-picker button { padding-inline: 13px; }
+.status-picker button span { font-size: .8rem; }
+.segments button[aria-pressed=true] {
+  color: var(--ui-label); background: var(--ui-segment-fill); box-shadow: var(--ui-segment-shadow); font-weight: 600;
+}
+.segments button[aria-pressed=true] span, .view-picker button[aria-pressed=true],
+.control-bar .active, .empty-state button { color: var(--ui-link); }
+.search-field, .tool, .picker, .sort-field {
+  height: var(--control-height); background: var(--ops-surface);
+  border-radius: var(--ui-radius-control); border: 1px solid var(--line);
+}
+.search-field { margin-inline-start: auto; flex: 0 1 245px; padding-inline: 11px; color: var(--caption); }
+.search-field input { flex: 1; min-width: 0; width: 100%; color: var(--ui-label); outline: none; }
+.search-field input::placeholder { color: var(--caption); opacity: 1; }
+.search-field kbd { padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); font: inherit; font-size: 12px; }
+.search-field:focus-within, .picker:focus-within { outline: 2px solid var(--ui-accent); }
+.picker { position: relative; min-width: 0; gap: 6px; padding-inline: 11px 8px; }
+.picker .v-icon { color: var(--caption); flex-shrink: 0; }
+.picker span { max-width: 8em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.picker select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.sort-field { min-width: 0; gap: 0; }
+.sort-field .picker { background: none; border: 0; height: 100%; }
+.sort-field button { flex-shrink: 0; width: var(--control-height); height: 100%; border-inline-start: 1px solid var(--line); border-radius: 0 10px 10px 0; }
+.tool { width: var(--control-height); color: var(--ui-label); }
+.tool:disabled { opacity: .4; cursor: default; }
+.control-bar button:enabled:hover, .node-footer button:hover { color: var(--ui-link); }
+.batch-bar { padding: 10px 12px; border: 1px solid rgba(var(--v-theme-primary), .25); border-radius: 10px; background: rgba(var(--v-theme-primary), .06); }
 .batch-shell { flex: 1 1 190px; max-width: 260px; }
-.empty-state { padding: 40px 16px; text-align: center; color: rgba(var(--v-theme-on-surface), 0.56); display: grid; gap: 4px; }
+.empty-state { padding: 50px 16px; text-align: center; color: var(--caption); display: grid; justify-items: center; gap: 8px; }
+.empty-state strong { color: var(--ui-label); font-weight: 550; }
+.empty-state button { padding: 8px; }
 
 :global(.app-page:has(.monitor-page .node-grid--wide)) { width: 100%; max-width: 1920px !important; }
-.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 16px; }
-.node-grid--fixed { grid-template-columns: repeat(var(--columns), minmax(min(160px, 100%), 1fr)); overflow-x: auto; gap: 12px; }
-.node-grid--fixed .node-card { container-type: inline-size; padding: 14px; }
-.node-card { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); cursor: pointer; }
-.node-card:hover { border-color: rgba(var(--v-theme-primary), 0.44); background: rgba(var(--v-theme-primary), 0.035); }
-.node-card--offline { opacity: 0.72; }
-.node-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.node-card__identity { min-width: 0; display: flex; align-items: flex-start; gap: 8px; }
-.node-card__title { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.node-card__title strong { font-size: 1.05rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node-card__title small { color: rgba(var(--v-theme-on-surface), 0.6); font-size: 0.74rem; }
-.node-card__status { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.status-badge { padding: 1px 8px; border-radius: 4px; font-size: 0.74rem; font-weight: 500; white-space: nowrap; }
-.status-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
-.status-badge--off { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.12); }
-.node-card__body { display: flex; flex-direction: column; gap: 8px; }
-.usage-stack { display: flex; flex-direction: column; gap: 6px; }
-.info-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.82rem; min-width: 0; }
-.info-row > span { color: rgba(var(--v-theme-on-surface), 0.6); white-space: nowrap; }
-.info-row > strong { font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; }
-.info-row--sub { margin-top: -4px; font-size: 0.72rem; }
-.info-row--sub > span { color: rgba(var(--v-theme-on-surface), 0.6); }
-.network-rates { gap: 4px; }
-.network-rates span { white-space: nowrap; }
-.core-badges { gap: 6px; }
-.core-badge { padding: 0 5px; border-radius: 4px; font-size: 0.68rem; color: rgba(var(--v-theme-on-surface), 0.45); background: rgba(var(--v-theme-on-surface), 0.07); }
-.core-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
-.mobile-only { display: none !important; }
+.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 15px; align-items: start; }
+.node-grid--fixed { grid-template-columns: repeat(var(--columns), minmax(min(170px, 100%), 1fr)); overflow-x: auto; gap: 12px; }
+.node-grid--wide .node-card { padding-inline: 13px; }
+.node-card {
+  container-type: inline-size;
+  min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 12px;
+  border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface);
+  cursor: pointer; transition: border-color var(--ui-duration) var(--ui-ease);
+}
+.node-card:hover, .node-card:focus-within { border-color: rgba(var(--v-theme-primary), .38); }
+.node-card--selected { border-color: var(--ui-accent); }
+.node-card--offline .node-card__body { opacity: .68; }
+.node-card__head, .node-card__identity, .node-card__status, .info-row, .network-rates, .node-footer {
+  display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 6px;
+}
+.node-card__head { margin-inline-end: -6px; }
+.node-card__identity { justify-content: flex-start; gap: 9px; }
+.node-card__identity :deep(.region-flag) { flex-shrink: 0; font-size: 1.13rem; border-radius: 3px; }
+.node-card__identity a {
+  font-size: 1.03rem; font-weight: 600; letter-spacing: -.015em; line-height: 1.4;
+  color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.node-card__status { gap: 5px; flex-shrink: 0; }
+.node-card__status :deep(.v-selection-control) { flex: none; --v-selection-control-size: 26px; }
+.node-card__status :deep(.v-selection-control .v-icon) { font-size: 17px; opacity: .6; }
+.node-card__status :deep(.v-selection-control--dirty .v-icon) { opacity: 1; }
+.status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; white-space: nowrap; color: var(--caption); }
+.status-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--v-theme-success)); }
+.status-badge--off::before { background: rgb(var(--v-theme-error)); }
+.node-card :deep(.server-location) { flex-wrap: nowrap; color: var(--caption); font-size: .775rem; }
+.node-card__body { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+.usage-stack { display: grid; gap: 10px; margin-block: 7px 3px; }
+.usage-stack :deep(.usage-bar) { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; align-items: baseline; font-size: .8rem; }
+.usage-stack :deep(.usage-bar__head) { display: contents; }
+.usage-stack :deep(.usage-bar__head span) { color: var(--caption); }
+.usage-stack :deep(.usage-bar__head strong) { grid-column: 3; grid-row: 1; min-width: 3.45em; text-align: end; font-weight: 550; }
+.usage-stack :deep(.usage-bar__detail) { grid-area: 1/2; text-align: right; font-size: .74rem; color: var(--caption); }
+.usage-stack :deep(.usage-bar__track) { grid-column: 1 / -1; height: 5px; }
+.info-row, .network-rates { color: var(--caption); font-size: .765rem; flex-wrap: wrap; }
+.info-row strong { font-weight: 500; color: var(--ui-label); }
+.info-row--sub { margin-top: -5px; }
+.network-rates { padding-top: 12px; border-top: 1px solid var(--line); font-size: .81rem; font-weight: 500; color: var(--ui-label); }
+.network-rates bdi, .specs span { display: inline-flex; align-items: center; gap: 3px; }
+.network-rates bdi:first-child .v-icon { color: var(--ui-accent); }
+.network-rates bdi:nth-child(2) .v-icon { color: #13ae86; }
+.core-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.core-badge { padding: 1px 5px; border-radius: 4px; font-size: .7rem; background: var(--ui-control); color: var(--caption); }
+.core-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), .12); }
+.node-footer { cursor: default; margin-block-start: -3px; }
+.node-footer button, .col-expand button { min-width: 28px; min-height: 28px; margin-inline-start: auto; }
+.node-footer button { margin-inline-end: -5px; }
+.node-card :deep(.price-tag) { white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 250px) {
+  .node-card__head { flex-direction: column; align-items: stretch; gap: 2px; }
+  .node-card__identity { max-width: 100%; }
+  .node-card__status { justify-content: space-between; }
+  .node-card :deep(.server-location) { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .usage-stack :deep(.usage-bar__detail) { font-size: .68rem; }
+}
+@container (max-width: 215px) {
+  .usage-stack :deep(.usage-bar__detail) { display: none; }
+  .network-rates, .specs { flex-direction: column; align-items: flex-start; }
+}
 
 .node-table-wrap { overflow-x: auto; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
-.node-table { width: 100%; min-width: 1180px; border-collapse: collapse; font-size: 0.82rem; }
-.node-table th { padding: 10px 8px; text-align: left; font-weight: 500; color: rgba(var(--v-theme-on-surface), 0.62); white-space: nowrap; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.node-table { width: 100%; min-width: 980px; border-collapse: collapse; font-size: 0.82rem; }
+.node-table th { padding: 10px 8px; text-align: start; font-weight: 500; color: rgba(var(--v-theme-on-surface), 0.62); white-space: nowrap; cursor: pointer; user-select: none; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .node-table td { padding: 9px 8px; white-space: nowrap; border-bottom: 1px solid rgba(var(--v-border-color), calc(var(--v-border-opacity) * 0.7)); }
-.node-row { cursor: pointer; transition: background 0.15s; }
+.node-table thead { background: rgba(var(--v-theme-on-surface),.024); }
+.node-table th button { display: inline-flex; align-items: center; gap: 2px; color: inherit; }
+.node-table th[aria-sort] { color: var(--ui-link); }
+.traffic-pair span { display: flex; align-items: center; gap: 3px; }
+.traffic-pair span:first-child .v-icon { color: var(--ui-accent); }
+.traffic-pair span + span { color: var(--caption); margin-top: 3px; }
+.traffic-pair span + span .v-icon { color: #13ae86; }
+.node-row { cursor: pointer; transition: background-color var(--ui-duration) var(--ui-ease); }
 .node-row:hover, .node-row--open { background: rgba(var(--v-theme-primary), 0.05); }
 .node-row--offline { opacity: 0.72; }
 .col-expand, .col-menu { width: 34px; cursor: default !important; }
-.col-bar { width: 100px; min-width: 100px; }
+.col-bar { width: 90px; min-width: 70px; }
 .col-tags { max-width: 220px; white-space: normal !important; }
-.table-name { display: flex; align-items: center; gap: 8px; }
-.table-name strong, .table-name small { display: block; }
+.table-name { max-width: 230px; min-width: 168px; display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; }
+.table-name strong { overflow: hidden; text-overflow: ellipsis; }
+.table-name :deep(.server-location) { flex-wrap: nowrap; font-size: .75rem; }
 .table-name small { color: rgba(var(--v-theme-on-surface), 0.58); font-size: 0.7rem; }
 .node-expand td { background: rgba(var(--v-theme-primary), 0.03); padding: 14px 16px; white-space: normal; }
 .expand-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 18px; }
@@ -1015,37 +1115,60 @@ onBeforeUnmount(() => {
 .reset-field { flex: 0 0 110px; }
 .flag-preview { min-width: 1.2em; font-size: 1.1rem; }
 
-@container (max-width: 265px) {
-  .info-row, .info-row > strong { flex-wrap: wrap; gap: 3px 6px; white-space: normal; }
-  .info-row.desktop-only > strong { display: block; }
-  .info-row > span { white-space: normal; }
+@media(max-width: 1140px) {
+  .search-field { flex: 1 1 160px; }
+  .control-bar { gap: 8px; }
+  .filters, .view-actions { gap: 5px; }
+  .status-picker button { padding-inline: 9px; }
 }
-@container (max-width: 185px) {
-  .node-card__head { flex-direction: column; gap: 4px; }
-  .node-card__identity { width: 100%; }
-  .node-card__status { width: 100%; justify-content: space-between; }
-  .node-card :deep(.price-tag) { white-space: normal; overflow-wrap: anywhere; }
+@media(max-width: 980px) {
+  .view-actions { margin-inline-start: auto; }
+  .filters { order: 1; width: 100%; }
 }
-
-@media (max-width: 800px) {
-  .monitor-heading { flex-wrap: wrap; justify-content: center; }
-  .monitor-heading > div:first-child { text-align: center; flex: 1; }
-  .heading-actions { justify-content: center; width: 100%; }
-}
-@media (max-width: 600px) {
-  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .stat-item strong { font-size: 0.84rem; }
-  .search-field { max-width: none; flex-basis: 100%; }
-  .control-bar, .control-right { justify-content: space-between; width: 100%; }
-  .sort-field { flex: 1 1 120px; width: auto; }
-  .grid-columns { flex: 1 1 124px; }
-  .node-grid { gap: 8px; }
-  .desktop-only { display: none !important; }
-  .mobile-only { display: flex !important; }
-  .node-card__title small.mobile-only { display: block !important; }
-  .node-grid:not(.node-grid--fixed) .usage-stack { flex-direction: row; gap: 14px; }
-  .node-grid:not(.node-grid--fixed) .usage-stack > * { flex: 1 1 0; }
-  .usage-stack :deep(.usage-bar__detail) { display: none; }
+@media(max-width: 740px) {
+  .monitor-page { gap: 12px; }
+  .monitor-heading { gap: 10px; }
+  .monitor-title { width: 100%; gap: 6px; }
+  .monitor-title h1 { margin-inline-end: auto; font-size: 1.45rem; }
+  .heading-actions { gap: 6px; width: 100%; }
+  .heading-actions .v-btn { flex-grow: 1; }
+  .heading-actions .v-btn:not(.v-btn--icon) { padding-inline: 9px !important; font-size: .8rem; }
+  .status-picker button { gap: 4px; padding-inline: 8px; }
+  .search-field { order: 1; flex-basis: 100%; }
+  .picker { flex: 1; justify-content: space-between; gap: 3px; padding-inline: 8px; }
+  .sort-field { flex: 1.55; }
+  .node-grid { gap: 11px; }
   .edit-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media(max-width: 460px) {
+  .control-bar { gap: 8px 4px; font-size: .8rem; }
+  .status-picker button { padding-inline: 7px; }
+  .view-picker button { min-width: 31px; padding-inline: 5px; }
+  .search-field { min-width: 0; }
+  .picker { min-width: 0; justify-content: center; }
+  .search-field kbd { display: none; }
+  .status-picker button span { font-size: .735rem; }
+  .sort-field button { width: 30px; }
+}
+@media(max-width: 380px) {
+  .status-picker button { min-width: 0; padding-inline: 5px; }
+  .sort-field { flex: 1.8; }
+  .picker { padding-inline: 5px; }
+  .view-picker button { min-width: 28px; padding-inline: 4px; }
+  .tool { width: 34px; }
+  .view-actions { gap: 3px; }
+  .status-picker button:not([aria-pressed=true]) span { display: none; }
+  .heading-actions :deep(.v-btn__prepend), .filters > .picker .v-icon:first-child { display: none; }
+  .heading-actions .v-btn:not(.v-btn--icon) { padding-inline: 6px !important; }
+}
+@media(max-width: 355px) {
+  .status-picker button span { display: none; }
+  .node-card { padding-inline: 13px; }
+}
+@media(pointer:coarse) {
+  .monitor-page { --control-height: 44px; }
+  .search-field input { font-size: 1rem; }
+  .node-footer button, .col-expand button { min-width: 40px; min-height: 40px; }
+  .monitor-page .node-card__status .v-btn--icon { margin-block: -6px; }
 }
 </style>

@@ -46,14 +46,17 @@ type DNSConfig struct {
 	Routes  []DNSRoute `json:"routes"`
 }
 type DNSPath struct {
-	Node     uint   `json:"node"`
-	IP       string `json:"ip,omitempty"`
-	RTT      int64  `json:"rtt_ms"`
-	EntryRTT int64  `json:"entry_rtt_ms"`
-	ExitRTT  int64  `json:"exit_rtt_ms"`
-	Active   int    `json:"active"`
-	At       int64  `json:"at"`
-	Error    string `json:"error,omitempty"`
+	canRecheck  bool
+	Node        uint   `json:"node"`
+	IP          string `json:"ip,omitempty"`
+	RTT         int64  `json:"rtt_ms"`
+	EntryRTT    int64  `json:"entry_rtt_ms"`
+	ExitRTT     int64  `json:"exit_rtt_ms"`
+	Active      int    `json:"active"`
+	EntryActive *int   `json:"entry_active,omitempty"`
+	Probes      int    `json:"probes,omitempty"`
+	At          int64  `json:"at"`
+	Error       string `json:"error,omitempty"`
 }
 type DNSState struct {
 	SampledAt int64                `json:"sampled_at"`
@@ -68,6 +71,7 @@ type routeDNS struct {
 	change  sync.Mutex
 	cfg     DNSConfig
 	paths   map[string][]DNSPath
+	loads   map[uint]DNSRelayLoad
 	servers []*dns.Server
 	cancel  context.CancelFunc
 	failure string
@@ -289,6 +293,7 @@ func (d *routeDNS) configure(cfg DNSConfig, save bool) error {
 		d.cancel = nil
 	}
 	d.paths = map[string][]DNSPath{}
+	d.loads = make(map[uint]DNSRelayLoad)
 	d.cfg = cfg
 	d.failure = ""
 	if len(started) > 0 {
@@ -458,6 +463,9 @@ func resolvePublicAddress(ctx context.Context, host string) (netip.Addr, error) 
 }
 func (d *routeDNS) monitor(ctx context.Context, cfg DNSConfig) {
 	slots := make(chan struct{}, 4)
+	// All entries share one physical capacity limit. Coalesce simultaneous
+	// saturation reports into one read-only request for this relay.
+	pending := make(map[uint]bool) // guarded by d's lock, scoped to this configuration
 	for _, r := range cfg.Routes {
 		for _, node := range r.Relays {
 			go func() {
@@ -467,7 +475,7 @@ func (d *routeDNS) monitor(ctx context.Context, cfg DNSConfig) {
 					case <-ctx.Done():
 						return
 					}
-					p := inspectDNSPath(ctx, r, node)
+					p, load := inspectDNSPath(ctx, r, node)
 					<-slots
 					d.Lock()
 					if ctx.Err() != nil {
@@ -487,6 +495,14 @@ func (d *routeDNS) monitor(ctx context.Context, cfg DNSConfig) {
 						rows = append(rows, p)
 					}
 					d.paths[r.Domain] = rows
+					full := p.Active >= cfg.Limit
+					if p.canRecheck && p.Error == "" && load.Entries != nil {
+						full = d.applyRelayLoad(node, load)
+					}
+					if p.canRecheck && p.Error == "" && full && !pending[node] {
+						pending[node] = true
+						go d.recheckLoad(ctx, node, pending)
+					}
 					d.Unlock()
 					select {
 					case <-ctx.Done():
@@ -498,7 +514,75 @@ func (d *routeDNS) monitor(ctx context.Context, cfg DNSConfig) {
 		}
 	}
 }
-func inspectDNSPath(ctx context.Context, r DNSRoute, id uint) (p DNSPath) {
+
+// One read per second per full relay, regardless of the number of routes.
+// Stop when capacity returns, no healthy sample remains or the RPC fails.
+func (d *routeDNS) recheckLoad(ctx context.Context, node uint, pending map[uint]bool) {
+	defer func() {
+		d.Lock()
+		delete(pending, node)
+		d.Unlock()
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		load := DNSRelayLoad{requested: time.Now()}
+		reply, err := (&SdwanService{}).dispatch(node, agent.RPCMethodDNSRelayLoad, struct{}{}, "sdwan-dns")
+		if err != nil || reply == nil || json.Unmarshal(reply.Payload, &load) != nil {
+			return
+		}
+		d.Lock()
+		full := ctx.Err() == nil && d.applyRelayLoad(node, load)
+		d.Unlock()
+		if !full {
+			return
+		}
+	}
+}
+
+// Called under d.Lock. A capacity recheck cannot revive expired or failed
+// probes. Preserve both their timestamp and their independent health data.
+func (d *routeDNS) applyRelayLoad(id uint, load DNSRelayLoad) bool {
+	// Parallel probes finish out of order. Reuse the newest reading for all
+	// entries, including a path whose slower health result just arrived.
+	if latest := d.loads[id]; latest.requested.After(load.requested) {
+		load = latest
+	}
+	if load.Probes < 0 || len(load.Entries) > 16 {
+		return false
+	}
+	total := 0
+	for _, n := range load.Entries {
+		if n < 0 || n > 100000 {
+			return false
+		}
+		total += n
+	}
+	d.loads[id] = load
+	full := false
+	for _, route := range d.cfg.Routes {
+		active, ok := load.Entries[route.Port]
+		if !ok {
+			continue
+		}
+		rows := d.paths[route.Domain]
+		for i := range rows {
+			p := &rows[i]
+			if p.Node == id && p.Error == "" && p.canRecheck {
+				p.Active, p.EntryActive, p.Probes = total, &active, load.Probes
+				if total >= d.cfg.Limit && load.requested.Unix()-p.At < 60 {
+					full = true
+				}
+			}
+		}
+	}
+	return full
+}
+
+func inspectDNSPath(ctx context.Context, r DNSRoute, id uint) (p DNSPath, load DNSRelayLoad) {
 	p.Node = id
 	defer func() { p.At = time.Now().Unix() }()
 	if e := (&SettingService{}).RequireControllerControl(); e != nil {
@@ -552,7 +636,16 @@ func inspectDNSPath(ctx context.Context, r DNSRoute, id uint) (p DNSPath) {
 		p.Error = "cancelled"
 		return
 	}
-	reply, e := s.dispatch(id, agent.RPCMethodDNSRelayLease, DNSRelayLease{r.Port, key, exit}, "sdwan-dns")
+	lease := DNSRelayLease{Port: r.Port, Key: key, Exit: exit}
+	// Older agents reject unknown fields. Keep their lease and client key unchanged.
+	if slices.Contains(n.Report.Panel.Capabilities, agent.CapabilityDNSProbe) {
+		h := hmac.New(sha256.New, secret)
+		fmt.Fprintf(h, "sdwan-dns/probe/v1/%s", key)
+		lease.ProbeKey = base64.RawURLEncoding.EncodeToString(h.Sum(nil))
+		key = lease.ProbeKey
+	}
+	requested := time.Now()
+	reply, e := s.dispatch(id, agent.RPCMethodDNSRelayLease, lease, "sdwan-dns")
 	if errors.Is(e, errDNSRelayTransport) {
 		p.Error = "secure"
 		return
@@ -564,6 +657,13 @@ func inspectDNSPath(ctx context.Context, r DNSRoute, id uint) (p DNSPath) {
 	}
 	p.ExitRTT = report.ExitRTT
 	p.Active = report.Active
+	p.EntryActive = report.EntryActive
+	p.canRecheck = report.CanRecheck
+	if report.CanRecheck && report.Entries != nil {
+		report.requested = requested
+		load = report.DNSRelayLoad
+	}
+	p.Probes = report.Probes
 	if report.ExitRTT <= 0 {
 		p.Error = "unreachable"
 		return

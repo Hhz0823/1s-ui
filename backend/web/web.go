@@ -65,6 +65,7 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 
 	engine := gin.New()
 	engine.Use(gin.Recovery())
+	engine.Use(service.GuardHTTP)
 	engine.Use(policy.CORSMiddleware(prefixes))
 	engine.Use(gzip.Gzip(gzip.DefaultCompression))
 	engine.Use(sessions.Sessions("s-ui", cookie.NewStore(secret)))

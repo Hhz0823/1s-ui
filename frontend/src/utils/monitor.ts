@@ -184,3 +184,51 @@ export const ewma = (values: (number | null)[], alpha = 0.3) => {
     return last
   })
 }
+
+export const regionCode = (node: AgentNode) => node.region?.trim().toUpperCase() || ''
+
+export function monitorRegions(nodes: AgentNode[]) {
+  const regions = new Map<string, { code: string, count: number, online: number }>()
+  for (const node of nodes) {
+    const code = regionCode(node)
+    if (!code) continue
+    const region = regions.get(code) ?? { code, count: 0, online: 0 }
+    region.count++
+    if (node.online) region.online++
+    regions.set(code, region)
+  }
+  return [...regions.values()]
+    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
+}
+
+export const latencyClass = (node: AgentNode) => {
+  if (!node.online || node.latency?.last_ms == null) return 'text-medium-emphasis'
+  const loss = Number(node.latency.loss_pct || 0)
+  return loss >= 20 || node.latency.last_ms >= 250 ? 'text-error' : loss > 0 || node.latency.last_ms >= 100 ? 'text-warning' : 'text-success'
+}
+
+export interface InboundCheck {
+  node_server_id?: number
+  node_inbound_id?: number
+  status: 'up' | 'down' | 'pending' | 'unknown' | 'paused'
+  last?: { time: number, latency_ms: number }
+}
+
+// Inbound IDs are local to a server. A paused check must not mask an active check.
+export function latestInboundChecks(items: InboundCheck[], source: number) {
+  const checks = new Map<number, InboundCheck>()
+  for (const item of items) {
+    const id = item.node_inbound_id
+    if (!id || (item.node_server_id ?? 0) !== source) continue
+    const previous = checks.get(id)
+    if (previous && previous.status !== 'paused' &&
+        (item.status === 'paused' || (previous.last?.time ?? 0) >= (item.last?.time ?? 0))) continue
+    checks.set(id, {status:item.status, last:item.last})
+  }
+  return checks
+}
+
+export const serverNeedsAttention = (node: AgentNode) => !node.online ||
+  [node.report.cpu_percent, usagePercent(node.report.memory), usagePercent(node.report.disk), trafficPercent(node)]
+    .some(value => (value ?? 0) >= 90) ||
+  Boolean(node.expire_at && node.expire_at * 1000 - Date.now() < 7 * 86400000)

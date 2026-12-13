@@ -1,7 +1,7 @@
 <template>
   <div class="theme-picker" :class="{ 'theme-picker--compact': compact }">
     <div v-if="compact" class="appearance-quick" role="group" :aria-label="$t('ops.appearance')">
-      <button v-for="choice in quickModes" :key="choice.name" type="button" :aria-pressed="active === choice.name" @click="choose(choice.name)">
+      <button v-for="choice in quickModes" :key="choice.name" :data-theme="choice.name" type="button" :aria-pressed="active === choice.name" @click="choose(choice.name)">
         <v-icon :icon="choice.icon" size="19"/>{{ $t(choice.label) }}
       </button>
     </div>
@@ -12,6 +12,7 @@
         <button
           v-for="th in group.items"
           :key="th.value"
+          :data-theme="th.value"
           type="button"
           class="theme-tile"
           :class="{ 'theme-tile--active': active === th.value }"
@@ -51,6 +52,7 @@ const quickModes = [
   {name:systemTheme, label:'theme.system', icon:'mdi-laptop'},
   {name:'ops', label:'theme.light', icon:'mdi-white-balance-sunny'},
   {name:'opsDark', label:'theme.dark', icon:'mdi-moon-waning-crescent'},
+  {name:'orbit', label:'theme.orbit', icon:'mdi-orbit'},
 ]
 const groups = [
   { key: 'light', label: 'setting.themeLightGroup', items: themeChoices.filter(t => !t.dark) },
@@ -87,9 +89,13 @@ const choose = (name: string) => setAppearance('theme', name)
 </script>
 
 <style scoped>
-.appearance-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border-radius:12px;background:rgba(var(--v-theme-on-surface),.06)}
-.appearance-quick button{display:grid;justify-items:center;align-content:center;gap:5px;min-height:52px;padding:4px;border-radius:9px;font:inherit;font-size:.8125rem;color:inherit}
+.appearance-quick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;border-radius:12px;background:rgba(var(--v-theme-on-surface),.06)}
+.appearance-quick button{display:grid;justify-items:center;align-content:center;gap:5px;min-height:52px;padding:4px;border:none;appearance:none;background:none;cursor:pointer;overflow-wrap:anywhere;border-radius:9px;font:inherit;font-size:.8125rem;color:inherit}
 .appearance-quick button[aria-pressed=true]{background:rgb(var(--v-theme-surface));color:var(--ui-link,rgb(var(--v-theme-primary)));box-shadow:0 1px 4px rgba(0,0,0,.12)}
+
+.appearance-quick button[data-theme="orbit"] { background: #121820; color: #79dfea; }
+.appearance-quick button[data-theme="orbit"][aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
+@media(max-width:400px){ .appearance-quick button{font-size: .75rem;} }
 
 .theme-picker__label {
   margin: 4px 2px 6px;

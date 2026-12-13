@@ -1,4 +1,4 @@
-FROM golang:1.27.4-alpine AS backend-builder
+FROM golang:1.27.5-alpine AS backend-builder
 WORKDIR /src/backend
 ARG TARGETARCH
 ARG TARGETVARIANT

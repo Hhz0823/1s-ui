@@ -1,0 +1,226 @@
+// Keep Orbit's overrides above #app so dialogs and the theme menu share its palette.
+html[data-panel-theme="orbit"] {
+  --orbit-type: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --ui-separator: rgb(var(--v-theme-outline));
+  --ui-shadow: none;
+  --ui-segment-fill: color-mix(in srgb, var(--ui-accent) 12%, var(--ui-surface));
+  --ui-segment-shadow: none;
+  --ui-link: color-mix(in srgb, var(--ui-accent) 85%, white);
+  --ui-on-action: rgb(var(--v-theme-on-primary));
+
+  body, .v-application, .v-overlay-container { font-family: var(--ui-font); }
+  .app-root, .v-overlay-container {
+    --ops-muted: var(--ui-secondary);
+    --ops-border: var(--ui-separator);
+    --ops-card-shadow: none;
+    --ops-control-fill: var(--ui-control);
+    --ops-control-shadow: none;
+    --ops-chrome-fill: var(--ui-bg);
+    --ops-chrome-edge: var(--ui-separator);
+    --ops-chrome-shadow: none;
+    --panel-border: var(--ui-separator);
+    --panel-sidebar-active-bg: var(--ui-segment-fill);
+    --panel-sidebar-bg: var(--ui-bg);
+    --panel-header-bg: var(--ui-control);
+    --panel-card-shadow: none;
+    --app-new-control-bg: var(--ui-control);
+    --app-new-control-border: var(--ui-separator);
+  }
+  .app-root.ui-style--panel .app-main, .login-page, .setup-page { background: var(--ui-bg) !important; }
+  body.ui-radius--auto .app-root {
+    --app-control-radius: var(--ui-radius-control);
+    --app-control-radius-lg: var(--ui-radius-control);
+    --app-surface-radius: var(--ui-radius-card);
+    --app-dialog-radius: 16px;
+  }
+  .app-page { padding-block-start: clamp(16px, 2vw, 22px); }
+  .ops-brand-mark { background: var(--ui-accent); color: var(--ui-on-action); box-shadow: none; }
+  .product-type { color: var(--ui-link); border-color: var(--ui-separator); }
+  .app-bar .top-nav { background: transparent; }
+  .top-nav .nav-item--current.v-btn, .mobile-tab--current,
+  .segments button[aria-pressed=true], .status-filter button[aria-pressed=true] {
+    background: var(--ui-segment-fill) !important;
+    color: var(--ui-link) !important;
+    box-shadow: none !important;
+  }
+  .v-btn { text-transform: none; }
+  .v-btn::before, .theme-picker button::before, .mobile-tab::before { background: none; }
+  .app-root .v-btn.v-btn--icon.v-btn--variant-text:not(:hover,:focus-visible) {
+    background: transparent !important;
+    box-shadow: none !important;
+    border-color: transparent !important;
+  }
+  .app-page :is(.heading-actions,.workspace-actions) .v-btn--variant-outlined {
+    background: transparent !important;
+    box-shadow: none !important;
+    border-color: var(--ui-separator) !important;
+    color: color-mix(in srgb, var(--ui-label) 60%, var(--ui-secondary)) !important;
+  }
+  .v-btn.bg-primary {
+    background: var(--ui-accent) !important;
+    color: var(--ui-on-action) !important;
+    box-shadow: none !important;
+    font-weight: 600;
+  }
+  :is(a,button,select,summary,[tabindex]):focus-visible { outline: 2px solid var(--ui-link); outline-offset: -2px; }
+  .v-overlay-container .v-card, .v-overlay-container .v-list, .login-card, .setup-card {
+    border-color: var(--ui-separator) !important;
+    background-color: var(--ui-surface) !important;
+    box-shadow: none !important;
+  }
+  :is(.monitor-title,.workspace-header,.domain-head,.dash-heading,.topology > header,.network-resource-heading) h1 {
+    font-size: clamp(1.25rem, 1.6vw, 1.4rem);
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .monitor-title time { color: var(--ui-secondary); font: .78rem var(--orbit-type); }
+  :is(.fleet-section,.node-table-wrap,.dash-card,.net-metrics,.net-card,.domain-panel,.summary-card,
+      .details-card,.desk-panel,.pm-card,.topology .surface,.sdwan-settings,.sdwan-item) {
+    background: var(--ui-surface);
+    border-color: var(--ui-separator);
+    box-shadow: none;
+  }
+  .app-page .v-card { border-color: var(--ui-separator); }
+  .app-page .v-table, .app-page .v-table .v-table__wrapper { background-color: var(--ui-surface); }
+  .app-page .v-data-table .v-table__wrapper thead th { color: var(--ui-secondary); }
+
+  .fleet-summary {
+    padding: 10px 0 20px;
+    gap: 7%;
+    border: 0;
+    border-bottom: 1px solid var(--ui-separator);
+    border-radius: 0;
+    background: transparent;
+    .fleet-title {
+      margin: 0 0 8px;
+      font: 600 clamp(1.65rem, 2.85cqi, 2.5rem)/1.35 var(--ui-font);
+      letter-spacing: -.025em;
+      text-wrap: balance;
+    }
+    .counts {
+      flex-wrap: wrap;
+      gap: 6px 22px;
+      overflow: hidden;
+      font-size: .85rem;
+      color: var(--ui-secondary);
+      > div { position: relative; flex: none; flex-direction: row; gap: 5px; align-items: baseline; max-width: 100%; }
+      > div + div::before { position: absolute; content: "·"; inset-inline-start: -13px; }
+      .label, strong, small { font: inherit; margin: 0; color: inherit; }
+      strong.warning { color: rgb(var(--v-theme-warning)); }
+    }
+    .transfers { gap: 10px; }
+    .counts + .transfers { margin-top: 24px; padding-top: 16px; }
+    .label { font-size: .78rem; color: var(--ui-secondary); }
+    .reading { font: 500 clamp(.8rem,1.25cqi,1.1rem)/1.6 var(--orbit-type); }
+    .reading + .reading { font-size: clamp(.75rem,1.05cqi,.95rem); color: var(--ui-secondary); }
+    .reading + .reading .v-icon { color: var(--ui-tertiary); }
+    .map { flex-basis: 45%; max-width: 555px; margin: 0; isolation: isolate; }
+    .map::before { background: linear-gradient(120deg, #627889, #95b6c3 50%, #678695); }
+    // Keep the visible dots above neighboring buttons' transparent hit areas.
+    .map button[aria-pressed], .map:has([aria-pressed=true]) button:not([aria-pressed=true]) {
+      transform: none; margin: -11px; z-index: auto; opacity: 1;
+    }
+    .map:has([aria-pressed=true]) button:not([aria-pressed=true])::before { opacity: .5; }
+    .map button {
+      --pin: rgb(var(--v-theme-success));
+      &[data-state=offline] { --pin: rgb(var(--v-theme-error)); }
+      &[data-state=partial] { --pin: rgb(var(--v-theme-warning)); }
+      &::before {
+        position: relative; z-index: 1; pointer-events: auto;
+        width: 7px; height: 7px; background: var(--pin); border: 1.5px solid var(--ui-bg);
+        box-shadow: 0 0 0 4px color-mix(in srgb,var(--pin) 17%,transparent);
+        transition: transform var(--ui-duration) var(--ui-ease);
+      }
+      &[aria-pressed=true]::before { outline: 1px solid var(--ui-label); outline-offset: 2px; }
+    }
+  }
+
+  .monitor-page { --caption: var(--ui-secondary); --line: var(--ui-separator); }
+  .monitor-page .segments, .topology .segments { background: var(--ui-surface); }
+  .node-card, .fleet-node {
+    border-color: var(--ui-separator);
+    background: var(--ui-surface);
+    box-shadow: none;
+    &:hover, &:focus-within { border-color: color-mix(in srgb, var(--ui-accent) 45%, var(--ui-separator)); }
+    &.node-card--selected { border-color: var(--ui-accent); }
+  }
+  .status-badge { color: rgb(var(--v-theme-success)); }
+  .status-badge--off { color: rgb(var(--v-theme-error)); }
+  .node-card .info-row, .fleet-node__network, .server-location { color: var(--ui-secondary); }
+  .app-root .usage-bar {
+    --meter-color: #b5c8d4;
+    &:has(.usage-bar__fill--warning) { --meter-color: rgb(var(--v-theme-warning)); }
+    &:has(.usage-bar__fill--error) { --meter-color: rgb(var(--v-theme-error)); }
+    .usage-bar__head span, .usage-bar__detail { color: var(--ui-secondary); }
+    .usage-bar__head strong, .usage-bar__value { color: var(--meter-color); }
+    .usage-bar__track { height: 3px; border-radius: 1px; }
+    .usage-bar__fill:not(.usage-bar__fill--idle) { fill: var(--meter-color); transition: width var(--ui-duration) ease-out; }
+    .usage-bar__value { font-size: .75rem; }
+  }
+  .node-table thead, .fleet-controls { background: var(--ui-control); }
+  .node-table th { color: var(--ui-secondary); }
+  .node-table td, .node-table th { border-color: var(--ui-separator); }
+  .traffic-pair, .network-rates, .usage-bar__value, .usage-bar__detail, .usage-bar__head strong,
+  .server-location bdi, .fleet-node__network bdi, .topology .load, .topology .metrics strong {
+    font-family: var(--orbit-type); letter-spacing: -.025em;
+  }
+  .app-root .node-card .network-rates bdi .v-icon, .node-table .traffic-pair span .v-icon { color: var(--ui-tertiary); }
+  .node-table td.text-success { color: var(--ui-label) !important; }
+
+  .topology {
+    --tp-ok: rgb(var(--v-theme-success));
+    --tp-fail: rgb(var(--v-theme-error));
+    --tp-warn: rgb(var(--v-theme-warning));
+    .canvas { background-image: radial-gradient(circle, rgba(var(--v-theme-on-surface), .07) 1px, transparent 1px); background-size: 20px 20px; }
+    .node[aria-pressed=true] { border-color: var(--ui-accent); background: var(--ui-segment-fill); }
+    .lane:has(.highlighted) { background: rgba(var(--v-theme-primary), .025); }
+    .wire .highlighted path:not(.pulse) { stroke-width: 2.8; }
+    .metrics strong.warn { color: var(--tp-warn); }
+  }
+
+  @container (max-width: 1050px) {
+    .fleet-summary {
+      .counts { font-size: .8rem; }
+      .transfers { gap: 4px; }
+      .reading { font-size: clamp(.7rem,1.36cqi,.85rem); gap: 2px; }
+      .reading .v-icon { font-size: 13px !important; }
+      .map { flex-basis: 40%; }
+    }
+  }
+  @container (max-width: 745px) {
+    .fleet-summary {
+      .counts { font-size: .78rem; column-gap: 14px; }
+      .counts > div + div::before { inset-inline-start: -9px; }
+      .counts + .transfers { margin-top: 15px; padding-top: 12px; }
+      .reading { font-size: clamp(.67rem,3.25cqi,.95rem); }
+      .reading + .reading { font-size: clamp(.65rem,3cqi,.85rem); }
+    }
+  }
+  @container (max-width: 359px) {
+    .fleet-summary .counts {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      > div { justify-content: flex-start; }
+      > div::before { display: none; }
+    }
+  }
+  @media(max-width: 790px) {
+    .fleet-summary {
+      display: grid;
+      grid-template-columns: minmax(0,1fr);
+      gap: 10px;
+      padding-block: 0 12px;
+      .metrics { display: contents; }
+      .fleet-title { margin: 0; }
+      .map { display: block; width: min(90%, 340px); justify-self: center; }
+      .map button::before { width: 5px; height: 5px; border-width: 1px; box-shadow: 0 0 0 2px color-mix(in srgb,var(--pin) 18%,transparent); }
+      .transfers { order: 1; }
+      .counts + .transfers { margin: 0; padding-top: 10px; }
+    }
+  }
+  @media (prefers-contrast: more) {
+    --ui-separator: #647787;
+    --ui-secondary: var(--ui-label);
+    .fleet-summary .map::before { background: var(--ui-label); }
+  }
+}
