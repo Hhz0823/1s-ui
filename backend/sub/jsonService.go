@@ -80,6 +80,11 @@ func (j *JsonService) GetJson(subId string, format string) (*string, []string, e
 		return nil, nil, ErrNoSingBoxNodes
 	}
 
+	used := map[string]bool{"auto": true, "proxy": true, "direct": true}
+	for i, tag := range *outTags {
+		name := uniqueTag(tag, used)
+		(*outTags)[i], (*outbounds)[i]["tag"] = name, name
+	}
 	j.addDefaultOutbounds(outbounds, outTags)
 
 	err = json.Unmarshal([]byte(defaultJson), &jsonConfig)
@@ -149,15 +154,11 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 	if err != nil {
 		return nil, nil, err
 	}
-	var xrayLinks []string
+	var shareLinks []string
 	for _, inData := range inbounds {
-		if inData.RuntimeCore() == model.CoreTypeXray {
-			// An Xray inbound has no sing-box outbound of its own, but its
-			// share links often do; they are converted below.
-			xrayLinks = append(xrayLinks, links[inData.Tag]...)
-			continue
-		}
-		if len(inData.OutJson) < 5 {
+		// Legacy relay pools store only the user's share link, like Xray inbounds.
+		if inData.RuntimeCore() == model.CoreTypeXray || len(inData.OutJson) < 5 {
+			shareLinks = append(shareLinks, links[inData.Tag]...)
 			continue
 		}
 		var outbound map[string]interface{}
@@ -261,7 +262,7 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 	for _, tag := range outTags {
 		used[tag] = true
 	}
-	for _, uri := range xrayLinks {
+	for _, uri := range shareLinks {
 		outbound, tag, err := util.GetOutbound(uri, 0)
 		if err != nil || tag == "" {
 			continue

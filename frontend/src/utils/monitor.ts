@@ -1,3 +1,4 @@
+import type { Graph } from './topology'
 import type { AgentNode, AgentUsage } from '@/types/agents'
 
 // Formatting and display helpers shared by the server monitor pages.
@@ -228,7 +229,89 @@ export function latestInboundChecks(items: InboundCheck[], source: number) {
   return checks
 }
 
+export const nextBillingDate = (node:AgentNode) =>
+  Math.min(node.expire_at || Number.MAX_SAFE_INTEGER, node.next_due_at || Number.MAX_SAFE_INTEGER)
+
 export const serverNeedsAttention = (node: AgentNode) => !node.online ||
   [node.report.cpu_percent, usagePercent(node.report.memory), usagePercent(node.report.disk), trafficPercent(node)]
     .some(value => (value ?? 0) >= 90) ||
-  Boolean(node.expire_at && node.expire_at * 1000 - Date.now() < 7 * 86400000)
+  nextBillingDate(node) * 1000 - Date.now() < 7 * 86400000
+
+export type Probe = {
+  ok: boolean
+  time: number
+  connect_ms: number
+  handshake_ms: number
+  tls_ms: number
+  ttfb_ms: number
+  latency_ms: number
+  status: number
+  exit_ip?: string
+  country?: string
+  stage?: string
+  error?: string
+}
+
+export type Monitor = {
+  id: number
+  name: string
+  type: string
+  protocol?: string
+  node_server_id?: number
+  node_inbound_id?: number
+  node_server_name?: string
+  host: string
+  port: number
+  username: string
+  has_password: boolean
+  target: string
+  server_id: number
+  server_name: string
+  interval: number
+  enabled: boolean
+  status: string
+  last?: Probe
+  uptime: number
+  avg_latency: number
+  checks: number
+  recent: { time: number, ok: boolean, latency_ms: number, stage?: string }[]
+}
+
+// The checking server owns the sample. A linked inbound may live on a different server.
+export function socksByServer(items: Monitor[], now = Date.now() / 1000) {
+  const rows = new Map<number, Monitor[]>()
+  for (const m of items) {
+    if (m.type !== 'socks5' || !m.server_id) continue
+    const group = rows.get(m.server_id) ?? []
+    const stale = m.last && now - m.last.time > 2 * m.interval + 15
+    group.push(stale && m.status !== 'paused' ? { ...m, status: 'stale' } : m)
+    rows.set(m.server_id, group)
+  }
+  return rows
+}
+
+// v1.8.5 encodes pool and inbound IDs in the path. Use the configured endpoint,
+// never the observed egress IP, which can be shared by different SOCKS servers.
+export function inboundSocks(graph: Graph | undefined, server: number, checks: Monitor[] = []) {
+  const rows = new Map<number, Monitor[]>()
+  if (!graph || !checks.length) return rows
+  for (const path of graph.paths) {
+    if (path.kind !== 'pool' || path.nodes[1] !== 'server:' + server) continue
+    const exit = graph.nodes[path.nodes[2]]
+    const id = Number(path.id.split(':').at(-1))
+    if (!id || exit?.protocol !== 'SOCKS5') continue
+    const matched = checks.filter(m => m.server_id === server && m.type === 'socks5' &&
+      (m.host.includes(':') ? '[' + m.host + ']' : m.host) + ':' + m.port === exit.label)
+    if (matched.length) rows.set(id, matched)
+  }
+  return rows
+}
+
+export function renewalLink(value?:string) {
+  const text=value?.trim() || ''
+  if (!/^https?:\/\//i.test(text) || /[\s\\]/.test(text)) return ''
+  try {
+    const url=new URL(text)
+    return url.username || url.password ? '' : url.href
+  } catch { return '' }
+}

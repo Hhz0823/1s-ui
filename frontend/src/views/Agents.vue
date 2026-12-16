@@ -8,6 +8,7 @@
         <template v-if="!enroll.pairURL">
           <v-text-field v-model="pairName" :label="$t('agent.name')" maxlength="80" autocomplete="off"/>
           <v-text-field v-model="pairBase" :label="$t('installFlow.panel')" dir="ltr" :hint="$t('installFlow.reachable')" persistent-hint/>
+          <MonthlyFields :meta="enroll.meta" v-model:limit="enroll.trafficLimitGiB" class="mb-3" />
           <v-alert v-if="localBase" type="warning" variant="tonal" density="compact" class="mb-3">{{ $t('installFlow.loopback') }}</v-alert>
           <v-progress-linear v-if="enroll.apiLoading" indeterminate color="primary" class="mb-3" />
           <v-btn v-else color="primary" variant="flat" block prepend-icon="mdi-link-variant" :disabled="!pairName.trim() || !reachableBase" @click="createEnrollmentAPI">
@@ -119,13 +120,9 @@
             <v-text-field v-model="edit.meta.currency" :label="$t('monitor.currency')" maxlength="8" hide-details class="currency-field" />
             <v-select v-model="edit.meta.billing_cycle" :items="cycleOptions" item-title="title" item-value="value" :label="$t('monitor.billingCycle')" hide-details />
           </div>
-          <v-text-field v-model="edit.expireDate" type="date" :label="$t('monitor.expireAt')" :hint="$t('monitor.expireHint')" persistent-hint clearable />
+          <v-text-field v-model="edit.expireDate" type="date" :label="$t('net.oneExpiry')" :hint="$t('monitor.expireHint')" persistent-hint clearable />
           <v-text-field v-model.number="edit.meta.sort_weight" type="number" :label="$t('monitor.sortWeight')" :hint="$t('monitor.sortWeightHint')" persistent-hint />
-          <v-text-field v-model.number="edit.trafficLimitGiB" type="number" min="0" :label="$t('monitor.trafficLimit')" suffix="GiB" :hint="$t('monitor.trafficLimitHint')" persistent-hint />
-          <div class="edit-pair">
-            <v-select v-model="edit.meta.traffic_limit_type" :items="limitTypeOptions" item-title="title" item-value="value" :label="$t('monitor.limitType')" hide-details />
-            <v-text-field v-model.number="edit.meta.traffic_reset_day" type="number" min="1" max="28" :label="$t('monitor.resetDay')" hide-details class="reset-field" />
-          </div>
+          <MonthlyFields :meta="edit.meta" v-model:limit="edit.trafficLimitGiB" class="span-2" />
           <v-text-field v-model="edit.meta.remark" :label="$t('monitor.remark')" maxlength="255" hide-details class="span-2" />
         </div>
       </v-card-text>
@@ -167,6 +164,7 @@
   </v-dialog>
 
   <section class="monitor-page">
+    <FleetTabs v-if="canControl" />
     <header class="monitor-heading">
       <div class="monitor-title">
         <h1>{{ $t('pages.agents') }}</h1>
@@ -327,51 +325,54 @@
         </header>
         <ServerLocation :node="node" hide-flag />
         <div class="node-card__body">
+          <SocksChecks :checks="socks.get(node.id)" :online="node.online" />
           <div class="usage-stack">
             <UsageBar label="CPU" :value="node.online ? node.report.cpu_percent : undefined" :detail="node.report.cpu_cores ? $t('monitor.coresN', { n: node.report.cpu_cores }) : ''" />
             <UsageBar metric="memory" :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
             <UsageBar metric="disk" :label="$t('agent.disk')" :value="node.online ? usagePercent(node.report.disk) : undefined" :detail="usageText(node.report.disk)" />
           </div>
-          <template v-if="node.traffic_limit">
-            <UsageBar :label="$t('monitor.periodTraffic')" :value="trafficPercent(node)" />
-            <div class="info-row info-row--sub">
-              <span dir="ltr">↑ {{ bytes(node.traffic?.sent) }} ↓ {{ bytes(node.traffic?.recv) }}</span>
-              <span dir="ltr">{{ limitTypeLabel(node.traffic_limit_type) }}({{ bytes(node.traffic_limit) }})</span>
+          <div class="node-runtime">
+            <template v-if="node.traffic_limit">
+              <UsageBar :label="$t('topo.monthUse')" :value="trafficPercent(node)" :text="bytes(trafficUsed(node))+' / '+bytes(node.traffic_limit)" />
+              <div class="info-row info-row--sub">
+                <span dir="ltr">↑ {{ bytes(node.traffic?.sent) }} ↓ {{ bytes(node.traffic?.recv) }}</span>
+                <span dir="ltr">{{ limitTypeLabel(node.traffic_limit_type) }}({{ bytes(node.traffic_limit) }})</span>
+              </div>
+            </template>
+            <div class="network-rates">
+              <bdi :title="$t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="15" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</bdi>
+              <bdi :title="$t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="15" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</bdi>
+              <bdi :class="latencyClass(node)" :title="$t('monitor.pingHint')">Ping {{ latencyLabel(node) }}</bdi>
             </div>
-          </template>
-          <div class="network-rates">
-            <bdi :title="$t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="15" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</bdi>
-            <bdi :title="$t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="15" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</bdi>
-            <bdi :class="latencyClass(node)" :title="$t('agent.latency')"><v-icon icon="mdi-signal" size="14" />{{ latencyLabel(node) }}</bdi>
+            <div class="info-row specs">
+              <span><v-icon :icon="osIcon(node)" size="15" /> {{ osName(node) || '—' }} {{ node.report.arch }}</span>
+              <span :title="$t('agent.uptime')">{{ node.online ? uptimeText(node.report.uptime, t) : '—' }}</span>
+            </div>
+            <div class="node-footer" @click.stop>
+              <PriceTags :node="node" />
+              <button type="button" :aria-expanded="expanded.includes(node.id)" :aria-label="$t('ops.more') + ' · ' + node.name" @click="toggleExpand(node.id)">
+                <v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18"/>
+              </button>
+            </div>
+            <template v-if="expanded.includes(node.id)">
+              <div class="info-row">
+                <span>{{ $t('monitor.totalTraffic') }}</span>
+                <strong dir="ltr">↓ {{ bytes(node.report.network?.recv) }} ↑ {{ bytes(node.report.network?.sent) }}</strong>
+              </div>
+              <div class="info-row">
+                <span>{{ $t('monitor.loadConns') }}</span>
+                <strong dir="ltr">{{ node.online ? loadText(node) : '—' }}</strong>
+              </div>
+              <div class="info-row">
+                <span>{{ $t('monitor.pingProxy') }}</span>
+                <strong class="core-badges">
+                  <span dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</span>
+                  <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.singbox_running }">sing-box</span>
+                  <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.xray_running }">Xray</span>
+                </strong>
+              </div>
+            </template>
           </div>
-          <div class="info-row specs">
-            <span><v-icon :icon="osIcon(node)" size="15" /> {{ osName(node) || '—' }} {{ node.report.arch }}</span>
-            <span :title="$t('agent.uptime')">{{ node.online ? uptimeText(node.report.uptime, t) : '—' }}</span>
-          </div>
-          <div class="node-footer" @click.stop>
-            <PriceTags :node="node" />
-            <button type="button" :aria-expanded="expanded.includes(node.id)" :aria-label="$t('ops.more') + ' · ' + node.name" @click="toggleExpand(node.id)">
-              <v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18"/>
-            </button>
-          </div>
-          <template v-if="expanded.includes(node.id)">
-            <div class="info-row">
-              <span>{{ $t('monitor.totalTraffic') }}</span>
-              <strong dir="ltr">↓ {{ bytes(node.report.network?.recv) }} ↑ {{ bytes(node.report.network?.sent) }}</strong>
-            </div>
-            <div class="info-row">
-              <span>{{ $t('monitor.loadConns') }}</span>
-              <strong dir="ltr">{{ node.online ? loadText(node) : '—' }}</strong>
-            </div>
-            <div class="info-row">
-              <span>{{ $t('monitor.pingProxy') }}</span>
-              <strong class="core-badges">
-                <span dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</span>
-                <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.singbox_running }">sing-box</span>
-                <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.xray_running }">Xray</span>
-              </strong>
-            </div>
-          </template>
         </div>
       </article>
     </div>
@@ -403,6 +404,7 @@
                 <div class="table-name">
                   <strong :title="node.name">{{ node.name }}</strong>
                   <ServerLocation :node="node" />
+                  <SocksChecks :checks="socks.get(node.id)" :online="node.online" />
                   <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
                 </div>
               </td>
@@ -461,19 +463,24 @@ import { useI18n } from 'vue-i18n'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
 import Data from '@/store/modules/data'
-import type { AgentNode, AgentNodeMeta, TrafficLimitType } from '@/types/agents'
+import type { AgentNode, AgentNodeMeta } from '@/types/agents'
 import { copyText } from '@/utils/clipboard'
 import { fetchBackendObject as api, resolveFrontendUrl } from '@/utils/backend'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
+import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import { useSocksChecks } from '@/utils/inboundChecks'
+import FleetTabs from '@/components/monitor/FleetTabs.vue'
+import MonthlyFields from '@/components/monitor/MonthlyFields.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
   billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, maxGridColumns, monitorAddresses, monitorGridColumns,
-  monitorRegions, osIcon, osName, publicHostForSave, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  monitorRegions, nextBillingDate, osIcon, osName, publicHostForSave, renewalLink, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 const { t, locale } = useI18n()
+const { socks, refreshSocks } = useSocksChecks()
 const router = useRouter(), route=useRoute()
 const pairName=ref(''), pairBase=ref(''), pairID=ref(0)
 const reachableBase=computed(()=>{try{const u=new URL(pairBase.value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}})
@@ -533,9 +540,10 @@ const saveGroup = () => writePref('monitorGroup', selectedGroup.value)
 
 const defaultMeta = (): AgentNodeMeta => ({
   group: '', tags: '', region: '', remark: '', price: 0, currency: '', billing_cycle: 30, expire_at: 0,
+  monthly_due_day:0, monthly_due_time:'23:59', renewal_url:'',
   sort_weight: 0, traffic_limit: 0, traffic_limit_type: 'sum', traffic_reset_day: 1,
 })
-const enroll = reactive({ visible: false, apiLoading: false, pairURL: '', pairExpiresAt: 0, command: '', managedCommand: '', cnManagedCommand: '' })
+const enroll = reactive({ meta:defaultMeta(), trafficLimitGiB:0, visible: false, apiLoading: false, pairURL: '', pairExpiresAt: 0, command: '', managedCommand: '', cnManagedCommand: '' })
 const emptyKeyCommands = () => ({
   command: '', nas_command: '', cn_command: '', cn_nas_command: '',
   client_command: '', client_nas_command: '', cn_client_command: '', cn_client_nas_command: '',
@@ -625,7 +633,7 @@ const sortOptions = computed(() => [
   { title: t('monitor.upSpeed'), value: 'upload' },
   { title: t('monitor.downSpeed'), value: 'download' },
   { title: t('monitor.periodTraffic'), value: 'period' },
-  { title: t('monitor.expireAt'), value: 'expire' },
+  { title: t('net.nextBill'), value: 'expire' },
 ])
 const tableColumns = computed(() => [
   { key: 'name', title: t('agent.name'), class: 'col-name' },
@@ -676,7 +684,7 @@ const filteredNodes = computed(() => {
       case 'totalDown': return Number(node.report.network?.recv || 0)
       case 'period': return trafficUsed(node)
       case 'price': return Number(node.price || 0)
-      case 'expire': return node.expire_at || Number.MAX_SAFE_INTEGER
+      case 'expire': return nextBillingDate(node)
       default: return Number(node.sort_weight || 0) * 1e9 + node.id
     }
   }
@@ -696,13 +704,13 @@ const summaryText = computed(() => {
 })
 
 const cycleOptions = computed(() => billingCycles.map(days => ({ value: days, title: t(`monitor.cycle.${cycleKey(days)}`) })))
-const limitTypeOptions = computed(() => (['sum', 'max', 'min', 'up', 'down'] as TrafficLimitType[]).map(value => ({ value, title: t(`monitor.limit.${value}`) })))
 const limitTypeLabel = (value?: string) => t(`monitor.limit.${value || 'sum'}`)
 
 const loadNodes = async () => {
   if (!controllerMode.value.enabled || loading.value) return
   loading.value = true
   try {
+    void refreshSocks()
     nodes.value = await api('api/agents') || []
     loaded.value = true
     if (region.value && !regions.value.some(r => r.code === region.value)) region.value = ''
@@ -724,7 +732,7 @@ const handleKey = (event: KeyboardEvent) => {
 const openEnrollment = () => {
   if (!controllerMode.value.enabled) return push.error({ message: i18n.global.t('agent.controllerDisabledHint') })
   if (!serverMonitoringAvailable.value) return push.error({ message: serverRequirementText.value })
-  Object.assign(enroll, { visible: true, apiLoading: false, pairURL: '', pairExpiresAt: 0, command: '', managedCommand: '', cnManagedCommand: '' })
+  Object.assign(enroll, { meta:defaultMeta(), trafficLimitGiB:0, visible: true, apiLoading: false, pairURL: '', pairExpiresAt: 0, command: '', managedCommand: '', cnManagedCommand: '' })
   pairID.value=0
   pairName.value=typeof route.query.lan === 'string' ? route.query.lan.slice(0,80) : ''
   pairBase.value=resolveFrontendUrl()
@@ -766,10 +774,18 @@ const monitorEnrollment = computed(() => controllerMode.value.monitor_only)
 const primaryCommand = computed(() => monitorEnrollment.value ? enroll.command : enroll.managedCommand)
 const pairedOnline = computed(() => nodes.value.some(node => node.id === pairID.value && node.online))
 const closeEnrollment = () => { enroll.visible = false; if (enroll.pairURL) void loadNodes() }
+function billingMeta(meta:AgentNodeMeta,limit:number) {
+  const reset=Number(meta.traffic_reset_day)
+  const bytes=Math.round(Number(limit)*1024**3)
+  if(!Number.isSafeInteger(bytes)||bytes<0||!Number.isInteger(reset)||reset<1||reset>31) throw new Error(t('topo.invalidBill'))
+  if(meta.renewal_url && !renewalLink(meta.renewal_url)) throw new Error(t('topo.badSite'))
+  if(meta.monthly_due_day&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(meta.monthly_due_time)) throw new Error(t('topo.badClock'))
+  return {...meta,traffic_limit:bytes,traffic_reset_day:reset,monthly_due_time:meta.monthly_due_day?meta.monthly_due_time:''}
+}
 const createEnrollmentAPI = async () => {
   enroll.apiLoading = true
   try {
-    const result = await api('api/agents', { method:'POST', body:JSON.stringify({name:pairName.value.trim(),panel_url:pairBase.value.trim()}) });pairID.value=Number(result.node?.id)||0
+    const result = await api('api/agents', { method:'POST', body:JSON.stringify({name:pairName.value.trim(),panel_url:pairBase.value.trim(),meta:billingMeta(enroll.meta,enroll.trafficLimitGiB)}) });pairID.value=Number(result.node?.id)||0
     enroll.pairURL = result.simple_address || result.connect_url || ''
     enroll.pairExpiresAt = Number(result.pair_expires_at || 0)
     enroll.command = result.command || ''
@@ -854,24 +870,23 @@ const openEdit = (node: AgentNode) => {
   for (const key of Object.keys(meta) as (keyof AgentNodeMeta)[]) {
     if (node[key] != null) (meta as any)[key] = node[key]
   }
+  if (!meta.monthly_due_time) meta.monthly_due_time='23:59'
   if (!meta.billing_cycle) meta.billing_cycle = 30
   Object.assign(edit, {
     visible: true, loading: false, id: node.id, name: node.name, originalHost: node.public_host || '',
     publicHost: maskedAddress(node.public_host) || node.public_host || '', meta,
-    expireDate: toDateInput(node.expire_at), trafficLimitGiB: node.traffic_limit ? +(node.traffic_limit / 1024 ** 3).toFixed(2) : 0,
+    expireDate: toDateInput(node.expire_at), trafficLimitGiB: node.traffic_limit ? node.traffic_limit / 1024 ** 3 : 0,
   })
 }
 const saveNode = async () => {
   edit.loading = true
   try {
     const meta: AgentNodeMeta = {
-      ...edit.meta,
+      ...billingMeta(edit.meta,edit.trafficLimitGiB),
       price: Number(edit.meta.price) || 0,
       sort_weight: Math.trunc(Number(edit.meta.sort_weight) || 0),
-      traffic_reset_day: Math.trunc(Number(edit.meta.traffic_reset_day) || 1),
       // Expiry is the end of the chosen local day.
       expire_at: edit.expireDate ? Math.floor(new Date(`${edit.expireDate}T23:59:59`).getTime() / 1000) : 0,
-      traffic_limit: Math.max(0, Math.round((Number(edit.trafficLimitGiB) || 0) * 1024 ** 3)),
     }
     const public_host = publicHostForSave(edit.publicHost, edit.originalHost)
     if (public_host === undefined) throw new Error(t('review.invalidIP'))
@@ -941,7 +956,11 @@ const copy = async (value: string) => {
 }
 
 onMounted(() => {
-  void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{if((route.query.join==='relay' || route.query.join==='server') && controllerMode.value.enabled) openEnrollment()})
+  void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{
+    if((route.query.join==='relay' || route.query.join==='server') && controllerMode.value.enabled) openEnrollment()
+    const node=nodes.value.find(n=>n.id===Number(route.query.billing))
+    if(node) openEdit(node)
+  })
   document.addEventListener('visibilitychange', handleVisibilityChange)
   document.addEventListener('keydown', handleKey)
   refreshTimer = window.setInterval(() => { if (!document.hidden) void loadNodes() }, 5000)
@@ -1016,7 +1035,7 @@ onBeforeUnmount(() => {
 .empty-state button { padding: 8px; }
 
 :global(.app-page:has(.monitor-page .node-grid--wide)) { width: 100%; max-width: 1920px !important; }
-.node-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 15px; align-items: start; }
+.node-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 15px; align-items: start; }
 .node-grid--fixed { grid-template-columns: repeat(var(--columns), minmax(min(170px, 100%), 1fr)); overflow-x: auto; gap: 12px; }
 .node-grid--wide .node-card { padding-inline: 13px; }
 .node-card {
@@ -1046,6 +1065,7 @@ onBeforeUnmount(() => {
 .status-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--v-theme-success)); }
 .status-badge--off::before { background: rgb(var(--v-theme-error)); }
 .node-card :deep(.server-location) { flex-wrap: nowrap; color: var(--caption); font-size: .775rem; }
+.node-runtime { display: grid; gap: 10px; min-width: 0; align-content: start; }
 .node-card__body { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
 .usage-stack { display: grid; gap: 10px; margin-block: 7px 3px; }
 .usage-stack :deep(.usage-bar) { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; align-items: baseline; font-size: .8rem; }
@@ -1112,7 +1132,6 @@ onBeforeUnmount(() => {
 .edit-grid .span-2 { grid-column: 1 / -1; }
 .edit-pair { display: flex; gap: 8px; align-items: flex-start; }
 .currency-field { flex: 0 0 90px; }
-.reset-field { flex: 0 0 110px; }
 .flag-preview { min-width: 1.2em; font-size: 1.1rem; }
 
 @media(max-width: 1140px) {
@@ -1171,4 +1190,27 @@ onBeforeUnmount(() => {
   .node-footer button, .col-expand button { min-width: 40px; min-height: 40px; }
   .monitor-page .node-card__status .v-btn--icon { margin-block: -6px; }
 }
+
+/* Let the card adapt to the actual space left by the drawer and grid setting. */
+@container (min-width: 550px) {
+  .node-card__body { grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 24px; align-items: start; border-top: 1px solid var(--line); padding-top: 14px; }
+  .node-card :deep(.server-location) { justify-content:flex-start; gap:14px; }
+  .node-card__body .usage-stack { margin:0; gap:14px; }
+  .node-runtime .network-rates { border:0; padding:0; }
+  .node-card__body :deep(.downstream) { grid-column:2; grid-row:1 / span 2; padding:0 0 0 20px; border:0; border-inline-start: 1px solid var(--line); }
+  .node-runtime { row-gap:12px; }
+}
+@container (min-width: 925px) {
+  .node-card__body:has(.downstream) { grid-template-columns: 1.15fr 1fr 1.25fr; align-items:stretch; }
+  .node-card__body :deep(.downstream) { grid-column:3; grid-row:1; }
+  .node-card__body .usage-stack { align-content:start; gap:18px; }
+  .node-card__body .node-runtime { border-inline-start:1px solid var(--line); padding-inline-start:22px; }
+  .node-runtime :is(.network-rates,.info-row) { font-size:.86rem; }
+  .node-footer { margin-top:0; }
+}
+@media(max-width:480px) {
+  .heading-actions .v-btn :deep(.v-btn__prepend) { display:none }
+  .heading-actions .v-btn:not(.v-btn--icon) { padding-inline:6px !important; }
+}
+
 </style>

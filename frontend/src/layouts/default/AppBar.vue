@@ -3,7 +3,7 @@
     <template #prepend>
       <router-link v-if="isMobile || menuPosition === 'top'" to="/" class="nav-brand">
         <span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" size="19" /></span>
-        <span>1S-UI <small class="product-type">{{ workspaceBadge }}</small></span>
+        <span>1S-UI <small class="product-type">{{ panelName || workspaceBadge }}</small></span>
       </router-link>
     </template>
 
@@ -148,11 +148,12 @@ const groups = useMenuGroups()
 const trail = computed(() => menuTrail(route.path, groups.value))
 const activePath = computed(() => trail.value.item?.path)
 const crumbGroup = computed(() => route.path === '/' ? '' : trail.value.group?.label)
+const panelName = window.__SUI_CONFIG__?.panelName
 const workspaceBadge = computed(() => Data().controllerMode.configured === 'commerce' ? t('workspace.commerce') : Data().controllerMode.monitor_only ? t('workspace.fleet') : 'SD-WAN')
 const mainPaths = computed(() => new Set(Data().controllerMode.configured === 'commerce'
   ? ['/', '/agents', '/outbounds'] : primaryPages(Data().controllerMode.profile)))
 const mobileLabels: Record<string, string> = {
-  '/sdwan/domains':'dnsSteer.title', '/sdwan/landings':'net.mobileExits', '/sdwan/relays':'net.mobileRelays',
+  '/sdwan/domains':'dnsSteer.title', '/sdwan/landings':'net.mobileRouting', '/sdwan/relays':'net.mobileRelays',
   '/agents': 'ops.mobileServers',
   '/proxy-monitors': 'ops.mobileMonitor',
 }

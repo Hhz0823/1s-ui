@@ -20,7 +20,7 @@
           <svg class="wire" viewBox="0 0 72 112" preserveAspectRatio="none" aria-hidden="true"><path :d="drawTwo?'M0 56 H14 C39 56 31 27 55 27 H72 M14 56 C39 56 31 85 55 85 H72':'M0 56H72'"/></svg>
           <div class="map-middle">
             <div v-for="r in mapRelays" :key="r.node_id" class="map-relay">
-              <v-icon icon="mdi-server-network" size="17"/><div><strong dir="auto">{{ r.name }}</strong><small>{{ r.rtt!=null ? r.rtt+' ms' : $t('net.noRTT') }}</small></div>
+              <v-icon icon="mdi-server-network" size="17"/><div><strong dir="auto">{{ r.name }}</strong><small>{{ r.rtt!=null ? (state.settings.mode==='split'?'TCP ':'')+r.rtt+' ms' : $t('net.noRTT') }}</small></div>
             </div>
             <template v-if="!mapRelays.length"><div v-for="n in [1,2]" :key="n" class="map-relay map-placeholder"><v-icon icon="mdi-server-outline" size="17"/><div><strong>{{ $t('net.relaySlot',{n}) }}</strong><small>{{ $t('net.notJoined') }}</small></div></div></template>
           </div>
@@ -32,10 +32,10 @@
 
       <section class="launch-card">
         <template v-if="binding && state.settings.enabled && rows.some(r=>r.rtt!=null)">
-          <span class="panel-kicker"><v-icon icon="mdi-speedometer" size="17" aria-hidden="true"/></span><h2>{{ $t('net.rank') }}</h2>
-          <p class="rank-note">{{ $t('net.rankHint') }}</p>
+          <span class="panel-kicker"><v-icon icon="mdi-speedometer" size="17" aria-hidden="true"/></span><h2>{{ $t(state.settings.mode==='split'?'net.tcpRank':'net.rank') }}</h2>
+          <p class="rank-note">{{ $t(state.settings.mode==='split'?'net.tcpNote':'net.rankHint') }}</p>
           <ol class="ranked"><li v-for="(r,i) in rows.slice(0,3)" :key="r.node_id">
-            <span class="step-badge">{{ i+1 }}</span><div><strong dir="auto">{{ r.name }}</strong><small>{{ $t('net.'+(r.rtt==null?'unmeasured':r.active!=null && r.active>=state.settings.relay_limit?'atCapacity':'available')) }}</small></div><b>{{ r.rtt!=null?r.rtt+' ms':'—' }}</b>
+            <span class="step-badge">{{ i+1 }}</span><div><strong dir="auto">{{ r.name }}</strong><small>{{ $t('net.'+landingStatus(state,binding.outbound_id,r.node_id)) }}</small></div><b>{{ r.rtt!=null?r.rtt+' ms':'—' }}</b>
           </li></ol>
         </template><template v-else><span class="panel-kicker"><v-icon icon="mdi-tune-variant" size="17" aria-hidden="true"/></span><h2>{{ $t('net.setup') }}</h2>
         <ol><li v-for="(s,i) in steps" :key="s.to"><router-link :to="s.to">

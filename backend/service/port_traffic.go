@@ -24,6 +24,7 @@ type PortTrafficItem struct {
 	Listen        string `json:"listen"`
 	Port          int    `json:"port"`
 	Online        bool   `json:"online"`
+	Listening     *bool  `json:"listening,omitempty"`
 	Supported     bool   `json:"supported"`
 	UploadBPS     int64  `json:"upload_bps"`
 	DownloadBPS   int64  `json:"download_bps"`
@@ -110,6 +111,10 @@ func (s *PortTrafficService) GetPortTraffic() (*PortTrafficResponse, error) {
 			TrafficLimit: inbound.TrafficLimit, TrafficResetDay: inbound.TrafficResetDay,
 			TrafficUsed: inbound.TrafficUsed + current.UploadPending + current.DownloadPending,
 			IPLimit:     inbound.IPLimit, ActiveIPs: activeIPs[inbound.Tag],
+		}
+		if item.Supported {
+			listening := corePtr != nil && corePtr.HasInbound(inbound.Tag)
+			item.Listening = &listening
 		}
 		periodStart := trafficPeriodStart(now, inbound.TrafficResetDay)
 		if inbound.TrafficPeriodStart < periodStart.Unix() {

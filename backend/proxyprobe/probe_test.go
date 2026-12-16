@@ -1,6 +1,7 @@
 package proxyprobe
 
 import (
+	"bufio"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -256,6 +257,29 @@ func TestParseLink(t *testing.T) {
 	for _, bad := range []string{"", "vmess://abc", "https://u:p@h:443", "socks5://h", "1.2.3.4", "a:b:c", "h:99999"} {
 		if _, _, err := ParseLink(bad); err == nil {
 			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
+func TestSOCKS5GreetingMatchesOutbound(t *testing.T) {
+	for _, tc := range []struct {
+		username, password string
+		method             byte
+	}{{"demo", "test", 2}, {"", "", 0}} {
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer client.Close()
+			_, _ = socks5Connect(client, bufio.NewReader(client), tc.username, tc.password, "example.com", "443")
+		}()
+		_ = server.SetReadDeadline(time.Now().Add(time.Second))
+		var hello [3]byte
+		_, err := io.ReadFull(server, hello[:])
+		server.Close()
+		<-done
+		if err != nil || hello != [3]byte{5, 1, tc.method} {
+			t.Fatalf("SOCKS5 method %d: got %x, err %v", tc.method, hello, err)
 		}
 	}
 }

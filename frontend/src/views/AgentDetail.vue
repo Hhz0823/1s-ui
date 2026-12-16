@@ -77,6 +77,7 @@
       <v-alert v-else-if="errorMessage" type="error" variant="tonal">{{ errorMessage }}</v-alert>
 
       <template v-if="node">
+        <SocksChecks class="detail-socks" :checks="socks.get(node.id)" :online="node.online" />
         <section class="details-card">
           <div v-for="item in details" :key="item.label" class="details-item" :class="{ 'details-item--wide': item.wide }">
             <span>{{ item.label }}</span>
@@ -224,6 +225,8 @@ import PortTraffic from '@/components/PortTraffic.vue'
 import RelaySpeedtest from '@/components/RelaySpeedtest.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
+import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import { useSocksChecks } from '@/utils/inboundChecks'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
   bytes, ewma, flagEmoji, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
@@ -231,6 +234,7 @@ import {
 
 
 const { t } = useI18n()
+const { socks, refreshSocks } = useSocksChecks()
 const route = useRoute()
 const router = useRouter()
 const theme = useTheme()
@@ -274,6 +278,7 @@ const loadNode = async (silent = true) => {
   loading.value = true
   const id = nodeId.value
   try {
+    void refreshSocks()
     const result = await api(`api/agents/${id}`)
     if (id === nodeId.value) node.value = result
     errorMessage.value = ''
@@ -630,6 +635,7 @@ onBeforeUnmount(() => {
 .details-item > strong { font-size: 0.86rem; font-weight: 400; color: rgba(var(--v-theme-on-surface), 0.78); word-break: break-word; }
 .details-item > small { font-size: 0.72rem; color: rgba(var(--v-theme-on-surface), 0.55); }
 
+.detail-socks { padding: 10px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .live-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 14px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .live-fact { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; }
 .live-fact > span { color: rgba(var(--v-theme-on-surface), 0.6); }
@@ -670,7 +676,7 @@ onBeforeUnmount(() => {
 @media (max-width: 1100px) {
   .chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .detail-header { grid-template-columns: 40px minmax(0, 1fr); }
   .detail-actions { grid-column: 1 / -1; justify-content: center; }
   .live-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

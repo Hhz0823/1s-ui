@@ -199,7 +199,7 @@ const severityRank: Record<string, number> = { error: 0, warning: 1, info: 2 }
 const sortedAdvice = computed(() => [...(report.value?.advice ?? [])].sort((a: any, b: any) => (severityRank[a.severity] ?? 3) - (severityRank[b.severity] ?? 3)))
 const pathRows = computed(() => (report.value?.nodes ?? []).flatMap((node: any) => (node.paths ?? []).map((path: any) => ({ node, path }))))
 
-const protocolNames: Record<string, string> = { reality: 'Reality', hysteria2: 'Hysteria2', shadowsocks: 'SS2022' }
+const protocolNames: Record<string, string> = { naive:'Naive HTTPS', reality: 'Reality', hysteria2: 'Hysteria2', shadowsocks: 'SS2022' }
 const protocolName = (value: string) => protocolNames[value] ?? value
 const prettyProtocols = (value?: string) => (value || '').split('+').filter(Boolean).map(protocolName).join(' + ') || '-'
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/urltest"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/protocol/group"
 	M "github.com/sagernet/sing/common/metadata"
@@ -22,19 +24,26 @@ import (
 const RelayBalanceType = "sdwan-relays"
 
 type RelayCandidate struct {
-	Tag   string `json:"tag"`
-	Relay uint   `json:"relay"`
+	Tag     string `json:"tag"`
+	Relay   uint   `json:"relay"`
+	Network string `json:"network,omitempty"`
 }
 type RelayBalanceOptions struct {
-	Paths    []RelayCandidate `json:"paths"`
-	URL      string           `json:"url"`
-	Interval int              `json:"interval"`
-	Limit    int              `json:"limit"`
+	Paths       []RelayCandidate `json:"paths"`
+	URL         string           `json:"url"`
+	Interval    int              `json:"interval"`
+	Limit       int              `json:"limit"`
+	PacketProbe bool             `json:"packet_probe,omitempty"`
 }
 type RelayPathStatus struct {
 	RelayCandidate
-	RTT    *uint16 `json:"rtt_ms"`
-	Active int     `json:"active"`
+	RTT       *uint16           `json:"rtt_ms"`
+	Active    int               `json:"active"`
+	UDP       *uint16           `json:"udp_ms"`
+	QUIC      *uint16           `json:"quic_ms"`
+	Tested    int64             `json:"packet_tested_at,omitempty"`
+	Sessions  map[string]uint64 `json:"sessions,omitempty"`
+	Preferred []string          `json:"preferred,omitempty"`
 }
 type relayLoad struct {
 	sync.Mutex
@@ -43,13 +52,15 @@ type relayLoad struct {
 type relayBalance struct {
 	check chan struct{}
 	outbound.Adapter
-	opt     RelayBalanceOptions
-	ctx     context.Context
-	manager adapter.OutboundManager
-	history *urltest.HistoryStorage
-	load    *relayLoad
-	logger  log.ContextLogger
-	paths   []adapter.Outbound
+	opt      RelayBalanceOptions
+	ctx      context.Context
+	manager  adapter.OutboundManager
+	history  *urltest.HistoryStorage
+	load     *relayLoad
+	logger   log.ContextLogger
+	paths    []adapter.Outbound
+	samples  []packetSample
+	sessions map[string]map[string]uint64
 }
 
 func newRelayBalance(ctx context.Context, _ adapter.Router, logger log.ContextLogger, tag string, opt RelayBalanceOptions) (adapter.Outbound, error) {
@@ -58,7 +69,7 @@ func newRelayBalance(ctx context.Context, _ adapter.Router, logger log.ContextLo
 	}
 	var deps []string
 	for _, p := range opt.Paths {
-		if p.Tag == "" || p.Relay == 0 || slices.Contains(deps, p.Tag) {
+		if p.Tag == "" || p.Relay == 0 || (p.Network != "" && p.Network != N.NetworkTCP && p.Network != N.NetworkUDP) || slices.Contains(deps, p.Tag) {
 			return nil, errors.New("invalid relay candidate")
 		}
 		deps = append(deps, p.Tag)
@@ -68,6 +79,9 @@ func newRelayBalance(ctx context.Context, _ adapter.Router, logger log.ContextLo
 func (b *relayBalance) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	switch stage {
 	case adapter.StartStateStart:
+		if b.opt.PacketProbe {
+			b.samples = make([]packetSample, len(b.opt.Paths))
+		}
 		for _, p := range b.opt.Paths {
 			o, ok := b.manager.Outbound(p.Tag)
 			if !ok {
@@ -84,7 +98,12 @@ func (b *relayBalance) Start(stage adapter.StartStage, scope *adapter.Scope) err
 			tick := time.NewTicker(interval)
 			defer tick.Stop()
 			for {
+				var probes sync.WaitGroup
+				if b.opt.PacketProbe {
+					probes.Go(func() { b.probePackets(ctx) })
+				}
 				group.URLTestOutbounds(ctx, b.manager, b.history, b.logger, b.paths, b.opt.URL, interval, true)
+				probes.Wait()
 				select {
 				case <-ctx.Done():
 					return
@@ -106,23 +125,47 @@ func (b *relayBalance) rtt(tag string) *uint16 {
 	return &v
 }
 
-// Reserve before dialing so concurrent arrivals see each other's load, including
-// connections using another protocol or landing on the same physical relay.
-func (b *relayBalance) reserve(network string, skip map[uint]bool) (adapter.Outbound, uint, func()) {
-	b.load.Lock()
-	defer b.load.Unlock()
-	var best *uint16
-	index := -1
+// Rank within the requested traffic class. Keep the payload protocol intact.
+// A failed public probe is not proof that every destination is unreachable:
+// prefer another successful datagram test, then a healthy UDP-capable chain.
+func (b *relayBalance) best(kind string, skip map[string]bool) int {
+	index, tier, lowest := -1, 3, uint16(0)
+	network := kind
+	if kind == C.ProtocolQUIC {
+		network = N.NetworkUDP
+	}
 	for i, p := range b.opt.Paths {
-		if skip[p.Relay] || b.load.counts[p.Relay] >= b.opt.Limit || !slices.Contains(b.paths[i].Network(), network) {
+		if (p.Network != "" && p.Network != network) || skip[p.Tag] || b.load.counts[p.Relay] >= b.opt.Limit || !slices.Contains(b.paths[i].Network(), network) {
 			continue
 		}
-		r := b.rtt(p.Tag)
-		if r != nil && (best == nil || *r < *best) {
-			index = i
-			best = r
+		r, rank := b.rtt(p.Tag), 0
+		if network == N.NetworkUDP && b.opt.PacketProbe {
+			s := b.sample(i)
+			primary, alt := s.udp, s.quic
+			if kind == C.ProtocolQUIC {
+				primary, alt = alt, primary
+			}
+			switch {
+			case primary != nil:
+				r = primary
+			case alt != nil:
+				r, rank = alt, 1
+			default:
+				rank = 2
+			}
+		}
+		if r != nil && (rank < tier || (rank == tier && *r < lowest)) {
+			index, tier, lowest = i, rank, *r
 		}
 	}
+	return index
+}
+
+// Reserve before dialing so all protocols and landings share the physical cap.
+func (b *relayBalance) reserve(kind string, skip map[string]bool) (adapter.Outbound, uint, func()) {
+	b.load.Lock()
+	defer b.load.Unlock()
+	index := b.best(kind, skip)
 	if index < 0 {
 		return nil, 0, nil
 	}
@@ -131,9 +174,9 @@ func (b *relayBalance) reserve(network string, skip map[uint]bool) (adapter.Outb
 	return b.paths[index], id, sync.OnceFunc(func() { b.load.Lock(); b.load.counts[id]--; b.load.Unlock() })
 }
 func relayDial[T any](ctx context.Context, b *relayBalance, network string, dial func(adapter.Outbound) (T, error), wrap func(T, func()) T) (zero T, err error) {
-	var tried map[uint]bool
+	var tried map[string]bool
 	for ctx.Err() == nil {
-		out, id, release := b.reserve(network, tried)
+		out, _, release := b.reserve(network, tried)
 		if out == nil {
 			if err == nil {
 				err = errors.New("no healthy relay with available capacity for this landing")
@@ -143,13 +186,22 @@ func relayDial[T any](ctx context.Context, b *relayBalance, network string, dial
 		var conn T
 		conn, err = dial(out)
 		if err == nil {
+			b.load.Lock()
+			if b.sessions == nil {
+				b.sessions = make(map[string]map[string]uint64)
+			}
+			if b.sessions[out.Tag()] == nil {
+				b.sessions[out.Tag()] = make(map[string]uint64)
+			}
+			b.sessions[out.Tag()][network]++
+			b.load.Unlock()
 			return wrap(conn, release), nil
 		}
 		release()
 		if tried == nil {
-			tried = map[uint]bool{}
+			tried = map[string]bool{}
 		}
-		tried[id] = true
+		tried[out.Tag()] = true
 	}
 	return zero, ctx.Err()
 }
@@ -170,10 +222,10 @@ type relayPacket struct {
 func (c *relayPacket) Upstream() any { return c.PacketConn }
 func (c *relayPacket) Close() error  { defer c.release(); return c.PacketConn.Close() }
 func (b *relayBalance) DialContext(ctx context.Context, network string, d M.Socksaddr) (net.Conn, error) {
-	return relayDial(ctx, b, N.NetworkName(network), func(o adapter.Outbound) (net.Conn, error) { return o.DialContext(ctx, network, d) }, func(c net.Conn, r func()) net.Conn { return &relayConn{c, r} })
+	return relayDial(ctx, b, trafficKind(ctx, network), func(o adapter.Outbound) (net.Conn, error) { return o.DialContext(ctx, network, d) }, func(c net.Conn, r func()) net.Conn { return &relayConn{c, r} })
 }
 func (b *relayBalance) ListenPacket(ctx context.Context, d M.Socksaddr) (net.PacketConn, error) {
-	return relayDial(ctx, b, N.NetworkUDP, func(o adapter.Outbound) (net.PacketConn, error) { return o.ListenPacket(ctx, d) }, func(c net.PacketConn, r func()) net.PacketConn { return &relayPacket{c, r} })
+	return relayDial(ctx, b, trafficKind(ctx, N.NetworkUDP), func(o adapter.Outbound) (net.PacketConn, error) { return o.ListenPacket(ctx, d) }, func(c net.PacketConn, r func()) net.PacketConn { return &relayPacket{c, r} })
 }
 func (c *Core) RelayPaths(tag string) []RelayPathStatus {
 	if c == nil || !c.IsRunning() || outbound_manager == nil {
@@ -187,8 +239,18 @@ func (c *Core) RelayPaths(tag string) []RelayPathStatus {
 	b.load.Lock()
 	defer b.load.Unlock()
 	var rows []RelayPathStatus
-	for _, p := range b.opt.Paths {
-		rows = append(rows, RelayPathStatus{p, b.rtt(p.Tag), b.load.counts[p.Relay]})
+	for i, p := range b.opt.Paths {
+		sample := b.sample(i)
+		row := RelayPathStatus{RelayCandidate: p, Sessions: maps.Clone(b.sessions[p.Tag]), RTT: b.rtt(p.Tag), Active: b.load.counts[p.Relay], UDP: sample.udp, QUIC: sample.quic}
+		if !sample.at.IsZero() {
+			row.Tested = sample.at.Unix()
+		}
+		rows = append(rows, row)
+	}
+	for _, kind := range []string{N.NetworkTCP, N.NetworkUDP, C.ProtocolQUIC} {
+		if i := b.best(kind, nil); i >= 0 {
+			rows[i].Preferred = append(rows[i].Preferred, kind)
+		}
 	}
 	return rows
 }

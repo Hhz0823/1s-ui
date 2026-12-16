@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/util"
@@ -35,24 +36,27 @@ const (
 	SdwanProtocolReality     = "reality"
 	SdwanProtocolHysteria2   = "hysteria2"
 	SdwanProtocolShadowsocks = "shadowsocks"
+	SdwanProtocolNaive       = "naive"
 	sdwanShadowsocksMethod   = "2022-blake3-aes-128-gcm"
 	sdwanRealityTLSPrefix    = "sdwan-reality-"
 	sdwanRealityFingerprint  = "chrome"
 	defaultSdwanRealitySNI   = "www.amazon.com"
 )
 
-var sdwanProtocolOrder = []string{SdwanProtocolReality, SdwanProtocolHysteria2, SdwanProtocolShadowsocks}
+var sdwanProtocolOrder = []string{SdwanProtocolReality, SdwanProtocolHysteria2, SdwanProtocolShadowsocks, SdwanProtocolNaive}
 
 var sdwanUplinkTags = map[string]string{
 	SdwanProtocolReality:     "sdwan-uplink-reality",
 	SdwanProtocolHysteria2:   "sdwan-uplink-hy2",
 	SdwanProtocolShadowsocks: "sdwan-uplink-ss",
+	SdwanProtocolNaive:       "sdwan-uplink-naive",
 }
 
 var sdwanInboundTypes = map[string]string{
 	SdwanProtocolReality:     "vless",
 	SdwanProtocolHysteria2:   "hysteria2",
 	SdwanProtocolShadowsocks: "shadowsocks",
+	SdwanProtocolNaive:       "naive",
 }
 
 // Large TLS 1.3 + HTTP/2 sites used as Reality handshake targets. Each managed
@@ -107,6 +111,8 @@ func normalizeSdwanProtocol(value string) (string, error) {
 		return SdwanProtocolReality, nil
 	case "hysteria2", "hy2":
 		return SdwanProtocolHysteria2, nil
+	case "naive":
+		return SdwanProtocolNaive, nil
 	case "shadowsocks", "ss", "ss2022":
 		return SdwanProtocolShadowsocks, nil
 	}
@@ -116,13 +122,12 @@ func normalizeSdwanProtocol(value string) (string, error) {
 // localSdwanProtocols lists the uplink protocols this build can serve.
 func localSdwanProtocols() []string {
 	protocols := []string{}
-	if sdwanRealitySupported {
-		protocols = append(protocols, SdwanProtocolReality)
+	for _, protocol := range sdwanProtocolOrder {
+		if sdwanProtocolAvailable(protocol) {
+			protocols = append(protocols, protocol)
+		}
 	}
-	if sdwanHysteria2Supported {
-		protocols = append(protocols, SdwanProtocolHysteria2)
-	}
-	return append(protocols, SdwanProtocolShadowsocks)
+	return protocols
 }
 
 func sdwanProtocolAvailable(protocol string) bool {
@@ -131,6 +136,8 @@ func sdwanProtocolAvailable(protocol string) bool {
 		return sdwanRealitySupported
 	case SdwanProtocolHysteria2:
 		return sdwanHysteria2Supported
+	case SdwanProtocolNaive:
+		return core.NaiveOutboundSupported
 	case SdwanProtocolShadowsocks:
 		return true
 	}
@@ -427,6 +434,11 @@ func (s *LocalControlService) ensureSdwanClient(client *model.Client, protocols 
 				config["hysteria2"] = map[string]interface{}{"name": sdwanUplinkClient, "password": common.Random(24)}
 				changed = true
 			}
+		case SdwanProtocolNaive:
+			if password, _ := config["naive"]["password"].(string); password == "" || config["naive"]["username"] != sdwanUplinkClient {
+				config["naive"] = map[string]interface{}{"username": sdwanUplinkClient, "password": common.Random(32)}
+				changed = true
+			}
 		case SdwanProtocolShadowsocks:
 			if password, _ := config["shadowsocks16"]["password"].(string); password == "" {
 				config["shadowsocks16"] = map[string]interface{}{"name": sdwanUplinkClient, "password": relayShadowsocksKey(sdwanShadowsocksMethod)}
@@ -510,6 +522,15 @@ func (s *LocalControlService) createSdwanInbound(protocol string, clientID uint,
 		inbound["obfs"] = map[string]interface{}{
 			"type": "salamander", "password": base64.StdEncoding.EncodeToString([]byte(common.Random(16))),
 		}
+	case SdwanProtocolNaive:
+		tlsID, next, e := s.createAuthorityTLS(generatedTLSNamePrefix+"sdwan-naive-"+common.Random(8), strings.Trim(publicHost, "[]"), revision, "agent:"+actor, publicHost)
+		if e != nil {
+			return revision, e
+		}
+		revision = next
+		inbound["tls_id"] = tlsID
+		inbound["network"] = "tcp"
+		inbound["out_json"] = map[string]any{"quic": false}
 	case SdwanProtocolShadowsocks:
 		inbound["method"] = sdwanShadowsocksMethod
 		inbound["password"] = relayShadowsocksKey(sdwanShadowsocksMethod)
@@ -571,6 +592,18 @@ func sdwanPortFree(port int) bool {
 
 func allocateSdwanUplinkPort(inbounds []map[string]interface{}, protocol string) (int, error) {
 	low, high := sdwanUplinkPortRange()
+	// Pre-authorized TCP port on relays with a controller-only firewall.
+	if fixed := os.Getenv("SUI_SDWAN_NAIVE_PORT"); protocol == SdwanProtocolNaive && fixed != "" {
+		n, err := strconv.Atoi(fixed)
+		if err != nil || n < low || n > high {
+			return 0, common.NewError("invalid fixed SD-WAN Naive port")
+		}
+		ports, _, err := allocateRemoteQuickAdd(inbounds, n, 1, sdwanUplinkTags[protocol], protocol)
+		if err != nil || len(ports) != 1 || ports[0] != n || !sdwanPortFree(n) {
+			return 0, common.NewError("SD-WAN Naive port unavailable")
+		}
+		return n, nil
+	}
 	for attempt := 0; attempt < 32; attempt++ {
 		ports, _, err := allocateRemoteQuickAdd(inbounds, low+common.RandomInt(high-low+1), 1, sdwanUplinkTags[protocol], protocol)
 		if err != nil {
@@ -733,6 +766,22 @@ func sdwanOutboundFromUplink(protocol string, inbound *model.Inbound, client *mo
 			"server_name": serverName,
 			"certificate": strings.Split(strings.TrimSpace(certificate), "\n"),
 		}
+	case SdwanProtocolNaive:
+		user, _ := clientConfig["naive"]["username"].(string)
+		password, _ := clientConfig["naive"]["password"].(string)
+		if inbound.Type != "naive" || user == "" || password == "" || inbound.Tls == nil {
+			return nil, 0, "", common.NewError("SD-WAN Naive uplink is incomplete")
+		}
+		ca := util.CertPEMFromTLS(mapFromRaw(inbound.Tls.Client))
+		name, _ := mapFromRaw(inbound.Tls.Server)["server_name"].(string)
+		if ca == "" || name != server {
+			return nil, 0, "", common.NewError("SD-WAN Naive certificate is missing or stale")
+		}
+		outbound["type"] = "naive"
+		outbound["username"] = user
+		outbound["password"] = password
+		outbound["quic"] = false
+		outbound["tls"] = map[string]any{"enabled": true, "server_name": name, "certificate": []string{ca}}
 	case SdwanProtocolShadowsocks:
 		method, _ := options["method"].(string)
 		serverKey, _ := options["password"].(string)

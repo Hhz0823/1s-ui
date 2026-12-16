@@ -416,21 +416,15 @@ const poolAddressSummary = (pool: RelayPool) => {
   return `${pool.listen_host} -> ${addresses[0]}, ${addresses[1]} ... (+${addresses.length - 2} IPv6) / ${mode}`
 }
 
-function onUpstreamInput(event: Event) {
+function onUpstreamInput() {
   upstreamError.value = ''
-  if (!props.socksImport || !props.visible || tab.value !== 'upstream' || loading.value) return
-  if (!(event instanceof InputEvent) || event.isComposing || event.inputType !== 'insertFromPaste') return
-  if (!(event.target instanceof HTMLTextAreaElement)) return
-
-  // Read the browser's final text, including any selection replaced by the paste.
-  form.upstream_text = event.target.value
-  void create('upstream')
 }
 
 const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
   if (loading.value) return
   if (mode === 'upstream' && (upstreamCount.value < 1 || upstreamCount.value > 100)) return
   upstreamError.value = ''
+  if (mode==='upstream' && props.socksImport && !window.confirm(i18n.global.t('net.confirmOld',{count:upstreamCount.value}))) return
   if (mode === 'ipv6' && !relayCountValid.value) {
     push.error({ message: i18n.global.t('relay.countRange') })
     return

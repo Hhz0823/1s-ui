@@ -3419,3 +3419,68 @@ body.ui-radius--round .v-overlay-container {
 @media (forced-colors: active) {
   :where(button, .v-btn, .mobile-tab)::before { background: none; }
 }
+
+/* Inbound, outbound and subscriber pages share this table and toolbar. */
+.resource-table .list-ops { column-gap: 4px; }
+.resource-table .list-ops > a { color:var(--ui-link); }
+.resource-table .check-stamp { color:var(--ui-link); font-size:.8rem; font-variant-numeric:tabular-nums; }
+.resource-table .listen-value { display:inline-block; white-space:nowrap; }
+.resource-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td:last-child { width:1%; white-space:nowrap; }
+.resource-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td:last-child .list-ops { flex-wrap:nowrap; }
+.resource-table .binding-link { display:flex; align-items:center; column-gap:8px; }
+.resource-table .list-sub > a { overflow-wrap:anywhere; }
+.resource-table .v-data-table__tr--mobile .v-data-table__td-value { min-width:0; overflow-wrap:anywhere; }
+.resource-table .v-data-table__tr--mobile > td { grid-template-columns:minmax(74px,auto) minmax(0,1fr); }
+.resource-table .v-data-table__tr--mobile > td:first-child { background:rgba(var(--v-theme-primary),.035); padding-block:10px !important; }
+.resource-table .v-data-table__tr--mobile > td:last-child { border-top:1px solid var(--ui-separator); }
+.resource-table .v-data-table__tr--mobile .v-data-table__td-title { color:rgba(var(--v-theme-on-surface),.65); font-size:.8rem; }
+.resource-table .v-data-table__tr--mobile .list-ops > .v-btn { min-height:34px !important; }
+.resource-table .v-data-table__tr--mobile .list-usage { min-width:0; white-space:normal; }
+@media(min-width:960px) and (max-width:1320px) {
+  .resource-table .v-table__wrapper table :is(th,td) { padding-inline:9px; }
+  .resource-table .list-ops { column-gap:0; }
+}
+@media(max-width:740px) {
+  .resource-tools { gap:8px; margin-bottom:12px; }
+  .resource-tools .list-toolbar__actions {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; flex-basis:100%;
+  }
+  .resource-tools .list-toolbar__actions > .v-btn {
+    min-width:0; width:100%; padding-inline:5px !important; font-size:.82rem; height:auto !important;
+    min-height:40px; line-height:1.25;
+  }
+  .resource-tools .list-toolbar__actions .v-btn__content { white-space:normal; overflow-wrap:anywhere; }
+  .resource-tools .list-toolbar__actions .v-btn__prepend { margin-inline:0 5px; }
+  .resource-tools .list-toolbar__search { flex-basis:100%; }
+  .resource-tools .list-toolbar__filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); }
+  .resource-tools .list-toolbar__filters:has(> :nth-child(3)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .resource-tools .list-toolbar__filters:has(> :nth-child(3)) .list-toolbar__search { grid-column:1/-1; }
+}
+@media(max-width:420px) {
+  .resource-tools .v-btn__prepend { display:none; }
+}
+
+/* Adjacent short values share a row. Addresses and timestamps keep both columns. */
+@media (min-width:350px) {
+  .resource-table .v-data-table__tr--mobile {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    align-items:stretch;
+  }
+  .resource-table .v-data-table__tr--mobile > td {
+    min-width:0;
+    padding-inline:12px;
+    grid-template-columns:auto minmax(0,1fr);
+    gap:0 6px;
+    min-height:34px;
+  }
+  .resource-table .v-data-table__tr--mobile > :is(td:first-child,td:last-child),
+  .resource-table .v-data-table__tr--mobile > td:has(.list-mono,.check-stamp,.list-usage),
+  .inbounds-table .v-data-table__tr--mobile > td:nth-child(2),
+  .inbounds-table .v-data-table__tr--mobile > td:nth-child(6),
+  .outbounds-table .v-data-table__tr--mobile > td:nth-child(2),
+  .outbounds-table .v-data-table__tr--mobile > td:nth-child(6),
+  .clients-table .v-data-table__tr--mobile > td:nth-child(7),
+  .clients-table .v-data-table__tr--mobile > td:nth-child(8) { grid-column:1/-1; }
+  .resource-table .v-data-table__tr--mobile .list-ops { gap:0; }
+}

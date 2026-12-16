@@ -206,6 +206,7 @@ func (g *Topology) sdwan(s *SdwanState) {
 		// The balancer reports one row per protocol. Show each physical relay once.
 		paths := s.LandingPaths[b.OutboundID]
 		for _, m := range s.Members {
+			tcp, udp, quic := false, false, false
 			via := g.server(m.NodeID)
 			p := TopologyPath{ID: entry + ":" + via + ":" + exit, Kind: "binding", Nodes: []string{entry, via, exit}, State: "pending", Limit: s.Settings.RelayLimit}
 			for _, sample := range paths {
@@ -213,6 +214,16 @@ func (g *Topology) sdwan(s *SdwanState) {
 					continue
 				}
 				p.Active = &sample.Active
+				if s.Settings.Mode == SdwanModeSplit {
+					if sample.Network == "tcp" {
+						tcp = sample.RTT != nil
+					}
+					if sample.Network == "udp" {
+						udp = sample.UDP != nil
+						quic = sample.QUIC != nil
+						continue
+					}
+				}
 				if sample.RTT != nil && (p.RTT == 0 || int64(*sample.RTT) < p.RTT) {
 					p.RTT = int64(*sample.RTT)
 				}
@@ -222,6 +233,12 @@ func (g *Topology) sdwan(s *SdwanState) {
 				p.State = "disabled"
 			case p.Active != nil && *p.Active >= p.Limit:
 				p.State = "full"
+			case s.Settings.Mode == SdwanModeSplit && !(tcp && udp && quic):
+				if tcp || udp || quic {
+					p.State = "partial"
+				} else if !m.Online {
+					p.State = "offline"
+				}
 			case p.RTT > 0:
 				p.State = "available"
 			case !m.Online:

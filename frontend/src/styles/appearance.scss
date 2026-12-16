@@ -6,11 +6,11 @@
   --ui-radius-control: 10px;
   --ui-duration: 220ms;
   --ui-ease: cubic-bezier(.2, .7, .2, 1);
-  --ui-gutter: clamp(16px, 3vw, 40px);
-  --ui-inset: clamp(20px, 2.7vw, 34px);
-  --ui-stat-size: clamp(1.875rem, 1.25rem + 1.5vw, 2.5rem);
+  --ui-gutter: clamp(14px, 2.6vw, 38px);
+  --ui-inset: clamp(16px, 1.55vw, 22px);
+  --ui-stat-size: clamp(1.45rem, 1.1rem + .9vw, 2rem);
   --ui-stat-label: .75rem;
-  --ui-title: clamp(1.75rem, 1.3rem + 1.5vw, 2.375rem);
+  --ui-title: clamp(1.32rem, 1rem + .8vw, 1.7rem);
   --ui-body: 1rem;
   --ui-leading: 1.5;
   --ui-bg: rgb(var(--v-theme-background));
@@ -100,10 +100,18 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
   }
   .app-page {
     max-width: 1440px !important;
-    padding: clamp(16px, 2vw, 26px) var(--ui-gutter) 40px;
+    padding: clamp(12px, 1.35vw, 20px) var(--ui-gutter) 40px;
+    @media (max-width:959px) { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
   }
-  :is(.desk-header,.dash-heading,.network-resource-heading,.step-heading) h1,
+  :is(.monitor-title,.pm-header,.desk-header,.dash-heading,.network-resource-heading,.step-heading) h1,
   .login-brand { font-size: var(--ui-title); font-weight: 600; line-height: 1.4; letter-spacing: -.025em; }
+  .app-page :is(.desk-header,.network-resource-heading,.net-card,.domain-panel,.net-domain) :is(h1,h2,p) { margin-block: 0; }
+  .app-page :is(.desk-header,.network-resource-heading) p { margin-top:4px; line-height:1.5; color:rgba(var(--v-theme-on-surface),.7); }
+  .app-page :is(.desk-header,.network-resource-heading,.monitor-page,.proxy-monitors,.list-table,.network-desk) a:not(.v-btn,.mobile-tab,.v-list-item,[class*="nav-"]) {
+    text-decoration:none;
+    &:hover { text-decoration:underline; }
+  }
+  .app-page :is(.network-desk,.list-table) a:not([class]) { color:var(--ui-link); }
   :is(.app-page,.setup-page) h2 { font-weight: 600; line-height: 1.4; }
   :is(.desk-header,.dash-heading,.domain-head,.network-resource-heading,.step-heading) p,
   .domain-empty,.domain-footnote { color: var(--ui-secondary); line-height: var(--ui-leading); }
@@ -114,7 +122,7 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
     box-shadow: var(--ui-shadow);
   }
   :is(.domain-panel,.desk-panel,.path-map,.launch-card,.net-card,.summary-card) { padding: var(--ui-inset); }
-  :is(.stat-card,.pm-card) { padding: clamp(16px, 2vw, 24px); }
+  .stat-card { padding: var(--ui-inset); }
   .dash-card__head { padding-inline: var(--ui-inset); }
   .domain-metrics,.published li,.domain-form { border-color: var(--ui-separator); }
   .v-dialog .v-card-actions .v-btn.v-btn--variant-outlined.text-primary,

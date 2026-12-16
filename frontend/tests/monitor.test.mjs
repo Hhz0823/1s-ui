@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
+import { inboundSocks, socksByServer, ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
 
 test('monitor badges count distinct addresses before masking and omit empty families', () => {
   assert.equal(ipFamilyLabel('V4', ['192.0.2.1', '192.0.2.2', '192.0.2.3']), 'V4 ×3')
@@ -82,4 +82,40 @@ test('VLESS mappings show the newest active check for that server and inbound on
     assert.equal(checks.get(3).status, 'paused')
     assert.equal(latestInboundChecks(order, 9).get(1).status, 'up')
   }
+})
+
+test('downstream checks belong to the probing relay and expire without hiding paused checks', () => {
+  const x = { type: 'socks5', id: 1, server_id: 3, status: 'up', interval: 60, last: { ok: true, time: 100, connect_ms: 0, latency_ms: 140 } }
+  const grouped = socksByServer([x, { ...x, server_id: 0 }, { ...x, type: 'node', node_server_id: 3 },
+    { ...x, id: 2, server_id: 4 }, { ...x, id: 3, status: 'down' }], 160)
+  assert.deepEqual([...grouped.keys()], [3, 4])
+  assert.deepEqual(grouped.get(3).map(m => m.status), ['up', 'down'])
+  assert.equal(grouped.get(3)[0].last.connect_ms, 0)
+  assert.equal(grouped.get(3)[0].last.latency_ms, 140)
+  assert.deepEqual(socksByServer([x, { ...x, status: 'paused' }], 250).get(3).map(m => m.status), ['stale', 'paused'])
+})
+
+test('inbound cards match the relay and SOCKS endpoint even with a shared egress', () => {
+  const path = { id: 'pool:server:7:9:3', kind: 'pool', nodes: ['in', 'server:7', 'out'] }
+  const graph = { paths: [path], nodes: {out: {protocol:'SOCKS5', label:'192.0.2.17:1080'}} }
+  const x = { type:'socks5', server_id:7, host:'192.0.2.17', port:1080, last:{exit_ip:'198.51.100.2'} }
+  const items = [x, {...x, server_id:6}, {...x, host:'192.0.2.18'}, {...x, port:1081}, {...x, type:'node'}]
+  assert.deepEqual(inboundSocks(graph, 7, items).get(3), [x])
+  assert.equal(inboundSocks(graph, 6, items).size, 0)
+  assert.equal(inboundSocks(undefined, 7, items).size, 0)
+})
+
+test('renewal links require a web URL without embedded credentials', async () => {
+  const {renewalLink}=await import('../src/utils/monitor.ts')
+  assert.equal(renewalLink(' https://billing.example/account '),'https://billing.example/account')
+  for(const s of ['javascript:alert(1)','https://me:secret@vendor.example','//example.com','bad',''])assert.equal(renewalLink(s),'')
+})
+
+test('renewal sorting and attention use the closest billing date', async () => {
+  const { nextBillingDate } = await import('../src/utils/monitor.ts')
+  const now=Math.floor(Date.now()/1000)
+  const n={online:true,report:{},traffic_limit:0,expire_at:now+864000,next_due_at:now+86400}
+  assert.equal(nextBillingDate(n),n.next_due_at)
+  assert.equal(serverNeedsAttention(n),true)
+  assert.equal(nextBillingDate({...n,next_due_at:0}),n.expire_at)
 })

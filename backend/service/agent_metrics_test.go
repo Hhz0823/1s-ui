@@ -135,7 +135,8 @@ func TestNormalizeAgentMeta(t *testing.T) {
 	for _, bad := range []AgentNodeMeta{
 		{Region: "JPN"},
 		{TrafficLimitType: "both"},
-		{TrafficResetDay: 31},
+		{TrafficResetDay: 32}, {MonthlyDueDay: 32}, {MonthlyDueDay: 1, MonthlyDueTime: "28:30"},
+		{RenewalURL: "javascript:alert(1)"}, {RenewalURL: "https://user:pass@provider.example"},
 		{Price: -5},
 	} {
 		if _, err := normalizeAgentMeta(bad); err == nil {
@@ -207,5 +208,36 @@ func TestAgentMetricRetriesKeepMinuteAndTotals(t *testing.T) {
 	rows = nil
 	if err := db.Find(&rows).Error; err != nil || len(rows) != 1 || rows[0].NetRecv != 90 {
 		t.Fatalf("compacted totals: %#v %v", rows, err)
+	}
+}
+
+func TestRelayMonthlyBilling(t *testing.T) {
+	now := time.Date(2028, 2, 29, 10, 15, 20, 0, time.FixedZone("CST", 28800))
+	start, end := trafficPeriod(now, 31)
+	if start.Day() != 29 || end.Day() != 31 || end.Month() != 3 {
+		t.Fatal(start, end)
+	}
+	if d := nextMonthlyDue(now, 31, "10:15"); d.Day() != 29 || d.Hour() != 10 {
+		t.Fatal(d)
+	}
+	if d := nextMonthlyDue(now.Add(time.Minute), 31, "10:15"); d.Day() != 31 || d.Month() != 3 {
+		t.Fatal(d)
+	}
+	initProxyClientDB(t)
+	a := &AgentService{}
+	meta := AgentNodeMeta{MonthlyDueDay: 31, MonthlyDueTime: "10:15", RenewalURL: "https://portal.example/bill", TrafficResetDay: 31, TrafficLimit: 1 << 40}
+	en, e := a.CreateWithMeta("monthly-lab", &meta)
+	if e != nil {
+		t.Fatal(e)
+	}
+	n, e := a.Get(en.Node.Id)
+	if e != nil || n.NextDue == "" || n.RenewalURL != meta.RenewalURL || n.TrafficLimit != meta.TrafficLimit || n.MonthlyDueDay != 31 || n.MonthlyDueTime != "10:15" {
+		t.Fatal("monthly metadata read", e)
+	}
+	meta.MonthlyDueDay = 0
+	meta.RenewalURL = ""
+	n, e = a.Update(en.Node.Id, AgentUpdate{Name: n.Name, Meta: &meta})
+	if e != nil || n.MonthlyDueTime != "" || n.RenewalURL != "" || n.NextDue != "" {
+		t.Fatal("clear monthly metadata", e)
 	}
 }

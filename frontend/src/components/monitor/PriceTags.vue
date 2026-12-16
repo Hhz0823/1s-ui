@@ -1,8 +1,10 @@
 <template>
-  <div v-if="items.length" class="price-tags">
+  <div v-if="items.length || node.next_due || renewal" class="price-tags">
     <span v-for="item in items" :key="item.key" class="price-tag" :style="{ '--tag': item.color }">
       <i v-if="item.dot" class="price-tag__dot" />{{ item.label }}
     </span>
+    <span v-if="node.next_due" class="price-tag" :style="{'--tag':tagPalette.iris}">{{ $t('topo.nextDue') }} {{ node.next_due }}</span>
+    <a v-if="renewal" :href="renewal" target="_blank" rel="noopener noreferrer" @click.stop>{{ $t('topo.renewSite') }} ↗</a>
   </div>
 </template>
 
@@ -10,10 +12,11 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { AgentNode } from '@/types/agents'
-import { cycleKey, daysLeft, ipFamilyLabel, parseTags, tagPalette } from '@/utils/monitor'
+import { cycleKey, daysLeft, renewalLink, ipFamilyLabel, parseTags, tagPalette } from '@/utils/monitor'
 
 const props = defineProps<{ node: AgentNode }>()
 const { t } = useI18n()
+const renewal=computed(()=>renewalLink(props.node.renewal_url))
 
 // Tags follow the monitor card: IP families, price, expiry, then custom tags.
 const items = computed(() => {
@@ -42,6 +45,7 @@ const items = computed(() => {
 </script>
 
 <style scoped>
+.price-tags a {font-size:.78rem; padding:0 4px; color:rgb(var(--v-theme-primary))}
 .price-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .price-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 4px; font-size: 0.7rem; line-height: 1.5; white-space: nowrap; color: color-mix(in srgb, var(--tag) 67%, var(--ui-label)); background: color-mix(in srgb, var(--tag) 14%, transparent); }
 .price-tag__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tag); box-shadow: 0 0 0 2px color-mix(in srgb, var(--tag) 30%, transparent); }

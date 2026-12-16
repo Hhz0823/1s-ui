@@ -81,6 +81,9 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		agent.CapabilitySpeedtestClientV1,
 		agent.CapabilityProxyClientV1,
 	}
+	if sdwanProtocolAvailable(SdwanProtocolNaive) {
+		capabilities = append(capabilities, agent.CapabilitySdwanNaive)
+	}
 	if sdwanRealitySupported {
 		capabilities = append(capabilities, agent.CapabilitySdwanReality)
 	}

@@ -14,6 +14,7 @@ interface Window {
   __SUI_CONFIG__?: {
     backendUrl?: string
     basePath?: string
+    panelName?: string
   }
 }
 

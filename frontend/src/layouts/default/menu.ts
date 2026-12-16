@@ -22,10 +22,8 @@ export const allMenuGroups: MenuGroup[] = [
     items:[
       {title:'net.overview', icon:'mdi-view-dashboard-outline',path:'/'},
       {title:'topo.title',icon:'mdi-lan',path:'/topology'},
-      {title:'dnsSteer.title',icon:'mdi-dns-outline',path:'/sdwan/domains'},
       {title:'net.relays',icon:'mdi-server-network',path:'/sdwan/relays'},
-      {title:'dnsSteer.gateway',icon:'mdi-map-marker-outline',path:'/sdwan/landings'},
-      {title:'net.policy',icon:'mdi-tune-variant',path:'/sdwan/policy'},
+      {title:'net.routingDesk',icon:'mdi-map-marker-outline',path:'/sdwan/landings'},
       {title:'net.diagnostics',icon:'mdi-speedometer',path:'/sdwan/diagnostics'},
     ],
   },
@@ -46,7 +44,6 @@ export const allMenuGroups: MenuGroup[] = [
       { title: 'net.entries', icon: 'mdi-arrow-down-bold-circle-outline', path: '/inbounds' },
       { title: 'net.subscribers', icon: 'mdi-account-group-outline', path: '/clients' },
       { title: 'net.exits', icon: 'mdi-arrow-up-bold-circle-outline', path: '/outbounds' },
-      { title: 'pages.proxyClient', icon: 'mdi-router-network', path: '/proxy-client' },
       { title: 'pages.endpoints', icon: 'mdi-access-point-network', path: '/endpoints' },
     ],
   },
@@ -63,6 +60,13 @@ export const allMenuGroups: MenuGroup[] = [
     items: [
       { title: 'pages.rules', icon: 'mdi-routes', path: '/rules' },
       { title: 'pages.dns', icon: 'mdi-dns-outline', path: '/dns' },
+    ],
+  },
+  {
+    label: 'net.advanced',
+    items: [
+      {title:'dnsSteer.title',icon:'mdi-dns-outline',path:'/sdwan/domains'},
+      {title:'pages.proxyClient',icon:'mdi-router-network',path:'/proxy-client'},
     ],
   },
   {

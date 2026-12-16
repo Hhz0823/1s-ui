@@ -27,7 +27,7 @@ const loading:Ref = inject('loading')?? ref(false)
 setupAppearance(useTheme())
 
 // Change page title
-document.title = "1S-UI " + document.location.hostname
+document.title = "1S-UI " + (window.__SUI_CONFIG__?.panelName || document.location.hostname)
 </script>
 
 <style>

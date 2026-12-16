@@ -111,7 +111,6 @@ func (s *XrayInstallService) Status() XrayInstallStatus {
 	if database.GetDB() != nil {
 		status.HasInbounds, _ = (&ConfigService{}).HasXrayInbounds()
 	}
-	status.ExclusiveRun = status.LowResource
 	return status
 }
 

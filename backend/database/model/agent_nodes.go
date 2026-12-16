@@ -24,6 +24,9 @@ type AgentNode struct {
 	Currency         string  `json:"currency" gorm:"size:8;not null;default:''"`
 	BillingCycle     int     `json:"billing_cycle" gorm:"not null;default:30"`
 	ExpireAt         int64   `json:"expire_at" gorm:"not null;default:0"`
+	MonthlyDueDay    int     `json:"monthly_due_day" gorm:"not null;default:0"`
+	MonthlyDueTime   string  `json:"monthly_due_time" gorm:"size:5;not null;default:''"`
+	RenewalURL       string  `json:"renewal_url" gorm:"size:1024;not null;default:''"`
 	SortWeight       int     `json:"sort_weight" gorm:"not null;default:0"`
 	TrafficLimit     uint64  `json:"traffic_limit" gorm:"not null;default:0"`
 	TrafficLimitType string  `json:"traffic_limit_type" gorm:"size:8;not null;default:'sum'"`

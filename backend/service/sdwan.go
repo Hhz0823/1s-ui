@@ -31,6 +31,7 @@ const (
 	SdwanGroupTag         = "sdwan-auto"
 	sdwanMemberTagPrefix  = "sdwan-node-"
 	SdwanModeAuto         = "auto"
+	SdwanModeSplit        = "split"
 	defaultSdwanTestURL   = "https://www.gstatic.com/generate_204"
 	defaultSdwanSpeedURL  = "https://speed.cloudflare.com/__down?bytes=10000000"
 	defaultSdwanInterval  = 60
@@ -39,6 +40,7 @@ const (
 )
 
 type SdwanSettings struct {
+	Revision   uint64         `json:"revision"`
 	Landings   []SdwanLanding `json:"landings"`
 	RelayLimit int            `json:"relay_limit"`
 	// Enabled routes the entry inbounds through the SD-WAN group. Paths and
@@ -164,6 +166,7 @@ var sdwanShortProtocol = map[string]string{
 	SdwanProtocolReality:     "reality",
 	SdwanProtocolHysteria2:   "hy2",
 	SdwanProtocolShadowsocks: "ss",
+	SdwanProtocolNaive:       "naive",
 }
 
 func sdwanPathTag(nodeID uint, protocol string) string {
@@ -219,10 +222,13 @@ func normalizeSdwanSettings(settings *SdwanSettings) error {
 	if settings.Mode == "" {
 		settings.Mode = SdwanModeAuto
 	}
-	if settings.Mode != SdwanModeAuto {
+	if settings.Mode != SdwanModeAuto && settings.Mode != SdwanModeSplit {
 		protocol, err := normalizeSdwanProtocol(settings.Mode)
 		if err != nil {
 			return err
+		}
+		if protocol == SdwanProtocolNaive {
+			return common.NewError("Naive is only available with split routing")
 		}
 		settings.Mode = protocol
 	}
@@ -335,6 +341,8 @@ func sdwanProtocolsFor(mode string, capabilities []string) []string {
 			return false
 		}
 		switch protocol {
+		case SdwanProtocolNaive:
+			return slices.Contains(capabilities, agent.CapabilitySdwanNaive)
 		case SdwanProtocolReality:
 			return slices.Contains(capabilities, agent.CapabilitySdwanReality)
 		case SdwanProtocolHysteria2:
@@ -342,7 +350,7 @@ func sdwanProtocolsFor(mode string, capabilities []string) []string {
 		}
 		return true
 	}
-	if mode != SdwanModeAuto {
+	if mode != SdwanModeAuto && mode != SdwanModeSplit {
 		if usable(mode) {
 			return []string{mode}
 		}
@@ -353,6 +361,12 @@ func sdwanProtocolsFor(mode string, capabilities []string) []string {
 		if usable(protocol) {
 			protocols = append(protocols, protocol)
 		}
+	}
+	if mode == SdwanModeSplit {
+		if !usable(SdwanProtocolNaive) || !usable(SdwanProtocolHysteria2) {
+			return nil
+		}
+		return append(protocols, SdwanProtocolNaive)
 	}
 	if len(protocols) == 0 {
 		protocols = []string{SdwanProtocolShadowsocks}
@@ -494,12 +508,37 @@ func (s *SdwanService) SaveSdwanSettings(settings SdwanSettings, actor string) (
 		sdwanMu.Unlock()
 		return nil, err
 	}
-	previous, _ := loadSdwanSettings(db)
+	previous, readErr := loadSdwanSettings(db)
+	if readErr != nil {
+		sdwanMu.Unlock()
+		return nil, readErr
+	}
+	if previous.Revision != settings.Revision {
+		sdwanMu.Unlock()
+		return nil, common.NewError("SD-WAN 配置已更新，请刷新页面后重试 / Settings changed, reload before saving")
+	}
+	settings.Revision++
+	resync := previous.Mode != settings.Mode || previous.RealityServer != settings.RealityServer
+	if settings.Mode == SdwanModeSplit && (!core.NaiveOutboundSupported || !sdwanHysteria2Supported) {
+		sdwanMu.Unlock()
+		return nil, common.NewError("split routing requires Naive and Hysteria2")
+	}
+	if settings.Mode == SdwanModeSplit && resync {
+		// Add the new paths before switching rules. Keep the old policy on RPC failure.
+		if warnings := s.resyncLocked(settings, actor); len(warnings) > 0 {
+			sdwanMu.Unlock()
+			return nil, common.NewError(strings.Join(warnings, ", "))
+		}
+		resync = false
+	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := checkLandingIDs(tx, settings); err != nil {
+			return err
+		}
 		if err := storeSdwanSettings(tx, settings); err != nil {
 			return err
 		}
-		if !settings.Enabled || len(settings.Landings) == 0 {
+		if len(settings.Landings) == 0 {
 			return nil
 		}
 		// Validate generated chains before replacing the running configuration.
@@ -513,7 +552,7 @@ func (s *SdwanService) SaveSdwanSettings(settings SdwanSettings, actor string) (
 		return nil, err
 	}
 	var warnings []string
-	if previous.Mode != settings.Mode || previous.RealityServer != settings.RealityServer {
+	if resync {
 		warnings = s.resyncLocked(settings, actor)
 	}
 	applyErr := s.apply()
@@ -611,8 +650,12 @@ func (s *SdwanService) TestSdwan() (*SdwanState, error) {
 	if err != nil {
 		return nil, err
 	}
+	seen := map[uint]bool{}
 	for _, b := range settings.Landings {
-		corePtr.RequestRelayTest(landingTag(b.OutboundID))
+		if !seen[b.OutboundID] {
+			corePtr.RequestRelayTest(landingTag(b.OutboundID))
+			seen[b.OutboundID] = true
+		}
 	}
 	if err := corePtr.GroupCheckNow(SdwanGroupTag); err != nil {
 		return nil, common.NewError("SD-WAN latency test failed: ", err.Error())
@@ -680,6 +723,9 @@ func (s *SdwanService) provisionLocked(nodeID uint, settings SdwanSettings, acto
 		Actor:         actor,
 		PublicHost:    publicHost,
 	}
+	if len(request.Protocols) == 0 {
+		return common.NewErrorf("%s requires Naive and Hysteria2 support for split routing", node.Name)
+	}
 	response, err := s.dispatch(nodeID, agent.RPCMethodSdwanProvision, request, actor)
 	if err != nil {
 		return err
@@ -687,6 +733,13 @@ func (s *SdwanService) provisionLocked(nodeID uint, settings SdwanSettings, acto
 	var provisioned SdwanProvisionResponse
 	if err = json.Unmarshal(response.Payload, &provisioned); err != nil {
 		return err
+	}
+	if settings.Mode == SdwanModeSplit {
+		for _, protocol := range []string{SdwanProtocolNaive, SdwanProtocolHysteria2} {
+			if !slices.ContainsFunc(provisioned.Uplinks, func(u SdwanUplink) bool { return u.Protocol == protocol }) {
+				return common.NewErrorf("missing %s uplink", protocol)
+			}
+		}
 	}
 	return saveSdwanMemberUplinks(nodeID, provisioned)
 }
@@ -766,7 +819,19 @@ func sdwanMemberOutbound(tag string, raw json.RawMessage) (json.RawMessage, erro
 	if err := json.Unmarshal(raw, &outbound); err != nil {
 		return nil, err
 	}
+	for protocol, suffix := range sdwanShortProtocol {
+		if strings.HasSuffix(tag, "-"+suffix) && outbound["type"] != sdwanInboundTypes[protocol] {
+			return nil, common.NewError("SD-WAN uplink protocol mismatch")
+		}
+	}
 	switch outbound["type"] {
+	case "naive":
+		tls, _ := outbound["tls"].(map[string]any)
+		user, _ := outbound["username"].(string)
+		pass, _ := outbound["password"].(string)
+		if user == "" || pass == "" || outbound["quic"] != false || tls["enabled"] != true || tls["insecure"] == true || util.CertPEMFromTLS(tls) == "" {
+			return nil, common.NewError("expected authenticated Naive HTTPS")
+		}
 	case "vless", "hysteria2", "shadowsocks":
 	default:
 		return nil, common.NewErrorf("unexpected outbound type %v", outbound["type"])
@@ -856,6 +921,13 @@ func applySdwanConfig(db *gorm.DB, singboxConfig *SingBoxConfig) {
 		return
 	}
 	groupMembers := append([]string(nil), pathTags...)
+	// The general pool stays UDP capable. Naive is dedicated to fixed exits.
+	if settings.Mode == SdwanModeSplit {
+		groupMembers = slices.DeleteFunc(groupMembers, func(tag string) bool { return strings.HasSuffix(tag, "-naive") })
+	}
+	if len(groupMembers) == 0 {
+		groupMembers = pathTags
+	}
 	if settings.IncludeDirect && existing["direct"] == "direct" {
 		groupMembers = append(groupMembers, "direct")
 	}

@@ -258,6 +258,11 @@ func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, ini
 		if err != nil {
 			return err
 		}
+		if bound, e := usesLanding(tx, oldInbound.Id, true); e != nil {
+			return e
+		} else if bound {
+			return common.NewError("请先解除固定落地绑定 / Unbind the fixed exit before deleting this entry")
+		}
 		if corePtr != nil {
 			corePtr.RemoveInboundLimit(tag)
 		}

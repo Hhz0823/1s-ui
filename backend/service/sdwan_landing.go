@@ -6,6 +6,7 @@ import (
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"gorm.io/gorm"
+	"slices"
 	"strings"
 )
 
@@ -78,14 +79,14 @@ func checkLandingIDs(db *gorm.DB, s SdwanSettings) error {
 	}
 	entries, exits := map[uint]bool{}, map[uint]bool{}
 	for _, e := range es {
-		entries[e.ID] = true
+		entries[e.ID] = !slices.Contains(s.EntryInbounds, e.Tag)
 	}
 	for _, x := range xs {
 		exits[x.ID] = true
 	}
 	for _, b := range s.Landings {
 		if !entries[b.InboundID] || !exits[b.OutboundID] {
-			return fmt.Errorf("landing binding requires a sing-box entry and an existing proxy outbound")
+			return fmt.Errorf("landing binding requires a sing-box entry outside the general SD-WAN pool and an existing proxy outbound")
 		}
 	}
 	return nil
@@ -98,7 +99,7 @@ func applyLandingRoutes(db *gorm.DB, c *SingBoxConfig) error {
 	if err != nil {
 		return err
 	}
-	if !s.Enabled || len(s.Landings) == 0 {
+	if len(s.Landings) == 0 {
 		return nil
 	}
 	entries, exits, err := landingChoices(db)
@@ -151,18 +152,32 @@ func applyLandingRoutes(db *gorm.DB, c *SingBoxConfig) error {
 			if e != nil || string(raw[tag]) != string(expected) || taken[SdwanGroupTag] != "urltest" {
 				continue
 			}
-			hops = append(hops, core.RelayCandidate{Tag: tag, Relay: m.NodeId})
+			h := core.RelayCandidate{Tag: tag, Relay: m.NodeId}
+			if s.Mode == SdwanModeSplit {
+				switch p.Protocol {
+				case SdwanProtocolNaive:
+					h.Network = "tcp"
+				case SdwanProtocolHysteria2:
+					h.Network = "udp"
+				default:
+					continue
+				}
+			} else if p.Protocol == SdwanProtocolNaive {
+				continue
+			}
+			hops = append(hops, h)
 		}
 	}
 	groups := map[uint]string{}
-	var rules []any
+	var rules, blocked []any
+	var pinned []string
 	for _, b := range s.Landings {
 		entry := names[b.InboundID]
 		if entry == "" {
 			continue
 		}
 		dest := groups[b.OutboundID]
-		if dest == "" && len(hops) > 0 && exitNames[b.OutboundID] != "" {
+		if s.Enabled && dest == "" && len(hops) > 0 && exitNames[b.OutboundID] != "" {
 			var x map[string]any
 			if err = json.Unmarshal(raw[exitNames[b.OutboundID]], &x); err != nil {
 				return err
@@ -179,19 +194,25 @@ func applyLandingRoutes(db *gorm.DB, c *SingBoxConfig) error {
 				if err = add(tag, x); err != nil {
 					return err
 				}
-				candidates = append(candidates, core.RelayCandidate{Tag: tag, Relay: h.Relay})
+				h.Tag = tag
+				candidates = append(candidates, h)
 			}
 			opt := map[string]any{"tag": dest, "type": core.RelayBalanceType, "paths": candidates, "url": s.TestURL, "interval": s.Interval, "limit": s.RelayLimit}
+			if x["type"] == "socks" && (x["version"] == nil || fmt.Sprint(x["version"]) == "5") {
+				opt["packet_probe"] = true
+			}
 			if err = add(dest, opt); err != nil {
 				return err
 			}
 			groups[b.OutboundID] = dest
 		}
 		rule := map[string]any{"inbound": []string{entry}, "action": "reject"}
-		if dest != "" {
-			rule["action"] = "route"
-			rule["outbound"] = dest
+		if dest == "" {
+			blocked = append(blocked, rule)
+			continue
 		}
+		rule["action"], rule["outbound"] = "route", dest
+		pinned = append(pinned, entry)
 		rules = append(rules, rule)
 	}
 	var route map[string]any
@@ -214,7 +235,13 @@ func applyLandingRoutes(db *gorm.DB, c *SingBoxConfig) error {
 		}
 		break
 	}
-	updated := append([]any{}, old[:i]...)
+	// Disabled or unroutable bindings must reject before DNS interception.
+	updated := append(blocked, old[:i]...)
+	// A legacy route ahead of the global sniff rule would hide QUIC.
+	// Inspect only packets on the pinned entries, never change unrelated rules.
+	if len(pinned) > 0 && !slices.ContainsFunc(old[:i], func(v any) bool { r, _ := v.(map[string]any); return r["action"] == "sniff" && r["inbound"] == nil }) {
+		updated = append(updated, map[string]any{"action": "sniff", "network": "udp", "inbound": pinned, "sniffer": []string{"quic"}})
+	}
 	updated = append(updated, rules...)
 	route["rules"] = append(updated, old[i:]...)
 	c.Route, err = json.Marshal(route)
@@ -228,10 +255,25 @@ func usesLanding(db *gorm.DB, id uint, entry bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if s.Enabled {
-		for _, b := range s.Landings {
-			if entry && b.InboundID == id || !entry && b.OutboundID == id {
-				return true, nil
+	for _, b := range s.Landings {
+		if entry && b.InboundID == id || !entry && b.OutboundID == id {
+			return true, nil
+		}
+	}
+	if !entry {
+		var row model.Setting
+		if err := db.Where("key = ?", dnsRoutesKey).Limit(1).Find(&row).Error; err != nil {
+			return false, err
+		}
+		if row.Value != "" {
+			var cfg DNSConfig
+			if err := json.Unmarshal([]byte(row.Value), &cfg); err != nil {
+				return false, err
+			}
+			for _, r := range cfg.Routes {
+				if r.Landing == id {
+					return true, nil
+				}
 			}
 		}
 	}

@@ -5,6 +5,6 @@ export function roleAllowsPage(profile: string, path: string) {
 }
 export function primaryPages(profile: string) {
   if (profile === 'monitor') return ['/', '/agents', '/proxy-monitors']
-  if (profile === 'full') return ['/agents', '/sdwan/domains', '/sdwan/relays']
+  if (profile === 'full') return ['/agents', '/sdwan/landings', '/inbounds']
   return ['/', '/inbounds', '/clients']
 }

@@ -368,6 +368,7 @@ func (s *SdwanService) applyMeasuredTolerance(run *sdwanJobRun, report *SdwanRep
 	settings, _ := loadSdwanSettings(db)
 	previous := settings.Tolerance
 	settings.Tolerance = report.RecommendedTolerance
+	settings.Revision++
 	if err := storeSdwanSettings(db, settings); err != nil {
 		run.log("error", "settings_failed", sdwanParams("error", err.Error()))
 		return
@@ -474,6 +475,9 @@ func (s *SdwanService) repairSdwanLocked(run *sdwanJobRun, report *SdwanReport) 
 		var disable bool
 		switch advice.Code {
 		case "path_unreachable":
+			if protectedSplitPath(settings, advice.Protocol) {
+				continue
+			}
 			disable = true
 		case "path_recovered":
 			disable = false
@@ -498,6 +502,7 @@ func (s *SdwanService) repairSdwanLocked(run *sdwanJobRun, report *SdwanReport) 
 	if report.RecommendedTolerance > 0 && hasSdwanAdvice(report, "tolerance", 0) && settings.Tolerance != report.RecommendedTolerance {
 		previous := settings.Tolerance
 		settings.Tolerance = report.RecommendedTolerance
+		settings.Revision++
 		if err := storeSdwanSettings(db, settings); err != nil {
 			run.log("error", "settings_failed", sdwanParams("error", err.Error()))
 		} else {
@@ -843,6 +848,11 @@ func recommendSdwanTolerance(jitters []int) int {
 
 // analyzeSdwanReport turns measurements into findings, marks the best path
 // and computes a 0-100 health score.
+// Split paths have no cross-protocol fallback. Let live probes handle
+// short outages instead of persisting a disable based on an HTTP test.
+func protectedSplitPath(s SdwanSettings, protocol string) bool {
+	return s.Mode == SdwanModeSplit && (protocol == SdwanProtocolNaive || protocol == SdwanProtocolHysteria2)
+}
 func analyzeSdwanReport(report *SdwanReport, settings SdwanSettings) {
 	advice := []SdwanAdvice{}
 	add := func(item SdwanAdvice) { advice = append(advice, item) }
@@ -851,7 +861,7 @@ func analyzeSdwanReport(report *SdwanReport, settings SdwanSettings) {
 	}
 	if len(report.Nodes) == 0 {
 		add(SdwanAdvice{Code: "no_members", Severity: sdwanSeverityInfo})
-	} else if !settings.Enabled || len(settings.EntryInbounds) == 0 {
+	} else if !settings.Enabled || (len(settings.EntryInbounds) == 0 && len(settings.Landings) == 0) {
 		add(SdwanAdvice{Code: "routing_disabled", Severity: sdwanSeverityInfo})
 	}
 	if !report.Controller.Supported {
@@ -967,7 +977,7 @@ func analyzeSdwanReport(report *SdwanReport, settings SdwanSettings) {
 				}
 				transport := sdwanPathTransport(path.Protocol)
 				blocked = append(blocked, transport+" "+strconv.Itoa(path.Port))
-				if reachable > 0 {
+				if reachable > 0 && !protectedSplitPath(settings, path.Protocol) {
 					nodeAdvice("path_unreachable", sdwanSeverityWarning, true, path.Protocol,
 						"protocol", path.Protocol, "transport", transport, "port", strconv.Itoa(path.Port))
 				}
@@ -982,7 +992,7 @@ func analyzeSdwanReport(report *SdwanReport, settings SdwanSettings) {
 					"protocol", path.Protocol, "jitter", strconv.Itoa(path.Jitter))
 			}
 			jitters = append(jitters, path.Jitter)
-			if path.Loss < 50 && (best == nil || path.Latency < best.Latency) {
+			if settings.Mode != SdwanModeSplit && path.Loss < 50 && (best == nil || path.Latency < best.Latency) {
 				best = path
 			}
 		}
@@ -995,7 +1005,7 @@ func analyzeSdwanReport(report *SdwanReport, settings SdwanSettings) {
 		report.BestTag = best.Tag
 		report.BestLatency = best.Latency
 	}
-	if len(jitters) >= 2 {
+	if len(jitters) >= 2 && (settings.Mode != SdwanModeSplit || len(settings.EntryInbounds) > 0) {
 		report.RecommendedTolerance = recommendSdwanTolerance(jitters)
 		if absInt(report.RecommendedTolerance-report.Tolerance) >= 20 {
 			add(SdwanAdvice{Code: "tolerance", Severity: sdwanSeverityInfo, Fixable: true, Params: sdwanParams(

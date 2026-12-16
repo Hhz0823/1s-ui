@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,8 @@ type AgentNodeView struct {
 	Managed      bool                `json:"managed"`
 	LatencyLog   []AgentLatencyPoint `json:"latency_history,omitempty"`
 	Traffic      AgentTrafficView    `json:"traffic"`
+	NextDueAt    int64               `json:"next_due_at,omitempty"`
+	NextDue      string              `json:"next_due,omitempty"`
 	AgentNodeMeta
 }
 
@@ -63,6 +66,9 @@ type AgentNodeMeta struct {
 	Currency         string  `json:"currency"`
 	BillingCycle     int     `json:"billing_cycle"`
 	ExpireAt         int64   `json:"expire_at"`
+	MonthlyDueDay    int     `json:"monthly_due_day"`
+	MonthlyDueTime   string  `json:"monthly_due_time"`
+	RenewalURL       string  `json:"renewal_url"`
 	SortWeight       int     `json:"sort_weight"`
 	TrafficLimit     uint64  `json:"traffic_limit"`
 	TrafficLimitType string  `json:"traffic_limit_type"`
@@ -130,13 +136,13 @@ func (s *AgentService) Get(id uint) (*AgentNodeView, error) {
 }
 
 func (s *AgentService) Create(name string) (*AgentEnrollment, error) {
-	return s.create(name, true)
+	return s.create(name, true, nil)
 }
 
 // CreateConnected creates a node whose token is returned directly to an
 // authenticated enrollment client. It does not leave an unused pairing code.
 func (s *AgentService) CreateConnected(name string) (*AgentEnrollment, error) {
-	return s.create(name, false)
+	return s.create(name, false, nil)
 }
 
 // OpenAgentAddressPairing allows exactly one address-only enrollment. Keeping
@@ -170,7 +176,11 @@ func (s *SettingService) CloseAgentAddressPairing() {
 	agentAddressPairing.Unlock()
 }
 
-func (s *AgentService) create(name string, includePairing bool) (*AgentEnrollment, error) {
+func (s *AgentService) CreateWithMeta(name string, meta *AgentNodeMeta) (*AgentEnrollment, error) {
+	return s.create(name, true, meta)
+}
+
+func (s *AgentService) create(name string, includePairing bool, initial *AgentNodeMeta) (*AgentEnrollment, error) {
 	name, err := normalizeAgentName(name)
 	if err != nil {
 		return nil, err
@@ -198,6 +208,16 @@ func (s *AgentService) create(name string, includePairing bool) (*AgentEnrollmen
 	node := model.AgentNode{
 		Name: name, TokenHash: hash, PairCodeHash: pairHash, PairExpiresAt: pairExpiresAt,
 		CreatedAt: time.Now().Unix(), Report: json.RawMessage(`{}`),
+	}
+	if initial != nil {
+		meta, e := normalizeAgentMeta(*initial)
+		if e != nil {
+			return nil, e
+		}
+		node.Group, node.Tags, node.Region, node.Remark = meta.Group, meta.Tags, meta.Region, meta.Remark
+		node.Price, node.Currency, node.BillingCycle, node.ExpireAt, node.SortWeight = meta.Price, meta.Currency, meta.BillingCycle, meta.ExpireAt, meta.SortWeight
+		node.MonthlyDueDay, node.MonthlyDueTime, node.RenewalURL = meta.MonthlyDueDay, meta.MonthlyDueTime, meta.RenewalURL
+		node.TrafficLimit, node.TrafficLimitType, node.TrafficResetDay = meta.TrafficLimit, meta.TrafficLimitType, meta.TrafficResetDay
 	}
 	if err := database.GetDB().Create(&node).Error; err != nil {
 		return nil, err
@@ -332,6 +352,7 @@ func (s *AgentService) Update(id uint, request AgentUpdate) (*AgentNodeView, err
 		for key, value := range map[string]interface{}{
 			"group": meta.Group, "tags": meta.Tags, "region": meta.Region, "remark": meta.Remark,
 			"price": meta.Price, "currency": meta.Currency, "billing_cycle": meta.BillingCycle,
+			"monthly_due_day": meta.MonthlyDueDay, "monthly_due_time": meta.MonthlyDueTime, "renewal_url": meta.RenewalURL,
 			"expire_at": meta.ExpireAt, "sort_weight": meta.SortWeight, "traffic_limit": meta.TrafficLimit,
 			"traffic_limit_type": meta.TrafficLimitType, "traffic_reset_day": meta.TrafficResetDay,
 		} {
@@ -374,6 +395,28 @@ func normalizeAgentMeta(meta AgentNodeMeta) (AgentNodeMeta, error) {
 	if meta.Remark, err = clean(meta.Remark, 255); err != nil {
 		return meta, err
 	}
+	if meta.RenewalURL, err = clean(meta.RenewalURL, 1024); err != nil {
+		return meta, err
+	}
+	if meta.RenewalURL != "" {
+		u, e := url.Parse(meta.RenewalURL)
+		if e != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.ContainsAny(meta.RenewalURL, " \\") {
+			return meta, common.NewError("invalid renewal URL")
+		}
+	}
+	if meta.MonthlyDueDay < 0 || meta.MonthlyDueDay > 31 {
+		return meta, common.NewError("monthly due day must be 1-31 or unset")
+	}
+	if meta.MonthlyDueDay == 0 {
+		meta.MonthlyDueTime = ""
+	} else {
+		if meta.MonthlyDueTime == "" {
+			meta.MonthlyDueTime = "23:59"
+		}
+		if _, e := time.Parse("15:04", meta.MonthlyDueTime); e != nil || len(meta.MonthlyDueTime) != 5 {
+			return meta, common.NewError("invalid monthly due time")
+		}
+	}
 	if meta.Currency, err = clean(meta.Currency, 8); err != nil {
 		return meta, err
 	}
@@ -403,8 +446,8 @@ func normalizeAgentMeta(meta AgentNodeMeta) (AgentNodeMeta, error) {
 	if meta.TrafficResetDay == 0 {
 		meta.TrafficResetDay = 1
 	}
-	if meta.TrafficResetDay < 1 || meta.TrafficResetDay > 28 {
-		return meta, common.NewError("traffic reset day must be between 1 and 28")
+	if meta.TrafficResetDay < 1 || meta.TrafficResetDay > 31 {
+		return meta, common.NewError("traffic reset day must be between 1 and 31")
 	}
 	return meta, nil
 }
@@ -586,9 +629,15 @@ func agentNodeView(node model.AgentNode, now time.Time, withHistory bool) AgentN
 	view.Managed = live && view.Report.Panel.ControlAvailable
 	view.Latency = getAgentLatency(node.Id)
 	view.Traffic = periodTraffic(node, now)
+	if node.MonthlyDueDay > 0 {
+		due := nextMonthlyDue(now, node.MonthlyDueDay, node.MonthlyDueTime)
+		view.NextDue = due.Format("2006-01-02 15:04 MST")
+		view.NextDueAt = due.Unix()
+	}
 	view.AgentNodeMeta = AgentNodeMeta{
 		Group: node.Group, Tags: node.Tags, Region: node.Region, Remark: node.Remark,
 		Price: node.Price, Currency: node.Currency, BillingCycle: node.BillingCycle, ExpireAt: node.ExpireAt,
+		MonthlyDueDay: node.MonthlyDueDay, MonthlyDueTime: node.MonthlyDueTime, RenewalURL: node.RenewalURL,
 		SortWeight: node.SortWeight, TrafficLimit: node.TrafficLimit, TrafficLimitType: node.TrafficLimitType,
 		TrafficResetDay: node.TrafficResetDay,
 	}

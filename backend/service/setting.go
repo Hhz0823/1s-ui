@@ -127,6 +127,10 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 
 	// Due to security principles
 	delete(allSetting, "secret")
+	if base := SignedSubBase(); base != "" {
+		allSetting["subURI"] = base
+		allSetting["deploymentSignedSub"] = "true"
+	}
 	delete(allSetting, "config")
 	delete(allSetting, "version")
 	delete(allSetting, "globalResetLast")
@@ -525,7 +529,7 @@ func (s *SettingService) GetFinalSubURI(host string) (string, error) {
 		host = (*allSetting)["subDomain"]
 	}
 	port := ":" + (*allSetting)["subPort"]
-	if (port == "80" && protocol == "http") || (port == "443" && protocol == "https") {
+	if (port == ":80" && protocol == "http") || (port == ":443" && protocol == "https") {
 		port = ""
 	}
 	return protocol + "://" + host + port + (*allSetting)["subPath"], nil
@@ -555,6 +559,12 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 		return err
 	}
 	for key, obj := range settings {
+		if SignedSubBase() != "" {
+			switch key {
+			case "subURI", "subListen", "subPort", "subDomain", "subPath", "subCertFile", "subKeyFile":
+				continue
+			}
+		}
 		if strings.HasPrefix(key, "deployment") || strings.HasPrefix(key, "frontendApply") ||
 			key == "apiListen" || key == "frontendEntryManagedBy" || key == "frontendGatewayConfigPath" || key == "frontendRuntimeConfigPath" ||
 			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey || key == dnsRoutesKey || strings.HasPrefix(key, topologyKey) ||

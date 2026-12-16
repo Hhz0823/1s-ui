@@ -46,7 +46,7 @@
     </v-card>
   </v-dialog>
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.name" :loading="deleteDialog.loading" @confirm="confirmDelete" />
-  <div class="list-toolbar">
+  <div class="list-toolbar resource-tools clients-tools">
     <div class="list-toolbar__actions">
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
       <v-btn variant="outlined" prepend-icon="mdi-account-multiple-plus" @click="addBulk">{{ $t('actions.addbulk') }}</v-btn>
@@ -75,14 +75,14 @@
     </div>
   </div>
   <v-data-table
-    class="list-table"
+    class="list-table resource-table clients-table"
     :headers="headers"
     :items="filteredClients"
     item-value="id"
     v-model:items-per-page="itemsPerPage"
     :items-per-page-options="pageSizeItems"
-    :mobile="smAndDown"
-    :hide-default-header="smAndDown"
+    :mobile="stackedList"
+    :hide-default-header="stackedList"
     :no-data-text="$t('noData')"
     hover
   >
@@ -141,19 +141,6 @@
     </template>
   </v-data-table>
 </template>
-<style>
-.v-data-table__tr--mobile td {
-  height: fit-content;
-  min-height: 36px !important;
-}
-.v-data-table__tr--mobile td div {
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-</style>
 <script lang="ts" setup>
 import Data from '@/store/modules/data'
 import ClientModal from '@/layouts/modals/Client.vue'
@@ -167,9 +154,10 @@ import { HumanReadable } from '@/plugins/utils'
 import { i18n, locale } from '@/locales'
 import HttpUtils from '@/plugins/httputil'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
-import { matchesQuery, useListTable } from '@/utils/listTable'
+import { matchesQuery, useListTable, useStackedList } from '@/utils/listTable'
 
-const { smAndDown, itemsPerPage, pageSizeItems } = useListTable('items-per-page')
+const stackedList = useStackedList()
+const { itemsPerPage, pageSizeItems } = useListTable('items-per-page')
 
 const clients = computed((): any[] => {
   return Data().clients

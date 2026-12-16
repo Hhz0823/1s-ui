@@ -1,0 +1,76 @@
+package service
+
+import (
+	"net"
+	"strings"
+
+	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/util/common"
+	"gorm.io/gorm"
+)
+
+// Compare the listening transport, not the traffic carried inside the tunnel.
+func listenNetworks(in *model.Inbound) (tcp, udp bool) {
+	o := mapFromRaw(in.Options)
+	kind, _ := o["network"].(string)
+	transport, _ := o["transport"].(map[string]any)
+	switch in.Type {
+	case "hysteria", "hysteria2", "tuic", "wireguard":
+		return false, true
+	case "naive", "shadowsocks", "direct", "dokodemo-door":
+		switch kind {
+		case "tcp":
+			return true, false
+		case "udp":
+			return false, true
+		}
+		return true, true
+	case "socks", "mixed":
+		return true, in.RuntimeCore() == model.CoreTypeXray && o["udp"] != false
+	}
+	switch transport["type"] {
+	case "quic", "kcp", "mkcp":
+		return false, true
+	}
+	return true, false
+}
+
+func sameListenAddress(a, b string) bool {
+	a = strings.Trim(a, "[]")
+	b = strings.Trim(b, "[]")
+	if a == b || a == "" || b == "" || a == "::" || b == "::" {
+		return true
+	}
+	x, y := net.ParseIP(a), net.ParseIP(b)
+	return x != nil && y != nil && (x.Equal(y) || (x.To4() != nil && y.To4() != nil && (x.IsUnspecified() || y.IsUnspecified())))
+}
+
+func checkListenConflict(db *gorm.DB, in *model.Inbound, editing bool) error {
+	host, port := inboundListenPort(in.Options)
+	if port <= 0 {
+		return nil
+	}
+	tcp, udp := listenNetworks(in)
+	var rows []model.Inbound
+	if err := db.Select("id", "core_type", "tag", "type", "options").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if editing && row.Id == in.Id {
+			continue
+		}
+		other, p := inboundListenPort(row.Options)
+		if p != port || !sameListenAddress(host, other) {
+			continue
+		}
+		t, u := listenNetworks(&row)
+		if t && tcp || u && udp {
+			network := "TCP"
+			if !t || !tcp {
+				network = "UDP"
+			}
+			return common.NewErrorf("%s %d 已被 %s 入站 %s 占用 / listener already in use", network, port, row.RuntimeCore(), row.Tag)
+		}
+	}
+	return nil
+}

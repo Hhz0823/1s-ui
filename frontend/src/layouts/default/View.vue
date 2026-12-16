@@ -38,8 +38,14 @@
       </v-alert>
       <v-alert v-if="Data().saveWarning" type="warning" closable @click:close="Data().saveWarning = ''">{{ Data().saveWarning }}</v-alert>
       <header v-if="resource" class="network-resource-heading">
-        <router-link to="/">{{ $t(Data().controllerMode.profile==='full'?'net.workspace':'pages.home') }}</router-link><h1>{{ $t('net.'+resource) }}</h1><p>{{ $t('net.'+resource+'Hint') }}</p>
-        <router-link v-if="Data().controllerMode.profile==='full'" class="resource-bind" :to="resource==='exits'?'/sdwan/domains':'/sdwan/landings'"><v-icon icon="mdi-routes" size="16"/>{{ $t(resource==='exits'?'dnsSteer.title':'net.landings') }}</router-link>
+        <div class="resource-line">
+          <router-link to="/" class="resource-back" :title="$t(Data().controllerMode.profile==='full'?'net.workspace':'pages.home')" :aria-label="$t(Data().controllerMode.profile==='full'?'net.workspace':'pages.home')">
+            <v-icon icon="mdi-chevron-left" size="22"/>
+          </router-link>
+          <h1>{{ $t('net.'+resource) }}</h1>
+          <router-link v-if="Data().controllerMode.profile==='full'" class="resource-bind" to="/sdwan/landings"><v-icon icon="mdi-routes" size="16"/>{{ $t('net.routingDesk') }}</router-link>
+        </div>
+        <p>{{ $t('net.'+resource+'Hint') }}</p>
       </header>
       <router-view :key="route.path" />
     </div>
@@ -93,8 +99,15 @@ const hostWarningText = computed(() => {
 </script>
 
 <style>
-.network-resource-heading{position:relative;margin:4px 0 20px;padding-inline-end:120px}.network-resource-heading a{color:rgb(var(--v-theme-primary));text-decoration:none;font-size:.83rem}.network-resource-heading h1{font-size:clamp(26px,3vw,36px);letter-spacing:-.045em;line-height:1.25;margin:5px 0}.network-resource-heading p{font-size:.88rem;color:rgba(var(--v-theme-on-surface),.72)}.resource-bind{display:inline-flex;align-items:center;gap:5px;padding:7px 10px;border:1px solid rgba(var(--v-theme-on-surface),.15);border-radius:12px;position:absolute;inset-inline-end:0;top:16px}
-@media(max-width:550px){.network-resource-heading{padding-inline-end:0}.resource-bind{position:static;margin-top:8px}}
+.network-resource-heading { margin: 4px 0 18px; }
+.resource-line { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.network-resource-heading h1 { font-size:var(--ui-title); line-height:1.35; margin:0; }
+.network-resource-heading p { font-size:.875rem; color:rgba(var(--v-theme-on-surface),.7); }
+.resource-line a { display:inline-flex; align-items:center; justify-content:center; color:var(--ui-link); text-decoration:none; }
+.resource-back { width:30px; height:32px; background:var(--ui-surface); border:1px solid var(--ui-separator); border-radius:9px; }
+.resource-back:dir(rtl) .v-icon { transform:rotate(180deg); }
+.resource-bind { margin-inline-start:auto; gap:6px; padding:7px 10px; border:1px solid var(--ui-separator); background:var(--ui-surface); border-radius:var(--ui-radius-control); font-size:.84rem; }
+@media (min-width: 680px) { .network-resource-heading p { margin-inline-start:38px; } }
 
 .app-main {
   min-height: 100vh;

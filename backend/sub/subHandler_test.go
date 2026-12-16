@@ -12,6 +12,7 @@ import (
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/service"
 	"github.com/gin-gonic/gin"
 	"github.com/op/go-logging"
 )
@@ -202,5 +203,71 @@ func TestSingBoxConfigUsesXrayNodeLinks(t *testing.T) {
 	recorder = get("xhttp-only")
 	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "sing-box") || !strings.Contains(recorder.Body.String(), "XHTTP") {
 		t.Fatalf("xhttp-only: %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestSignedSubscription(t *testing.T) {
+	logger.InitLogger(logging.CRITICAL)
+	t.Setenv("SUI_SIGNED_SUB_URL", "https://panel.example/feed/")
+	if e := database.InitDB(filepath.Join(t.TempDir(), "signed.db")); e != nil {
+		t.Fatal(e)
+	}
+	db := database.GetDB()
+	client := model.Client{Enable: true, Name: "test", Links: json.RawMessage(`[]`), Inbounds: json.RawMessage(`[]`)}
+	if e := db.Create(&client).Error; e != nil {
+		t.Fatal(e)
+	}
+	token, e := service.SubscriptionToken(&client)
+	if e != nil {
+		t.Fatal(e)
+	}
+	engine := gin.New()
+	NewSubHandler(engine.Group("/sub"))
+	check := func(path string, code int) {
+		t.Helper()
+		for _, method := range []string{"HEAD", "GET"} {
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, httptest.NewRequest(method, "/sub/signed/"+path, nil))
+			if w.Code != code || w.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("signed response %s status %d want %d", method, w.Code, code)
+			}
+		}
+	}
+	check(token, 200)
+	check("test", 404)
+	check(token[:len(token)-1]+"z", 404)
+	if e = db.Model(&client).Update("enable", false).Error; e != nil {
+		t.Fatal(e)
+	}
+	check(token, 404)
+}
+
+func TestLegacySocksFeed(t *testing.T) {
+	logger.InitLogger(logging.CRITICAL)
+	t.Setenv("SUI_SIGNED_SUB_URL", "https://panel.example/feed/")
+	if e := database.InitDB(filepath.Join(t.TempDir(), "legacy.db")); e != nil {
+		t.Fatal(e)
+	}
+	db := database.GetDB()
+	in := model.Inbound{Id: 1, Type: "socks", Tag: "legacy", OutJson: json.RawMessage(`{}`), Addrs: json.RawMessage(`[{"server":"192.0.2.3","server_port":31011}]`)}
+	if e := db.Create(&in).Error; e != nil {
+		t.Fatal(e)
+	}
+	cl := model.Client{Enable: true, Name: "legacy-test", Config: json.RawMessage(`{"socks":{}}`), Inbounds: json.RawMessage(`[1]`), Links: json.RawMessage(`[{"type":"local","remark":"legacy","uri":"socks://YTp0ZXN0@192.0.2.3:31011#legacy"}]`)}
+	if e := db.Create(&cl).Error; e != nil {
+		t.Fatal(e)
+	}
+	token, e := service.SubscriptionToken(&cl)
+	if e != nil {
+		t.Fatal(e)
+	}
+	eng := gin.New()
+	NewSubHandler(eng.Group("/sub"))
+	for _, format := range []string{"json", "clash"} {
+		w := httptest.NewRecorder()
+		eng.ServeHTTP(w, httptest.NewRequest("GET", "/sub/signed/"+token+"?format="+format, nil))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "192.0.2.3") || !strings.Contains(w.Body.String(), "31011") || !strings.Contains(w.Body.String(), "test") {
+			t.Errorf("missing %s SOCKS5 relay node", format)
+		}
 	}
 }

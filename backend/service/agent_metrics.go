@@ -287,16 +287,27 @@ func bucketAgentMetrics(rows []model.AgentMetric, step int64) []AgentMetricPoint
 }
 
 // trafficPeriod returns the start of the current monthly period and the next
-// reset, for a reset on resetDay (1-28) at local midnight.
+// reset, for a reset on resetDay (1-31) at local midnight.
 func trafficPeriod(now time.Time, resetDay int) (time.Time, time.Time) {
-	if resetDay < 1 || resetDay > 28 {
+	if resetDay > 31 {
 		resetDay = 1
 	}
-	start := time.Date(now.Year(), now.Month(), resetDay, 0, 0, 0, 0, now.Location())
-	if now.Before(start) {
-		start = start.AddDate(0, -1, 0)
+	start := trafficPeriodStart(now, resetDay)
+	return start, nextTrafficReset(start, resetDay)
+}
+
+// A monthly reminder never renews the subscription or changes its hard expiry.
+func nextMonthlyDue(now time.Time, day int, clock string) time.Time {
+	t, _ := time.Parse("15:04", clock)
+	due := func(month time.Month) time.Time {
+		start := monthDay(now.Year(), month, day, now.Location())
+		return time.Date(start.Year(), start.Month(), start.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
 	}
-	return start, start.AddDate(0, 1, 0)
+	d := due(now.Month())
+	if d.Before(now.Truncate(time.Minute)) {
+		d = due(now.Month() + 1)
+	}
+	return d
 }
 
 // periodTraffic sums stored and not yet flushed traffic since the node's

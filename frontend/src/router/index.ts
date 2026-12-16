@@ -127,7 +127,8 @@ const routes = [
       {
         path: '/sdwan', redirect: '/sdwan/landings',
       },
-      ...['overview','domains','landings','relays','policy','diagnostics'].map(section=>({
+      {path:'/sdwan/policy',redirect:(to: import('vue-router').RouteLocation)=>({path:'/sdwan/landings',query:{...to.query,advanced:'1'}})},
+      ...['overview','domains','landings','relays','diagnostics'].map(section=>({
         path: '/sdwan/'+section, name:'net.'+section, meta:{section}, component:()=>import('@/views/Sdwan.vue'),
       })),
       {

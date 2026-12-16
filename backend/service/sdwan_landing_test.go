@@ -34,7 +34,17 @@ func TestFixedExitRelays(t *testing.T) {
 		}
 		return x
 	}
-	port := freeTCPPort(t)
+	var reserved []net.Listener
+	reserve := func() int {
+		l, e := net.Listen("tcp4", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		reserved = append(reserved, l)
+		t.Cleanup(func() { l.Close() })
+		return l.Addr().(*net.TCPAddr).Port
+	}
+	port := reserve()
 	entry := model.Inbound{Tag: "fixed-sub", Type: "mixed", CoreType: "sing-box"}
 	if e := db.Create(&entry).Error; e != nil {
 		t.Fatal(e)
@@ -51,12 +61,17 @@ func TestFixedExitRelays(t *testing.T) {
 	s.RelayLimit = 1
 	s.Interval = 10
 	s.TestURL = target.URL
+	conflict := s
+	conflict.EntryInbounds = []string{entry.Tag}
+	if checkLandingIDs(db, conflict) == nil {
+		t.Fatal("entry present in both general and fixed routing")
+	}
 	if e := storeSdwanSettings(db, s); e != nil {
 		t.Fatal(e)
 	}
 	c := SingBoxConfig{Dns: raw(map[string]any{}), Route: raw(map[string]any{"final": "direct", "rules": []any{map[string]any{"inbound": "fixed-sub", "outbound": "direct"}}}), Inbounds: []json.RawMessage{raw(map[string]any{"type": "mixed", "tag": entry.Tag, "listen": "127.0.0.1", "listen_port": port})}, Outbounds: []json.RawMessage{raw(map[string]any{"type": "direct", "tag": "direct"}), raw(exit)}}
 	for id := uint(1); id <= 2; id++ {
-		p := freeTCPPort(t)
+		p := reserve()
 		password := fmt.Sprintf("test-only-%d", id)
 		c.Inbounds = append(c.Inbounds, raw(map[string]any{"type": "shadowsocks", "tag": fmt.Sprint("local-relay-", id), "listen": "127.0.0.1", "listen_port": p, "method": "aes-128-gcm", "password": password}))
 		m := model.SdwanMember{NodeId: id}
@@ -73,7 +88,11 @@ func TestFixedExitRelays(t *testing.T) {
 		t.Fatal(e)
 	}
 	box := core.NewCore()
-	if e := box.Start(raw(c)); e != nil {
+	config := raw(c)
+	for _, l := range reserved {
+		l.Close()
+	}
+	if e := box.Start(config); e != nil {
 		t.Fatal(e)
 	}
 	defer box.Stop()
@@ -151,5 +170,64 @@ func TestFixedExitRelays(t *testing.T) {
 	var route struct{ Rules []struct{ Action string } }
 	if e = json.Unmarshal(original.Route, &route); e != nil || route.Rules[0].Action != "reject" {
 		t.Fatal("missing relays must reject the bound entry")
+	}
+}
+
+// Never change a pinned entry into a direct route by pausing forwarding.
+func TestPausedLandingBlocksOnlyTheBoundEntry(t *testing.T) {
+	_, _, s := auditPanel(t)
+	db := database.GetDB()
+	s.Enabled = false
+	if e := storeSdwanSettings(db, s); e != nil {
+		t.Fatal(e)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "direct-test") }))
+	defer srv.Close()
+	cfg := SingBoxConfig{Dns: json.RawMessage("{}"), Route: json.RawMessage(`{"rules":[{"action":"sniff"},{"protocol":"dns","action":"hijack-dns"}]}`), Outbounds: []json.RawMessage{json.RawMessage(`{"type":"direct","tag":"direct"}`)}}
+	var endpoints []net.Listener
+	for _, tag := range []string{"fixed", "legacy"} {
+		l, e := net.Listen("tcp4", "127.0.0.1:0")
+		if e != nil {
+			t.Fatal(e)
+		}
+		endpoints = append(endpoints, l)
+		t.Cleanup(func() { l.Close() })
+		cfg.Inbounds = append(cfg.Inbounds, json.RawMessage(fmt.Sprintf(`{"type":"mixed","tag":"%s","listen":"127.0.0.1","listen_port":%d}`, tag, l.Addr().(*net.TCPAddr).Port)))
+	}
+	if err := applyLandingRoutes(db, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	var route struct{ Rules []struct{ Action string } }
+	if err := json.Unmarshal(cfg.Route, &route); err != nil || len(route.Rules) < 1 || route.Rules[0].Action != "reject" {
+		t.Fatalf("missing reject before DNS: %s", cfg.Route)
+	}
+	raw, e := json.Marshal(cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, l := range endpoints {
+		l.Close()
+	}
+	box := core.NewCore()
+	if e = box.Start(raw); e != nil {
+		t.Fatal(e)
+	}
+	defer box.Stop()
+	for i, l := range endpoints {
+		d, e := proxy.SOCKS5("tcp", l.Addr().String(), nil, &net.Dialer{Timeout: time.Second})
+		if e != nil {
+			t.Fatal(e)
+		}
+		cl := http.Client{Transport: &http.Transport{DialContext: d.(proxy.ContextDialer).DialContext, DisableKeepAlives: true}, Timeout: 2 * time.Second}
+		resp, e := cl.Get(srv.URL)
+		got := ""
+		if e == nil {
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			got = string(b)
+		}
+		if (i == 0 && got != "") || (i == 1 && got != "direct-test") {
+			t.Fatalf("entry %d got %q %v", i, got, e)
+		}
 	}
 }

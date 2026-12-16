@@ -1,8 +1,15 @@
 import { computed, ref, watch, type Ref } from 'vue'
-import { useDisplay } from 'vuetify'
+import { useDisplay, useLayout } from 'vuetify'
 import { i18n } from '@/locales'
 
 const pageSizes = [20, 40, 80]
+
+// Account for the optional side navigation when choosing the table layout.
+export function useStackedList() {
+  const { width } = useDisplay()
+  const { mainRect } = useLayout()
+  return computed(() => width.value - mainRect.value.left - mainRect.value.right < 960)
+}
 
 // Shared state of the toolbar + table list pages: page size (optionally kept
 // per page) and the stacked layout on phones.

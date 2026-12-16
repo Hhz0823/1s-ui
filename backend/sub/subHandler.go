@@ -26,6 +26,19 @@ func NewSubHandler(g *gin.RouterGroup) {
 func (s *SubHandler) initRouter(g *gin.RouterGroup) {
 	g.GET("/:subid", s.subs)
 	g.HEAD("/:subid", s.subHeaders)
+	if service.SignedSubBase() != "" {
+		signed := func(c *gin.Context) {
+			name, valid := service.SignedSubscriber(c.Param("token"))
+			c.Header("Cache-Control", "private, no-store")
+			if !valid {
+				c.AbortWithStatus(404)
+				return
+			}
+			c.Params = append(c.Params, gin.Param{Key: "subid", Value: name})
+		}
+		g.GET("/signed/:token", signed, s.subs)
+		g.HEAD("/signed/:token", signed, s.subHeaders)
+	}
 }
 
 func (s *SubHandler) subs(c *gin.Context) {
@@ -46,7 +59,7 @@ func (s *SubHandler) subs(c *gin.Context) {
 		case "clash":
 			result, headers, err = s.ClashService.GetClash(subId)
 		}
-		if errors.Is(err, ErrNoSingBoxNodes) {
+		if errors.Is(err, ErrNoSingBoxNodes) || errors.Is(err, ErrNoClashNodes) {
 			// The sing-box apps show the response body in their error dialog.
 			c.String(400, err.Error())
 			return

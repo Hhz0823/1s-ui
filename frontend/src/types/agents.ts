@@ -50,6 +50,9 @@ export type AgentNodeMeta = {
   currency: string
   billing_cycle: number
   expire_at: number
+  monthly_due_day: number
+  monthly_due_time: string
+  renewal_url: string
   sort_weight: number
   traffic_limit: number
   traffic_limit_type: TrafficLimitType
@@ -66,6 +69,8 @@ export type AgentCommand = {
 }
 
 export type AgentNode = Partial<AgentNodeMeta> & {
+  next_due?: string
+  next_due_at?: number
   id: number
   name: string
   created_at?: number

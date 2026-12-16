@@ -95,7 +95,7 @@ export function topologyRows(snapshot: Snapshot, remotes: Record<string, Graph>,
   return {nodes, rows:Array.from(rows.values())}
 }
 
-export const issue = (row: Path) => ['failed','offline','full','stale','affected','degraded','missing'].includes(row.state)
+export const issue = (row: Path) => ['failed','offline','full','stale','affected','degraded','missing','partial'].includes(row.state)
 export const inTab = (row: Row, tab: Tab) => {
   switch (tab) {
     case 'all': return true

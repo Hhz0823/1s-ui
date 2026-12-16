@@ -16,6 +16,7 @@ import (
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/proxyprobe"
 	"github.com/Hhz0823/1s-ui/util/common"
+	"gorm.io/gorm"
 )
 
 const (
@@ -100,9 +101,10 @@ type ProxyMonitorInput struct {
 
 // ProxyMonitorPoint is one check in a monitor's recent strip.
 type ProxyMonitorPoint struct {
-	Time      int64 `json:"time"`
-	OK        bool  `json:"ok"`
-	LatencyMs int64 `json:"latency_ms"`
+	Stage     string `json:"stage,omitempty"`
+	Time      int64  `json:"time"`
+	OK        bool   `json:"ok"`
+	LatencyMs int64  `json:"latency_ms"`
 }
 
 // ProxyMonitorView never carries the password or a node's share link.
@@ -138,10 +140,12 @@ type ProxyExitIP struct {
 
 type ProxyMonitorDetail struct {
 	ProxyMonitorView
-	Range    int64                `json:"range"`
-	Points   []ProxyMonitorBucket `json:"points"`
-	Failures []proxyprobe.Result  `json:"failures"`
-	ExitIPs  []ProxyExitIP        `json:"exit_ips"`
+	Range          int64                `json:"range"`
+	Points         []ProxyMonitorBucket `json:"points"`
+	Failures       []proxyprobe.Result  `json:"failures"`
+	ServerFailures []proxyprobe.Result  `json:"server_failures"`
+	MissedChecks   int                  `json:"missed_checks"`
+	ExitIPs        []ProxyExitIP        `json:"exit_ips"`
 }
 
 type ProxyMonitorService struct {
@@ -210,7 +214,7 @@ func (s *ProxyMonitorService) List() ([]ProxyMonitorView, error) {
 			return nil, err
 		}
 		for i := len(rows) - 1; i >= 0; i-- {
-			view.Recent = append(view.Recent, ProxyMonitorPoint{Time: rows[i].Time, OK: rows[i].OK, LatencyMs: rows[i].LatencyMs})
+			view.Recent = append(view.Recent, ProxyMonitorPoint{Time: rows[i].Time, OK: rows[i].OK, Stage: rows[i].Stage, LatencyMs: rows[i].LatencyMs})
 		}
 		if len(rows) > 0 {
 			last := resultFromRow(rows[0])
@@ -305,9 +309,17 @@ func (s *ProxyMonitorService) Detail(id uint, rangeSeconds int64) (*ProxyMonitor
 	}
 	detail.Points = bucketProxyResults(rows, step)
 	detail.Failures = []proxyprobe.Result{}
+	detail.ServerFailures = []proxyprobe.Result{}
 	exits := map[string]*ProxyExitIP{}
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := rows[i]
+		if row.Stage == ProxyStageServer {
+			detail.MissedChecks++
+			if len(detail.ServerFailures) < 20 {
+				detail.ServerFailures = append(detail.ServerFailures, resultFromRow(row))
+			}
+			continue
+		}
 		if !row.OK && len(detail.Failures) < 20 {
 			detail.Failures = append(detail.Failures, resultFromRow(row))
 		}
@@ -513,7 +525,18 @@ func (s *ProxyMonitorService) Save(input ProxyMonitorInput) (*ProxyMonitorView, 
 	}
 	if existing == nil {
 		monitor.CreatedAt = time.Now().Unix()
-		if err := db.Create(&monitor).Error; err != nil {
+		// GORM fills zero booleans from the column default on insert. Keep
+		// a requested pause inside the transaction so the scheduler cannot run it.
+		enabled := monitor.Enabled
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(&monitor).Error; err != nil {
+				return err
+			}
+			if !enabled {
+				return tx.Model(&monitor).UpdateColumn("enabled", false).Error
+			}
+			return nil
+		}); err != nil {
 			return nil, err
 		}
 	} else {

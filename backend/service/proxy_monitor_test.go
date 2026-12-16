@@ -166,6 +166,10 @@ func TestProxyMonitorsCheckRealProxiesOnSchedule(t *testing.T) {
 	if view := status["via relay"]; view.Status != "unknown" || view.Last.Stage != ProxyStageServer || view.Checks != 0 {
 		t.Fatalf("via relay: %+v %+v", view, view.Last)
 	}
+	missed, err := service.Detail(relayed.Id, 3600)
+	if err != nil || missed.MissedChecks != 1 || len(missed.Failures) != 0 || len(missed.ServerFailures) != 1 || len(missed.Points) != 0 || len(missed.Recent) != 1 || missed.Recent[0].Stage != ProxyStageServer {
+		t.Fatalf("server errors counted as proxy failures: %+v %v", missed, err)
+	}
 	raw, _ := json.Marshal(views)
 	if strings.Contains(string(raw), "p@ss") || strings.Contains(string(raw), "wrong") || strings.Contains(string(raw), `"password"`) {
 		t.Fatalf("monitor list exposes a password: %s", raw)
@@ -265,5 +269,21 @@ func TestInboundCheckTimesFiltersBySource(t *testing.T) {
 	remote, err := s.InboundCheckTimes(7)
 	if err != nil || len(remote) != 1 || remote[3] != 80 {
 		t.Fatalf("remote checks %v, %v", remote, err)
+	}
+}
+
+func TestCreatePausedMonitor(t *testing.T) {
+	initProxyClientDB(t)
+	enabled := false
+	m, err := (&ProxyMonitorService{}).Save(ProxyMonitorInput{Type: "socks5", Host: "192.0.2.19", Port: 1080, Enabled: &enabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored model.ProxyMonitor
+	if err = database.GetDB().First(&stored, m.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Enabled || m.Enabled || m.Status != "paused" {
+		t.Fatalf("paused at creation: stored enabled=%t, returned %q", stored.Enabled, m.Status)
 	}
 }

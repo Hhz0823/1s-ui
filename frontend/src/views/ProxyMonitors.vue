@@ -1,9 +1,15 @@
 <template>
   <section class="proxy-monitors">
+    <FleetTabs v-if="Data().controllerMode.can_control" />
     <header class="pm-header">
       <div>
         <h1>{{ $t('proxyMonitor.title') }}</h1>
-        <p>{{ $t('proxyMonitor.hint') }}</p>
+        <v-menu :close-on-content-click="false" max-width="360">
+          <template #activator="{ props }">
+            <v-btn v-bind="props" variant="text" icon="mdi-information-outline" size="small" :aria-label="$t('proxyMonitor.title') + ' · ' + $t('ops.more')" />
+          </template>
+          <v-card class="pa-4 text-body-2">{{ $t('proxyMonitor.hint') }}</v-card>
+        </v-menu>
       </div>
       <div class="pm-actions">
         <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
@@ -27,30 +33,35 @@
       <article v-for="item in items" :key="item.id" class="pm-card" @click="openDetail(item)">
         <header>
           <span class="pm-dot" :class="'pm-dot--' + item.status" />
-          <strong class="pm-name">{{ item.name }}</strong>
+          <strong class="pm-name" :title="item.name">{{ item.name }}</strong>
           <v-chip size="x-small" variant="tonal" label>{{ protocol(item) }}</v-chip>
           <span class="pm-latency" :class="'text-' + statusColor(item.status)">
-            {{ item.last?.ok ? item.last.latency_ms + ' ms' : $t('proxyMonitor.status.' + item.status) }}
+            {{ item.status === 'up' && item.last?.ok ? item.last.latency_ms + ' ms' : $t('proxyMonitor.status.' + item.status) }}
           </span>
         </header>
-        <div class="pm-meta" dir="auto">{{ item.host }}:{{ item.port }} · {{ checkedBy(item) }} · {{ every(item.interval) }}</div>
-        <div class="pm-meta">{{ $t('review.lastProbe') }} · {{ item.last?.time ? dateTime(item.last.time) : '—' }}
+        <div class="pm-meta pm-endpoint"><bdi dir="ltr">{{ item.host }}:{{ item.port }}</bdi><span>{{ every(item.interval) }}</span></div>
+        <div class="pm-meta pm-source">
+          <span v-if="item.node_inbound_id">{{ nodeSource(item) }}</span>
+          <span v-if="item.type === 'socks5' && item.status === 'up' && item.last?.ok">{{ $t('topo.tcp') }} {{ item.last.connect_ms }} ms</span>
           <router-link v-if="item.server_id" @click.stop :to="'/agents/' + item.server_id">{{ checkedBy(item) }}</router-link>
+          <span v-else>{{ checkedBy(item) }}</span>
         </div>
-        <div v-if="item.node_inbound_id" class="pm-meta" dir="auto">{{ nodeSource(item) }}</div>
         <div class="pm-strip">
-          <span v-for="(point, index) in strip(item)" :key="index" :class="point ? (point.ok ? 'ok' : 'fail') : ''"
+          <span v-for="(point, index) in strip(item)" :key="index" :class="point ? (point.stage === 'server' ? 'missed' : point.ok ? 'ok' : 'fail') : ''"
             :style="point && point.ok ? { height: barHeight(item, point.latency_ms) } : undefined" :title="pointTitle(point)" />
         </div>
         <footer>
           <span v-if="item.checks">{{ $t('proxyMonitor.uptime24h') }} {{ item.uptime.toFixed(1) }}%</span>
           <span v-if="item.avg_latency > 0">{{ $t('proxyMonitor.avg') }} {{ Math.round(item.avg_latency) }} ms</span>
-          <span v-if="item.last?.exit_ip" dir="ltr"><RegionFlag :region="item.last.country" /> {{ item.last.exit_ip }}</span>
+          <span v-if="item.last?.exit_ip" class="pm-exit" dir="ltr"><RegionFlag :region="item.last.country" decorative /> {{ regionName(item.last.country, $i18n.locale) }} {{ item.last.exit_ip }}</span>
         </footer>
         <div v-if="item.last && !item.last.ok && item.status !== 'paused'" class="pm-reason" :class="'text-' + statusColor(item.status)">
           {{ reason(item.last) }}
         </div>
         <div class="pm-card-actions" @click.stop>
+          <time class="pm-last" :title="item.last?.time ? dateTime(item.last.time) : ''">
+            {{ $t('review.lastProbe') }} · {{ item.last?.time ? shortTime(item.last.time) : '—' }}
+          </time>
           <v-btn size="small" variant="text" icon="mdi-play-circle-outline" :loading="checking === item.id" :title="$t('proxyMonitor.checkNow')" @click="checkNow(item)" />
           <v-btn size="small" variant="text" icon="mdi-pencil-outline" :title="$t('actions.edit')" @click="openEditor(item)" />
           <v-btn size="small" variant="text" icon="mdi-delete-outline" color="error" :title="$t('actions.del')" @click="remove(item)" />
@@ -158,6 +169,13 @@
               <span dir="ltr"><RegionFlag :region="exit.country" /> {{ exit.ip }}</span>
               <small>{{ exit.checks }} · {{ dateTime(exit.last_seen) }}</small>
             </div>
+            <details v-if="detail.data.missed_checks" class="my-3 pm-missed">
+              <summary class="text-warning">{{ $t('proxyMonitor.missed', { count: detail.data.missed_checks }) }}</summary>
+              <div v-for="(failure, index) in detail.data.server_failures" :key="index" class="pm-row">
+                <span>{{ reason(failure) }}</span>
+                <small>{{ dateTime(failure.time) }}</small>
+              </div>
+            </details>
             <h3 v-if="detail.data.failures.length">{{ $t('proxyMonitor.recentFailures') }}</h3>
             <div v-for="(failure, index) in detail.data.failures" :key="'f' + index" class="pm-row">
               <span>{{ reason(failure) }}</span>
@@ -179,52 +197,18 @@
 import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
+import Data from '@/store/modules/data'
+import FleetTabs from '@/components/monitor/FleetTabs.vue'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
 
-type Probe = {
-  ok: boolean
-  time: number
-  connect_ms: number
-  handshake_ms: number
-  tls_ms: number
-  ttfb_ms: number
-  latency_ms: number
-  status: number
-  exit_ip?: string
-  country?: string
-  stage?: string
-  error?: string
-}
-
-type Monitor = {
-  id: number
-  name: string
-  type: string
-  protocol?: string
-  node_server_id?: number
-  node_inbound_id?: number
-  node_server_name?: string
-  host: string
-  port: number
-  username: string
-  has_password: boolean
-  target: string
-  server_id: number
-  server_name: string
-  interval: number
-  enabled: boolean
-  status: string
-  last?: Probe
-  uptime: number
-  avg_latency: number
-  checks: number
-  recent: { time: number, ok: boolean, latency_ms: number }[]
-}
+import { regionName, type Monitor, type Probe } from '@/utils/monitor'
 
 type Detail = Monitor & {
   points: { time: number, checks: number, failures: number, latency_ms: number, max_ms: number }[]
   failures: Probe[]
+  server_failures?: Probe[]
+  missed_checks?: number
   exit_ips: { ip: string, country: string, first_seen: number, last_seen: number, checks: number }[]
 }
 
@@ -233,8 +217,9 @@ const t = (key: string, values?: Record<string, unknown>) => i18n.global.t(key, 
 const route = useRoute()
 const server = computed(() => Number(route.query.server) || 0)
 const inbound = computed(() => Number(route.query.inbound) || 0)
+const source = computed(() => Number(route.query.source) || 0)
 const allItems = ref<Monitor[]>([])
-const items = computed(() => inbound.value ? allItems.value.filter(item => item.node_inbound_id === inbound.value && (item.node_server_id ?? 0) === Number(route.query.source)) : server.value ? allItems.value.filter(item => item.server_id === server.value || item.node_server_id === server.value) : allItems.value)
+const items = computed(() => inbound.value ? allItems.value.filter(item => item.node_inbound_id === inbound.value && (item.node_server_id ?? 0) === source.value) : server.value ? allItems.value.filter(item => item.server_id === server.value || item.node_server_id === server.value) : allItems.value)
 const servers = ref<{ id: number, name: string, online: boolean }[]>([])
 const loading = ref(true)
 const refreshing = ref(false)
@@ -313,6 +298,10 @@ const flag = (country?: string) => country && /^[A-Z]{2}$/.test(country)
   : ''
 const dateTime = (seconds: number) => seconds ? new Date(seconds * 1000).toLocaleString() : ''
 
+const shortTime = (seconds:number) => {
+  const time = new Date(seconds * 1000)
+  return time.toDateString() === new Date().toDateString() ? time.toLocaleTimeString() : dateTime(seconds)
+}
 const strip = (item: Monitor) => {
   const slots = Math.max(30, item.recent.length)
   return [...Array(slots - item.recent.length).fill(null), ...item.recent]
@@ -322,7 +311,7 @@ const barHeight = (item: Monitor, latency: number) => {
   return `${25 + 75 * latency / max}%`
 }
 const pointTitle = (point: Monitor['recent'][number] | null) => point
-  ? `${dateTime(point.time)} · ${point.ok ? point.latency_ms + ' ms' : t('proxyMonitor.status.down')}`
+  ? `${dateTime(point.time)} · ${point.stage === 'server' ? t('proxyMonitor.stage.server') : point.ok ? point.latency_ms + ' ms' : t('proxyMonitor.status.down')}`
   : ''
 
 // One line for a failed check: the step that failed, then the detail.
@@ -347,6 +336,11 @@ const openEditor = (item?: Monitor) => {
       node_server_id: item.node_server_id || 0, node_inbound_id: item.node_inbound_id || null }
     : emptyForm()
   editor.kind = item?.type === 'node' ? (item.node_inbound_id ? 'inbound' : 'link') : 'proxy'
+  if (!item && inbound.value > 0) {
+    editor.kind = 'inbound'
+    editor.form.node_server_id = source.value
+    editor.form.node_inbound_id = inbound.value
+  }
   editor.password = ''
   editor.hadPassword = !!item?.has_password
   editor.error = ''
@@ -369,10 +363,11 @@ const loadInbounds = async () => {
     editor.inbounds = (result?.items || []).filter(item => item.id > 0 && item.port > 0)
     if (!editor.inbounds.some(item => item.id === editor.form.node_inbound_id)) editor.form.node_inbound_id = null
   } catch (error: any) {
+    if (editor.form.node_server_id !== server) return
     editor.inbounds = []
     editor.inboundError = error?.message || t('failed')
   } finally {
-    editor.loadingInbounds = false
+    if (editor.form.node_server_id === server) editor.loadingInbounds = false
   }
 }
 
@@ -451,17 +446,22 @@ const openDetail = (item: Monitor) => {
   void loadDetail()
 }
 
+let detailRequest = 0
 const loadDetail = async () => {
   if (!detail.item) return
+  const request = ++detailRequest
   detail.loading = true
+  detail.data = null
   try {
     const data = await fetchBackendObject<Detail>(`api/proxy-monitors/${detail.item.id}?range=${detail.range}`)
+    if (request !== detailRequest) return
     detail.data = data
     detail.item = data
   } catch (error: any) {
+    if (request !== detailRequest) return
     errorMessage.value = error?.message || t('failed')
   } finally {
-    detail.loading = false
+    if (request === detailRequest) detail.loading = false
   }
 }
 
@@ -504,10 +504,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.proxy-monitors { display: grid; gap: 16px; }
-.pm-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.proxy-monitors { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; font-variant-numeric:tabular-nums; }
+.pm-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .pm-header h1 { margin: 0; font-size: 1.35rem; line-height: 1.3; }
-.pm-header p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), .62); max-width: 760px; }
+.pm-header > div:first-child { display:flex; gap:4px; align-items:center; }
 .pm-actions { display: flex; align-items: center; gap: 10px; }
 .pm-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .pm-summary > div { padding: 12px 14px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
 .pm-summary--detail > div { padding: 8px 10px; }
 .pm-summary--detail strong { font-size: 1.05rem; }
 .pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
-.pm-card { position: relative; padding: 14px 14px 10px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; }
+.pm-card { position:relative; display:flex; flex-direction:column; min-width:0; padding:16px 17px 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; }
 .pm-card:hover { border-color: rgba(var(--v-theme-primary), .5); }
 .pm-card > header { display: flex; align-items: center; gap: 8px; }
 .pm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -526,26 +526,53 @@ onBeforeUnmount(() => {
 .pm-dot--up { background: rgb(var(--v-theme-success)); }
 .pm-dot--down { background: rgb(var(--v-theme-error)); }
 .pm-dot--unknown { background: rgb(var(--v-theme-warning)); }
-.pm-meta { margin-top: 4px; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-meta { margin-top: 4px; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .6); overflow-wrap: anywhere; }
+.pm-meta a { display: inline-block; }
 .pm-strip { display: flex; align-items: flex-end; gap: 2px; height: 28px; margin: 10px 0 8px; }
 .pm-strip span { flex: 1; height: 100%; border-radius: 2px; background: rgba(var(--v-theme-on-surface), .08); }
 .pm-strip span.ok { background: rgb(var(--v-theme-success)); }
+.pm-strip span.missed { background: rgb(var(--v-theme-warning)); }
 .pm-strip span.fail { background: rgb(var(--v-theme-error)); }
 .pm-card footer { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .62); }
 .pm-reason { margin-top: 4px; font-size: .78rem; overflow-wrap: anywhere; }
-.pm-card-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.pm-card-actions { display:flex; align-items:center; gap:3px; margin-top:10px; padding-top:5px; border-top:1px solid var(--ui-separator); }
+.pm-last { margin-inline-end:auto; font-size:.75rem; color:rgba(var(--v-theme-on-surface),.68); }
+.pm-endpoint, .pm-source { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 6px; }
+.pm-endpoint { margin-top:7px; }
+.pm-source { margin-bottom:auto; }
+.pm-source a { color:var(--ui-link); }
+.pm-card .pm-strip { height:21px; margin:13px 0 9px; }
+.pm-card footer { justify-content:space-between; }
+.pm-card footer span { overflow-wrap:anywhere; }
+.pm-card footer .pm-exit { color:var(--ui-label); }
+.proxy-monitors > .pm-summary { grid-template-columns:repeat(4,minmax(0,1fr)); background:var(--ui-surface); border-radius:var(--app-surface-radius); box-shadow:var(--ui-shadow); border:1px solid var(--ui-separator); padding:14px 0; gap:0; }
+.proxy-monitors > .pm-summary > div { display:flex; align-items:center; gap:12px; padding:0 20px; border:0; border-radius:0; background:transparent; }
+.proxy-monitors > .pm-summary > div+div { border-inline-start:1px solid var(--ui-separator); }
+.proxy-monitors > .pm-summary > div strong { font-size:1.42rem; font-weight:600; }
+.proxy-monitors > .pm-summary > div span { font-size:.86rem; }
 .pm-kind { flex-wrap: wrap; height: auto !important; }
 .pm-chart { width: 100%; height: 120px; display: block; }
 .pm-chart__line { fill: none; stroke: rgb(var(--v-theme-primary)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .pm-chart__area { fill: rgba(var(--v-theme-primary), .14); stroke: none; }
 .pm-chart__fail { fill: rgba(var(--v-theme-error), .22); }
 .pm-chart__axis { display: flex; justify-content: space-between; font-size: .75rem; color: rgba(var(--v-theme-on-surface), .6); margin-bottom: 12px; }
+.pm-missed summary { cursor: pointer; }
+.pm-row span { min-width: 0; overflow-wrap: anywhere; }
 .pm-row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .pm-row small { color: rgba(var(--v-theme-on-surface), .6); white-space: nowrap; }
 h3 { margin: 14px 0 4px; font-size: .95rem; }
 @media (max-width: 600px) {
-  .pm-header { flex-direction: column; align-items: stretch; }
-  .pm-actions { justify-content: space-between; }
+  .proxy-monitors { gap:12px; }
+  .pm-header { gap:4px; flex-wrap:wrap; }
+  .pm-actions { gap:4px; margin-inline-start:auto; }
+  .pm-actions .v-btn:not(.v-btn--icon) { padding-inline:9px !important; }
+  .pm-actions :deep(.v-btn__prepend) { display:none; }
+  .proxy-monitors > .pm-summary { padding:10px 0; }
+  .proxy-monitors > .pm-summary > div { flex-direction:column; padding:0 2px; gap:0; }
+  .proxy-monitors > .pm-summary > div span { font-size:.75rem; }
+  .pm-grid { grid-template-columns:minmax(0,1fr); }
+  .pm-card { padding-inline:13px; }
+  .pm-exit { flex-basis:100%; }
   .pm-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

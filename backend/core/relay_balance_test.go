@@ -17,7 +17,7 @@ func TestRelayCapacityAndRTT(t *testing.T) {
 	load := &relayLoad{counts: map[uint]int{}}
 	makeGroup := func(prefix string) *relayBalance {
 		b := &relayBalance{load: load, history: urltest.NewHistoryStorage(), opt: RelayBalanceOptions{Limit: 1, Interval: 10}}
-		for i, p := range []RelayCandidate{{prefix + "slow", 2}, {prefix + "quick", 1}, {prefix + "alternate", 1}} {
+		for i, p := range []RelayCandidate{{Tag: prefix + "slow", Relay: 2}, {Tag: prefix + "quick", Relay: 1}, {Tag: prefix + "alternate", Relay: 1}} {
 			b.opt.Paths = append(b.opt.Paths, p)
 			b.paths = append(b.paths, relayTestOutbound{})
 			b.history.StoreURLTestHistory(p.Tag, &adapter.URLTestHistory{Time: time.Now(), Delay: []uint16{90, 20, 30}[i]})

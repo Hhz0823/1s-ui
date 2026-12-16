@@ -60,6 +60,7 @@ const (
 	CapabilitySdwanV2        = "sdwan.v2"
 	CapabilitySdwanReality   = "sdwan.reality"
 	CapabilitySdwanHysteria2 = "sdwan.hysteria2"
+	CapabilitySdwanNaive     = "sdwan.naive"
 	// SOCKS5/HTTP proxy checks run on this server (probe.proxies).
 	CapabilityProxyProbeV1 = "probe.proxy.v1"
 	// probe.proxies also checks nodes from share links (type "node").

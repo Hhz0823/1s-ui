@@ -131,8 +131,8 @@
               {{ $t('setting.xrayLowResourceHint') }}
             </v-alert>
             <div class="xray-install-facts">
-              <v-chip size="small" color="primary" variant="tonal" prepend-icon="mdi-shield-check-outline">
-                sing-box
+              <v-chip size="small" :color="singboxRunning == null ? 'default' : singboxRunning ? 'success' : 'warning'" variant="tonal" prepend-icon="mdi-chip">
+                sing-box · {{ singboxRunning == null ? '—' : $t(singboxRunning ? 'main.info.runningYes' : 'main.info.runningNo') }}
               </v-chip>
               <v-chip v-if="xrayInstall.on_demand" size="small" color="success" variant="tonal" prepend-icon="mdi-power-settings">
                 {{ $t('setting.xrayOnDemand') }}
@@ -158,7 +158,7 @@
               density="compact"
               class="mt-3"
             >
-              {{ $t('setting.xrayNoInboundsHint') }}
+              {{ $t(xrayInstall.running ? 'setting.xrayIdleHint' : 'setting.xrayNoInboundsHint') }}
             </v-alert>
             <v-alert
               v-else-if="xrayInstall.installed && xrayInstall.has_inbounds"
@@ -721,6 +721,7 @@
       </v-window-item>
 
       <v-window-item value="t2">
+        <v-alert v-if="settings.deploymentSignedSub==='true'" variant="tonal" density="compact" type="info" class="mb-4">{{ $t('net.signed') }}</v-alert>
         <v-row>
           <v-col cols="12" sm="6" md="4">
             <v-switch color="primary" v-model="subEncode" :label="$t('setting.subEncode')" hide-details />
@@ -731,12 +732,12 @@
         </v-row>
         <v-row>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.subListen" :label="$t('setting.addr')" hide-details></v-text-field>
+            <v-text-field v-model="settings.subListen" :readonly="settings.deploymentSignedSub==='true'" :label="$t('setting.addr')" hide-details></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
-              v-model.number="subPort"
+              v-model.number="subPort" :readonly="settings.deploymentSignedSub==='true'"
               min="1"
               :label="$t('setting.port')"
               hide-details></v-text-field>
@@ -744,18 +745,18 @@
         </v-row>
         <v-row>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.subKeyFile" :label="$t('setting.sslKey')" hide-details></v-text-field>
+            <v-text-field v-model="settings.subKeyFile" :readonly="settings.deploymentSignedSub==='true'" :label="$t('setting.sslKey')" hide-details></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.subCertFile" :label="$t('setting.sslCert')" hide-details></v-text-field>
+            <v-text-field v-model="settings.subCertFile" :readonly="settings.deploymentSignedSub==='true'" :label="$t('setting.sslCert')" hide-details></v-text-field>
           </v-col>
         </v-row>
         <v-row>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.subDomain" :label="$t('setting.domain')" hide-details></v-text-field>
+            <v-text-field v-model="settings.subDomain" :readonly="settings.deploymentSignedSub==='true'" :label="$t('setting.domain')" hide-details></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.subPath" :label="$t('setting.path')" hide-details></v-text-field>
+            <v-text-field v-model="settings.subPath" :readonly="settings.deploymentSignedSub==='true'" :label="$t('setting.path')" hide-details></v-text-field>
           </v-col>
         </v-row>
         <v-row>
@@ -769,7 +770,7 @@
               ></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.subURI" :label="$t('setting.subUri')" hide-details></v-text-field>
+            <v-text-field v-model="settings.subURI" :readonly="settings.deploymentSignedSub==='true'" :label="$t('setting.subUri')" hide-details></v-text-field>
           </v-col>
         </v-row>
       </v-window-item>
@@ -982,6 +983,7 @@ const versionTarget = ref('')
 let versionPollTimer: number | undefined
 const controllerModeLoading = ref(false)
 const pendingControllerProfile = ref('')
+const singboxRunning = ref<boolean>()
 const xrayInstall = ref<XrayInstallStatus>(emptyXrayInstall())
 const xrayInstallLoading = ref(false)
 const xrayInstallAction = ref('')
@@ -1210,7 +1212,7 @@ const settings = ref({
 	subUpdates: "12",
 	subEncode: "true",
 	subShowInfo: "false",
-	subURI: "",
+	subURI: "", deploymentSignedSub: "",
   subJsonExt: "",
   subClashExt: "",
   subClashNoDefGrp: "false",
@@ -1316,7 +1318,11 @@ const setControllerMode = async (profile: string) => {
 const loadXrayInstall = async (): Promise<boolean> => {
   if (xrayInstallLoading.value) return false
   xrayInstallLoading.value = true
-  const msg = await HttpUtils.get('api/xray-install')
+  const [msg,status] = await Promise.all([
+    HttpUtils.get('api/xray-install'),
+    HttpUtils.get('api/status', {r:'sbd'})
+  ])
+  singboxRunning.value = status.success ? status.obj?.sbd?.running : undefined
   if (msg.success && msg.obj) {
     assignXrayInstallStatus(msg.obj)
   }

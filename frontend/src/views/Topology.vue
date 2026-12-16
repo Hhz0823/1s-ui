@@ -3,6 +3,8 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch} 
 import {useI18n} from 'vue-i18n'
 import {useRoute, useRouter} from 'vue-router'
 import RegionFlag from '@/components/RegionFlag.vue'
+import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import { useSocksChecks } from '@/utils/inboundChecks'
 import {regionName} from '@/utils/monitor'
 import {fetchBackendObject} from '@/utils/backend'
 import Data from '@/store/modules/data'
@@ -11,6 +13,7 @@ import {groupRows, inTab, issue, related, topologyRows, topologyServer, type Ann
   type Overlay, type Row, type Snapshot, type Tab} from '@/utils/topology'
 
 const {t,locale}=useI18n()
+const { socks, refreshSocks } = useSocksChecks()
 const route=useRoute()
 const router=useRouter()
 const tr=(key:string)=>t('topo.'+key)
@@ -32,6 +35,7 @@ async function refresh(){
   lastAttempt=Date.now()
   refreshing.value=true
   try {
+    void refreshSocks()
     const data=await fetchBackendObject<Snapshot>('api/topology',{signal:abort.signal})
     if(snapshot.value?.overlay.profile!==data.overlay.profile) {
       selected.value=topologyServer(data.nodes, route.query.server)
@@ -254,6 +258,7 @@ async function save(remove=false){
             <p v-if="location(selected)" class="location"><RegionFlag v-if="activeNode.region" :region="activeNode.region" decorative/>{{location(selected)}}</p>
             <p>{{tr(activeNode.online?'online':'offline')}}<template v-if="activeNode.online"> · CPU {{(activeNode.cpu||0).toFixed(1)}}% · RAM {{(activeNode.memory||0).toFixed(1)}}%</template></p>
             <router-link :to="'/agents/'+activeNode.server_id">{{tr('inspect')}} <v-icon icon="mdi-chevron-right" size="15"/></router-link>
+            <SocksChecks :checks="socks.get(activeNode.server_id || 0)" :online="!!activeNode.online" />
             <v-btn v-if="activeNode.managed" size="small" variant="tonal" color="primary" prepend-icon="mdi-cloud-download-outline"
               :loading="loadingServer===selected" :disabled="!!loadingServer" @click="loadServer(selected)">{{tr('load')}}</v-btn>
             <p v-if="remotes[selected]">{{tr('remote')}} · {{time(remotes[selected].sampled_at)}} · {{remotes[selected].paths.length}} {{tr('count')}}</p>

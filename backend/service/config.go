@@ -493,6 +493,9 @@ func inboundChangeAffectsXray(tx *gorm.DB, act string, data json.RawMessage) (bo
 		if err := inbound.UnmarshalJSON(data); err != nil {
 			return false, err
 		}
+		if err := checkListenConflict(tx, &inbound, act == "edit"); err != nil {
+			return false, err
+		}
 		if inbound.RuntimeCore() == model.CoreTypeXray {
 			return true, nil
 		}
@@ -580,7 +583,8 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	frontendEntryChanged := false
 	clearTrafficStats := false
 	statsPersistenceLocked := false
-	var oldSingBoxConfig *[]byte
+	var oldSingBoxConfig, oldXrayConfig *[]byte
+	xrayApplied := false
 	configOperation := false
 	singBoxChanged := false
 
@@ -604,6 +608,15 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		if !committed {
 			if rollbackErr := tx.Rollback().Error; rollbackErr != nil && err == nil {
 				err = rollbackErr
+			}
+			if xrayApplied {
+				restoreErr := xrayPtr.Stop()
+				if oldXrayConfig != nil && restoreErr == nil {
+					restoreErr = xrayPtr.Start(*oldXrayConfig)
+				}
+				if restoreErr != nil {
+					err = common.NewErrorf("%v; Xray rollback failed: %v", err, restoreErr)
+				}
 			}
 			if singBoxChanged {
 				var restoreErr error
@@ -646,9 +659,9 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 		objs = append(objs, "clients", "inbounds")
 	case "inbounds":
-		runtimeMayHaveChanged = true
 		restartXray, err = inboundChangeAffectsXray(tx, act, data)
 		if err == nil {
+			runtimeMayHaveChanged = true
 			err = s.InboundService.Save(tx, act, data, initUsers, hostname)
 		}
 		objs = append(objs, "clients")
@@ -753,6 +766,39 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	}
 
+	// Xray -test checks syntax but never binds ports. Apply the candidate
+	// before committing so an external listener cannot leave a broken DB.
+	if restartXray && xrayPtr != nil && !config.IsXrayDisabled() && !config.IsXrayOnDemand() && (xrayPtr.IsRunning() || !config.IsSkipCore()) {
+		candidate, buildErr := s.getXrayConfig(tx)
+		if buildErr != nil {
+			return nil, buildErr
+		}
+		startCoreMu.Lock()
+		if startCoreInProgress {
+			startCoreMu.Unlock()
+			return nil, common.NewError("core operation already in progress")
+		}
+		startCoreInProgress = true
+		configOperation = true
+		startCoreMu.Unlock()
+		if xrayPtr.IsRunning() {
+			oldXrayConfig, err = s.GetXrayConfig()
+			if err != nil {
+				return nil, err
+			}
+		}
+		if runtimeMayHaveChanged && corePtr != nil && corePtr.IsRunning() {
+			oldSingBoxConfig, err = s.GetConfig("")
+			if err != nil {
+				return nil, err
+			}
+			singBoxChanged = true
+		}
+		xrayApplied = true
+		if err = xrayPtr.Restart(*candidate); err != nil {
+			return nil, err
+		}
+	}
 	if err = tx.Commit().Error; err != nil {
 		return nil, err
 	}
@@ -769,6 +815,9 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	}
 
+	if xrayApplied {
+		return objs, nil
+	}
 	if restartWithConfig {
 		if singBoxChanged {
 			logger.Info("sing-box restarted with new config")

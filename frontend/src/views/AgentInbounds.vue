@@ -115,12 +115,12 @@
     <v-btn icon="mdi-arrow-left" variant="text" :title="$t('agent.backDetail')" @click="router.push(`/agents/${nodeId}`)" />
     <div class="remote-title">
       <h1 class="adaptive-ink">{{ $t('agent.remoteInbounds') }}</h1>
-      <div class="adaptive-ink">{{ node?.name || ('#' + nodeId) }} · <span dir="ltr">{{ connectionHost || '-' }}</span></div>
+      <div class="adaptive-ink"><RegionFlag :region="node?.region" decorative /> {{ node?.name || ('#' + nodeId) }} {{ regionName(node?.region, $i18n.locale) }} · <bdi dir="ltr">{{ connectionHost || '—' }}</bdi></div>
     </div>
     <div class="remote-actions">
       <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="loadAll">{{ $t('actions.update') }}</v-btn>
       <v-btn color="primary" variant="tonal" prepend-icon="mdi-flash" :disabled="!supportsQuickAdd || !connectionHost" @click="openQuickAdd">{{ $t('pages.quickAddNode') }}</v-btn>
-      <v-btn color="secondary" variant="tonal" prepend-icon="mdi-shuffle-variant" :disabled="!supportsRelay || !connectionHost" @click="openRelay()">{{ $t('pages.relay') }}</v-btn>
+      <v-btn variant="tonal" prepend-icon="mdi-shuffle-variant" :disabled="!supportsRelay || !connectionHost" @click="openRelay()">{{ $t('pages.relay') }}</v-btn>
       <v-btn variant="outlined" prepend-icon="mdi-playlist-plus" :disabled="!supportsRelay || !connectionHost" @click="openRelay(true)">{{ $t('relay.importVless') }}</v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!node?.managed || !connectionHost" @click="openModal(0)">{{ $t('actions.add') }}</v-btn>
     </div>
@@ -131,13 +131,17 @@
   <v-alert v-else-if="node && (!supportsQuickAdd || !supportsRelay || !supportsAdvanced)" type="warning" variant="tonal" class="mb-4">{{ $t('agent.remoteUpgradeRequired') }}</v-alert>
   <v-alert v-else type="info" variant="tonal" density="compact" class="mb-4">{{ $t('agent.remoteInboundHint') }}</v-alert>
 
+  <SocksChecks v-if="!downstream.size && !loading" class="mb-3" :checks="socks.get(nodeId)" :online="!!node?.online" />
   <div class="list-controls">
     <v-text-field v-model="query" prepend-inner-icon="mdi-magnify" :label="$t('inboundList.search')" density="compact" hide-details clearable />
     <span>{{ filtered.length }} {{ $t('objects.inbound') }}</span>
   </div>
 
   <v-progress-linear v-if="loading" indeterminate class="mb-3" />
-  <v-alert v-if="!loading && filtered.length === 0" type="info" variant="tonal">{{ $t('inboundList.noMatch') }}</v-alert>
+  <v-alert v-if="loadError" type="error" variant="tonal" class="mb-3">
+    {{ loadError }} <v-btn size="small" variant="text" @click="loadAll">{{ $t('actions.update') }}</v-btn>
+  </v-alert>
+  <v-alert v-if="!loading && !loadError && filtered.length === 0" type="info" variant="tonal">{{ $t('inboundList.noMatch') }}</v-alert>
   <div v-else class="remote-grid">
     <article v-for="item in visible" :key="item.id || item.tag" class="remote-item">
       <header>
@@ -149,9 +153,10 @@
       </header>
       <dl>
         <div><dt>{{ $t('in.addr') }}</dt><dd dir="ltr">{{ item.listen || '::' }}</dd></div>
-        <div><dt>{{ $t('review.lastProbe') }}</dt><dd><router-link :to="checksLink(item.id)">{{ lastCheck(item.id) }}</router-link></dd></div>
+        <div><dt>{{ $t('review.lastProbe') }}</dt><dd><router-link :to="checksLink(item.id)">{{ lastCheck(item.id) === '—' ? $t('topo.pending') : lastCheck(item.id) }}</router-link></dd></div>
         <div><dt>TLS</dt><dd>{{ item.tls_id ? $t('enable') : $t('disable') }}</dd></div>
       </dl>
+      <SocksChecks class="mx-3 mb-2" :checks="downstream.get(item.id)" :online="!!node?.online" />
       <footer>
         <v-btn v-if="supportsAdvanced" icon="mdi-tune-variant" size="small" variant="text" :aria-label="$t('nodeOptions.forNode',{tag:item.tag})" :title="$t('nodeOptions.node')" @click="openModal(item.id,true)" />
         <v-btn icon="mdi-pencil-outline" size="small" variant="text" :title="$t('actions.edit')" @click="openModal(item.id)" />
@@ -176,6 +181,10 @@ import { fetchBackendObject as api } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
 import { singBoxProtocolOptions, xrayProtocolOptions, useQuickAddDraft } from '@/utils/quickAddDraft'
 import { useInboundChecks } from '@/utils/inboundChecks'
+import { inboundSocks, regionName } from '@/utils/monitor'
+import type { Graph } from '@/utils/topology'
+import RegionFlag from '@/components/RegionFlag.vue'
+import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
@@ -184,14 +193,17 @@ import { createVlessQuickAddOptions, normalizeCdnDomain, normalizeRealityServer,
 const route = useRoute()
 const router = useRouter()
 const nodeId = Number(route.params.id)
-const { lastCheck, checksLink } = useInboundChecks(nodeId)
+const { lastCheck, checksLink, socks } = useInboundChecks(nodeId)
+const topology = ref<Graph>()
+const downstream = computed(() => inboundSocks(topology.value, nodeId, socks.value.get(nodeId)))
 const loading = ref(false)
+const loadError = ref('')
 const node = ref<any>(null)
 const inbounds = ref<any[]>([])
 const tlsConfigs = ref<any[]>([])
 const revision = ref(0)
 const editorInbound = ref<any>(null)
-const query = ref('')
+const query = ref<string | null>('')
 const page = ref(1)
 const pageSize = 20
 const modal = reactive({ visible: false, id: 0 })
@@ -247,7 +259,7 @@ const shadowsocksMethods = [
 ]
 const inTags = computed(() => inbounds.value.map(item => item.tag))
 const filtered = computed(() => {
-  const value = query.value.trim().toLocaleLowerCase()
+  const value = (query.value || '').trim().toLocaleLowerCase()
   if (!value) return inbounds.value
   return inbounds.value.filter(item => [item.tag, item.type, item.core_type, item.listen, item.listen_port]
     .some(field => String(field ?? '').toLocaleLowerCase().includes(value)))
@@ -268,18 +280,23 @@ watch(() => quickAdd.protocol, (protocol) => {
 const loadAll = async () => {
   if (!Number.isInteger(nodeId) || nodeId <= 0 || loading.value) return
   loading.value = true
+  loadError.value = ''
   try {
     node.value = await api(`api/agents/${nodeId}`)
     if (node.value?.managed) {
       const result = await api(`api/agents/${nodeId}/inbounds`)
       inbounds.value = result?.inbounds || []
+      topology.value = undefined
+      if (supportsRelay.value) {
+        void api<Graph>(`api/agents/${nodeId}/topology`).then(graph => { topology.value = graph }).catch(() => { /* Keep the server summary. */ })
+      }
       tlsConfigs.value = result?.tls || []
       revision.value = Number(result?.revision || 0)
     } else {
       inbounds.value = []
     }
   } catch (error: any) {
-    push.error({ message: error?.message || i18n.global.t('agent.loadFailed') })
+    loadError.value = error?.message || i18n.global.t('agent.loadFailed')
   } finally { loading.value = false }
 }
 
@@ -449,27 +466,31 @@ void loadAll()
 
 <style scoped>
 .remote-quick-dialog > :deep(.v-card-title) { justify-content: center; text-align: center; }
-.remote-header { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: center; margin-bottom: 18px; }
-.remote-title { text-align: center; min-width: 0; }
-.remote-title h1 { font-size: 1.25rem; margin: 0; }
+.remote-header { display: grid; grid-template-columns: 44px minmax(208px, 1fr) minmax(0, auto); gap: 12px; align-items: center; margin-bottom: 18px; }
+.remote-title { text-align: start; min-width: 0; }
+.remote-title h1 { font-size: 1.25rem; line-height: 1.35; margin: 0; text-wrap: balance; }
 .remote-title div { opacity: .7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.remote-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.remote-actions { min-width: 0; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .list-controls { display: flex; gap: 16px; align-items: center; margin-bottom: 14px; }
 .list-controls .v-input { max-width: 420px; }
-.remote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-.remote-item { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; overflow: hidden; background: rgb(var(--v-theme-surface)); }
-.remote-item > header { display: flex; justify-content: space-between; gap: 10px; padding: 13px 14px 10px; }
+.remote-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 292px), 1fr)); gap: 12px; }
+.remote-item { min-width: 0; display: flex; flex-direction: column; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; overflow: hidden; background: rgb(var(--v-theme-surface)); }
+.remote-item > header { align-items: center; display: flex; justify-content: space-between; gap: 10px; padding: 13px 14px 10px; }
 .remote-item header div { min-width: 0; }
 .remote-item strong, .remote-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .remote-item small { opacity: .65; margin-top: 3px; }
 .remote-item dl { margin: 0; padding: 0 14px 10px; }
-.remote-item dl div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid rgba(var(--v-border-color), .08); }
+.remote-item dl div { display: flex; flex-wrap: wrap; gap: 2px 8px; justify-content: space-between; gap: 12px; padding: 5px 0; border-top: 1px solid rgba(var(--v-border-color), .08); }
 .remote-item dt { opacity: .65; }
-.remote-item dd { margin: 0; overflow: hidden; text-overflow: ellipsis; }
-.remote-item footer { display: flex; justify-content: center; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); min-height: 42px; }
+.remote-item dd { margin: 0; overflow-wrap: anywhere; }
+.remote-item dd a { color: rgb(var(--v-theme-primary)); font-size: .83rem; }
+.remote-item footer { margin-top: auto; display: flex; justify-content: center; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); min-height: 42px; }
+@media (max-width: 1024px) {
+  .remote-header { grid-template-columns: 40px minmax(0, 1fr); }
+  .remote-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}
 @media (max-width: 700px) {
-  .remote-header { grid-template-columns: 40px 1fr; }
-  .remote-actions { grid-column: 1 / -1; justify-content: center; }
+  .remote-actions .v-btn { flex: 1 1 auto; }
   .list-controls { align-items: stretch; flex-direction: column; gap: 8px; }
   .list-controls .v-input { max-width: none; }
 }

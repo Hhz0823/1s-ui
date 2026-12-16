@@ -1,7 +1,9 @@
 <template>
 <section class="network-desk" aria-labelledby="network-heading">
+ <FleetTabs v-if="section==='relays'"/>
  <DeleteConfirm v-model="removal.visible" :title="$t('sdwan.remove')" :message="$t('panelUX.removeHint')" :target="removal.name" :loading="busy==='remove-'+removal.id" @confirm="removeMember"/>
- <header class="desk-header" :class="{'desk-header--single':section==='domains'}"><div><h1 id="network-heading">{{ $t(section==='domains'?'dnsSteer.title':section==='landings'?'dnsSteer.gateway':'net.'+section) }}</h1><p>{{ $t(section==='domains'?'dnsSteer.hint':'net.'+section+'Hint') }}</p></div><div class="page-actions"><v-btn v-if="section==='overview'" to="/inbounds?create=quick" color="primary" variant="flat" prepend-icon="mdi-plus">{{ $t('pages.quickAddNode') }}</v-btn><v-btn v-if="section==='landings'" to="/outbounds" variant="tonal" prepend-icon="mdi-map-marker-outline">{{ $t('net.exits') }}</v-btn>
+ <header class="desk-header" :class="{'desk-header--single':section==='domains'}"><div><h1 id="network-heading">{{ $t(section==='domains'?'dnsSteer.title':section==='landings'?'net.routingDesk':'net.'+section) }}</h1><p>{{ $t(section==='domains'?'dnsSteer.hint':'net.'+section+'Hint') }}</p></div><div class="page-actions"><v-btn v-if="section==='overview'" to="/inbounds?create=quick" color="primary" variant="flat" prepend-icon="mdi-plus">{{ $t('pages.quickAddNode') }}</v-btn><v-btn v-if="section==='landings'" to="/outbounds" variant="tonal" prepend-icon="mdi-map-marker-outline">{{ $t('net.exits') }}</v-btn>
+  <v-btn v-if="section==='landings' && state?.can_control" color="primary" variant="flat" prepend-icon="mdi-plus" to="/inbounds?create=auto">{{ $t('topo.autoVless') }}</v-btn>
   <v-btn v-if="section==='landings'" to="/inbounds" variant="text" prepend-icon="mdi-access-point-network">{{ $t('net.entries') }}</v-btn>
   <v-btn v-if="section==='diagnostics'" variant="tonal" prepend-icon="mdi-speedometer" :loading="busy==='test'" :disabled="!state?.active || !!busy || !state.can_control" @click="runTest">{{ $t('sdwan.testNow') }}</v-btn>
   <v-btn variant="text" icon="mdi-refresh" :aria-label="$t('actions.update')" :title="$t('actions.update')" :loading="loading" @click="load(true)"/></div></header>
@@ -19,34 +21,49 @@
    <router-link v-else class="gateway-link" to="/sdwan/landings">{{ $t('dnsSteer.gateway') }} <v-icon icon="mdi-chevron-right" size="16"/></router-link>
   </template>
   <v-alert v-if="!('landing_entries' in state) && ['overview','landings'].includes(section)" type="info" variant="tonal">{{ $t('net.upgrade') }}</v-alert>
-  <section v-if="section==='relays'" class="desk-panel">    <div class="section-tools"><h2>{{ $t('sdwan.members') }}</h2><v-btn v-if="state.can_control" to="/agents?join=relay" color="primary" variant="tonal" prepend-icon="mdi-server-plus">{{ $t('agent.enroll') }}</v-btn><v-btn to="/agents" variant="text">{{ $t('net.servers') }}</v-btn>
+  <section v-if="section==='relays'" class="desk-panel">    <div class="section-tools"><h2>{{ $t('sdwan.members') }}</h2><v-btn v-if="state.can_control" to="/agents?join=relay" color="primary" variant="tonal" prepend-icon="mdi-server-plus">{{ $t('agent.enroll') }}</v-btn>
  <v-btn variant="text" prepend-icon="mdi-sync" :loading="busy==='resync'" :disabled="!state.can_control || !state.members.length || !!busy || jobRunning" @click="resync">{{ $t('sdwan.resync') }}</v-btn></div>
     <v-alert v-if="state.members.length === 0" type="info" variant="tonal" density="compact" class="mb-4">{{ $t('sdwan.noMembers') }}</v-alert>
-    <div v-else class="sdwan-grid mb-6">
-      <article v-for="member in state.members" :key="member.node_id" class="sdwan-item" :class="{ 'sdwan-item--selected': member.selected }">
+    <div v-else class="sdwan-grid members-grid mb-6">
+      <article v-for="member in state.members" :key="member.node_id" class="sdwan-item" :class="{ 'sdwan-item--selected': generalActive && member.selected }">
         <header>
           <div>
             <strong>
               <span class="sdwan-dot" :class="member.online ? 'sdwan-dot--on' : 'sdwan-dot--off'" />
               {{ member.name }}
+              <RegionFlag :region="relayNodes[member.node_id]?.region" decorative /> {{ regionName(relayNodes[member.node_id]?.region, $i18n.locale) }}
             </strong>
             <small dir="ltr">{{ member.server }}</small>
           </div>
-          <v-chip v-if="member.selected && state.settings.entry_inbounds?.length && state.settings.enabled" color="success" size="x-small" variant="flat">{{ $t('sdwan.inUse') }}</v-chip>
+          <v-chip v-if="generalActive && member.selected" color="success" size="x-small" variant="flat">{{ $t('sdwan.inUse') }}</v-chip>
         </header>
+        <div class="relay-sections">
         <ul class="sdwan-paths">
-          <li v-for="path in member.paths" :key="path.tag" :class="{ 'sdwan-path--selected': path.selected, 'sdwan-path--disabled': path.disabled }" :title="path.disabled ? pathReason(path) : path.detail">
+          <li v-for="path in member.paths" :key="path.tag" :class="{ 'sdwan-path--selected': generalActive && path.selected, 'sdwan-path--disabled': path.disabled }" :title="path.disabled ? pathReason(path) : path.detail">
             <v-chip size="x-small" :color="protocolColor(path.protocol)" variant="tonal" label>{{ protocolName(path.protocol) }}</v-chip>
             <span class="sdwan-path-port" dir="ltr">:{{ path.port }}</span>
-            <v-icon v-if="path.selected" icon="mdi-check-circle" color="success" size="x-small" />
-            <span class="sdwan-path-delay">{{ pathDelay(path) }}</span>
+            <v-icon v-if="generalActive && path.selected" icon="mdi-check-circle" color="success" size="x-small" />
+            <router-link v-if="path.protocol==='naive' && !path.disabled" class="path-link" to="/sdwan/landings#latency">{{ $t('net.exitTest') }}</router-link>
+            <span v-else class="sdwan-path-delay">{{ pathDelay(path) }}</span>
           </li>
           <li v-if="!member.paths.length" class="sdwan-path--disabled"><span>{{ $t('sdwan.noPaths') }}</span></li>
         </ul>
+        <div>
         <dl>
           <div><dt>{{ $t('sdwan.controlRtt') }}</dt><dd>{{ formatRtt(member) }}</dd></div>
           <div><dt>{{ $t('sdwan.load') }}</dt><dd>CPU {{ member.cpu_percent.toFixed(0) }}% · ↑{{ formatRate(member.net_sent_rate) }} ↓{{ formatRate(member.net_recv_rate) }}</dd></div>
+          <template v-if="relayNodes[member.node_id]">
+            <div><dt>{{ $t('topo.monthUse') }}</dt><dd>{{ bytes(trafficUsed(relayNodes[member.node_id])) }} / {{ relayNodes[member.node_id].traffic_limit ? bytes(relayNodes[member.node_id].traffic_limit!) : $t('topo.noLimit') }}</dd></div>
+            <div v-if="relayNodes[member.node_id].next_due"><dt>{{ $t('topo.nextDue') }}</dt><dd>{{ relayNodes[member.node_id].next_due }}</dd></div>
+          </template>
         </dl>
+        <div class="relay-bill">
+          <v-btn size="small" variant="tonal" prepend-icon="mdi-calendar-clock" :to="{path:'/agents',query:{billing:member.node_id}}">{{ $t('topo.billing') }}</v-btn>
+          <a v-if="renewalLink(relayNodes[member.node_id]?.renewal_url)" :href="renewalLink(relayNodes[member.node_id]?.renewal_url)" target="_blank" rel="noopener noreferrer">{{ $t('topo.renewSite') }} ↗</a>
+        </div>
+        </div>
+        <SocksChecks class="mx-3 mb-2" :checks="socks.get(member.node_id)" :online="member.online" />
+        </div>
         <p v-if="member.needs_resync" class="sdwan-resync">
           <v-icon icon="mdi-alert" size="x-small" color="warning" /> {{ $t('sdwan.needsResync') }}
         </p>
@@ -81,22 +98,32 @@
     </div>
 </section>
   <section v-if="section==='diagnostics'" class="desk-diagnostics"><SdwanTuning :initial-job="state.job" :can-control="state.can_control" @running="tuningRunning=$event" @finished="onJobFinished" /></section>
-  <router-link v-if="section==='landings' && state.can_control" class="gateway-link" to="/sdwan/domains">{{ $t('dnsSteer.title') }} <v-icon icon="mdi-chevron-right" size="16"/></router-link>
-  <v-card v-if="section==='policy' || (section==='landings' && 'landing_entries' in state)" class="sdwan-settings" variant="outlined">
-   <v-card-text><template v-if="section==='policy'">
+
+  <div v-if="section==='landings' && 'landing_entries' in state" class="routing-layout">
+  <v-card class="sdwan-settings" variant="outlined">
+   <v-card-text>
+      <v-alert v-if="stale" type="warning" variant="tonal" class="mb-3">
+        {{ $t('net.stale') }}
+        <v-btn variant="text" @click="load(false)">{{ $t('actions.update') }}</v-btn>
+      </v-alert>
+      <div class="routing-head">
+        <v-switch v-model="form.enabled" color="primary" :label="$t('sdwan.enable')" hide-details />
+        <v-select v-model="form.mode" :items="modeItems" :label="$t('sdwan.mode')" density="compact" hide-details />
+      </div>
+      <v-alert v-if="!form.enabled && form.landings.length" class="my-3" density="compact" type="warning" variant="tonal">{{ $t('sdwan.fixedOff') }}</v-alert>
+      <details class="advanced-routing" :open="route.query.advanced==='1'">
+        <summary>{{ $t('net.routingMore') }}</summary>
+        <p class="mode-note">{{ modeHint }}</p>
         <dl class="policy-summary">
           <div><dt>{{ $t('sdwan.group') }}</dt><dd>{{ state.group_tag }}</dd></div>
-          <div><dt>{{ $t('sdwan.current') }}</dt><dd>{{ state.selected_name || state.selected || '—' }}</dd></div>
+          <div><dt>{{ $t('sdwan.current') }}</dt><dd>{{ generalActive ? state.selected_name || state.selected || '—' : '—' }}</dd></div>
           <div><dt>{{ $t('sdwan.routing') }}</dt><dd>{{ $t(state.settings.enabled && state.active && (state.settings.entry_inbounds?.length || state.settings.landings?.length) ? 'sdwan.routingOn' : 'sdwan.routingOff') }}</dd></div>
         </dl>
         <v-row>
-          <v-col cols="12" md="4">
-            <v-switch v-model="form.enabled" color="primary" :label="$t('sdwan.enable')" hide-details />
-          </v-col>
-          <v-col cols="12" md="8">
+          <v-col cols="12" md="6">
             <v-select
               v-model="form.entry_inbounds"
-              :items="state.inbounds"
+              :items="generalEntries"
               :label="$t('sdwan.entryInbounds')"
               :hint="$t('sdwan.entryInboundsHint')"
               persistent-hint
@@ -106,12 +133,9 @@
             />
           </v-col>
           <v-col cols="12" md="6">
-            <v-select v-model="form.mode" :items="modeItems" :label="$t('sdwan.mode')" :hint="modeHint" persistent-hint />
-          </v-col>
-          <v-col cols="12" md="6">
             <v-text-field
               v-model="form.reality_server"
-              :disabled="form.mode !== 'auto' && form.mode !== 'reality'"
+              :disabled="!['auto','split','reality'].includes(form.mode)"
               :label="$t('sdwan.realityServer')"
               :placeholder="$t('sdwan.realityAuto')"
               persistent-placeholder
@@ -130,46 +154,71 @@
             <v-text-field v-model.number="form.interval" type="number" min="10" max="1800" :label="$t('sdwan.interval')" :suffix="$t('date.s')" hide-details />
           </v-col>
           <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model.number="form.tolerance" type="number" min="1" max="5000" :label="$t('sdwan.tolerance')" :hint="$t('sdwan.toleranceHint')" persistent-hint suffix="ms" />
+            <v-text-field v-model.number="form.tolerance" :disabled="!form.entry_inbounds.length" type="number" min="1" max="5000" :label="$t('sdwan.tolerance')" :hint="$t('sdwan.toleranceHint')" persistent-hint suffix="ms" />
           </v-col>
           <v-col cols="12" md="4">
-            <v-switch v-model="form.include_direct" color="primary" :label="$t('sdwan.includeDirect')" :hint="$t('sdwan.includeDirectHint')" persistent-hint />
+            <div class="text-caption">{{ $t('sdwan.generalOnly') }}</div>
+            <v-switch v-model="form.include_direct" :disabled="!form.entry_inbounds.length" color="primary" :label="$t('sdwan.includeDirect')" :hint="$t('sdwan.includeDirectHint')" persistent-hint />
           </v-col>
           <v-col cols="12">
-            <v-switch v-model="form.rules_first" color="primary" :label="$t('sdwan.rulesFirst')" :hint="$t('sdwan.rulesFirstHint')" persistent-hint />
+            <v-switch v-model="form.rules_first" :disabled="!form.entry_inbounds.length" color="primary" :label="$t('sdwan.rulesFirst')" :hint="$t('sdwan.rulesFirstHint')" persistent-hint />
           </v-col>
         </v-row>
-   </template><template v-else>
-    <v-switch v-model="form.enabled" color="primary" :label="$t('sdwan.enable')" hide-details/>
-        <section v-if="'landing_entries' in state" class="pt-4">
-          <h2 class="text-h6">{{ $t('fixedExit.title') }}</h2>
-          <p class="mb-3">{{ $t('fixedExit.hint') }}</p>
+      </details>
+      <section class="bindings">
+        <h2>{{ $t('fixedExit.title') }}</h2>
+        <p v-if="form.mode!=='split'" class="mb-3">{{ $t('fixedExit.hint') }}</p>
           <v-btn v-if="!state.landing_exits?.length" class="mb-3" to="/outbounds" variant="tonal" prepend-icon="mdi-plus">{{ $t('actions.add') }} · {{ $t('fixedExit.exit') }}</v-btn>
-          <v-text-field v-model.number="form.relay_limit" type="number" min="1" max="100000" :label="$t('fixedExit.capacity')" style="max-width:28rem" />
-          <v-row v-for="(b,i) in form.landings" :key="i" :id="'binding-'+b.inbound_id" :class="{'binding-target':String(b.inbound_id)===route.query.entry}" class="binding-row" dense align="center">
-            <v-col cols="12" sm="5"><v-select prepend-inner-icon="mdi-access-point-network" v-model="b.inbound_id" :items="state.landing_entries ?? []" item-title="tag" item-value="id" :label="$t('fixedExit.entry')" hide-details /></v-col>
-            <v-col cols="10" sm="5"><v-select prepend-inner-icon="mdi-map-marker-outline" v-model="b.outbound_id" :items="state.landing_exits ?? []" item-title="tag" item-value="id" :label="$t('fixedExit.exit')" hide-details /></v-col>
-            <v-col cols="2"><v-btn icon="mdi-delete-outline" variant="text" :aria-label="$t('actions.del')+' · '+(state.landing_entries?.find((e:any)=>e.id===b.inbound_id)?.tag??(i+1))" @click="form.landings.splice(i,1)" /></v-col>
-          </v-row>
-          <v-btn class="my-3" prepend-icon="mdi-plus" variant="outlined" :disabled="form.landings.length>=32" @click="form.landings.push({inbound_id:null,outbound_id:null})">{{ $t('fixedExit.add') }}</v-btn>
-          <div v-for="id in savedExits" :key="id" class="mb-3">
-            <strong>{{ state.landing_exits?.find((e:any)=>e.id===id)?.tag ?? ('#'+id) }}</strong>
-            <div v-if="!state.landing_paths?.[id]?.length">{{ $t('fixedExit.inactive') }}</div>
-            <div v-for="p in state.landing_paths?.[id]" :key="p.tag" class="d-flex flex-wrap align-center ga-2">
-              <span>{{ state.members.find((m:any)=>m.node_id===p.relay)?.name ?? ('#'+p.relay) }} · {{ protocolName(p.tag.split('-').at(-1)) }}</span>
-              <v-chip size="small">{{ p.rtt_ms == null ? $t('fixedExit.unreachable') : p.rtt_ms+' ms' }}</v-chip>
-              <small>{{ $t('fixedExit.active') }} {{ p.active }} / {{ state.settings.relay_limit }}</small>
-            </div>
+          <v-text-field v-model.number="form.relay_limit" type="number" min="1" max="100000" :label="$t('fixedExit.capacity')" density="compact" hide-details class="mb-4" />
+          <div v-for="(b,i) in form.landings" :key="i" :id="'binding-'+b.inbound_id" :class="{'binding-target':String(b.inbound_id)===route.query.entry}" class="binding-row">
+            <v-select density="compact" v-model="b.inbound_id" :items="fixedEntries" item-title="tag" item-value="id" :label="$t('fixedExit.entry')" hide-details />
+            <v-icon class="binding-direction" icon="mdi-arrow-right" size="17" aria-hidden="true" />
+            <v-select density="compact" v-model="b.outbound_id" :items="state.landing_exits ?? []" item-title="tag" item-value="id" :label="$t('fixedExit.exit')" hide-details />
+            <v-btn icon="mdi-delete-outline" class="binding-del" size="small" variant="text" :aria-label="$t('actions.del')+' · '+(state.landing_entries?.find((e:any)=>e.id===b.inbound_id)?.tag??(i+1))" @click="form.landings.splice(i,1)" />
           </div>
+          <v-btn class="add-binding" prepend-icon="mdi-plus" variant="outlined" :disabled="form.landings.length>=32" @click="form.landings.push({inbound_id:null,outbound_id:null})">{{ $t('fixedExit.add') }}</v-btn>
         </section>
-   </template></v-card-text>
+   </v-card-text>
     <v-card-actions class="settings-footer"><span v-if="dirty" role="status">{{ $t('net.unsaved') }}</span><v-spacer/>
-     <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save" :loading="busy==='settings'" :disabled="!state.can_control || !!busy || jobRunning || invalidBindings || !dirty" @click="saveSettings">{{ $t('actions.save') }}</v-btn></v-card-actions>
+     <v-btn color="primary" variant="flat" prepend-icon="mdi-content-save" :loading="busy==='settings'" :disabled="!state.can_control || !!busy || jobRunning || stale || invalidBindings || !dirty" @click="saveSettings">{{ $t('actions.save') }}</v-btn></v-card-actions>
   </v-card>
+    <section v-if="savedExits.length" class="latency-pane">
+            <div class="section-tools" id="latency">
+              <h2>{{ $t('topo.protocolLatency') }}</h2>
+              <v-btn variant="tonal" color="primary" prepend-icon="mdi-speedometer" :loading="busy==='test'" :disabled="!!busy || !state.can_control || !state.core_running" @click="runTest">{{ $t('topo.measure') }}</v-btn>
+            </div>
+            <p class="mode-note">{{ $t('topo.protocolTip',{seconds:state.settings.interval}) }}</p>
+            <section v-for="id in savedExits" :key="id" class="path-panel">
+              <header>
+                <strong>{{ state.landing_exits?.find((e:any)=>e.id===id)?.tag ?? ('#'+id) }}</strong>
+                <small v-if="testedAt(id)">{{ $t('topo.probeTime') }} {{ testedAt(id) }}</small>
+              </header>
+              <div v-if="!state.landing_paths?.[id]?.length" class="pa-3">{{ $t('fixedExit.inactive') }}</div>
+              <div v-for="row in protocolRows(state.landing_paths?.[id])" :key="row.id" class="protocol-row">
+                <div class="route-name">
+                  <span>{{ state.members.find((m:any)=>m.node_id===row.relay)?.name ?? ('#'+row.relay) }}</span>
+                  <small>{{ $t('fixedExit.active') }} {{ row.active }} / {{ state.settings.relay_limit }}</small>
+                </div>
+                <div v-for="{kind,path,delay} in row.metrics" :key="kind" class="protocol-cell"
+                  :class="{fastest:path?.preferred?.includes(kind) && delay!=null}">
+                  <small>{{ kind.toUpperCase() }}</small>
+                  <template v-if="path">
+                    <strong v-if="delay!=null" dir="ltr">{{ delay }} ms</strong>
+                    <span v-else>{{ path.preferred?.includes(kind) ? $t('topo.fallback') : (kind==='tcp'||path.packet_tested_at ? $t('topo.noPacket') : '—') }}</span>
+                    <small>{{ protocolName(path.tag.split('-').at(-1)!) }}</small>
+                    <small v-if="path.network">{{ $t('sdwan.sessionsSinceStart',{count:path.sessions?.[kind] ?? 0}) }}</small>
+                  </template>
+                  <span v-else class="not-applicable">—</span>
+                </div>
+              </div>
+            </section>
+    </section>
+  </div>
  </template>
 </section>
 </template>
 <script lang="ts" setup>
+import { protocolRows } from '@/utils/networkOverview'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { push } from 'notivue'
@@ -180,8 +229,15 @@ import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import NetworkOverview from '@/components/NetworkOverview.vue'
 import type {DomainState} from '@/utils/domainRouting'
 import SdwanTuning from '@/components/SdwanTuning.vue'
+import RegionFlag from '@/components/RegionFlag.vue'
+import { regionName, bytes, trafficUsed, renewalLink } from '@/utils/monitor'
+import type { AgentNode } from '@/types/agents'
+import FleetTabs from '@/components/monitor/FleetTabs.vue'
+import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import { useSocksChecks } from '@/utils/inboundChecks'
 
 interface SdwanSettings {
+  revision: number
   enabled: boolean
   relay_limit: number
   landings: {inbound_id:number|null; outbound_id:number|null}[]
@@ -197,7 +253,15 @@ interface SdwanSettings {
 }
 
 const router = useRouter(), route=useRoute()
+const { socks, refreshSocks } = useSocksChecks()
 const section=computed(()=>String(route.meta.section??'overview'))
+const relayNodes = ref<Record<number, AgentNode>>({})
+const loadRelayNodes = async () => {
+  try {
+    const agents = await api<AgentNode[]>('api/agents')
+    relayNodes.value = Object.fromEntries(agents.map(n => [n.id,n]))
+  } catch { /* Region labels are optional on older controllers. */ }
+}
 const loadError=ref(''), baseline=ref('')
 const dirty=computed(()=>!!baseline.value&&JSON.stringify(form)!==baseline.value)
 const canLeave=()=>!dirty.value||window.confirm(i18n.global.t('net.discard'))
@@ -206,22 +270,27 @@ onBeforeRouteUpdate((to,from)=>to.path===from.path || canLeave())
 const loading = ref(false)
 const busy = ref('')
 const state = ref<any>(null)
+const stale=computed(()=>dirty.value && form.revision !== state.value?.settings.revision)
 const showGateway=computed(()=>!state.value?.domain_dns || !!(state.value?.settings?.landings?.length || state.value?.settings?.entry_inbounds?.length || state.value?.members?.length))
 const warnings = ref<string[]>([])
 const tuningRunning = ref(false)
 const jobRunning = computed(()=>tuningRunning.value || state.value?.job?.status==='running')
 const form = reactive<SdwanSettings>({
-  enabled: false, relay_limit: 100, landings: [], mode: 'auto', entry_inbounds: [], test_url: '', speed_test_url: '',
+  revision: 0, enabled: false, relay_limit: 100, landings: [], mode: 'auto', entry_inbounds: [], test_url: '', speed_test_url: '',
   interval: 60, tolerance: 50, reality_server: '', include_direct: false, rules_first: false,
 })
 let timer: ReturnType<typeof setInterval> | undefined
 
-const protocolNames: Record<string, string> = { reality: 'Reality', hysteria2: 'Hysteria2', hy2:'Hysteria2', shadowsocks: 'SS2022', ss:'SS2022' }
+const generalActive = computed(() => !!(state.value?.settings.enabled && state.value.settings.entry_inbounds?.length))
+const generalEntries = computed(() => (state.value?.inbounds ?? []).filter((tag:string) =>
+  !state.value?.landing_entries?.some((e:any) => e.tag===tag && form.landings.some(b=>b.inbound_id===e.id))))
+const fixedEntries = computed(() => (state.value?.landing_entries ?? []).filter((e:any) => !form.entry_inbounds.includes(e.tag)))
+const protocolNames: Record<string, string> = { naive:'Naive HTTPS', reality: 'Reality', hysteria2: 'Hysteria2', hy2:'Hysteria2', shadowsocks: 'SS2022', ss:'SS2022' }
 const protocolName = (value: string) => protocolNames[value] ?? value
 const protocolColor = (value: string) => value === 'reality' ? 'primary' : value === 'hysteria2' ? 'deep-purple' : 'teal'
 const buildProtocols = computed<string[]>(() => state.value?.protocols ?? ['shadowsocks'])
-const modeItems = computed(() => ['auto', 'reality', 'hysteria2', 'shadowsocks'].map(value => {
-  const available = value === 'auto' || buildProtocols.value.includes(value)
+const modeItems = computed(() => ['auto', 'split', 'reality', 'hysteria2', 'shadowsocks'].map(value => {
+  const available = value === 'split' ? ['naive','hysteria2'].every(p=>buildProtocols.value.includes(p)) : value === 'auto' || buildProtocols.value.includes(value)
   const key = 'sdwan.mode' + value.charAt(0).toUpperCase() + value.slice(1)
   return {
     title: i18n.global.t(key) + (available ? '' : ` (${i18n.global.t('sdwan.modeUnavailable')})`),
@@ -248,6 +317,7 @@ const load = async (keepForm = false) => {
   loading.value = true
   const version=generation
   try {
+    if (section.value === 'relays') { void refreshSocks(); void loadRelayNodes() }
     const result=await api('api/sdwan')
     // Earlier builds had a separate DNS endpoint. Keep their editor accessible.
     if(result.can_control && !('domain_dns' in result) && ['domains','overview'].includes(section.value)){
@@ -270,29 +340,36 @@ const run = async (key: string, path: string, body?: unknown) => {
     applyState(next, key !== 'settings')
     push.success({ message: i18n.global.t('success') })
   } catch (error: any) {
+    if(key==='settings') void nextTick(()=>load(true))
     push.error({ message: error?.message || i18n.global.t('failed') })
   } finally {
     busy.value = ''
   }
 }
 
+
+function testedAt(id:number){
+  const ts=Math.max(0,...(state.value?.landing_paths?.[id]??[]).map((p:any)=>p.packet_tested_at||0))
+  return ts ? new Date(ts*1000).toLocaleTimeString() : ''
+}
 const savedExits=computed(()=>[...new Set<number>((state.value?.settings?.landings??[]).map((b:any)=>b.outbound_id))])
 const invalidBindings=computed(()=>!Number.isInteger(form.relay_limit)||form.relay_limit<1||form.relay_limit>100000||form.landings.some((b,i)=>!b.inbound_id||!b.outbound_id||form.landings.findIndex(x=>x.inbound_id===b.inbound_id)!==i))
 const saveSettings = () => {
-  const current = state.value.settings
-  const changes = section.value==='landings'
-    ? { enabled:form.enabled, relay_limit:form.relay_limit, landings:form.landings }
-    : { enabled:form.enabled,mode:form.mode,entry_inbounds:form.entry_inbounds,test_url:form.test_url,
-        speed_test_url:form.speed_test_url,interval:Math.floor(Number(form.interval)||60),
-        tolerance:Math.floor(Number(form.tolerance)||50),reality_server:form.reality_server,
-        include_direct:form.include_direct,rules_first:form.rules_first }
-  return run('settings','api/sdwan/settings',{...current,...changes})
+  if(stale.value || invalidBindings.value) return
+  return run('settings','api/sdwan/settings',{...form})
 }
 const addMember = (id: number) => run('add-' + id, `api/sdwan/members/${id}`)
 const removal=ref({visible:false,id:0,name:''})
 const removeMember=async()=>{if(busy.value)return;const id=removal.value.id;await run('remove-'+id,`api/sdwan/members/${id}/delete`);if(!state.value?.members.some((m:any)=>m.node_id===id))removal.value.visible=false}
 const resync = () => run('resync', 'api/sdwan/resync')
-const runTest = () => run('test', 'api/sdwan/test')
+const runTest = async () => {
+  await run('test','api/sdwan/test')
+  if(section.value==='landings') {
+    clearTimeout(testTimer)
+    testTimer=setTimeout(()=>load(true),6500)
+  }
+}
+let testTimer:ReturnType<typeof setTimeout>
 // One-click tuning may change settings (tolerance), so reload the form too.
 const onJobFinished = (kind: string) => load(kind !== 'optimize')
 
@@ -327,6 +404,7 @@ const formatRate = (bytes: number) => {
 
 onMounted(() => {
   void load().then(async()=>{
+  if(route.hash==='#latency'){await nextTick();document.getElementById('latency')?.scrollIntoView({block:'center'})}
   if(section.value==='landings' && typeof route.query.entry==='string' && /^\d+$/.test(route.query.entry)){
     await nextTick()
     const row=document.getElementById('binding-'+route.query.entry)
@@ -334,21 +412,61 @@ onMounted(() => {
   }})
   timer = setInterval(() => { if (!document.hidden && !busy.value) load(true) }, 15000)
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+onBeforeUnmount(() => { clearTimeout(testTimer); if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
-.network-desk{display:block;color:rgb(var(--v-theme-on-surface));padding-bottom:12px}
+.routing-layout { display:grid; align-items:start; gap:16px; grid-template-columns:minmax(0,1fr); }
+.routing-layout > * { min-width:0; container-type:inline-size; }
+.latency-pane { background:var(--ops-surface); border-radius:var(--app-surface-radius); border:1px solid var(--ui-separator); box-shadow:var(--ui-shadow); padding:var(--ui-inset); }
+.routing-layout .sdwan-settings > .v-card-text { padding:var(--ui-inset); padding-bottom:0; }
+.routing-head { display:grid; grid-template-columns:minmax(194px,.85fr) minmax(0,1.45fr); gap:14px; align-items:center; }
+.advanced-routing { margin:14px 0 20px; border-block:1px solid var(--ui-separator); padding:8px 0; }
+.advanced-routing summary { cursor:pointer; font-weight:550; line-height:28px; color:var(--ui-link); font-size:.87rem; }
+.advanced-routing[open] { padding-bottom:20px; }
+.mode-note { margin:6px 0 14px; font-size:.82rem; line-height:1.6; color:rgba(var(--v-theme-on-surface),.72); }
+.bindings h2, .latency-pane .section-tools h2 { font-size:1.08rem; }
+.bindings h2 { margin:0 0 14px; }
+.binding-row { display:grid; grid-template-columns:minmax(0,1.3fr) 17px minmax(0,1fr) auto; align-items:center; gap:8px; margin:10px 0 0; }
+.binding-row :deep(.v-select), .routing-head :deep(.v-select) { min-width:0; }
+.binding-row :deep(.v-select__selection-text) { overflow-wrap:anywhere; white-space:normal; line-height:1.35; }
+.binding-row :deep(.v-select__selection) { max-width:100%; }
+.binding-direction, .binding-del { color:var(--ops-muted); }
+.binding-del:hover { color:rgb(var(--v-theme-error)); }
+.binding-row, #latency { scroll-margin-top:90px; }
+.binding-target { outline:2px solid var(--ui-accent); outline-offset:4px; border-radius:var(--app-control-radius); }
+.relay-bill { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:0 14px 14px; font-size:.84rem; }
+.path-link { margin-inline-start:auto; font-size:.8rem; white-space:nowrap; }
+.path-panel { border:1px solid var(--ui-separator); border-radius:10px; overflow:hidden; }
+.path-panel + .path-panel { margin-top:12px; }
+.path-panel header { display:flex; justify-content:space-between; align-items:center; padding:8px 12px; gap:4px; flex-wrap:wrap; background:rgba(var(--v-theme-primary),.055); font-size:.9rem; overflow-wrap:anywhere; }
+.protocol-row { display:grid; grid-template-columns:minmax(105px,1.55fr) repeat(3,minmax(0,1fr)); gap:6px; align-items:center; padding:7px 10px; border-top:1px solid var(--ui-separator); font-size:.84rem; }
+.route-name { overflow-wrap:anywhere; font-weight:500; }
+.path-panel small { display:block; font-weight:400; opacity:.8; font-size:.735rem; }
+.route-name small { margin-top:3px; }
+.protocol-cell { padding:4px 2px; text-align:center; font-variant-numeric:tabular-nums; border-radius:7px; overflow-wrap:anywhere; }
+.fastest { color:rgb(var(--v-theme-success)); background:rgba(var(--v-theme-success),.08); }
+.not-applicable { color:rgba(var(--v-theme-on-surface),.28); }
+@container (max-width:455px) {
+  .routing-head { grid-template-columns:minmax(0,1fr); gap:4px; }
+  .binding-row { grid-template-columns:minmax(0,1fr) auto; row-gap:6px; padding-bottom:10px; border-bottom:1px solid var(--ui-separator); }
+  .binding-del { grid-column:2; grid-row:1 / span 2; }
+  .binding-direction { display:none; }
+  .protocol-row { grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+  .route-name { grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .protocol-cell { font-size:.8rem; }
+}
+.network-desk{container-type:inline-size;display:block;color:rgb(var(--v-theme-on-surface));padding-bottom:12px}
 .desk-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 16px}.desk-overline{font:650 10px/1.5 ui-monospace,monospace;letter-spacing:.13em;color:rgb(var(--v-theme-primary));display:flex;align-items:center;gap:7px}.desk-overline span{width:15px;height:2px;background:currentColor}
 .desk-header h1{font-size:clamp(27px,3vw,40px);font-weight:690;letter-spacing:-.05em;line-height:1.18;margin:5px 0}.desk-header p,.settings-footer span{color:rgba(var(--v-theme-on-surface),.71);font-size:.88rem}.page-actions,.section-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.section-tools{margin:0 0 12px}.section-tools h2{margin-inline-end:auto;font-size:1.25rem}
 .gateway-heading{font-size:1.15rem;margin:20px 0 10px}.gateway-link{display:inline-flex;align-items:center;padding:9px 0;margin-bottom:10px;color:rgb(var(--v-theme-primary))}
 .role-note,.desk-panel,.sdwan-settings{background:rgb(var(--v-theme-surface));border:1px solid rgba(var(--v-theme-on-surface),.15);border-radius:18px}.desk-panel{padding:clamp(14px,2vw,24px)}.role-note{padding:8px 14px;display:flex;gap:8px;align-items:center;font-size:.82rem;margin-bottom:12px}.role-note a{margin-inline-start:auto;white-space:nowrap;color:rgb(var(--v-theme-primary))}
-.policy-summary{display:flex;flex-wrap:wrap;gap:12px 32px;padding:0 0 15px;margin-bottom:15px;border-bottom:1px solid rgba(var(--v-theme-on-surface),.14)}.policy-summary dt{font-size:.78rem;color:rgba(var(--v-theme-on-surface),.72)}.policy-summary dd{font-size:.93rem;font-weight:650;overflow-wrap:anywhere}.binding-row{padding:6px;margin:8px 0;background:rgba(var(--v-theme-on-surface),.035);border:1px solid rgba(var(--v-theme-on-surface),.12);border-radius:12px}.binding-target{border-color:rgb(var(--v-theme-primary))}.settings-footer{border-top:1px solid rgba(var(--v-theme-on-surface),.14);padding:12px 20px}
+.policy-summary{display:flex;flex-wrap:wrap;gap:12px 32px;padding:0 0 15px;margin-bottom:15px;border-bottom:1px solid rgba(var(--v-theme-on-surface),.14)}.policy-summary dt{font-size:.78rem;color:rgba(var(--v-theme-on-surface),.72)}.policy-summary dd{font-size:.93rem;font-weight:650;overflow-wrap:anywhere}.settings-footer{border-top:1px solid rgba(var(--v-theme-on-surface),.14);padding:12px 20px}
 @media(max-width:640px){.desk-header--single{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}.desk-header--single .page-actions{width:auto}.page-actions{width:100%}.page-actions>button:last-child{margin-inline-start:auto}.desk-header{align-items:flex-start;flex-wrap:wrap}.desk-header>div:first-child{flex:1;min-width:180px}.page-actions{gap:3px}.role-note{align-items:flex-start}}
 
 .sdwan-section { font-size: 1.05rem; margin: 8px 0 12px; }
 .sdwan-settings :deep(.v-messages__message) { line-height: 1.45; }
-.sdwan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px,100%), 1fr)); gap: 12px; }
+.sdwan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(316px,100%), 1fr)); gap: 12px; }
 .sdwan-item { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; overflow: hidden; background: rgb(var(--v-theme-surface)); }
 .sdwan-item--selected { border-color: rgb(var(--v-theme-success)); }
 .sdwan-item > header { display: flex; justify-content: space-between; gap: 10px; padding: 13px 14px 10px; }
@@ -371,4 +489,41 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 .sdwan-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-inline-end: 6px; vertical-align: middle; }
 .sdwan-dot--on { background: rgb(var(--v-theme-success)); }
 .sdwan-dot--off { background: rgba(var(--v-border-color), .6); }
+
+.fleet-tabs ~ .desk-header { margin-top:16px; }
+.members-grid .sdwan-item { container-type:inline-size; }
+.relay-sections > * { min-width:0; }
+@container (min-width:1040px) {
+  .routing-layout:has(.latency-pane) { grid-template-columns:minmax(0,1.06fr) minmax(0,1fr); }
+}
+@container (min-width:870px) {
+  .relay-sections { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:16px 4px; border-top:1px solid var(--ui-separator); font-size:.88rem; }
+  .relay-sections:has(.downstream) { grid-template-columns:1fr 1fr 1.16fr; }
+  .relay-sections > div { border-inline-start:1px solid var(--ui-separator); }
+  .relay-sections dl div:first-child, .relay-sections :deep(.downstream) { border-top:0; }
+  .relay-sections :deep(.downstream) { padding-inline-start:18px; padding-top:0; margin-block-end:0 !important; }
+  .relay-sections .relay-bill { margin-bottom:0; }
+  .relay-sections .sdwan-paths li { padding-block:9px; }
+  .members-grid .sdwan-item > header { padding:14px 18px; }
+  .members-grid .sdwan-item footer { justify-content:flex-end; padding:4px 12px; }
+}
+@media(max-width:680px) {
+  .page-actions { flex-wrap:wrap; gap:5px; }
+  .page-actions .v-btn:not(.v-btn--icon), .section-tools .v-btn { padding-inline:9px !important; font-size:.8rem; }
+  .page-actions .v-btn :deep(.v-btn__prepend) { display:none; }
+  .desk-header h1 { margin-top:0; }
+  .section-tools h2 { font-size:1rem; }
+  .desk-panel .section-tools h2 { width:100%; }
+}
+
+
+.routing-layout :deep(.v-input--density-compact .v-field) { min-height:50px; }
+.routing-layout :deep(.v-input--density-compact .v-field__input) { min-height:48px; font-size:.89rem; }
+.bindings .add-binding { margin:14px 0 !important; }
+.settings-footer { padding:10px 16px !important; }
+.protocol-cell strong { display:block; font-size:.93rem; margin:2px 0; }
+.route-name { line-height:1.5; }
+.routing-layout .latency-pane .section-tools { margin:0 0 8px; }
+.routing-layout .latency-pane .mode-note { margin:0 0 14px; }
+
 </style>

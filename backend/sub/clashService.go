@@ -1,6 +1,7 @@
 package sub
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/logger"
@@ -9,6 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 )
+
+var ErrNoClashNodes = errors.New("没有可导出的 Clash 节点，请检查节点与订阅格式是否兼容。 / No compatible Clash nodes.")
 
 type ClashService struct {
 	service.SettingService
@@ -48,6 +51,7 @@ dns:
 rules:
   - GEOIP,Private,DIRECT
   - MATCH,Proxy
+  - MATCH,REJECT
 `
 
 const ProxyGroups = `- name: Proxy
@@ -104,6 +108,7 @@ func (s *ClashService) getClashConfig() (string, error) {
 
 func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, basicConfig string) (string, error) {
 	var proxies []interface{}
+	used := map[string]bool{"Proxy": true, "Auto": true, "DIRECT": true, "REJECT": true, "GLOBAL": true}
 	proxyTags := make([]string, 0)
 	for _, obMap := range *outbounds {
 
@@ -113,7 +118,6 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 		}
 
 		proxy := make(map[string]interface{})
-		proxy["name"] = obMap["tag"]
 		proxy["type"] = t
 
 		server, _ := obMap["server"].(string)
@@ -134,6 +138,22 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 				proxy["cipher"] = "auto"
 			}
 			if t == "vless" {
+				switch network := obMap["network"].(type) {
+				case nil:
+					proxy["udp"] = true
+				case string:
+					proxy["udp"] = network == "" || network == "udp"
+				case []any:
+					for _, n := range network {
+						if n == "udp" {
+							proxy["udp"] = true
+							break
+						}
+					}
+				}
+				if enc, _ := obMap["packet_encoding"].(string); enc == "xudp" || enc == "packetaddr" {
+					proxy["packet-encoding"] = enc
+				}
 				if flow, ok := obMap["flow"].(string); ok {
 					proxy["flow"] = flow
 				}
@@ -377,8 +397,11 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 			}
 		}
 
+		name, _ := obMap["tag"].(string)
+		name = uniqueTag(name, used)
+		proxy["name"] = name
 		proxies = append(proxies, proxy)
-		proxyTags = append(proxyTags, obMap["tag"].(string))
+		proxyTags = append(proxyTags, name)
 	}
 
 	// Merge proxies and proxy groups if exist
@@ -386,6 +409,17 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 	err := yaml.Unmarshal([]byte(basicConfig), &output)
 	if err != nil {
 		logger.Error(err.Error())
+		return "", err
+	}
+	if output == nil {
+		return "", ErrNoClashNodes
+	}
+	if len(proxies) == 0 {
+		configured, _ := output["proxies"].([]any)
+		providers, _ := output["proxy-providers"].(map[string]any)
+		if len(configured) == 0 && len(providers) == 0 {
+			return "", ErrNoClashNodes
+		}
 	}
 
 	if p, ok := output["proxies"].([]interface{}); ok {

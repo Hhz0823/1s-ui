@@ -32,11 +32,15 @@
     @close="closeStats"
   />
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
-  <div class="list-toolbar">
+  <div class="list-toolbar resource-tools outbounds-tools">
     <div class="list-toolbar__actions">
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
       <v-btn color="primary" variant="outlined" prepend-icon="mdi-playlist-plus" @click="showBulkModal">{{ $t('actions.addbulk') }}</v-btn>
-      <v-btn variant="outlined" prepend-icon="mdi-shuffle-variant" @click="showSocksImport = true">{{ $t('relay.importVless') }}</v-btn>
+      <v-btn v-if="Data().controllerMode.can_control" color="primary" variant="tonal" prepend-icon="mdi-lan-connect" to="/inbounds?create=batch">{{ $t('topo.batchTitle') }}</v-btn>
+      <v-menu>
+        <template #activator="{props}"><v-btn v-bind="props" variant="text" append-icon="mdi-chevron-down">{{ $t('net.legacyMenu') }}</v-btn></template>
+        <v-list><v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('relay.importVless')" @click="showSocksImport = true" /></v-list>
+      </v-menu>
       <v-btn variant="outlined" prepend-icon="mdi-cloud-sync" :loading="creatingWarp" :disabled="creatingWarp" @click="createWarpOutbound">
         {{ $t('actions.addWarp') }}
         <v-tooltip activator="parent" location="top" :text="$t('out.warpSafeTip')"></v-tooltip>
@@ -56,14 +60,14 @@
     />
   </div>
   <v-data-table
-    class="list-table"
+    class="list-table resource-table outbounds-table"
     :headers="headers"
     :items="filteredRows"
     item-value="key"
     v-model:items-per-page="itemsPerPage"
     :items-per-page-options="pageSizeItems"
-    :mobile="smAndDown"
-    :hide-default-header="smAndDown"
+    :mobile="stackedList"
+    :hide-default-header="stackedList"
     :no-data-text="$t('noData')"
     hover
   >
@@ -108,6 +112,8 @@
     </template>
     <template #item.actions="{ item }">
       <div class="list-ops">
+        <v-btn v-if="Data().controllerMode.can_control && item.type==='socks' && String(item.version || '5')==='5'" size="small" color="primary" variant="tonal"
+          :to="{path:'/inbounds',query:{create:'auto',exit:item.id}}" :aria-label="$t('topo.autoVless')+' · '+item.tag">{{ $t('topo.autoVless') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="item.kind === 'warp' ? showEndpointModal(item.id,true) : showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="item.kind === 'warp' ? showEndpointModal(item.id) : showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
         <v-btn v-if="Data().enableTraffic" size="small" variant="text" color="primary" @click="showStats(item.tag, item.kind === 'warp' ? 'endpoint' : 'outbound')">{{ $t('list.traffic') }}</v-btn>
@@ -130,7 +136,7 @@ import Stats from '@/layouts/modals/Stats.vue'
 import { Outbound } from '@/types/outbounds'
 import { Endpoint, EpTypes, createEndpoint } from '@/types/endpoints'
 import { computed, ref } from 'vue'
-import { useDisplay } from 'vuetify'
+import { useStackedList } from '@/utils/listTable'
 import { i18n } from '@/locales'
 
 interface CheckResult {
@@ -223,7 +229,7 @@ const modal = ref({
 })
 
 const t = i18n.global.t
-const { smAndDown } = useDisplay()
+const stackedList = useStackedList()
 const query = ref('')
 const itemsPerPage = ref(20)
 const pageSizeItems = computed(() => [
@@ -251,6 +257,7 @@ const rows = computed(() => [
   ...outbounds.value.map((item: any) => ({
     key: 'out-' + item.tag,
     kind: 'outbound',
+    version: item.version,
     id: item.id,
     tag: item.tag,
     type: item.type,
@@ -262,6 +269,7 @@ const rows = computed(() => [
   ...warpEndpoints.value.map((item: any) => ({
     key: 'warp-' + item.tag,
     kind: 'warp',
+    version: '',
     id: item.id,
     tag: item.tag,
     type: 'warp',

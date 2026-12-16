@@ -214,12 +214,23 @@
     @close="relayModal.visible = false"
   />
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
-  <div class="list-toolbar">
+  <EntryQr v-if="qr" v-bind="qr" @close="qr=null" />
+  <AutoVless v-if="autoExit !== null && Data().controllerMode.can_control" :exit="autoExit" :batch="batchImport" @close="autoExit=null; batchImport=false" @saved="loadBindings" />
+  <div class="list-toolbar resource-tools inbounds-tools">
     <div class="list-toolbar__actions">
       <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
-      <v-btn color="primary" variant="outlined" prepend-icon="mdi-lightning-bolt" @click="openQuickAdd">{{ $t('pages.quickAddNode') }}</v-btn>
-      <v-btn variant="outlined" prepend-icon="mdi-shuffle-variant" @click="relayModal.visible = true">{{ $t('pages.relay') }}</v-btn>
-      <v-btn v-if="xrayAvailable" variant="outlined" prepend-icon="mdi-stethoscope" @click="openXrayCheck">{{ $t('xray.selfCheck') }}</v-btn>
+      <v-btn v-if="Data().controllerMode.can_control" color="primary" variant="tonal" prepend-icon="mdi-lan-connect" @click="autoExit=0">{{ $t('topo.autoVless') }}</v-btn>
+      <v-btn v-if="Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-playlist-plus" @click="batchImport=true; autoExit=0">{{ $t('topo.batchTitle') }}</v-btn>
+      <v-menu>
+        <template #activator="{ props }">
+          <v-btn v-bind="props" variant="outlined" append-icon="mdi-chevron-down">{{ $t('ops.more') }}</v-btn>
+        </template>
+        <v-list density="compact">
+          <v-list-item prepend-icon="mdi-lightning-bolt" :title="$t('pages.quickAddNode')" @click="openQuickAdd" />
+          <v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('pages.relay')" @click="relayModal.visible = true" />
+          <v-list-item v-if="xrayAvailable" prepend-icon="mdi-stethoscope" :title="$t('xray.selfCheck')" @click="openXrayCheck" />
+        </v-list>
+      </v-menu>
     </div>
     <v-text-field
       v-model="inboundQuery"
@@ -232,15 +243,15 @@
     />
   </div>
   <v-data-table
-    class="list-table"
+    class="list-table resource-table inbounds-table"
     :headers="inboundHeaders"
     :items="filteredInbounds"
     item-value="tag"
     v-model:items-per-page="itemsPerPage"
     v-model:page="currentPage"
     :items-per-page-options="pageSizeItems"
-    :mobile="smAndDown"
-    :hide-default-header="smAndDown"
+    :mobile="stackedList"
+    :hide-default-header="stackedList"
     :no-data-text="inboundQuery ? $t('inboundList.noMatch') : $t('noData')"
     hover
   >
@@ -250,6 +261,10 @@
     </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
+      <div v-if="bindings[item.id]" class="list-sub list-ops binding-link">
+        <router-link :to="{path:'/sdwan/landings',query:{entry:item.id}}">{{ $t('topo.autoRelay') }} → {{ bindings[item.id] }}</router-link>
+        <v-btn v-if="item.type==='vless' && singleUser(item.id)" size="small" variant="text" color="primary" :aria-label="$t('topo.autoCopy')+' · '+item.tag" prepend-icon="mdi-qrcode" aria-haspopup="dialog" @click="openEntryQr(item)">{{ $t('topo.autoCopy') }}</v-btn>
+      </div>
     </template>
     <template #item.type="{ item }">
       <v-chip size="small" label variant="tonal" :color="item.core_type === 'xray' ? 'info' : 'primary'" class="me-2">{{ item.core_type || 'sing-box' }}</v-chip>
@@ -257,7 +272,7 @@
       <v-chip v-if="item.cdn?.domain" size="small" label variant="tonal" color="warning" class="ms-2" prepend-icon="mdi-cloud-download-outline" :title="$t('quickAdd.cdnDownlink')">{{ item.cdn.domain }}:{{ item.cdn.port }}</v-chip>
     </template>
     <template #item.listen="{ item }">
-      <span class="list-mono">{{ listenAddress(item) }}</span>
+      <bdi dir="ltr" class="list-mono listen-value">{{ listenAddress(item) }}</bdi>
     </template>
     <template #item.tls_id="{ item }">
       <v-chip size="small" label variant="tonal" :color="item.tls_id > 0 ? 'success' : undefined">{{ item.tls_id > 0 ? $t('enable') : $t('disable') }}</v-chip>
@@ -268,14 +283,21 @@
     <template #item.online="{ item }">
       <span class="list-status" :class="{ 'list-status--on': onlineTags.has(item.tag) }">{{ onlineTags.has(item.tag) ? $t('online') : $t('list.idle') }}</span>
     </template>
-    <template #item.probe="{ item }"><router-link :to="checksLink(item.id)" :aria-label="$t('review.lastProbe') + ' · ' + item.tag">{{ lastCheck(item.id) }}</router-link></template>
+    <template #item.probe="{ item }"><router-link class="check-stamp" :to="checksLink(item.id)" :aria-label="$t('review.lastProbe') + ' · ' + item.tag">{{ lastCheck(item.id) }}</router-link></template>
     <template #item.actions="{ item }">
       <div class="list-ops">
         <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
-        <v-btn size="small" variant="text" color="primary" :loading="cloneLoadingId === item.id" @click="clone(item.id)">{{ $t('actions.clone') }}</v-btn>
-        <v-btn v-if="trafficEnabled" size="small" variant="text" color="primary" @click="showStats(item.tag)">{{ $t('list.traffic') }}</v-btn>
-        <v-btn size="small" variant="text" color="error" @click="requestDelete(item)">{{ $t('actions.del') }}</v-btn>
+        <v-menu>
+          <template #activator="{ props }">
+            <v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" size="small" :title="$t('ops.more')" :aria-label="$t('ops.more')+' · '+item.tag" :loading="cloneLoadingId === item.id" />
+          </template>
+          <v-list density="compact">
+            <v-list-item prepend-icon="mdi-content-copy" :title="$t('actions.clone')" @click="clone(item.id)" />
+            <v-list-item v-if="trafficEnabled" prepend-icon="mdi-chart-timeline-variant" :title="$t('list.traffic')" @click="showStats(item.tag)" />
+            <v-list-item prepend-icon="mdi-delete-outline" base-color="error" :title="$t('actions.del')" @click="requestDelete(item)" />
+          </v-list>
+        </v-menu>
       </div>
     </template>
   </v-data-table>
@@ -284,14 +306,18 @@
 <script lang="ts" setup>
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import {onMounted} from 'vue'
-import {useRoute} from 'vue-router'
+import {useRoute, useRouter} from 'vue-router'
+import type { Client } from '@/types/clients'
+import AutoVless from '@/components/AutoVless.vue'
+import type {Wan} from '@/utils/autoVless'
+import EntryQr from '@/components/EntryQr.vue'
 import Data from '@/store/modules/data'
 import HttpUtils from '@/plugins/httputil'
 import InboundVue from '@/layouts/modals/Inbound.vue'
 import Stats from '@/layouts/modals/Stats.vue'
 import { Config } from '@/types/config'
 import { computed, ref, watch } from 'vue'
-import { useDisplay } from 'vuetify'
+import { useStackedList } from '@/utils/listTable'
 import { CoreTypes, createInbound, Inbound } from '@/types/inbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import { i18n } from '@/locales'
@@ -332,7 +358,7 @@ const savedPageSize = Number(localStorage.getItem('inboundsPageSize'))
 const itemsPerPage = ref([...pageSizeOptions, -1].includes(savedPageSize) ? savedPageSize : 20)
 const currentPage = ref(1)
 const inboundQuery = ref('')
-const { smAndDown } = useDisplay()
+const stackedList = useStackedList()
 const pageSizeItems = computed(() => [
   ...pageSizeOptions.map(value => ({ value, title: String(value) })),
   { value: -1, title: i18n.global.t('list.all') },
@@ -570,7 +596,37 @@ const openQuickAdd = () => {
   quickAdd.value.visible = true
 }
 const quickRoute=useRoute()
-onMounted(()=>{if(quickRoute.query.create==='quick')openQuickAdd()})
+const router = useRouter()
+const autoExit = ref<number | null>(null)
+const batchImport = ref(false)
+const bindings = ref<Record<number,string>>({})
+const singleUser = (id:number) => {
+  const users = Data().clients.filter((c: Client) => c.enable && c.inbounds?.includes(id))
+  return users.length === 1 ? users[0].id : undefined
+}
+const qr = ref<{user: number, entry: number, tag: string} | null>(null)
+function openEntryQr(item: Inbound) {
+  const user = singleUser(item.id)
+  if (user) qr.value = {user, entry:item.id, tag:item.tag}
+}
+async function loadBindings() {
+  if (!Data().controllerMode.can_control) return
+  try {
+    const wan = await fetchBackendObject<Wan>('api/sdwan')
+    const names = new Map(wan.landing_exits?.map(o => [o.id,o.tag]))
+    bindings.value = wan.settings.enabled ? Object.fromEntries((wan.settings.landings ?? []).map(b => [b.inbound_id,names.get(b.outbound_id) || '—'])) : {}
+  } catch { bindings.value = {} }
+}
+onMounted(()=>{
+  void loadBindings()
+  if (quickRoute.query.create==='quick') openQuickAdd()
+  if ((quickRoute.query.create==='auto' || quickRoute.query.create==='batch') && Data().controllerMode.can_control) {
+    batchImport.value = quickRoute.query.create==='batch'
+    autoExit.value = Number(quickRoute.query.exit) || 0
+    const {create,exit,...query} = quickRoute.query
+    void router.replace({query})
+  }
+})
 
 
 const normalizeQuickAddCount = (): number => {

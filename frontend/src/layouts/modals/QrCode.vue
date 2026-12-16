@@ -119,7 +119,7 @@ export default {
   },
   computed: {
     clientSub() {
-      return Data().subURI + encodeURIComponent(this.client.name ?? '')
+      return this.client.subscription_url || (Data().subURI + encodeURIComponent(this.client.name ?? ''))
     },
     subscriptions() {
       return [

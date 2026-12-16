@@ -87,8 +87,9 @@ func (a *ApiService) UninstallXray(c *gin.Context) {
 }
 
 type createAgentRequest struct {
-	PanelURL string `json:"panel_url"`
-	Name     string `json:"name"`
+	Meta     *service.AgentNodeMeta `json:"meta"`
+	PanelURL string                 `json:"panel_url"`
+	Name     string                 `json:"name"`
 }
 
 type connectLocalAgentRequest struct {
@@ -587,7 +588,7 @@ func (a *ApiService) CreateAgent(c *gin.Context) {
 			return
 		}
 	}
-	enrollment, err := a.AgentService.Create(request.Name)
+	enrollment, err := a.AgentService.CreateWithMeta(request.Name, request.Meta)
 	if err != nil {
 		jsonObj(c, nil, err)
 		return

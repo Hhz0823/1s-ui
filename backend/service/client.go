@@ -32,6 +32,15 @@ func (s *ClientService) getById(id string) (*[]model.Client, error) {
 		return nil, err
 	}
 	presentClientLinks(client)
+	if base := SignedSubBase(); base != "" {
+		for i := range client {
+			token, e := SubscriptionToken(&client[i])
+			if e != nil {
+				return nil, e
+			}
+			client[i].SubscriptionURL = base + token
+		}
+	}
 	return &client, nil
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -960,6 +961,40 @@ func (s *ConfigService) DeleteRelay(id uint, actor string) error {
 		outboundTags = append(outboundTags, item.OutboundTag)
 		if item.ClientID > 0 {
 			clientIDs = append(clientIDs, item.ClientID)
+		}
+	}
+	// A legacy pool can own an exit shared with another entry.
+	var boundEntries []model.Inbound
+	var boundExits []model.Outbound
+	if err := tx.Select("id", "tag").Where("tag IN ?", inboundTags).Find(&boundEntries).Error; err != nil {
+		return err
+	}
+	if err := tx.Select("id", "tag").Where("tag IN ?", outboundTags).Find(&boundExits).Error; err != nil {
+		return err
+	}
+	settings, err := loadSdwanSettings(tx)
+	if err != nil {
+		return err
+	}
+	for _, item := range boundEntries {
+		bound, e := usesLanding(tx, item.Id, true)
+		if e != nil {
+			return e
+		}
+		if bound || slices.Contains(settings.EntryInbounds, item.Tag) {
+			return common.NewErrorf("入口 %s 正被路由引用，请先解绑 / Entry is in use", item.Tag)
+		}
+	}
+	for _, item := range boundExits {
+		bound, e := usesLanding(tx, item.Id, false)
+		if e != nil {
+			return e
+		}
+		if bound {
+			return common.NewErrorf("落地 %s 仍被其他入口引用，无法删除映射池 / Shared exit is in use", item.Tag)
+		}
+		if e = checkRouteReferences(tx, "outbound", item.Tag); e != nil {
+			return e
 		}
 	}
 	if len(clientIDs) > 0 {

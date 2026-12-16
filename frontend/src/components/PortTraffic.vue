@@ -34,7 +34,7 @@
           <td><strong>{{ item.tag }}</strong><small>#{{ item.id }}</small></td>
           <td dir="ltr">{{ address(item) }}</td>
           <td><strong>{{ item.type }}</strong><small>{{ item.core_type || 'sing-box' }}</small></td>
-          <td><v-chip size="small" :color="!item.supported ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ !item.supported ? $t('portTraffic.unsupported') : item.online ? $t('online') : $t('agent.offline') }}</v-chip></td>
+          <td><v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip></td>
           <td dir="ltr">↑ {{ rate(item.upload_bps) }}<br>↓ {{ rate(item.download_bps) }}</td>
           <td dir="ltr">↑ {{ bytes(item.upload_bytes) }}<br>↓ {{ bytes(item.download_bytes) }}</td>
           <td class="traffic-quota">
@@ -55,7 +55,7 @@
       <article v-for="item in items" :key="item.id" class="traffic-card">
         <header>
           <div><strong>{{ item.tag }}</strong><small dir="ltr">{{ address(item) }}</small></div>
-          <v-chip size="small" :color="!item.supported ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ !item.supported ? $t('portTraffic.unsupported') : item.online ? $t('online') : $t('agent.offline') }}</v-chip>
+          <v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip>
         </header>
         <div class="traffic-card__meta"><span>{{ item.type }}</span><span>{{ item.core_type || 'sing-box' }}</span></div>
         <dl>
@@ -93,6 +93,7 @@ type TrafficItem = {
   listen: string
   port: number
   online: boolean
+  listening?: boolean
   supported: boolean
   upload_bps: number
   download_bps: number
@@ -119,6 +120,13 @@ const errorMessage = ref('')
 const resetting = ref(0)
 let timer: number | undefined
 
+const activity = (item:TrafficItem) => {
+  const t = i18n.global.t
+  if(!item.supported) return t('portTraffic.unsupported')
+  if(item.listening===false) return t('net.stopped')
+  const flow = t(item.online || item.upload_bps || item.download_bps ? 'net.traffic':'net.idle')
+  return item.listening ? t('net.listening')+' · '+flow : flow
+}
 const endpoint = computed(() => props.agentId ? `api/agents/${props.agentId}/port-traffic` : 'api/port-traffic')
 const sampledAt = computed(() => {
   if (!sampled.value) return ''

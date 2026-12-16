@@ -751,7 +751,15 @@ func testRelayVlessSocksImport(t *testing.T, managed bool) {
 		exits = append(exits, exit)
 	}
 
-	request := RelayCreateRequest{Mode: relayModeUpstream, Protocol: "vless", Transport: "ws", PublicHost: "127.0.0.1", PortStart: freeLocalPort(t)}
+	// Both VLESS listeners need adjacent ports outside the ephemeral range.
+	start, end := sdwanUplinkPortRange()
+	for start < end && (!localPortFree(start) || !localPortFree(start+1)) {
+		start++
+	}
+	if start >= end {
+		t.Fatal("no adjacent TCP ports available")
+	}
+	request := RelayCreateRequest{Mode: relayModeUpstream, Protocol: "vless", Transport: "ws", PublicHost: "127.0.0.1", PortStart: start}
 	request.UpstreamText = lines[0] + "\n\ninvalid"
 	if _, err := control.ConfigService.CreateRelay(request, "tester", ""); err == nil || !strings.Contains(err.Error(), "line 3") {
 		t.Fatalf("bad row: %v", err)

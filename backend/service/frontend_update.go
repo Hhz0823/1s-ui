@@ -93,6 +93,20 @@ func stageFrontend(archivePath string) (string, error) {
 		_ = os.RemoveAll(stage)
 		return "", fmt.Errorf("web UI archive has no index.html")
 	}
+	// An installer may inherit a restrictive umask. This staging tree
+	// contains only validated public UI assets, not panel configuration.
+	if err := filepath.Walk(stage, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return os.Chmod(path, 0755)
+		}
+		return os.Chmod(path, 0644)
+	}); err != nil {
+		_ = os.RemoveAll(stage)
+		return "", err
+	}
 	return stage, nil
 }
 

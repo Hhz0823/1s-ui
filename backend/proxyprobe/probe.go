@@ -512,11 +512,13 @@ var socks5Replies = map[byte]string{
 }
 
 func socks5Connect(conn net.Conn, reader *bufio.Reader, username, password, host, port string) (string, error) {
-	methods := []byte{0x00}
+	// Match sing-box. Some providers close the connection when a credentialed
+	// client also offers anonymous access.
+	method := byte(0)
 	if username != "" || password != "" {
-		methods = []byte{0x02, 0x00}
+		method = 2
 	}
-	if _, err := conn.Write(append([]byte{0x05, byte(len(methods))}, methods...)); err != nil {
+	if _, err := conn.Write([]byte{5, 1, method}); err != nil {
 		return StageTunnel, err
 	}
 	reply := make([]byte, 2)

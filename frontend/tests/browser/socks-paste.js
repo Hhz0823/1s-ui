@@ -12,25 +12,35 @@ async page => {
   const endpoint = '**/relay/create'
   await page.route(endpoint, reject)
   try {
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
-    await page.getByRole('button', { name: 'SOCKS5 转 VLESS', exact: true }).click()
+    await page.getByRole('button', { name: '高级导入', exact: true }).click()
+    await page.getByText('旧版直连映射',{exact:true}).last().click()
     const field = page.getByPlaceholder('192.0.2.10:1080:user:password')
     const first = '192.0.2.10:1080:user:p:a:ss'
     const second = 'socks5://user:pass@[2001:db8::11]:1080'
     await field.fill(first)
     if (requests.length) throw Error('Typing submitted a batch')
 
-    await field.evaluate(el => el.select())
-    await page.evaluate(text => navigator.clipboard.writeText(text), [first, '', '# comment', second].join('\r\n'))
+    await field.evaluate((el,value)=>{
+      el.value=value
+      el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'}))
+    },[first,'','# comment',second].join('\n'))
+    const submit=page.getByRole('dialog').getByRole('button',{name:/创建.*2|2.*VLESS/})
+    await submit.waitFor()
+    if(requests.length) throw Error('Paste submitted a batch')
+    await page.evaluate(()=>{window.confirm=()=>false})
+    await submit.click()
+    if(requests.length) throw Error('Cancelled batch submitted')
+    await page.evaluate(()=>{window.confirm=()=>true})
     const response = page.waitForResponse(r => r.url().endsWith('/relay/create'), { timeout: 7000 })
-    await field.press('ControlOrMeta+v')
+    await submit.click()
     await response
     await page.getByRole('dialog').getByText('Paste regression check', { exact: true }).waitFor()
     if (requests.length !== 1 || requests[0].count !== 2 || requests[0].protocol !== 'vless' ||
         requests[0].mode !== 'upstream' || requests[0].upstream_text !== await field.inputValue()) {
-      throw Error('Pasting must submit the edited list exactly once with one node per entry')
+      throw Error('Explicit confirmation must submit the edited list exactly once with one node per entry')
     }
   } finally {
     await page.unroute(endpoint, reject)
+    await page.reload()
   }
 }
