@@ -1,4 +1,14 @@
 ﻿export default {
+  desk: {
+    monitor: 'Monitoring',
+    network: 'Routing',
+    resources: 'Nodes & users',
+    manage: 'Operations',
+    find: 'Find a page',
+    entries: 'Entries',
+    batch: 'Batch nodes',
+    filters: 'Filters',
+  },
   workspace: {
     generateCommand: "Generate install command",
     tunnel: "For an HTTP panel, first open an SSH tunnel from your computer. Replace root with your SSH user if needed and keep the session open.",
@@ -8,7 +18,7 @@
     monitor: "Monitoring",
     monitorHint: "See server health at a glance and connect each server with one command.",
     standard: "Standard",
-    standardHint: "Use the original 1S-UI dashboard and management tools.",
+    standardHint: "Manage servers, nodes and users. Choose a controller or a client.",
     admin: "Create an administrator",
     signIn: "Sign-in method",
     noPassword: "Passwordless (SSH)",
@@ -726,6 +736,14 @@
       msg: "Please copy the token below and store it somewhere safe. It will not be shown again.",
       token: "Token",
     },
+  },
+  nodeCore: {
+    title: "Core types",
+    core: "Core",
+    heading: "Default core for new nodes",
+    hint: "Choose a core per protocol for local and managed servers. You can override it at creation. Existing nodes and fixed exit routes stay unchanged.",
+    reset: "Restore default cores",
+    fallback: "The preferred core is unavailable on this server. A compatible core is selected.",
   },
   setting: {
     uiStylePanel: "Panel (BaoTa / 1Panel)",

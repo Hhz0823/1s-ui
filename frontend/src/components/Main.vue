@@ -3,8 +3,8 @@
   <Backup v-model="backupModal.visible" :control="backupModal" :visible="backupModal.visible" activator="#dashboard-backup" />
   <UsageStats v-model:visible="usageStatsModal.visible" activator="#dashboard-usage" />
   <div class="dash">
-    <header class="dash-heading">
-      <h1>{{ $t('ops.overview') }}</h1>
+    <header class="page-heading dash-heading">
+      <h1>{{ $t('net.systemHealth') }}</h1>
       <div class="dash-card__tools">
         <v-btn id="dashboard-logs" size="small" variant="outlined" prepend-icon="mdi-text-box-outline">{{ $t('basic.log.title') }}</v-btn>
         <v-btn id="dashboard-usage" size="small" variant="outlined" prepend-icon="mdi-chart-box-outline">{{ $t('main.stats.title') }}</v-btn>
@@ -12,7 +12,11 @@
       </div>
     </header>
 
-    <FleetOverview v-if="profile !== 'client'" />
+    <v-alert v-if="status.sub?.last_error" type="warning" variant="tonal" class="service-warning"
+      :title="$t('topo.subscriptionRetry')" role="status">
+      {{ status.sub.last_error }}
+      <v-btn v-if="canManage" variant="text" size="small" to="/settings?tab=t2">{{ $t('setting.sub') }}</v-btn>
+    </v-alert>
     <section class="dash-card">
       <header class="dash-card__head">
         <h2 class="dash-card__title">{{ $t('dash.cores') }}</h2>
@@ -60,6 +64,21 @@
           <span v-if="status.xry?.path" :title="status.xry?.path">Bin <b>{{ shortPath(status.xry?.path) }}</b></span>
           <span v-if="status.xry?.last_error" class="text-error" :title="status.xry?.last_error">{{ shortText(status.xry?.last_error) }}</span>
         </div>
+      </div>
+      <div v-if="!isOpenWrtLite && status.hy2" class="dash-core">
+        <div class="dash-core__head">
+          <span class="dash-core__name">Hysteria 2</span>
+          <v-chip size="small" variant="tonal" :color="!status.hy2.available || status.hy2.active!==status.hy2.total?'warning':status.hy2.active?'success':'default'">
+            {{ !status.hy2.available ? $t('topo.hyMissing') : status.hy2.total ? status.hy2.active + ' / ' + status.hy2.total : $t('topo.hyIdle') }}
+          </v-chip>
+          <v-spacer/>
+          <v-btn v-if="canManage && status.hy2.available" size="small" variant="text" color="primary" prepend-icon="mdi-plus" to="/inbounds?create=hy2">HY2</v-btn>
+        </div>
+        <v-alert v-if="status.hy2.last_error" type="warning" variant="tonal" density="compact"
+          class="service-warning mt-2" role="status">
+          {{ status.hy2.last_error }}
+          <v-btn v-if="canManage" variant="text" size="small" to="/inbounds">{{ $t('pages.inbounds') }}</v-btn>
+        </v-alert>
       </div>
     </section>
 
@@ -156,7 +175,6 @@ import { HumanReadable } from '@/plugins/utils'
 import Data from '@/store/modules/data'
 import RingGauge from '@/components/dashboard/RingGauge.vue'
 import MonitorChart from '@/components/dashboard/MonitorChart.vue'
-import FleetOverview from '@/components/dashboard/FleetOverview.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useTheme } from 'vuetify'
 import { i18n, locale } from '@/locales'
@@ -469,21 +487,7 @@ const shortText = (text?: string) => {
   gap: var(--ops-gap);
 }
 
-.dash-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  padding-block: 6px 8px;
-}
-
-.dash-heading h1 {
-  font-size: clamp(1.75rem, 3.2vw, 2.625rem);
-  font-weight: 720;
-  letter-spacing: -0.045em;
-  line-height: 1.16;
-}
+.dash-heading { flex-wrap:wrap; gap:8px 18px; }
 
 .dash-card {
   min-width: 0;
@@ -693,6 +697,8 @@ const shortText = (text?: string) => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.service-warning { overflow-wrap:anywhere; }
 
 /* Cores */
 .dash-core {

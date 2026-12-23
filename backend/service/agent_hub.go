@@ -510,6 +510,10 @@ func (s *AgentService) dispatchRPC(nodeID uint, method string, payload interface
 	if (method == agent.RPCMethodDNSRelayLease || method == agent.RPCMethodDNSRelayLoad) && !session.secure {
 		return nil, errDNSRelayTransport
 	}
+	if req, ok := payload.(RemoteQuickAddRequest); ok && !session.secure {
+		req.IncludeLinks = false
+		payload = req
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err

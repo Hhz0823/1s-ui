@@ -137,7 +137,7 @@ onBeforeUnmount(()=>{controller.abort();window.clearInterval(timer)})
 
 <template>
   <section class="network-center">
-    <header class="heading">
+    <header class="page-heading heading">
       <h1>{{ tr('title') }}</h1>
       <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy" @click="load">{{ tr('refresh') }}</v-btn>
     </header>
@@ -277,10 +277,10 @@ onBeforeUnmount(()=>{controller.abort();window.clearInterval(timer)})
 <style scoped>
 .network-center { display:grid;grid-template-columns:minmax(0,1fr);gap:18px;color:var(--ui-label);font-variant-numeric:tabular-nums }
 h1,h2,p {margin:0}
-h1 {font-size:clamp(22px,2vw,30px);font-weight:600}
 h2 {font-size:1.06rem;font-weight:600}
-.heading,.line,.actions,.targets,.domain {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.heading,.line,.domain {justify-content:space-between}
+.line,.actions,.targets,.domain {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.heading {flex-wrap:wrap}
+.line,.domain {justify-content:space-between}
 .actions {justify-content:flex-end}
 .line .v-switch {flex:0 1 auto}
 .box,.summary {background:var(--ui-surface);border-radius:var(--app-surface-radius,14px);border:1px solid var(--ui-separator);min-width:0}

@@ -20,6 +20,8 @@ type CoreStatus struct {
 	SingBoxRunning bool   `json:"singbox_running"`
 	XrayRunning    bool   `json:"xray_running"`
 	XrayVersion    string `json:"xray_version,omitempty"`
+	XrayDisabled   bool   `json:"xray_disabled,omitempty"`
+	XrayAvailable  *bool  `json:"xray_available,omitempty"`
 }
 
 type PanelStatus struct {

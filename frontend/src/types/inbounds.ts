@@ -6,6 +6,7 @@ import RandomUtil from "@/plugins/randomUtil"
 
 export const CoreTypes = {
   SingBox: 'sing-box',
+  Hysteria: 'hysteria2',
   Xray: 'xray',
 }
 

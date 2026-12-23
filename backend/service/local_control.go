@@ -59,6 +59,12 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 	if xrayPtr != nil {
 		cores.XrayRunning = xrayPtr.IsRunning()
 	}
+	cores.XrayDisabled = config.IsXrayDisabled()
+	if !cores.XrayDisabled {
+		cores.XrayVersion, _ = agent.XrayVersion()
+	}
+	xrayAvailable := cores.XrayVersion != ""
+	cores.XrayAvailable = &xrayAvailable
 	capabilities := []string{
 		agent.CapabilityMetricsV1,
 		agent.CapabilityLatencyV1,
@@ -73,13 +79,20 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		agent.CapabilityRelayV1, agent.CapabilityTopology, agent.CapabilityNetworkGuard,
 		agent.CapabilityPortTrafficV1,
 		agent.CapabilityPanelAccessV1,
-		agent.CapabilitySdwanV2, agent.CapabilityDNSRelay, agent.CapabilityDNSProbe,
+		agent.CapabilitySdwanV2, agent.CapabilityDNSRelay, agent.CapabilityDNSProbe, agent.CapabilityDNSProbeURL,
 		agent.CapabilityProxyProbeV1,
 		agent.CapabilityProxyProbeNodeV1,
-		agent.CapabilityNodeLinkV1,
+		agent.CapabilityNodeLinkV1, "inbounds.quick_add.links.v1",
+		"inbounds.cores.v1",
 		agent.CapabilitySpeedtestV1,
 		agent.CapabilitySpeedtestClientV1,
 		agent.CapabilityProxyClientV1,
+	}
+	if xrayAvailable {
+		capabilities = append(capabilities, "inbounds.xray.v1")
+	}
+	if hyInstalled() {
+		capabilities = append(capabilities, "inbounds.hysteria2.official.v1")
 	}
 	if sdwanProtocolAvailable(SdwanProtocolNaive) {
 		capabilities = append(capabilities, agent.CapabilitySdwanNaive)

@@ -1,4 +1,14 @@
 ﻿export default {
+  desk: {
+    monitor: 'Giám sát',
+    network: 'Định tuyến',
+    resources: 'Nút và người dùng',
+    manage: 'Quản trị',
+    find: 'Tìm trang',
+    entries: 'Đầu vào',
+    batch: 'Tạo hàng loạt',
+    filters: 'Bộ lọc',
+  },
   workspace: {
     generateCommand: "Tạo lệnh cài đặt",
     tunnel: "Với bảng điều khiển HTTP, hãy mở đường hầm SSH trên máy của bạn và giữ kết nối. Thay root bằng tài khoản SSH nếu cần.",
@@ -8,7 +18,7 @@
     monitor: "Giám sát",
     monitorHint: "Xem trạng thái máy chủ và kết nối từng máy bằng một lệnh.",
     standard: "Thông thường",
-    standardHint: "Dùng trang chủ và công cụ quản lý 1S-UI ban đầu.",
+    standardHint: "Quản lý máy chủ, nút và người dùng. Chọn bộ điều khiển hoặc máy khách.",
     admin: "Tạo quản trị viên",
     signIn: "Cách đăng nhập",
     noPassword: "Không mật khẩu (SSH)",
@@ -530,6 +540,14 @@
       msg: "Vui lòng sao chép mã thông báo bên dưới và lưu trữ nó ở nơi an toàn. Nó sẽ không được hiển thị lại.",
       token: "Mã thông báo"
     },
+  },
+  nodeCore: {
+    title: "Loại lõi",
+    core: "Lõi",
+    heading: "Lõi mặc định cho nút mới",
+    hint: "Chọn lõi cho từng giao thức trên máy cục bộ và máy chủ được quản lý. Có thể chọn lại khi tạo nút. Các nút hiện có và tuyến đầu ra cố định không thay đổi.",
+    reset: "Khôi phục lõi mặc định",
+    fallback: "Máy chủ này không có lõi ưu tiên. Đã chọn một lõi tương thích.",
   },
   setting: {
     uiStylePanel: "Bảng điều khiển (BaoTa / 1Panel)",

@@ -1,10 +1,9 @@
 <template>
   <div class="login-page" :class="themeClasses">
-    <div class="login-bg-pattern"></div>
     <main class="login-shell">
       <v-card class="login-card" elevation="0">
         <div class="login-header">
-          <span class="ops-brand-mark login-logo"><v-icon icon="mdi-lan-connect" size="29" /></span>
+          <PanelBrand />
           <h1 class="login-brand">1S-UI <small>SD-WAN</small></h1>
           <p class="login-subtitle">{{ $t('net.workspace') }} · {{ $t('login.title') }}</p>
         </div>
@@ -18,9 +17,7 @@
               required
               autocomplete="username"
               density="comfortable"
-              variant="outlined"
               prepend-inner-icon="mdi-account-outline"
-              class="login-input"
             />
             <v-text-field
               v-model="password"
@@ -30,9 +27,7 @@
               required
               autocomplete="current-password"
               density="comfortable"
-              variant="outlined"
               prepend-inner-icon="mdi-lock-outline"
-              class="login-input"
             />
             <v-btn
               :loading="loading"
@@ -54,7 +49,6 @@
             <v-select
               density="comfortable"
               hide-details
-              variant="outlined"
               :items="languages"
               v-model="$i18n.locale"
               @update:modelValue="changeLocale"
@@ -84,6 +78,7 @@
 </template>
 
 <script lang="ts" setup>
+import PanelBrand from '@/components/PanelBrand.vue'
 import SSHLoginHelp from '@/components/SSHLoginHelp.vue'
 import { onMounted, ref } from "vue"
 import { useLocale, useTheme } from 'vuetify'
@@ -155,199 +150,17 @@ const changeLocale = (l: any) => {
 </script>
 
 <style scoped>
-.ssh-help{padding:10px 0;color:rgb(var(--v-theme-on-surface));font-size:.83rem}.ssh-help summary{cursor:pointer;color:rgb(var(--v-theme-primary))}.ssh-help code{display:block;overflow-wrap:anywhere;margin-top:.5rem}.ssh-help p{margin:.5rem 0}
-
-.login-brand small{font-size:.48em;letter-spacing:.04em;vertical-align:middle;color:rgb(var(--v-theme-primary))}
-.login-page {
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  background: rgb(var(--v-theme-background));
-  position: relative;
-  overflow: auto;
-  padding: 24px;
-}
-
-.login-bg-pattern {
-  position: fixed;
-  inset: 0;
-  background:
-    linear-gradient(180deg, rgba(var(--v-theme-primary), 0.05), transparent 38%),
-    linear-gradient(90deg, rgba(var(--v-theme-on-surface), 0.035) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(var(--v-theme-on-surface), 0.035) 1px, transparent 1px);
-  background-size: auto, 44px 44px, 44px 44px;
-  pointer-events: none;
-}
-
-.login-shell {
-  position: relative;
-  z-index: 1;
-  width: min(100%, 420px);
-}
-
-.login-card {
-  border-radius: 14px !important;
-  padding: 32px 34px 28px;
-  background: rgba(var(--v-theme-surface), 0.96) !important;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08) !important;
-  box-shadow:
-    0 18px 50px rgba(0, 0, 0, 0.08),
-    0 2px 8px rgba(0, 0, 0, 0.04) !important;
-  overflow: hidden;
-}
-
-.login-header {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 0 0 24px;
-  gap: 10px;
-}
-
-.login-logo {
-  --ops-mark-size: 52px;
-  border-radius: 13px;
-}
-
-.login-brand {
-  font-size: 28px;
-  line-height: 1;
-  font-weight: 700;
-  letter-spacing: 0;
-  margin: 0;
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.login-subtitle {
-  font-size: 14px;
-  opacity: 0.62;
-  margin: 0;
-}
-
-.login-form {
-  padding: 0 !important;
-}
-
-.login-input {
-  margin-bottom: 14px;
-}
-
-.login-btn {
-  width: 100%;
-  margin-top: 4px;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0;
-  height: 48px !important;
-  border-radius: 8px !important;
-}
-
-.login-settings {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 18px;
-}
-
-.lang-select {
-  flex: 1;
-  min-width: 0;
-}
-
-.theme-trigger {
-  flex: 0 0 48px;
-  width: 48px !important;
-  height: 48px !important;
-  border-radius: 8px !important;
-}
-
-.theme-card {
-  width: min(420px, calc(100vw - 24px));
-  max-height: min(560px, calc(100vh - 80px));
-  overflow-y: auto !important;
-  padding: 10px;
-  border-radius: 8px !important;
-}
-
-.login-card :deep(.v-text-field),
-.login-card :deep(.v-select) {
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
-}
-
-.login-card :deep(.v-field) {
-  min-height: 52px;
-  border-radius: 8px !important;
-  background: rgba(var(--v-theme-surface), 0.92) !important;
-  box-shadow: none !important;
-}
-
-.login-card :deep(.v-field__outline) {
-  --v-field-border-opacity: 0.16;
-}
-
-.login-card :deep(.v-field--focused .v-field__outline) {
-  --v-field-border-opacity: 0.42;
-}
-
-.login-card :deep(.v-input__details) {
-  padding-inline: 2px;
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) {
-  --app-new-control-bg: rgb(var(--v-theme-surface));
-  --app-new-control-border: rgb(var(--v-theme-outline));
-  --app-new-control-border-hover: rgb(var(--v-theme-primary));
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) .login-bg-pattern {
-  display: none;
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) .login-card {
-  border-radius: var(--app-dialog-radius, 24px) !important;
-  border-color: var(--app-new-control-border) !important;
-  background: rgb(var(--v-theme-surface)) !important;
-  box-shadow: var(--ui-shadow) !important;
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) .login-subtitle {
-  color: rgb(var(--v-theme-secondary));
-  opacity: 1;
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) :deep(.v-field-label) {
-  opacity: 1;
-  color: rgb(var(--v-theme-secondary)) !important;
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) :deep(.v-field--error .v-field-label) {
-  color: rgb(var(--v-theme-error)) !important;
-}
-
-.login-page:is(.v-theme--ops, .v-theme--opsDark) .login-btn,
-.login-page:is(.v-theme--ops, .v-theme--opsDark) .theme-trigger,
-.login-page:is(.v-theme--ops, .v-theme--opsDark) :deep(.v-field) {
-  border-radius: var(--app-control-radius, 11px) !important;
-}
-
-@media (pointer: coarse) {
-  .login-page :deep(.v-field__input) { font-size: 1rem; }
-}
-
-@media (max-width: 600px) {
-  .login-page {
-    padding: 16px;
-  }
-
-  .login-shell {
-    width: 100%;
-  }
-
-  .login-card {
-    padding: 28px 22px 22px;
-  }
-}
+.login-shell { width: min(100%, 412px); }
+.login-card { padding: clamp(20px,4vw,32px); }
+.login-header { display:grid; justify-items:center; text-align:center; gap:6px; --brand-size:54px; }
+.login-brand { margin:6px 0 0; font-size:1.5rem; letter-spacing:-.04em; font-weight:650; }
+.login-brand small { font-size:.75rem; font-weight:550; letter-spacing:.04em; color:var(--ui-link); vertical-align:middle; }
+.login-subtitle,.ssh-help { color:rgba(var(--v-theme-on-surface),.72); font-size:.88rem; }
+.login-form { padding:26px 0 0; }
+.login-btn { min-height:46px; }
+.ssh-help { margin-block:18px; }
+.ssh-help summary { color:var(--ui-link); width:fit-content; padding:5px 0; }
+.login-settings { display:flex; align-items:center; justify-content:space-between; gap:12px; border-top:1px solid var(--ui-separator); padding-top:18px; }
+.lang-select { max-width:162px; }
+.theme-card { width:min(344px,90vw); padding:14px; }
 </style>

@@ -170,3 +170,33 @@ func TestTopologyRelaySessionsMatchBothTags(t *testing.T) {
 		t.Fatalf("unexpected route counts: %+v %v", rows, err)
 	}
 }
+
+func TestTopologySocksRouteLatency(t *testing.T) {
+	ins := []model.Inbound{}
+	for i, tag := range []string{"hy2", "pooled", "split", "direct", "v4"} {
+		ins = append(ins, model.Inbound{Id: uint(i + 1), Tag: tag, Type: "hysteria2", Options: json.RawMessage(`{"listen_port":25001}`)})
+	}
+	socks := []model.Outbound{
+		{Tag: "mx", Options: json.RawMessage(`{"server":"192.0.2.7","server_port":1080,"version":"5","password":"secret"}`)},
+		{Tag: "old", Options: json.RawMessage(`{"server":"192.0.2.9","server_port":1080,"version":"4"}`)},
+	}
+	rules := []map[string]any{
+		{"inbound": "split", "outbound": "mx", "network": "tcp"},
+		{"inbound": "direct", "outbound": "direct"},
+		{"inbound": "v4", "outbound": "old"},
+		{"inbound": []any{"hy2", "pooled", "split", "direct"}, "outbound": "mx", "action": "route"},
+	}
+	rows := appendSocksRoutes([]RelayBinding{{Pool: 7, Inbound: 2}}, rules, ins, socks, map[core.RouteTags]int{{Inbound: "hy2", Outbound: "mx"}: 3})
+	if len(rows) != 2 || rows[1].Inbound != 1 || rows[1].Exit != "192.0.2.7:1080" || rows[1].Active == nil || *rows[1].Active != 3 {
+		t.Fatalf("unexpected routes %+v", rows)
+	}
+	rows[0].ConnectMS = new(int64)
+	rows[1].ConnectMS = new(int64(46))
+	g := newTopology()
+	g.relays(agentID(3), rows)
+	raw, _ := json.Marshal(g)
+	p := g.Paths[1]
+	if strings.Contains(string(raw), "secret") || g.Paths[0].State != "failed" || p.State != "configured" || p.ConnectMS == nil || *p.ConnectMS != 46 || p.RTT != 0 || p.At == 0 {
+		t.Fatal("TCP timing must be scoped to the matching relay exit, separate from end-to-end latency")
+	}
+}

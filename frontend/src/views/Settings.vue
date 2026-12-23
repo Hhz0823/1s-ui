@@ -1,31 +1,54 @@
 <template>
   <v-card :loading="loading">
-    <v-tabs
-    v-model="tab"
-    color="primary"
-    align-tabs="center"
-    show-arrows
-  >
-    <v-tab value="t0">{{ $t('setting.serverPanel') }}</v-tab>
-    <v-tab value="t1">{{ $t('setting.interface') }}</v-tab>
-    <v-tab value="t2">{{ $t('setting.sub') }}</v-tab>
-    <v-tab value="t3">{{ $t('setting.jsonSub') }}</v-tab>
-    <v-tab value="t4">{{ $t('setting.clashSub') }}</v-tab>
-    <v-tab value="t5">{{ $t('setting.network') }}</v-tab>
-  </v-tabs>
-  <v-card-text>
-    <v-row class="settings-actions" align="center" justify="center" style="margin-bottom: 10px;">
-      <v-col cols="auto">
-        <v-btn color="primary" @click="save" :loading="loading" :disabled="!stateChange">
-          {{ $t('actions.save') }}
-        </v-btn>
-      </v-col>
-      <v-col cols="auto">
-        <v-btn variant="outlined" color="warning" @click="restartApp" :loading="loading" :disabled="stateChange">
+    <v-tabs v-model="category" class="settings-nav" color="primary" grow show-arrows>
+      <v-tab value="t0">{{ $t('setting.serverPanel') }}</v-tab>
+      <v-tab value="t1">{{ $t('setting.interface') }}</v-tab>
+      <v-tab value="t2">{{ $t('setting.sub') }}</v-tab>
+      <v-tab value="t5">{{ $t('setting.network') }}</v-tab>
+      <v-tab v-if="canChooseCore" value="t6">{{ $t('nodeCore.title') }}</v-tab>
+    </v-tabs>
+    <v-card-text>
+      <div v-if="category !== 't1' || hasUnsaved" class="settings-actions">
+        <v-tabs v-if="category === 't2'" v-model="tab" density="compact" color="primary" show-arrows>
+          <v-tab value="t2">{{ $t('setting.sub') }}</v-tab>
+          <v-tab value="t3">{{ $t('setting.jsonSub') }}</v-tab>
+          <v-tab value="t4">{{ $t('setting.clashSub') }}</v-tab>
+        </v-tabs>
+        <h2 v-if="category === 't6'" class="text-subtitle-1 font-weight-medium ma-0">{{ $t('nodeCore.heading') }}</h2>
+        <v-spacer />
+        <span v-if="stateChange" class="text-caption text-warning">{{ $t('net.unsaved') }}</span>
+        <v-btn v-if="category === 't0'" variant="text" color="warning" @click="restartApp" :loading="loading" :disabled="hasUnsaved">
           {{ $t('actions.restartApp') }}
         </v-btn>
-      </v-col>
-    </v-row>
+        <v-btn color="primary" @click="save" :loading="loading" :disabled="!canSave">
+          {{ $t('actions.save') }}
+        </v-btn>
+      </div>
+      <v-alert v-if="conflict" type="warning" variant="tonal" density="comfortable" class="mb-4">
+        <div>{{ $t(conflict.loadFailed ? 'review.conflict' : 'topo.mergeDraft') }}</div>
+        <div v-if="conflictFieldLabels.length" class="d-flex flex-wrap align-center ga-1 mt-2">
+          <span class="text-caption font-weight-medium">{{ $t('rule.import.conflict') }}:</span>
+          <v-chip v-for="label in conflictFieldLabels" :key="label" size="x-small" color="warning" variant="outlined">{{ label }}</v-chip>
+        </div>
+        <div class="d-flex flex-wrap align-center ga-2 mt-2">
+          <v-btn v-if="conflict.loadFailed" size="small" color="primary" variant="tonal" :loading="loading" @click="retrySyncConflict">
+            {{ $t('actions.update') }}
+          </v-btn>
+          <v-checkbox
+            v-else
+            v-model="conflict.confirmed"
+            density="compact"
+            hide-details
+            color="primary"
+            :disabled="loading"
+            :label="$t('topo.acceptDraft')"
+          />
+          <v-spacer />
+          <v-btn size="small" variant="text" :disabled="loading" @click="discardConflict">
+            {{ $t('proxyClient.revert') }}
+          </v-btn>
+        </div>
+      </v-alert>
     <v-window v-model="tab">
       <v-window-item value="t0">
         <section class="role-section">
@@ -534,74 +557,18 @@
         <div class="text-subtitle-2 font-weight-bold mb-3" style="letter-spacing: 0.02em;">{{ $t('setting.uiCustomization') }}</div>
         <v-row>
           <v-col cols="12" sm="6" md="4">
-            <div class="ui-choice-field">
-              <div class="ui-choice-label">{{ $t('setting.menuPosition') }}</div>
-              <div class="ui-choice-group">
-                <button
-                  v-for="option in menuPositionOptions"
-                  :key="option.value"
-                  type="button"
-                  class="ui-choice-button"
-                  :class="{ 'is-active': menuPositionModel === option.value }"
-                  @click="menuPositionModel = option.value"
-                >
-                  {{ option.title }}
-                </button>
-              </div>
-            </div>
+            <ChoiceField v-model="menuPositionModel" :label="$t('setting.menuPosition')" :options="menuPositionOptions" />
           </v-col>
           <v-col cols="12" sm="6" md="4">
-            <div class="ui-choice-field">
-              <div class="ui-choice-label">{{ $t('setting.uiStyle') }}</div>
-              <div class="ui-choice-group">
-                <button
-                  v-for="option in uiStyleOptions"
-                  :key="option.value"
-                  type="button"
-                  class="ui-choice-button"
-                  :class="{ 'is-active': uiStyleModel === option.value }"
-                  @click="uiStyleModel = option.value"
-                >
-                  {{ option.title }}
-                </button>
-              </div>
-            </div>
+            <ChoiceField v-model="uiStyleModel" :label="$t('setting.uiStyle')" :options="uiStyleOptions" />
           </v-col>
           <v-col cols="12" sm="6" md="4">
-            <div class="ui-choice-field">
-              <div class="ui-choice-label">{{ $t('setting.uiDensity') }}</div>
-              <div class="ui-choice-group">
-                <button
-                  v-for="option in uiDensityOptions"
-                  :key="option.value"
-                  type="button"
-                  class="ui-choice-button"
-                  :class="{ 'is-active': uiDensityModel === option.value }"
-                  @click="uiDensityModel = option.value"
-                >
-                  {{ option.title }}
-                </button>
-              </div>
-            </div>
+            <ChoiceField v-model="uiDensityModel" :label="$t('setting.uiDensity')" :options="uiDensityOptions" />
           </v-col>
           <!-- The panel style has no background image. -->
           <template v-if="uiStyleModel !== 'panel'">
           <v-col cols="12" sm="6" md="4">
-            <div class="ui-choice-field">
-              <div class="ui-choice-label">{{ $t('setting.bgPreset') }}</div>
-              <div class="ui-choice-group">
-                <button
-                  v-for="option in bgPresetOptions"
-                  :key="option.value"
-                  type="button"
-                  class="ui-choice-button"
-                  :class="{ 'is-active': bgPresetModel === option.value }"
-                  @click="bgPresetModel = option.value"
-                >
-                  {{ option.title }}
-                </button>
-              </div>
-            </div>
+            <ChoiceField v-model="bgPresetModel" :label="$t('setting.bgPreset')" :options="bgPresetOptions" />
           </v-col>
           <v-col cols="12" sm="6" md="4" v-if="bgPresetModel === 'custom'">
             <v-text-field
@@ -627,38 +594,10 @@
             <v-img :src="previewBackground" height="76" cover class="rounded-lg app-bg-preview" />
           </v-col>
           <v-col cols="12" sm="6" md="4" v-if="bgPresetModel !== 'none'">
-            <div class="ui-choice-field">
-              <div class="ui-choice-label">{{ $t('setting.bgFit') }}</div>
-              <div class="ui-choice-group">
-                <button
-                  v-for="option in bgFitOptions"
-                  :key="option.value"
-                  type="button"
-                  class="ui-choice-button"
-                  :class="{ 'is-active': bgFitModel === option.value }"
-                  @click="bgFitModel = option.value"
-                >
-                  {{ option.title }}
-                </button>
-              </div>
-            </div>
+            <ChoiceField v-model="bgFitModel" :label="$t('setting.bgFit')" :options="bgFitOptions" />
           </v-col>
           <v-col cols="12" sm="6" md="4" v-if="bgPresetModel !== 'none'">
-            <div class="ui-choice-field">
-              <div class="ui-choice-label">{{ $t('setting.bgPosition') }}</div>
-              <div class="ui-choice-group">
-                <button
-                  v-for="option in bgPositionOptions"
-                  :key="option.value"
-                  type="button"
-                  class="ui-choice-button"
-                  :class="{ 'is-active': bgPositionModel === option.value }"
-                  @click="bgPositionModel = option.value"
-                >
-                  {{ option.title }}
-                </button>
-              </div>
-            </div>
+            <ChoiceField v-model="bgPositionModel" :label="$t('setting.bgPosition')" :options="bgPositionOptions" />
           </v-col>
           <v-col cols="12" sm="6" md="4" v-if="bgPresetModel !== 'none'">
             <div class="ui-range-field">
@@ -837,15 +776,38 @@
           </v-card-text>
         </v-card>
       </v-window-item>
+      <v-window-item v-if="canChooseCore" value="t6">
+        <section class="core-preferences">
+          <p class="text-body-2 text-medium-emphasis mb-4">{{ $t('nodeCore.hint') }}</p>
+          <label v-for="protocol in configurableProtocols" :key="protocol.value">
+            {{ protocol.title }}
+            <select v-model="corePrefs[coreSetting(protocol.value)]" :aria-label="protocol.title"
+              :disabled="loading || settingsRevision === null">
+              <option v-for="core in protocol.cores" :key="core.value" :value="core.value">{{ core.title }}</option>
+            </select>
+            <v-icon icon="mdi-chevron-down" size="19" aria-hidden="true" />
+          </label>
+          <div class="d-flex flex-wrap ga-2 mt-4">
+            <v-btn variant="text" color="primary" :disabled="loading || settingsRevision === null" @click="resetCores(true)">
+              {{ $t('nodeCore.reset') }}
+            </v-btn>
+            <v-btn v-if="coresChanged" variant="text" :disabled="loading" @click="resetCores(false)">
+              {{ $t('proxyClient.revert') }}
+            </v-btn>
+          </div>
+        </section>
+      </v-window-item>
     </v-window>
   </v-card-text>
 </v-card>
 </template>
 
 <script lang="ts" setup>
+import ChoiceField from '@/components/ChoiceField.vue'
+import { readUiPrefs, normalizeUiChoice, uiPrefChoices, uiPrefValue, notifyUiPrefs, type UiPrefs } from '@/utils/uiPreferences'
 import { i18n } from '@/locales'
 import { Ref, computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import ThemeSettings from '@/components/ThemeSettings.vue'
 import HttpUtils from '@/plugins/httputil'
 import { FindDiff } from '@/plugins/utils'
@@ -856,6 +818,7 @@ import { push } from 'notivue'
 import bgAsset from '@/assets/panel-backdrop.svg'
 import { backendBaseUrl, resolveFrontendUrl, runtimeConfig } from '@/utils/backend'
 import Data from '@/store/modules/data'
+import { configurableProtocols, coreSetting, factoryCore } from '@/utils/quickAddDraft'
 
 type ReverseProxyStatus = {
   supported: boolean
@@ -970,10 +933,16 @@ const emptyReverseProxyStatus = (): ReverseProxyStatus => ({
 })
 
 const route = useRoute()
+const canChooseCore = import.meta.env.VITE_OPENWRT_LITE !== 'true'
 const tabs = ['t0', 't1', 't2', 't3', 't4', 't5']
+if (canChooseCore) tabs.push('t6')
 const queryTab = () => (tabs.includes(String(route.query.tab)) ? String(route.query.tab) : '')
 // ?tab=t1 opens a tab directly, e.g. from the theme menu in the header.
-const tab = ref(queryTab() || "t0")
+const tab = ref(queryTab() || 't0')
+const category = computed({
+  get: () => ['t3','t4'].includes(tab.value) ? 't2' : tab.value,
+  set: (value: string) => { tab.value = value },
+})
 watch(() => route.query.tab, () => { if (queryTab()) tab.value = queryTab() })
 
 const versionInfo = ref<VersionInfo>(emptyVersionInfo())
@@ -1031,56 +1000,6 @@ const versionStateText = computed(() => {
   return versionInfo.value.update.message
 })
 
-const uiPreferenceEvent = 'ui-preferences-changed'
-const notifyUiPrefs = () => window.dispatchEvent(new Event(uiPreferenceEvent))
-
-type UiPrefs = {
-  menuPosition: string
-  uiStyle: string
-  uiDensity: string
-  bgPreset: string
-  bgImage: string
-  bgBlur: string
-  bgOpacity: string
-  bgSaturate: string
-  bgFit: string
-  bgPosition: string
-}
-
-const uiPrefChoices = {
-  menuPosition: ['side', 'top'],
-  uiStyle: ['panel', 'glass', 'solid', 'clear'],
-  uiDensity: ['comfortable', 'compact'],
-  bgPreset: ['default', 'none', 'custom'],
-  bgFit: ['cover', 'contain', 'auto'],
-  bgPosition: ['center', 'center top', 'center bottom'],
-} as const
-
-const uiPrefValue = (value: unknown) => {
-  if (value && typeof value === 'object' && 'value' in value) {
-    return String((value as { value?: unknown }).value ?? '')
-  }
-  return String(value ?? '')
-}
-
-const normalizeUiChoice = (value: unknown, fallback: string, choices: readonly string[]) => {
-  const next = uiPrefValue(value)
-  return choices.includes(next) ? next : fallback
-}
-
-const readUiPrefs = (): UiPrefs => ({
-  menuPosition: normalizeUiChoice(localStorage.getItem('menuPosition'), 'top', uiPrefChoices.menuPosition),
-  uiStyle: normalizeUiChoice(localStorage.getItem('uiStyle'), 'panel', uiPrefChoices.uiStyle),
-  uiDensity: normalizeUiChoice(localStorage.getItem('uiDensity'), 'comfortable', uiPrefChoices.uiDensity),
-  bgPreset: normalizeUiChoice(localStorage.getItem('bgPreset'), localStorage.getItem('bgImage') ? 'custom' : 'default', uiPrefChoices.bgPreset),
-  bgImage: localStorage.getItem('bgImage') || '',
-  bgBlur: localStorage.getItem('bgBlur') || '6',
-  bgOpacity: localStorage.getItem('bgOpacity') || '40',
-  bgSaturate: localStorage.getItem('bgSaturate') || '1.3',
-  bgFit: normalizeUiChoice(localStorage.getItem('bgFit'), 'cover', uiPrefChoices.bgFit),
-  bgPosition: normalizeUiChoice(localStorage.getItem('bgPosition'), 'center', uiPrefChoices.bgPosition),
-})
-
 const uiPrefs = ref<UiPrefs>(readUiPrefs())
 
 const setUiPref = (key: keyof UiPrefs, value: unknown) => {
@@ -1091,36 +1010,30 @@ const setUiPref = (key: keyof UiPrefs, value: unknown) => {
   notifyUiPrefs()
 }
 
-const menuPositionModel = computed({
-  get: () => uiPrefs.value.menuPosition,
-  set: (v: unknown) => setUiPref('menuPosition', normalizeUiChoice(v, 'side', uiPrefChoices.menuPosition))
-})
+function choiceModel(key: keyof typeof uiPrefChoices) {
+  return computed({
+    get: () => uiPrefs.value[key],
+    set: (value: string) => setUiPref(key, normalizeUiChoice(value, uiPrefs.value[key], uiPrefChoices[key])),
+  })
+}
+const menuPositionModel = choiceModel('menuPosition')
 const menuPositionOptions = [
   { title: i18n.global.t('setting.menuSide'), value: 'side' },
   { title: i18n.global.t('setting.menuTop'), value: 'top' },
 ]
-const uiStyleModel = computed({
-  get: () => uiPrefs.value.uiStyle,
-  set: (v: unknown) => setUiPref('uiStyle', normalizeUiChoice(v, 'panel', uiPrefChoices.uiStyle))
-})
+const uiStyleModel = choiceModel('uiStyle')
 const uiStyleOptions = [
   { title: i18n.global.t('setting.uiStylePanel'), value: 'panel' },
   { title: i18n.global.t('setting.uiStyleGlass'), value: 'glass' },
   { title: i18n.global.t('setting.uiStyleSolid'), value: 'solid' },
   { title: i18n.global.t('setting.uiStyleClear'), value: 'clear' },
 ]
-const uiDensityModel = computed({
-  get: () => uiPrefs.value.uiDensity,
-  set: (v: unknown) => setUiPref('uiDensity', normalizeUiChoice(v, 'comfortable', uiPrefChoices.uiDensity))
-})
+const uiDensityModel = choiceModel('uiDensity')
 const uiDensityOptions = [
   { title: i18n.global.t('setting.uiDensityComfortable'), value: 'comfortable' },
   { title: i18n.global.t('setting.uiDensityCompact'), value: 'compact' },
 ]
-const bgPresetModel = computed({
-  get: () => uiPrefs.value.bgPreset,
-  set: (v: unknown) => setUiPref('bgPreset', normalizeUiChoice(v, 'default', uiPrefChoices.bgPreset))
-})
+const bgPresetModel = choiceModel('bgPreset')
 const bgPresetOptions = [
   { title: i18n.global.t('setting.bgPresetDefault'), value: 'default' },
   { title: i18n.global.t('setting.bgPresetNone'), value: 'none' },
@@ -1145,19 +1058,13 @@ const bgSaturateModel = computed({
   get: () => Math.round(parseFloat(uiPrefs.value.bgSaturate || '1.3') * 100),
   set: (v: number) => setUiPref('bgSaturate', String(v / 100))
 })
-const bgFitModel = computed({
-  get: () => uiPrefs.value.bgFit,
-  set: (v: unknown) => setUiPref('bgFit', normalizeUiChoice(v, 'cover', uiPrefChoices.bgFit))
-})
+const bgFitModel = choiceModel('bgFit')
 const bgFitOptions = [
   { title: i18n.global.t('setting.bgFitCover'), value: 'cover' },
   { title: i18n.global.t('setting.bgFitContain'), value: 'contain' },
   { title: i18n.global.t('setting.bgFitAuto'), value: 'auto' },
 ]
-const bgPositionModel = computed({
-  get: () => uiPrefs.value.bgPosition,
-  set: (v: unknown) => setUiPref('bgPosition', normalizeUiChoice(v, 'center', uiPrefChoices.bgPosition))
-})
+const bgPositionModel = choiceModel('bgPosition')
 const bgPositionOptions = [
   { title: i18n.global.t('setting.bgPositionCenter'), value: 'center' },
   { title: i18n.global.t('setting.bgPositionTop'), value: 'center top' },
@@ -1178,9 +1085,7 @@ const handleBgFile = (value: File | File[] | undefined) => {
   reader.readAsDataURL(file)
 }
 const resetUiPrefs = () => {
-  ;['menuPosition', 'bgPreset', 'bgImage', 'bgBlur', 'bgOpacity', 'bgSaturate', 'bgFit', 'bgPosition', 'uiStyle', 'uiDensity'].forEach((key) => {
-    localStorage.removeItem(key)
-  })
+  for (const key of Object.keys(uiPrefs.value)) localStorage.removeItem(key)
   uiPrefs.value = readUiPrefs()
   notifyUiPrefs()
 }
@@ -1189,7 +1094,7 @@ const rangeStyle = (value: number, min: number, max: number) => {
   return { '--ui-range-percent': `${percent}%` }
 }
 const loading:Ref = inject('loading')?? ref(false)
-const oldSettings = ref({})
+const oldSettings = ref<Record<string, string>>({})
 
 const settings = ref({
 	webListen: "",
@@ -1273,6 +1178,7 @@ const canApplyReverseProxy = computed(() => {
 })
 
 onMounted(async () => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   loading.value = true
   await loadData()
   await loadControllerMode()
@@ -1284,6 +1190,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   if (versionPollTimer !== undefined) window.clearTimeout(versionPollTimer)
   if (xrayInstallPollTimer !== undefined) window.clearTimeout(xrayInstallPollTimer)
 })
@@ -1298,6 +1205,7 @@ const loadControllerMode = async () => {
 
 const setControllerMode = async (profile: string) => {
   if (profile === selectedProfile.value) return
+  if (profile==='monitor' && controllerMode.value.can_control && !window.confirm(i18n.global.t('topo.leaveController'))) return
   if (profile === 'client' && controllerMode.value.agent_count > 0) {
     const confirmed = window.confirm(i18n.global.t('setting.roleDisableConfirm', { count: controllerMode.value.agent_count }))
     if (!confirmed) return
@@ -1413,15 +1321,133 @@ const openXrayInbounds = async () => {
   await router.push('/inbounds')
 }
 
+type SettingsConflict = {
+  revision: number | null
+  fields: string[]
+  confirmed: boolean
+  loadFailed: boolean
+}
 const settingsRevision = ref<number | null>(null)
+const conflict = ref<SettingsConflict | null>(null)
+let allowUnload = false
+
+const corePrefs = computed<Record<string, string>>(() => settings.value)
+const coresChanged = computed(() => configurableProtocols.some(({ value }) =>
+  corePrefs.value[coreSetting(value)] !== oldSettings.value[coreSetting(value)]))
+const resetCores = (factory: boolean) => {
+  for (const { value } of configurableProtocols) {
+    const key = coreSetting(value)
+    corePrefs.value[key] = factory ? factoryCore(value) : oldSettings.value[key]
+  }
+}
+
+const settingFieldLabel = (key: string) => {
+  const protocol = configurableProtocols.find(p => coreSetting(p.value) === key)
+  if (protocol) return protocol.title
+  const keys: Record<string, string | [string, string]> = {
+    webListen: ['setting.serverPanel', 'setting.addr'],
+    webDomain: ['setting.serverPanel', 'setting.domain'],
+    webPort: ['setting.serverPanel', 'setting.port'],
+    webCertFile: ['setting.serverPanel', 'setting.sslCert'],
+    webKeyFile: ['setting.serverPanel', 'setting.sslKey'],
+    webPath: 'setting.webPath',
+    webURI: 'setting.webUri',
+    sessionMaxAge: 'setting.sessionAge',
+    trafficAge: 'setting.trafficAge',
+    statsBucketSeconds: 'setting.statsBucketSeconds',
+    timeLocation: 'setting.timeLoc',
+    globalReset: 'setting.globalReset',
+    downloadLine: 'setting.downloadLine',
+    githubMirror: 'setting.githubMirror',
+    subEncode: 'setting.subEncode',
+    subShowInfo: 'setting.subInfo',
+    subListen: ['setting.sub', 'setting.addr'],
+    subPort: ['setting.sub', 'setting.port'],
+    subPath: ['setting.sub', 'setting.path'],
+    subDomain: ['setting.sub', 'setting.domain'],
+    subCertFile: ['setting.sub', 'setting.sslCert'],
+    subKeyFile: ['setting.sub', 'setting.sslKey'],
+    subUpdates: ['setting.sub', 'setting.update'],
+    subURI: 'setting.subUri',
+    subJsonExt: 'setting.jsonSub',
+    subClashExt: 'setting.clashSub',
+    subClashNoDefGrp: 'setting.clashNoDefGrp',
+    subClashSprtAll: 'setting.clashSprtAll',
+    congestionAlgo: 'setting.bbrVersion',
+    qdisc: 'setting.qdisc',
+  }
+  const entry = keys[key]
+  if (!entry) return key
+  return Array.isArray(entry)
+    ? `${i18n.global.t(entry[0])} · ${i18n.global.t(entry[1])}`
+    : i18n.global.t(entry)
+}
+const conflictFieldLabels = computed(() => (conflict.value?.fields ?? []).map(settingFieldLabel))
+
 const loadData = async () => {
   loading.value = true
   const msg = await HttpUtils.get('api/settings', { snapshot: 1 })
   loading.value = false
-  if (msg.success) {
+  if (msg.success && msg.obj?.settings) {
     settingsRevision.value = msg.obj.revision
+    conflict.value = null
     setData(msg.obj.settings)
   }
+}
+
+const syncConflict = async () => {
+  const msg = await HttpUtils.get('api/settings', { snapshot: 1 }).catch(()=>null)
+  if (!msg?.success || !msg.obj?.settings || !Number.isInteger(msg.obj.revision)) {
+    conflict.value = { revision: null, fields: [], confirmed: false, loadFailed: true }
+    return
+  }
+  const prevBase = oldSettings.value as Record<string, unknown>
+  const draft = settings.value as Record<string, unknown>
+  const latest = msg.obj.settings as Record<string, string>
+  const keys = Array.from(new Set([...Object.keys(prevBase), ...Object.keys(draft), ...Object.keys(latest)]))
+  const overlapping: string[] = []
+  const remoteChanged: string[] = []
+  const merged: Record<string, unknown> = { ...latest }
+  for (const key of keys) {
+    const userEdited = draft[key] !== prevBase[key]
+    const serverChanged = latest[key] !== prevBase[key]
+    if (serverChanged) remoteChanged.push(key)
+    if (userEdited) {
+      merged[key] = draft[key]
+      if (serverChanged && draft[key] !== latest[key]) overlapping.push(key)
+    }
+  }
+  settings.value = merged as typeof settings.value
+  oldSettings.value = { ...latest }
+  if (!stateChange.value) {
+    settingsRevision.value = msg.obj.revision
+    conflict.value = null
+    return
+  }
+  conflict.value = {
+    revision: msg.obj.revision,
+    fields: overlapping.length ? overlapping : remoteChanged,
+    confirmed: false,
+    loadFailed: false,
+  }
+}
+
+const retrySyncConflict = async () => {
+  if (loading.value) return
+  loading.value = true
+  try { await syncConflict() }
+  finally { loading.value = false }
+}
+
+const discardConflict = async () => {
+  if (conflict.value?.loadFailed) {
+    conflict.value = null
+    await loadData()
+    return
+  }
+  if (conflict.value?.revision != null) settingsRevision.value = conflict.value.revision
+  settings.value = { ...(oldSettings.value as typeof settings.value) }
+  conflict.value = null
 }
 
 const setData = (data: any) => {
@@ -1471,6 +1497,7 @@ const pollVersionUpdate = async () => {
   }
   if (versionTarget.value && versionInfo.value.current === versionTarget.value) {
     await sleep(2500)
+    allowUnload = true
     window.location.reload()
     return
   }
@@ -1481,6 +1508,7 @@ const pollVersionUpdate = async () => {
   }
   if (state === 'success') {
     await sleep(2500)
+    allowUnload = true
     window.location.reload()
     return
   }
@@ -1519,15 +1547,28 @@ const applyReverseProxy = async () => {
   })
 
   await sleep(3200)
+  allowUnload = true
   window.location.replace(resolveFrontendUrl('settings'))
 }
 
 const save = async () => {
+  if (loading.value || !canSave.value) return
   loading.value = true
-  const original = oldSettings.value as Record<string, unknown>
-  const changes = Object.fromEntries(Object.entries(settings.value).filter(([key, value]) => original[key] !== value))
-  if (Object.keys(changes).length && await Data().save('settings', 'set', changes, undefined, settingsRevision.value)) await loadData()
-  loading.value = false
+  try {
+    const original = oldSettings.value as Record<string, unknown>
+    const changes = Object.fromEntries(Object.entries(settings.value).filter(([key, value]) => original[key] !== value))
+    if (!Object.keys(changes).length) return
+    const expectedRevision = conflict.value ? conflict.value.revision : settingsRevision.value
+    const ok = await dataStore.save('settings', 'set', changes, undefined, expectedRevision)
+    if (ok) {
+      conflict.value = null
+      await loadData()
+    } else if (dataStore.lastSaveConflict) {
+      await syncConflict()
+    }
+  } finally {
+    loading.value = false
+  }
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -1537,6 +1578,7 @@ const restartApp = async () => {
   const msg = await HttpUtils.post('api/restartApp',{})
   if (msg.success) {
     await sleep(3000)
+    allowUnload = true
     window.location.replace(resolveFrontendUrl('settings'))
   }
   loading.value = false
@@ -1552,39 +1594,42 @@ const subShowInfo = computed({
   set: (v:boolean) => { settings.value.subShowInfo = v ? "true" : "false" }
 })
 
-const webPort = computed({
-  get: () => { return settings.value.webPort.length>0 ? parseInt(settings.value.webPort) : 2095 },
-  set: (v:number) => { settings.value.webPort = v>0 ? v.toString() : "2095" }
-})
-
-const sessionMaxAge = computed({
-  get: () => { return settings.value.sessionMaxAge.length>0 ? parseInt(settings.value.sessionMaxAge) : 0 },
-  set: (v:number) => { settings.value.sessionMaxAge = v>0 ? v.toString() : "0" }
-})
-
-const trafficAge = computed({
-  get: () => { return settings.value.trafficAge.length>0 ? parseInt(settings.value.trafficAge) : 0 },
-  set: (v:number) => { settings.value.trafficAge = v>0 ? v.toString() : "0" }
-})
-
-const statsBucketSeconds = computed({
-  get: () => { return settings.value.statsBucketSeconds.length>0 ? parseInt(settings.value.statsBucketSeconds) : 60 },
-  set: (v:number) => { settings.value.statsBucketSeconds = v>0 ? v.toString() : "60" }
-})
-
-const subPort = computed({
-  get: () => { return settings.value.subPort.length>0 ? parseInt(settings.value.subPort) : 2096 },
-  set: (v:number) => { settings.value.subPort = v>0 ? v.toString() : "2096" }
-})
-
-const subUpdates = computed({
-  get: () => { return settings.value.subUpdates.length>0 ? parseInt(settings.value.subUpdates) : 12 },
-  set: (v:number) => { settings.value.subUpdates = v>0 ? v.toString() : "12" }
-})
+function numberSetting(key: keyof typeof settings.value, fallback: number) {
+  return computed({
+    get: () => {
+      const value = Number.parseInt(settings.value[key], 10)
+      return Number.isFinite(value) ? value : fallback
+    },
+    set: (value: number) => { settings.value[key] = String(value > 0 ? value : fallback) },
+  })
+}
+const webPort = numberSetting('webPort', 2095)
+const sessionMaxAge = numberSetting('sessionMaxAge', 0)
+const trafficAge = numberSetting('trafficAge', 0)
+const statsBucketSeconds = numberSetting('statsBucketSeconds', 60)
+const subPort = numberSetting('subPort', 2096)
+const subUpdates = numberSetting('subUpdates', 12)
 
 const stateChange = computed(() => {
-  return !FindDiff.deepCompare(settings.value,oldSettings.value)
+  return Object.keys(oldSettings.value).length > 0 && !FindDiff.deepCompare(settings.value, oldSettings.value)
 })
+const hasUnsaved = computed(() => stateChange.value || Boolean(conflict.value))
+const canSave = computed(() => stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
+
+watch(stateChange, changed => {
+  if (!changed && conflict.value && !conflict.value.loadFailed) {
+    if (conflict.value.revision != null) settingsRevision.value = conflict.value.revision
+    conflict.value = null
+  }
+})
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!allowUnload && hasUnsaved.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.discard')))
 
 const sysctlLoading = ref(false)
 const sysctlResult = ref('')
@@ -1633,6 +1678,7 @@ const applyCongestion = async () => {
     sysctlMessages.value = msg.obj ?? []
     settings.value.congestionAlgo = algo
     settings.value.qdisc = qdiscVal
+    Object.assign(oldSettings.value, {congestionAlgo:algo,qdisc:qdiscVal})
   } else {
     sysctlResult.value = i18n.global.t('failed') || 'Failed'
     sysctlError.value = true
@@ -1642,6 +1688,27 @@ const applyCongestion = async () => {
 </script>
 
 <style scoped>
+.core-preferences { max-width:580px; }
+.core-preferences label {
+  position:relative; display:grid; grid-template-columns:minmax(110px, 1fr) minmax(0, 2.4fr);
+  max-width:500px; gap:10px; align-items:center; margin-bottom:8px; font-size:.95rem;
+}
+.core-preferences select {
+  appearance:none; width:100%; min-height:44px; padding-inline:12px 30px; cursor:pointer;
+  border:0; color:inherit; background-color:rgba(var(--v-theme-on-surface),.055);
+  border-radius:var(--ui-radius-control);
+}
+.core-preferences label .v-icon { position:absolute; inset-inline-end:10px; pointer-events:none; opacity:.65; }
+.core-preferences select:focus-visible { outline:2px solid var(--ui-link); }
+.core-preferences option { background:rgb(var(--v-theme-surface)); }
+.settings-nav { border-bottom:1px solid var(--ui-separator); }
+@media(max-width:600px) {
+  .core-preferences label { font-size:.89rem; }
+  .settings-nav :deep(.v-tab) { min-width:0; font-size:.84rem; padding-inline:8px; }
+  .settings-nav :deep(.v-btn__content) { white-space:normal; line-height:1.3; }
+}
+.settings-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+.settings-actions .v-tabs { min-width:0; max-width:100%; }
 .role-section,
 .xray-install-section,
 .version-section {
@@ -1765,11 +1832,7 @@ const applyCongestion = async () => {
 :deep(.ui-choice-field),
 .ui-range-field {
   min-height: 64px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
-  border-radius: 10px;
-  background: rgba(var(--v-theme-surface), 0.72);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  padding: 8px;
+  padding: 4px 0;
 }
 
 :deep(.ui-choice-label),
@@ -1778,47 +1841,6 @@ const applyCongestion = async () => {
   font-size: 12px;
   line-height: 1.2;
   margin-bottom: 7px;
-}
-
-:deep(.ui-choice-group) {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 4px;
-}
-
-:deep(.ui-choice-button) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  background-clip: padding-box;
-  color: rgba(var(--v-theme-on-surface), 0.74);
-  cursor: pointer;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.1;
-  padding: 0 8px;
-  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
-  white-space: nowrap;
-  isolation: isolate;
-  overflow: hidden;
-  clip-path: inset(0 round 8px);
-}
-
-:deep(.ui-choice-button:hover) {
-  background: rgba(var(--v-theme-primary), 0.08);
-}
-
-:deep(.ui-choice-button.is-active) {
-  background: rgba(var(--v-theme-primary), 0.92);
-  color: rgb(var(--v-theme-on-primary));
-  box-shadow: 0 6px 16px rgba(var(--v-theme-primary), 0.22);
 }
 
 .ui-range-header {
@@ -1897,17 +1919,5 @@ const applyCongestion = async () => {
 .ui-range:focus-visible {
   outline: 2px solid rgba(var(--v-theme-primary), 0.35);
   outline-offset: 4px;
-}
-
-@media (max-width: 560px) {
-  :deep(.ui-choice-group) {
-    grid-auto-flow: row;
-    grid-auto-columns: unset;
-  }
-
-  :deep(.ui-choice-button) {
-    justify-content: center;
-    white-space: normal;
-  }
 }
 </style>

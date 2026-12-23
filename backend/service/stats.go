@@ -70,23 +70,29 @@ type UserTrafficRankingResponse struct {
 }
 
 func (s *StatsService) SaveStats(enableTraffic bool, bucketSeconds int64) (err error) {
-	if corePtr == nil || !corePtr.IsRunning() {
-		return nil
-	}
-	box := corePtr.GetInstance()
-	if box == nil {
-		return nil
-	}
-	st := box.StatsTracker()
-	if st == nil {
-		return nil
-	}
 	statsPersistenceMu.Lock()
 	defer statsPersistenceMu.Unlock()
-	stats := st.GetStats()
+
+	singBoxRunning := false
+	var collected []model.Stats
+	if corePtr != nil && corePtr.IsRunning() {
+		if box := corePtr.GetInstance(); box != nil {
+			if st := box.StatsTracker(); st != nil {
+				singBoxRunning = true
+				if sbStats := st.GetStats(); sbStats != nil {
+					collected = append(collected, *sbStats...)
+				}
+			}
+		}
+	}
+	hyCollected := hyStats()
+	collected = append(collected, hyCollected...)
+	if !singBoxRunning && len(hyCollected) == 0 && !hyHasTracked() {
+		return nil
+	}
 
 	nextOnlines := onlines{}
-	if len(*stats) == 0 {
+	if len(collected) == 0 {
 		setOnlineResources(nextOnlines)
 		return nil
 	}
@@ -114,7 +120,7 @@ func (s *StatsService) SaveStats(enableTraffic bool, bucketSeconds int64) (err e
 	inboundTraffic := map[string]int64{}
 	seenInbound := map[string]bool{}
 	seenOutbound := map[string]bool{}
-	for _, stat := range *stats {
+	for _, stat := range collected {
 		switch stat.Resource {
 		case "inbound":
 			inboundTraffic[stat.Tag] += stat.Traffic
@@ -177,13 +183,33 @@ func (s *StatsService) SaveStats(enableTraffic bool, bucketSeconds int64) (err e
 		bucketSeconds = 1
 	}
 	bucket := now - (now % bucketSeconds)
-	for i := range *stats {
-		(*stats)[i].DateTime = bucket
+	type statKey struct {
+		resource  string
+		tag       string
+		direction bool
+	}
+	merged := make([]model.Stats, 0, len(collected))
+	indexByKey := make(map[statKey]int, len(collected))
+	for _, stat := range collected {
+		if stat.Traffic <= 0 {
+			continue
+		}
+		key := statKey{resource: stat.Resource, tag: stat.Tag, direction: stat.Direction}
+		if idx, exists := indexByKey[key]; exists {
+			merged[idx].Traffic += stat.Traffic
+			continue
+		}
+		indexByKey[key] = len(merged)
+		stat.DateTime = bucket
+		merged = append(merged, stat)
+	}
+	if len(merged) == 0 {
+		return nil
 	}
 	err = tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "resource"}, {Name: "tag"}, {Name: "date_time"}, {Name: "direction"}},
 		DoUpdates: clause.Assignments(map[string]interface{}{"traffic": gorm.Expr("stats.traffic + excluded.traffic")}),
-	}).Create(&stats).Error
+	}).Create(&merged).Error
 	return err
 }
 

@@ -1,16 +1,36 @@
 <template>
+  <EntryQr v-if="createdLinks.length" :items="createdLinks" @close="createdLinks=[]" />
   <v-dialog v-model="quickAdd.visible" width="min(560px, calc(100vw - 24px))" scrollable>
     <v-card class="remote-quick-dialog">
       <v-card-title class="justify-center text-center">{{ $t('pages.quickAddNode') }}</v-card-title>
       <v-divider />
       <v-card-text>
         <v-row>
-          <v-col cols="12" sm="6">
-            <v-select v-model="quickAdd.core_type" label="Core" :items="coreOptions" item-title="title" item-value="value" hide-details />
+          <v-col v-if="quickAddPartial.error || quickAddPartial.created.length" cols="12">
+            <v-alert type="warning" variant="tonal" density="compact">
+              <div v-if="quickAddPartial.created.length" class="font-weight-medium">
+                {{ $t('agent.remoteQuickAddCreated', { count: quickAddPartial.created.length }) }}
+              </div>
+              <div v-if="quickAddPartial.error" class="mt-1">{{ quickAddPartial.error }}</div>
+              <div v-if="quickAddPartial.created.length" class="d-flex flex-wrap ga-1 mt-2">
+                <v-chip v-for="item in quickAddPartial.created" :key="item.id || item.tag" size="x-small" label variant="tonal">
+                  {{ item.tag }}:{{ item.port }}
+                </v-chip>
+              </div>
+              <div v-if="toRemoteQrItems(quickAddPartial.created).length" class="mt-2">
+                <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-qrcode" @click="createdLinks = toRemoteQrItems(quickAddPartial.created)">
+                  {{ $t('topo.nodeQr') }}
+                </v-btn>
+              </div>
+            </v-alert>
           </v-col>
           <v-col cols="12" sm="6">
-            <v-select v-model="quickAdd.protocol" :label="$t('pages.selectProtocol')" :items="protocolOptions" item-title="title" item-value="value" hide-details />
+            <v-select v-model="quickAdd.protocol" :label="$t('pages.selectProtocol')" :items="protocolOptions" hide-details />
           </v-col>
+          <v-col cols="12" sm="6">
+            <v-select v-model="quickAdd.core_type" :label="$t('nodeCore.core')" :items="coreOptions" :disabled="coreOptions.length < 2" hide-details />
+          </v-col>
+          <v-col v-if="unavailableDefault" cols="12"><v-alert type="warning" variant="tonal" density="compact">{{ $t('nodeCore.fallback') }}</v-alert></v-col>
           <v-col cols="12">
             <v-text-field v-model="quickAdd.tag" :label="$t('objects.tag')" hide-details>
               <template #append-inner>
@@ -19,7 +39,7 @@
             </v-text-field>
           </v-col>
           <v-col cols="12" sm="6">
-            <v-text-field v-model.number="quickAdd.count" :label="$t('pages.quickAddCount')" :hint="$t('pages.quickAddCountHint')" type="number" min="1" max="100" persistent-hint hide-details="auto" />
+            <v-text-field v-model.number="quickAdd.count" :readonly="quickAddPartial.remaining > 0" :label="$t('pages.quickAddCount')" :hint="$t('pages.quickAddCountHint')" type="number" min="1" max="100" persistent-hint hide-details="auto" />
           </v-col>
           <v-col cols="12" sm="6">
             <v-text-field v-model.number="quickAdd.port" :label="$t('in.port')" type="number" min="1" max="65535" hide-details>
@@ -31,7 +51,8 @@
           <v-col v-if="quickAdd.protocol === 'shadowsocks'" cols="12">
             <v-select v-model="quickAdd.method" :label="$t('in.ssMethod')" :items="shadowsocksMethods" hide-details />
           </v-col>
-          <v-col v-if="quickAdd.protocol === 'hysteria2' && quickAdd.core_type === CoreTypes.SingBox" cols="12">
+          <v-col v-if="quickAdd.protocol === 'hysteria2' && quickAdd.core_type !== CoreTypes.Xray" cols="12">
+            <v-alert v-if="quickAdd.core_type===CoreTypes.Hysteria" type="info" variant="tonal" density="compact">{{ $t('topo.hyHint') }}</v-alert>
             <v-text-field v-model="quickAdd.obfs_password" :label="$t('types.hy.obfs')" hide-details>
               <template #append-inner>
                 <v-btn icon="mdi-refresh" size="x-small" variant="text" :title="$t('actions.update')" @click="quickAdd.obfs_password = RandomUtil.randomShadowsocksPassword(16)" />
@@ -61,7 +82,7 @@
               v-model="quickAdd.advanced"
               mode="quick"
               :protocol="quickAdd.protocol"
-              :xray="quickAdd.core_type === CoreTypes.Xray"
+              :xray="quickAdd.core_type === CoreTypes.Xray" :official-hy="quickAdd.core_type === CoreTypes.Hysteria"
               :disabled="quickAdd.loading"
             />
           </v-col>
@@ -71,7 +92,7 @@
       <v-card-actions class="quick-add-dialog-actions justify-center">
         <v-btn class="quick-add-relay-action" color="secondary" variant="tonal" prepend-icon="mdi-ip-network" @click="quickAdd.visible = false; openRelay()">{{ $t('relay.batchCreate') }}</v-btn>
         <v-btn variant="outlined" @click="quickAdd.visible = false">{{ $t('actions.close') }}</v-btn>
-        <v-btn color="primary" variant="tonal" :loading="quickAdd.loading" @click="createQuickNodes">{{ $t('actions.save') }}</v-btn>
+        <v-btn color="primary" variant="tonal" :loading="quickAdd.loading" @click="createQuickNodes">{{ quickAddPartial.remaining ? $t('topo.retryNodes', { count: quickAddPartial.remaining }) : $t('actions.save') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -114,15 +135,22 @@
   <header class="remote-header">
     <v-btn icon="mdi-arrow-left" variant="text" :title="$t('agent.backDetail')" @click="router.push(`/agents/${nodeId}`)" />
     <div class="remote-title">
-      <h1 class="adaptive-ink">{{ $t('agent.remoteInbounds') }}</h1>
-      <div class="adaptive-ink"><RegionFlag :region="node?.region" decorative /> {{ node?.name || ('#' + nodeId) }} {{ regionName(node?.region, $i18n.locale) }} · <bdi dir="ltr">{{ connectionHost || '—' }}</bdi></div>
+      <h1>{{ $t('agent.remoteInbounds') }}</h1>
+      <div><RegionFlag :region="node?.region" decorative /> {{ node?.name || ('#' + nodeId) }} {{ regionName(node?.region, $i18n.locale) }} · <bdi dir="ltr">{{ connectionHost || '—' }}</bdi></div>
     </div>
     <div class="remote-actions">
-      <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="loadAll">{{ $t('actions.update') }}</v-btn>
-      <v-btn color="primary" variant="tonal" prepend-icon="mdi-flash" :disabled="!supportsQuickAdd || !connectionHost" @click="openQuickAdd">{{ $t('pages.quickAddNode') }}</v-btn>
-      <v-btn variant="tonal" prepend-icon="mdi-shuffle-variant" :disabled="!supportsRelay || !connectionHost" @click="openRelay()">{{ $t('pages.relay') }}</v-btn>
-      <v-btn variant="outlined" prepend-icon="mdi-playlist-plus" :disabled="!supportsRelay || !connectionHost" @click="openRelay(true)">{{ $t('relay.importVless') }}</v-btn>
       <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!node?.managed || !connectionHost" @click="openModal(0)">{{ $t('actions.add') }}</v-btn>
+      <v-btn variant="outlined" prepend-icon="mdi-playlist-plus" :disabled="!supportsRelay || !connectionHost" @click="openRelay(true)">{{ $t('relay.importVless') }}</v-btn>
+      <v-menu>
+        <template #activator="{ props }">
+          <v-btn v-bind="props" icon="mdi-dots-horizontal" size="small" variant="outlined" :aria-label="$t('ops.more')" />
+        </template>
+        <v-list density="compact">
+          <v-list-item prepend-icon="mdi-flash" :disabled="!supportsQuickAdd || !connectionHost" :title="$t('pages.quickAddNode')" @click="openQuickAdd" />
+          <v-list-item prepend-icon="mdi-shuffle-variant" :disabled="!supportsRelay || !connectionHost" :title="$t('pages.relay')" @click="openRelay()" />
+        </v-list>
+      </v-menu>
+      <v-btn variant="text" icon="mdi-refresh" size="small" :loading="loading" :aria-label="$t('actions.update')" @click="loadAll" />
     </div>
   </header>
 
@@ -179,10 +207,12 @@ import RandomUtil from '@/plugins/randomUtil'
 import { CoreTypes } from '@/types/inbounds'
 import { fetchBackendObject as api } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
-import { singBoxProtocolOptions, xrayProtocolOptions, useQuickAddDraft } from '@/utils/quickAddDraft'
+import Data from '@/store/modules/data'
+import { quickProtocols, preferredCore, compatibleCores, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
 import { useInboundChecks } from '@/utils/inboundChecks'
 import { inboundSocks, regionName } from '@/utils/monitor'
 import type { Graph } from '@/utils/topology'
+import EntryQr from '@/components/EntryQr.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
@@ -201,6 +231,7 @@ const loadError = ref('')
 const node = ref<any>(null)
 const inbounds = ref<any[]>([])
 const tlsConfigs = ref<any[]>([])
+const createdLinks=ref<{tag:string,link:string}[]>([])
 const revision = ref(0)
 const editorInbound = ref<any>(null)
 const query = ref<string | null>('')
@@ -244,15 +275,21 @@ const supportsXhttpVision = computed(() => capabilities.value.has('inbounds.quic
 const supportsCdnDownlink = computed(() => capabilities.value.has('inbounds.quick_add.vless.cdn'))
 const singBoxReality = computed(() => capabilities.value.has('sdwan.reality'))
 const supportsRelay = computed(() => Boolean(node.value?.managed) && capabilities.value.has('relay.v1'))
-const xrayAvailable = computed(() => Boolean(node.value?.report?.cores?.xray_version))
-const coreOptions = computed(() => {
-  const values = [{ title: 'sing-box', value: CoreTypes.SingBox }]
-  if (xrayAvailable.value) values.push({ title: 'Xray-core', value: CoreTypes.Xray })
-  return values
+const xrayAvailable = computed(() => {
+  const cores = node.value?.report?.cores
+  if (cores?.xray_disabled || cores?.xray_available === false) return false
+  if (capabilities.value.has('inbounds.cores.v1')) return capabilities.value.has('inbounds.xray.v1')
+  return Boolean(cores?.xray_available ?? cores?.xray_version)
 })
-const protocolOptions = computed(() => quickAdd.core_type === CoreTypes.Xray
-  ? xrayProtocolOptions
-  : singBoxProtocolOptions.filter(item => item.value !== 'naive' || supportsNaiveQuickAdd.value))
+const officialHy = computed(() => capabilities.value.has('inbounds.hysteria2.official.v1'))
+const availableCores = computed(() => [
+  CoreTypes.SingBox, ...(xrayAvailable.value ? [CoreTypes.Xray] : []), ...(officialHy.value ? [CoreTypes.Hysteria] : []),
+])
+const protocolOptions = computed(() => quickProtocols.filter(item =>
+  (item.value !== 'naive' || supportsNaiveQuickAdd.value) && item.cores.some(c => availableCores.value.includes(c.value))))
+const coreOptions = computed(() => compatibleCores(quickAdd.protocol, availableCores.value))
+const defaultCore = computed(() => preferredCore(quickAdd.protocol, Data().nodeCores, availableCores.value))
+const unavailableDefault = computed(() => Boolean(defaultCore.value) && preferredCore(quickAdd.protocol, Data().nodeCores) !== defaultCore.value)
 const shadowsocksMethods = [
   'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
   '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
@@ -269,12 +306,42 @@ const visible = computed(() => filtered.value.slice((page.value - 1) * pageSize,
 watch(query, () => { page.value = 1 })
 watch(pages, value => { if (page.value > value) page.value = value })
 const clearQuickDrafts = useQuickAddDraft(() => quickAdd)
-watch(() => quickAdd.core_type, (core) => {
-  if (core === CoreTypes.Xray && !xrayProtocolOptions.some(item => item.value === quickAdd.protocol)) quickAdd.protocol = 'vless'
-  if (core === CoreTypes.Xray && quickAdd.protocol === 'shadowsocks') quickAdd.method = '2022-blake3-aes-256-gcm'
+const quickAddPartial = reactive<{
+  error: string
+  created: QuickAddCreatedItem[]
+  remaining: number
+}>({
+  error: '',
+  created: [],
+  remaining: 0,
 })
-watch(() => quickAdd.protocol, (protocol) => {
-  if (!protocolOptions.value.some(item => item.value === protocol)) quickAdd.protocol = protocolOptions.value[0].value
+const resetQuickAddPartial = () => {
+  quickAddPartial.error = ''
+  quickAddPartial.created = []
+  quickAddPartial.remaining = 0
+}
+watch(() => quickAdd.visible, (visible) => {
+  if (!visible) resetQuickAddPartial()
+})
+const toRemoteQrItems = (items: QuickAddCreatedItem[]) =>
+  items.filter(item => item.link).map(item => ({ tag: item.tag, link: item.link! }))
+watch(availableCores, () => {
+  if (!protocolOptions.value.some(item => item.value === quickAdd.protocol)) {
+    quickAdd.protocol = protocolOptions.value[0]?.value || 'mixed'
+  }
+  if (!coreOptions.value.some(item => item.value === quickAdd.core_type)) {
+    quickAdd.core_type = defaultCore.value || coreOptions.value[0]?.value || CoreTypes.SingBox
+  }
+})
+watch(() => quickAdd.port, (port, old) => {
+  if (quickAdd.tag === quickAdd.protocol + '-' + old) quickAdd.tag = quickAdd.protocol + '-' + port
+})
+watch(() => quickAdd.protocol, (protocol,old) => {
+  if (defaultCore.value) quickAdd.core_type = defaultCore.value
+  if (quickAdd.tag === old + '-' + quickAdd.port) quickAdd.tag = protocol + '-' + quickAdd.port
+})
+watch(() => [quickAdd.core_type, quickAdd.protocol], ([core, protocol]) => {
+  if (core === CoreTypes.Xray && protocol === 'shadowsocks') quickAdd.method = '2022-blake3-aes-256-gcm'
 })
 
 const loadAll = async () => {
@@ -311,6 +378,7 @@ const loadEditor = async (id: number) => {
 }
 
 const dataSource = reactive<any>({
+  availableCores,
   clients: [],
   loadInbounds: async (ids: number[]) => {
     const id = Number(ids?.[0] || 0)
@@ -345,6 +413,7 @@ const openSettings = ref(false)
 const openModal = async (id: number, settings=false) => {
   openSettings.value=settings
   try {
+    if (!id && Data().revision === null) await Data().loadData()
     await loadEditor(id)
     modal.id = id
     modal.visible = true
@@ -362,10 +431,16 @@ const regenerateQuickAdd = () => {
     quickAdd.naive.server = connectionHost.value
   }
 }
-const openQuickAdd = () => {
+const openQuickAdd = async () => {
   if (!supportsQuickAdd.value) return
+  if (Data().revision === null) await Data().loadData()
+  if (!protocolOptions.value.some(item => item.value === quickAdd.protocol)) {
+    quickAdd.protocol = protocolOptions.value[0]?.value || 'mixed'
+  }
+  if (defaultCore.value) quickAdd.core_type = defaultCore.value
   quickAdd.count = 1
   clearQuickDrafts()
+  resetQuickAddPartial()
   regenerateQuickAdd()
   quickAdd.visible = true
 }
@@ -409,20 +484,21 @@ const createQuickNodes = async () => {
       }
     }
   }
+  const requestedCount = quickAdd.count
   const vlessVariants = quickAdd.protocol === 'vless' && supportsVlessVariants.value
   quickAdd.loading = true
   try {
-    const result = await api(`api/agents/${nodeId}/inbounds/quick-add`, {
+    const result = await api<QuickAddResponse>(`api/agents/${nodeId}/inbounds/quick-add`, {
       method: 'POST',
       body: JSON.stringify({
         core_type: quickAdd.core_type,
         protocol: quickAdd.protocol,
         tag: quickAdd.tag,
-        count: quickAdd.count,
+        count: requestedCount,
         port,
         advanced: supportsAdvanced.value ? quickAdd.advanced : undefined,
         method: quickAdd.method,
-        obfs_password: quickAdd.obfs_password,
+        obfs_password: quickAdd.protocol === 'hysteria2' && quickAdd.core_type !== CoreTypes.Xray ? quickAdd.obfs_password : undefined,
         password: quickAdd.protocol === 'naive' ? quickAdd.naive.password : undefined,
         naive_username: quickAdd.naive.username,
         naive_server: quickAdd.naive.server,
@@ -440,11 +516,38 @@ const createQuickNodes = async () => {
       }),
     })
     revision.value = Number(result?.revision || revision.value)
-    quickAdd.visible = false
-    push.success({ message: i18n.global.t('agent.remoteQuickAddCreated', { count: result?.created?.length || quickAdd.count }) })
-    await loadAll()
+    const info = quickAddPartialInfo(result, requestedCount, port)
+    if (info.isPartial) {
+      if (info.created.length) {
+        quickAddPartial.created = [...quickAddPartial.created, ...info.created]
+      }
+      quickAddPartial.error = info.partialError || i18n.global.t('failed')
+      quickAddPartial.remaining = info.remaining
+      if (info.remaining > 0) {
+        quickAdd.count = info.remaining
+      }
+      quickAdd.port = info.retryPort
+      if (quickAdd.protocol === 'naive') {
+        quickAdd.naive.password = RandomUtil.randomShadowsocksPassword(32)
+      }
+      await loadAll()
+    } else {
+      const allCreated = [...quickAddPartial.created, ...info.created]
+      const newLinks = toRemoteQrItems(allCreated)
+      quickAdd.visible = false
+      resetQuickAddPartial()
+      createdLinks.value = newLinks
+      if (info.partialError) push.warning({ message: info.partialError })
+      else push.success({ message: i18n.global.t('agent.remoteQuickAddCreated', { count: allCreated.length || requestedCount }) })
+      await loadAll()
+    }
   } catch (error: any) {
-    push.error({ message: error?.message || i18n.global.t('failed') })
+    const message = error?.message || i18n.global.t('failed')
+    if (quickAddPartial.created.length) {
+      quickAddPartial.error = message
+    } else {
+      push.error({ message })
+    }
     await loadAll()
   } finally {
     quickAdd.loading = false
@@ -490,7 +593,8 @@ void loadAll()
   .remote-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
 @media (max-width: 700px) {
-  .remote-actions .v-btn { flex: 1 1 auto; }
+  .remote-actions .v-btn:not(.v-btn--icon) { flex: 1 1 auto; padding-inline: 7px; }
+  .remote-actions :deep(.v-btn__prepend) { display: none; }
   .list-controls { align-items: stretch; flex-direction: column; gap: 8px; }
   .list-controls .v-input { max-width: none; }
 }

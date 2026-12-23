@@ -14,36 +14,28 @@
     </v-card>
   </v-dialog>
 
-  <div class="detail-layout">
-    <aside class="server-sidebar">
-      <div class="server-sidebar__title">{{ $t('monitor.serverList') }}</div>
-      <div class="server-sidebar__list">
-        <template v-for="group in sidebarGroups" :key="group.name">
-          <div v-if="group.name" class="server-sidebar__group">{{ group.name }}</div>
-          <div
-            v-for="item in group.nodes"
-            :key="item.id"
-            role="link"
-            tabindex="0"
-            class="server-sidebar__item"
-            :class="{ 'server-sidebar__item--active': item.id === nodeId }"
-            @click="router.push(`/agents/${item.id}`)"
-            @keydown.enter="router.push(`/agents/${item.id}`)"
-          >
-            <i class="status-dot" :class="item.online ? 'dot-online' : 'dot-offline'" />
-            <span v-if="flagEmoji(item.region)"><RegionFlag :region="item.region" /></span>
-            <span class="server-sidebar__name">{{ item.name }}</span>
-          </div>
-        </template>
-      </div>
-    </aside>
-
     <section class="agent-detail-page">
       <header class="detail-header">
         <v-btn icon="mdi-arrow-left" variant="text" :title="$t('agent.backServers')" @click="router.push('/agents')" />
         <div class="detail-identity">
           <div class="identity-title">
-            <h1 class="adaptive-ink">{{ node?.name || ('#' + nodeId) }}</h1>
+            <h1>{{ node?.name || ('#' + nodeId) }}</h1>
+            <v-menu location="bottom start" @update:model-value="open => open && loadList()">
+              <template #activator="{props}">
+                <v-btn v-bind="props" icon="mdi-chevron-down" size="small" variant="text" :title="$t('monitor.serverList')" :aria-label="$t('monitor.serverList')" />
+              </template>
+              <v-list nav density="compact" min-width="240" max-width="min(360px,90vw)" :aria-label="$t('monitor.serverList')">
+                <v-progress-linear v-if="loadingList" indeterminate />
+                <v-list-item v-if="!loadingList && !allNodes.length" :title="$t('agent.noNodes')" />
+                <template v-for="group in serverGroups" :key="group.name">
+                  <v-list-subheader v-if="group.name">{{ group.name }}</v-list-subheader>
+                  <v-list-item v-for="item in group.nodes" :key="item.id" :to="'/agents/'+item.id" :title="item.name"
+                    :subtitle="item.online ? $t('online') : $t('agent.offline')" color="primary">
+                    <template #prepend><RegionFlag :region="item.region" class="me-2" decorative /></template>
+                  </v-list-item>
+                </template>
+              </v-list>
+            </v-menu>
             <span v-if="node" class="status-badge" :class="node.online ? 'status-badge--on' : 'status-badge--off'">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
           </div>
           <div class="identity-sub">
@@ -56,19 +48,20 @@
           </div>
         </div>
         <div class="detail-actions">
-          <v-btn
-            v-if="canControl"
-            variant="tonal"
-            prepend-icon="mdi-open-in-new"
-            :loading="openingPanel"
-            :disabled="!canOpenPanel"
-            :title="canOpenPanel ? $t('agent.openPanel') : $t('agent.openPanelUnavailable')"
-            @click="openManagedPanel"
-          >{{ $t('agent.openPanel') }}</v-btn>
-          <v-btn v-if="canControl" variant="tonal" prepend-icon="mdi-console" :disabled="!node?.controllable" @click="openTerminal">{{ $t('agent.terminal') }}</v-btn>
           <v-btn v-if="canControl" color="primary" prepend-icon="mdi-tune-vertical" :disabled="!node?.managed" @click="manageInbounds">{{ $t('agent.manageInbounds') }}</v-btn>
-          <v-btn variant="tonal" prepend-icon="mdi-speedometer" :disabled="!node?.online" @click="speedtestOpen = true">{{ $t('relaySpeedtest.button') }}</v-btn>
-          <v-btn icon="mdi-refresh" variant="tonal" :loading="loading" :title="$t('actions.update')" @click="refreshAll" />
+          <v-btn v-if="canControl" variant="outlined" prepend-icon="mdi-console" :disabled="!node?.controllable" @click="openTerminal">{{ $t('agent.terminal') }}</v-btn>
+          <v-btn v-else variant="outlined" prepend-icon="mdi-speedometer" :disabled="!node?.online" @click="speedtestOpen = true">{{ $t('relaySpeedtest.button') }}</v-btn>
+          <v-menu v-if="canControl">
+            <template #activator="{ props }">
+              <v-btn v-bind="props" icon="mdi-dots-horizontal" size="small" variant="outlined" :loading="openingPanel" :aria-label="$t('ops.more')" />
+            </template>
+            <v-list density="compact">
+              <v-list-item prepend-icon="mdi-open-in-new" :disabled="!canOpenPanel" :title="$t('agent.openPanel')"
+                :subtitle="canOpenPanel ? undefined : $t('agent.openPanelUnavailable')" @click="openManagedPanel" />
+              <v-list-item prepend-icon="mdi-speedometer" :disabled="!node?.online" :title="$t('relaySpeedtest.button')" @click="speedtestOpen = true" />
+            </v-list>
+          </v-menu>
+          <v-btn icon="mdi-refresh" size="small" variant="text" :loading="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="refreshAll" />
         </div>
       </header>
       <RelaySpeedtest v-model="speedtestOpen" :server-id="nodeId" :server-name="node?.name || ('#' + nodeId)" />
@@ -78,21 +71,10 @@
 
       <template v-if="node">
         <SocksChecks class="detail-socks" :checks="socks.get(node.id)" :online="node.online" />
-        <section class="details-card">
-          <div v-for="item in details" :key="item.label" class="details-item" :class="{ 'details-item--wide': item.wide }">
-            <span>{{ item.label }}</span>
-            <strong dir="auto">{{ item.value }}</strong>
-            <small v-if="item.sub">{{ item.sub }}</small>
-          </div>
-          <div v-if="node.traffic_limit" class="details-item details-item--wide">
-            <UsageBar :label="`${$t('monitor.periodTraffic')} · ${limitTypeLabel(node.traffic_limit_type)}`" :value="trafficPercent(node)" :text="`${bytes(trafficUsed(node))} / ${bytes(node.traffic_limit)}`" />
-          </div>
-        </section>
-
         <div class="live-strip">
           <UsageBar label="CPU" :value="node.online ? node.report.cpu_percent : undefined" />
-          <UsageBar :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
-          <UsageBar :label="$t('agent.disk')" :value="node.online ? usagePercent(node.report.disk) : undefined" :detail="usageText(node.report.disk)" />
+          <UsageBar metric="memory" :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
+          <UsageBar metric="disk" :label="$t('agent.disk')" :value="node.online ? usagePercent(node.report.disk) : undefined" :detail="usageText(node.report.disk)" />
           <div class="live-fact">
             <span>{{ $t('monitor.pingProxy') }}</span>
             <strong dir="ltr" :class="latencyClass">{{ latencyValue }}</strong>
@@ -102,6 +84,20 @@
             </small>
           </div>
         </div>
+
+          <div v-if="node.traffic_limit" class="details-item">
+            <UsageBar :label="`${$t('monitor.periodTraffic')} · ${limitTypeLabel(node.traffic_limit_type)}`" :value="trafficPercent(node)" :text="`${bytes(trafficUsed(node))} / ${bytes(node.traffic_limit)}`" />
+          </div>
+        <details class="details-card">
+          <summary>{{ $t('pages.basics') }}</summary>
+          <div class="specs">
+          <div v-for="item in details" :key="item.label" class="details-item" :class="{ 'details-item--wide': item.wide }">
+            <span>{{ item.label }}</span>
+            <strong dir="auto">{{ item.value }}</strong>
+            <small v-if="item.sub">{{ item.sub }}</small>
+          </div>
+          </div>
+        </details>
 
         <v-tabs v-model="tab" color="primary" class="detail-tabs" density="comfortable">
           <v-tab value="load">{{ $t('monitor.loadTab') }}</v-tab>
@@ -206,7 +202,6 @@
         </v-window>
       </template>
     </section>
-  </div>
 </template>
 
 <script lang="ts" setup>
@@ -229,7 +224,7 @@ import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import { useSocksChecks } from '@/utils/inboundChecks'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  bytes, ewma, flagEmoji, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  bytes, ewma, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 
@@ -249,13 +244,12 @@ const speedtestOpen = ref(false)
 const control = reactive({ loading: false, shell: '', interval: 15, lastOutput: '' })
 const term = reactive({ visible: false, connected: false, buffer: '' })
 const termEl = ref<HTMLElement | null>(null)
-const canControl = computed(() => Data().controllerMode.can_control !== false)
+const canControl = computed(() => Data().controllerMode.can_control === true)
 const canOpenPanel = computed(() => Boolean(
   canControl.value && node.value?.managed && node.value?.controllable && node.value?.report.panel?.public_url,
 ))
 let termWs: WebSocket | null = null
 let refreshTimer: number | undefined
-let listTimer: number | undefined
 
 // Chart ranges; live uses the samples kept in memory, the rest stored history.
 const ranges = [
@@ -287,8 +281,13 @@ const loadNode = async (silent = true) => {
     if (!silent) push.error({ message: errorMessage.value })
   } finally { loading.value = false }
 }
+const loadingList = ref(false)
 const loadList = async () => {
-  try { allNodes.value = await api('api/agents') || [] } catch { /* the sidebar is optional */ }
+  if (loadingList.value) return
+  loadingList.value = true
+  try { allNodes.value = await api('api/agents') || [] }
+  catch { push.error({ message: t('agent.loadFailed') }) }
+  finally { loadingList.value = false }
 }
 const loadMetrics = async () => {
   const selected = ranges.find(item => item.key === range.value)
@@ -314,7 +313,7 @@ watch(nodeId, () => {
   void loadMetrics()
 })
 
-const sidebarGroups = computed(() => {
+const serverGroups = computed(() => {
   const groups = new Map<string, AgentNode[]>()
   const sorted = allNodes.value.slice().sort((a, b) => Number(a.sort_weight || 0) - Number(b.sort_weight || 0) || a.name.localeCompare(b.name))
   for (const item of sorted) {
@@ -586,35 +585,21 @@ const latencyClass = computed(() => {
 
 onMounted(() => {
   void loadNode(false)
-  void loadList()
   refreshTimer = window.setInterval(() => {
     if (document.hidden) return
     void loadNode(true)
     // Stored history gains one point a minute; refresh short ranges only.
     if (range.value === '1h' || range.value === '6h') void loadMetrics()
   }, 5000)
-  listTimer = window.setInterval(() => { if (!document.hidden) void loadList() }, 15000)
 })
 onBeforeUnmount(() => {
   if (refreshTimer) window.clearInterval(refreshTimer)
-  if (listTimer) window.clearInterval(listTimer)
   closeTerminal()
 })
 </script>
 
 <style scoped>
-.detail-layout { display: flex; align-items: flex-start; gap: 16px; }
-.server-sidebar { position: sticky; top: 8px; flex: 0 0 240px; max-height: calc(100dvh - 32px); display: flex; flex-direction: column; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); overflow: hidden; }
-.server-sidebar__title { padding: 12px 14px; font-weight: 600; font-size: 0.9rem; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.server-sidebar__list { overflow-y: auto; padding-bottom: 6px; }
-.server-sidebar__group { position: sticky; top: 0; z-index: 1; padding: 6px 14px; font-size: 0.72rem; font-weight: 600; color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.08); backdrop-filter: blur(6px); }
-.server-sidebar__item { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-left: 4px solid transparent; font-size: 0.84rem; cursor: pointer; transition: background 0.15s; }
-.server-sidebar__item:hover { background: rgba(var(--v-theme-primary), 0.05); }
-.server-sidebar__item--active { border-left-color: rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), 0.12); color: rgb(var(--v-theme-primary)); font-weight: 600; }
-.server-sidebar__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.agent-detail-page { flex: 1 1 auto; min-width: 0; display: grid; gap: var(--ops-gap); padding-bottom: 8px; }
-:global(.app-main:has(.agent-detail-page)) { height: 100dvh; min-height: 0; overflow-y: auto !important; overscroll-behavior-y: contain; scrollbar-gutter: stable; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+.agent-detail-page { min-width: 0; display: grid; grid-template-columns:minmax(0,1fr); gap: var(--ops-gap); padding-bottom: 8px; }
 .detail-header { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .detail-identity { min-width: 0; display: grid; gap: 4px; }
 .identity-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -624,11 +609,10 @@ onBeforeUnmount(() => {
 .status-badge { padding: 1px 8px; border-radius: 4px; font-size: 0.74rem; font-weight: 500; white-space: nowrap; }
 .status-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), 0.12); }
 .status-badge--off { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.12); }
-.status-dot { flex-shrink: 0; display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
-.dot-online { background: rgb(var(--v-theme-success)); }
-.dot-offline { background: rgb(var(--v-theme-error)); }
 
-.details-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; padding: 16px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
+.specs { display:grid; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:14px; padding:6px 18px 18px; }
+.details-card summary { padding:13px 18px; font-size:.9rem; font-weight:550; }
+.details-card { border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .details-item { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .details-item--wide { grid-column: 1 / -1; }
 .details-item > span { font-size: 0.78rem; font-weight: 600; }
@@ -670,9 +654,6 @@ onBeforeUnmount(() => {
 .term-card { background: #0b1020 !important; color: #d7e0ff; }
 .term-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .term-screen { height: min(62vh, 520px); overflow: auto; padding: 12px 14px; background: #070b16; color: #c8facc; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; outline: none; }
-@media (max-width: 1280px) {
-  .server-sidebar { display: none; }
-}
 @media (max-width: 1100px) {
   .chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -682,10 +663,10 @@ onBeforeUnmount(() => {
   .live-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  .details-card { grid-template-columns: minmax(0, 1fr); }
-  .chart-grid, .ping-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ping-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-grid { grid-template-columns: minmax(0, 1fr); }
-  .detail-actions .v-btn:not(:last-child) { flex: 1 1 135px; }
+  .detail-actions .v-btn:not(.v-btn--icon) { flex: 1; padding-inline:8px; }
+  .detail-actions .v-btn :deep(.v-btn__prepend) { display:none; }
   .detail-tabs :deep(.v-btn) { min-width: 0; padding-inline: 10px; }
 }
 </style>

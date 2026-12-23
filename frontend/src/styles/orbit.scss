@@ -34,23 +34,18 @@ html[data-panel-theme="orbit"] {
     --app-dialog-radius: 16px;
   }
   .app-page { padding-block-start: clamp(16px, 2vw, 22px); }
-  .ops-brand-mark { background: var(--ui-accent); color: var(--ui-on-action); box-shadow: none; }
-  .product-type { color: var(--ui-link); border-color: var(--ui-separator); }
-  .app-bar .top-nav { background: transparent; }
-  .top-nav .nav-item--current.v-btn, .mobile-tab--current,
   .segments button[aria-pressed=true], .status-filter button[aria-pressed=true] {
     background: var(--ui-segment-fill) !important;
     color: var(--ui-link) !important;
     box-shadow: none !important;
   }
   .v-btn { text-transform: none; }
-  .v-btn::before, .theme-picker button::before, .mobile-tab::before { background: none; }
   .app-root .v-btn.v-btn--icon.v-btn--variant-text:not(:hover,:focus-visible) {
     background: transparent !important;
     box-shadow: none !important;
     border-color: transparent !important;
   }
-  .app-page :is(.heading-actions,.workspace-actions) .v-btn--variant-outlined {
+  .app-page .heading-actions .v-btn--variant-outlined {
     background: transparent !important;
     box-shadow: none !important;
     border-color: var(--ui-separator) !important;
@@ -68,13 +63,13 @@ html[data-panel-theme="orbit"] {
     background-color: var(--ui-surface) !important;
     box-shadow: none !important;
   }
-  :is(.monitor-title,.workspace-header,.domain-head,.dash-heading,.topology > header,.network-resource-heading) h1 {
+  .page-heading h1 {
     font-size: clamp(1.25rem, 1.6vw, 1.4rem);
     font-weight: 600;
     letter-spacing: 0;
   }
   .monitor-title time { color: var(--ui-secondary); font: .78rem var(--orbit-type); }
-  :is(.fleet-section,.node-table-wrap,.dash-card,.net-metrics,.net-card,.domain-panel,.summary-card,
+  :is(.node-table-wrap,.dash-card,.net-metrics,.net-card,.domain-panel,.summary-card,
       .details-card,.desk-panel,.pm-card,.topology .surface,.sdwan-settings,.sdwan-item) {
     background: var(--ui-surface);
     border-color: var(--ui-separator);
@@ -137,7 +132,7 @@ html[data-panel-theme="orbit"] {
 
   .monitor-page { --caption: var(--ui-secondary); --line: var(--ui-separator); }
   .monitor-page .segments, .topology .segments { background: var(--ui-surface); }
-  .node-card, .fleet-node {
+  .node-card {
     border-color: var(--ui-separator);
     background: var(--ui-surface);
     box-shadow: none;
@@ -146,7 +141,7 @@ html[data-panel-theme="orbit"] {
   }
   .status-badge { color: rgb(var(--v-theme-success)); }
   .status-badge--off { color: rgb(var(--v-theme-error)); }
-  .node-card .info-row, .fleet-node__network, .server-location { color: var(--ui-secondary); }
+  .node-card .info-row, .server-location { color: var(--ui-secondary); }
   .app-root .usage-bar {
     --meter-color: #b5c8d4;
     &:has(.usage-bar__fill--warning) { --meter-color: rgb(var(--v-theme-warning)); }
@@ -157,11 +152,11 @@ html[data-panel-theme="orbit"] {
     .usage-bar__fill:not(.usage-bar__fill--idle) { fill: var(--meter-color); transition: width var(--ui-duration) ease-out; }
     .usage-bar__value { font-size: .75rem; }
   }
-  .node-table thead, .fleet-controls { background: var(--ui-control); }
+  .node-table thead { background: var(--ui-control); }
   .node-table th { color: var(--ui-secondary); }
   .node-table td, .node-table th { border-color: var(--ui-separator); }
   .traffic-pair, .network-rates, .usage-bar__value, .usage-bar__detail, .usage-bar__head strong,
-  .server-location bdi, .fleet-node__network bdi, .topology .load, .topology .metrics strong {
+  .server-location bdi, .topology .load, .topology .metrics strong {
     font-family: var(--orbit-type); letter-spacing: -.025em;
   }
   .app-root .node-card .network-rates bdi .v-icon, .node-table .traffic-pair span .v-icon { color: var(--ui-tertiary); }

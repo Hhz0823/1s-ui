@@ -523,15 +523,62 @@ func (s *SdwanService) SaveSdwanSettings(settings SdwanSettings, actor string) (
 		sdwanMu.Unlock()
 		return nil, common.NewError("split routing requires Naive and Hysteria2")
 	}
+	var staged []model.SdwanMember
+	var replies []SdwanProvisionResponse
+	rollback := func(cause error) error {
+		failures := []string{cause.Error()}
+		for _, m := range staged {
+			req, err := s.planUplink(m.NodeId, previous, actor, false)
+			if err == nil {
+				req.Protocols = pathProtocols(memberPaths(m))
+				var prior SdwanProvisionResponse
+				prior, err = s.requestUplink(m.NodeId, req, previous.Mode, actor)
+				if err == nil {
+					err = saveSdwanMemberUplinks(m.NodeId, prior)
+				}
+			}
+			if err != nil {
+				failures = append(failures, fmt.Sprintf("#%d: rollback failed, resync required: %v", m.NodeId, err))
+			}
+		}
+		if len(staged) > 0 {
+			if err := s.apply(); err != nil {
+				failures = append(failures, err.Error())
+			}
+		}
+		sdwanMu.Unlock()
+		return common.NewError(strings.Join(failures, ", "))
+	}
 	if settings.Mode == SdwanModeSplit && resync {
-		// Add the new paths before switching rules. Keep the old policy on RPC failure.
-		if warnings := s.resyncLocked(settings, actor); len(warnings) > 0 {
-			sdwanMu.Unlock()
-			return nil, common.NewError(strings.Join(warnings, ", "))
+		var members []model.SdwanMember
+		if err := db.Order("node_id").Find(&members).Error; err != nil {
+			return nil, rollback(err)
+		}
+		plans := make([]SdwanProvisionRequest, len(members))
+		for i, m := range members {
+			req, err := s.planUplink(m.NodeId, settings, actor, false)
+			if err != nil {
+				return nil, rollback(fmt.Errorf("#%d: %w", m.NodeId, err))
+			}
+			plans[i] = req
+		}
+		for i, m := range members {
+			// A timeout can occur after the peer has already applied its change.
+			staged = append(staged, m)
+			reply, err := s.requestUplink(m.NodeId, plans[i], settings.Mode, actor)
+			if err != nil {
+				return nil, rollback(fmt.Errorf("#%d: %w", m.NodeId, err))
+			}
+			replies = append(replies, reply)
 		}
 		resync = false
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
+		for i, m := range staged {
+			if err := saveSdwanMemberUplinksDB(tx, m.NodeId, replies[i]); err != nil {
+				return err
+			}
+		}
 		if err := checkLandingIDs(tx, settings); err != nil {
 			return err
 		}
@@ -548,8 +595,7 @@ func (s *SdwanService) SaveSdwanSettings(settings SdwanSettings, actor string) (
 		}
 		return core.ValidateConfig(*raw)
 	}); err != nil {
-		sdwanMu.Unlock()
-		return nil, err
+		return nil, rollback(err)
 	}
 	var warnings []string
 	if resync {
@@ -650,14 +696,15 @@ func (s *SdwanService) TestSdwan() (*SdwanState, error) {
 	if err != nil {
 		return nil, err
 	}
+	requested := false
 	seen := map[uint]bool{}
 	for _, b := range settings.Landings {
 		if !seen[b.OutboundID] {
-			corePtr.RequestRelayTest(landingTag(b.OutboundID))
+			requested = corePtr.RequestRelayTest(landingTag(b.OutboundID)) || requested
 			seen[b.OutboundID] = true
 		}
 	}
-	if err := corePtr.GroupCheckNow(SdwanGroupTag); err != nil {
+	if err := corePtr.GroupCheckNow(SdwanGroupTag); err != nil && !requested {
 		return nil, common.NewError("SD-WAN latency test failed: ", err.Error())
 	}
 	return s.SdwanState()
@@ -702,19 +749,33 @@ func (s *SdwanService) resyncLocked(settings SdwanSettings, actor string) []stri
 // provisionLocked (re)creates the uplinks of one member; rotate replaces the
 // existing uplinks and credentials with new ones on new ports.
 func (s *SdwanService) provisionLocked(nodeID uint, settings SdwanSettings, actor string, rotate bool) error {
+	req, err := s.planUplink(nodeID, settings, actor, rotate)
+	if err != nil {
+		return err
+	}
+	response, err := s.requestUplink(nodeID, req, settings.Mode, actor)
+	if err != nil {
+		return err
+	}
+	return saveSdwanMemberUplinks(nodeID, response)
+}
+func (s *SdwanService) planUplink(nodeID uint, settings SdwanSettings, actor string, rotate bool) (SdwanProvisionRequest, error) {
 	node, err := s.node(nodeID)
 	if err != nil {
-		return common.NewError("managed server not found")
+		return SdwanProvisionRequest{}, common.NewError("managed server not found")
 	}
-	if !node.Managed {
-		return common.NewErrorf("%s is offline or not managed by this controller", node.Name)
+	if node == nil {
+		return SdwanProvisionRequest{}, common.NewError("managed server not found")
+	}
+	if !node.Managed || (settings.Mode == SdwanModeSplit && !node.Online) {
+		return SdwanProvisionRequest{}, common.NewErrorf("%s is offline or not managed by this controller", node.Name)
 	}
 	if !sdwanNodeSupported(node) {
-		return common.NewErrorf("%s runs a 1S-UI version without SD-WAN support; update it first", node.Name)
+		return SdwanProvisionRequest{}, common.NewErrorf("%s runs a 1S-UI version without SD-WAN support; update it first", node.Name)
 	}
 	publicHost := ManagedNodePublicHost(node)
 	if publicHost == "" {
-		return common.NewErrorf("%s has no public address; set one on the server page", node.Name)
+		return SdwanProvisionRequest{}, common.NewErrorf("%s has no public address; set one on the server page", node.Name)
 	}
 	request := SdwanProvisionRequest{
 		Protocols:     sdwanProtocolsFor(settings.Mode, node.Report.Panel.Capabilities),
@@ -724,27 +785,35 @@ func (s *SdwanService) provisionLocked(nodeID uint, settings SdwanSettings, acto
 		PublicHost:    publicHost,
 	}
 	if len(request.Protocols) == 0 {
-		return common.NewErrorf("%s requires Naive and Hysteria2 support for split routing", node.Name)
+		return SdwanProvisionRequest{}, common.NewErrorf("%s requires Naive and Hysteria2 support for split routing", node.Name)
 	}
+	return request, nil
+}
+func (s *SdwanService) requestUplink(nodeID uint, request SdwanProvisionRequest, mode, actor string) (SdwanProvisionResponse, error) {
 	response, err := s.dispatch(nodeID, agent.RPCMethodSdwanProvision, request, actor)
 	if err != nil {
-		return err
+		return SdwanProvisionResponse{}, err
+	}
+	if response == nil {
+		return SdwanProvisionResponse{}, common.NewError("empty response from relay")
 	}
 	var provisioned SdwanProvisionResponse
 	if err = json.Unmarshal(response.Payload, &provisioned); err != nil {
-		return err
+		return SdwanProvisionResponse{}, err
 	}
-	if settings.Mode == SdwanModeSplit {
+	if mode == SdwanModeSplit {
 		for _, protocol := range []string{SdwanProtocolNaive, SdwanProtocolHysteria2} {
 			if !slices.ContainsFunc(provisioned.Uplinks, func(u SdwanUplink) bool { return u.Protocol == protocol }) {
-				return common.NewErrorf("missing %s uplink", protocol)
+				return SdwanProvisionResponse{}, common.NewErrorf("missing %s uplink", protocol)
 			}
 		}
 	}
-	return saveSdwanMemberUplinks(nodeID, provisioned)
+	return provisioned, nil
 }
-
 func saveSdwanMemberUplinks(nodeID uint, provisioned SdwanProvisionResponse) error {
+	return saveSdwanMemberUplinksDB(database.GetDB(), nodeID, provisioned)
+}
+func saveSdwanMemberUplinksDB(db *gorm.DB, nodeID uint, provisioned SdwanProvisionResponse) error {
 	paths := make([]SdwanPath, 0, len(provisioned.Uplinks))
 	for _, uplink := range provisioned.Uplinks {
 		protocol, err := normalizeSdwanProtocol(uplink.Protocol)
@@ -760,7 +829,6 @@ func saveSdwanMemberUplinks(nodeID uint, provisioned SdwanProvisionResponse) err
 	if len(paths) == 0 {
 		return common.NewError("the server returned no SD-WAN uplinks")
 	}
-	db := database.GetDB()
 	var existing model.SdwanMember
 	err := db.Where("node_id = ?", nodeID).First(&existing).Error
 	if err != nil && !database.IsNotFound(err) {

@@ -2,7 +2,7 @@
   <main class="setup-page" :class="themeClasses">
     <section class="setup-card">
       <header class="setup-header">
-        <div class="brand"><span class="ops-brand-mark"><v-icon icon="mdi-lan-connect" /></span>1S-UI</div>
+        <div class="brand"><PanelBrand />1S-UI</div>
         <v-select v-model="$i18n.locale" :items="languages" :aria-label="$t('ops.language')" class="language" density="compact" hide-details @update:model-value="changeLocale" />
       </header>
       <v-progress-linear :model-value="step === 1 ? 50 : 100" height="3" color="primary" />
@@ -42,6 +42,7 @@
           <div v-else-if="authMode === 'ssh'" class="ssh-help"><SSHLoginHelp /></div>
           <template v-if="profile === 'client'">
             <v-text-field v-model="controllerURL" :label="$t('setup.controllerAddress')" :hint="$t('setup.controllerHint')" :rules="controllerRules" persistent-hint dir="ltr" />
+            <v-text-field v-if="controllerURL.trim()" v-model="advertisedURL" :label="$t('topo.panelAddress')" :rules="[(v:string)=>!v?.trim() || !!publicPanelUrl(v) || $t('topo.panelError')]" dir="ltr"/>
             <v-checkbox v-if="controllerURL.trim()" v-model="insecure" :label="$t('agent.allowInsecure')" :hint="$t('agent.allowInsecureHint')" persistent-hint />
           </template>
           <v-alert v-if="error" type="warning" variant="tonal">{{ error }}</v-alert>
@@ -58,13 +59,14 @@
 </template>
 
 <script lang="ts" setup>
+import PanelBrand from '@/components/PanelBrand.vue'
 import { computed, onMounted, ref } from 'vue'
 import SSHLoginHelp from '@/components/SSHLoginHelp.vue'
 import { useLocale, useTheme } from 'vuetify'
 import { useRouter } from 'vue-router'
 import { i18n, languages } from '@/locales'
 import HttpUtil from '@/plugins/httputil'
-import { fetchBackendObject, resolveFrontendUrl } from '@/utils/backend'
+import { fetchBackendObject, publicPanelUrl } from '@/utils/backend'
 
 const modes = [
   {value:'commerce', icon:'mdi-swap-vertical'},
@@ -87,6 +89,7 @@ const username = ref('')
 const password = ref('')
 const confirmPassword = ref('')
 const controllerURL = ref('')
+const advertisedURL = ref(publicPanelUrl())
 const insecure = ref(false)
 const showPassword = ref(false)
 const loading = ref(false)
@@ -116,7 +119,7 @@ async function submit() {
     }
     if (profile.value === 'client' && controllerURL.value.trim()) {
       await fetchBackendObject('api/agents/connect-local', {method:'POST', body:JSON.stringify({
-        connect_url:controllerURL.value.trim(), public_url:resolveFrontendUrl(), insecure:insecure.value,
+        connect_url:controllerURL.value.trim(), public_url:publicPanelUrl(advertisedURL.value), insecure:insecure.value,
       })})
     }
     await router.replace('/')
@@ -138,16 +141,15 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.setup-page { min-height:100dvh; display:grid; place-items:center; padding:clamp(12px,4vw,48px); background:rgb(var(--v-theme-background)); }
-.setup-card { width:min(100%,640px); border:1px solid var(--ops-chrome-edge); border-radius:14px; background:var(--ui-surface); overflow:hidden; box-shadow:var(--ui-shadow); }
+.setup-card { width:min(100%,640px); overflow:hidden; }
 .setup-header,.brand,.actions { display:flex; align-items:center; gap:12px; }
-.setup-header { justify-content:space-between; padding:14px 24px; }
+.setup-header { justify-content:space-between; padding:14px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
 .brand { font-size:1.1rem; font-weight:600; }
 .language { max-width:152px; }
 .setup-body { padding:clamp(18px,4vw,36px); }
 h1 { margin:0 0 18px; font-size:clamp(1.45rem,4vw,1.9rem); line-height:1.4; font-weight:600; }
-.mode-list { border:0; display:grid; gap:10px; padding:0; margin:0; }
-.mode-option { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:14px; padding:15px; border:1px solid var(--ops-chrome-edge); border-radius:14px; cursor:pointer; }
+.mode-list { min-width:0; border:0; display:grid; gap:10px; padding:0; margin:0; }
+.mode-option { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; padding:15px; border:1px solid var(--ui-separator); border-radius:var(--ui-radius-control); cursor:pointer; }
 .mode-option:has(:checked),.mode-option:focus-within { border-color:rgb(var(--v-theme-primary)); background:rgba(var(--v-theme-primary),.055); }
 .mode-option:has(:disabled) { opacity:.55; cursor:default; }
 .mode-option input { width:18px; height:18px; accent-color:rgb(var(--v-theme-primary)); }

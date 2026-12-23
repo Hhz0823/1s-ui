@@ -9,7 +9,22 @@ ENV GOARCH=$TARGETARCH
 RUN apk add --no-cache gcc musl-dev libc-dev make git wget unzip bash curl
 ENV CC=gcc
 
-ARG XRAY_VERSION=v26.11.9
+ARG XRAY_VERSION=v26.12.22
+
+RUN set -eu; \
+    case "$TARGETARCH/$TARGETVARIANT" in \
+      arm/v5|arm/v6) arch=armv5 ;; \
+      arm/*) arch=arm ;; \
+      *) arch="$TARGETARCH" ;; \
+    esac; \
+    base="https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.1"; file="hysteria-linux-$arch"; \
+    wget -q -O /tmp/hy2.sum "$base/hashes.txt"; \
+    echo "c4a5ece1641cff38bac186ac3288d6bf815ed0d55bfc94743352659156b34401  /tmp/hy2.sum" | sha256sum -c -; \
+    sha=$(awk -v name="build/$file" '$2==name {print $1;exit}' /tmp/hy2.sum); \
+    test -n "$sha"; mkdir -p /tmp/s-ui-bin; \
+    wget -q -O /tmp/s-ui-bin/hysteria "$base/$file"; \
+    echo "$sha  /tmp/s-ui-bin/hysteria" | sha256sum -c -; \
+    chmod 755 /tmp/s-ui-bin/hysteria
 
 RUN XRAY_ASSET="" && \
     case "$TARGETARCH/$TARGETVARIANT" in \

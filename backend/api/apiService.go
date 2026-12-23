@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
+	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/service"
 	"github.com/Hhz0823/1s-ui/util"
@@ -373,6 +375,15 @@ func (a *ApiService) QuickAddAgentInbounds(c *gin.Context) {
 	}
 	request.Actor = GetLoginUser(c)
 	request.PublicHost = managedNodePublicHost(node)
+	explicitCore := strings.TrimSpace(request.CoreType) != ""
+	if err := a.SettingService.ApplyNodeCore(&request); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	if !explicitCore && !agentNodeSupportsCore(node, request.CoreType) {
+		request.FallbackCore()
+	}
+	request.IncludeLinks = slices.Contains(node.Report.Panel.Capabilities, "inbounds.quick_add.links.v1")
 	response, err := a.AgentService.DispatchRPC(id, agent.RPCMethodInboundQuickAdd, request, request.Actor)
 	if err != nil {
 		jsonObj(c, nil, err)
@@ -380,7 +391,38 @@ func (a *ApiService) QuickAddAgentInbounds(c *gin.Context) {
 	}
 	var result service.RemoteQuickAddResponse
 	err = json.Unmarshal(response.Payload, &result)
+	if err == nil && !request.IncludeLinks {
+		for i := range result.Created {
+			result.Created[i].Link = ""
+		}
+	}
 	jsonObj(c, result, err)
+}
+
+func agentNodeSupportsCore(node *service.AgentNodeView, coreType string) bool {
+	switch coreType {
+	case "", model.CoreTypeSingBox:
+		return true
+	case model.CoreTypeHysteria:
+		return node != nil && slices.Contains(node.Report.Panel.Capabilities, "inbounds.hysteria2.official.v1")
+	case model.CoreTypeXray:
+		if node == nil {
+			return false
+		}
+		cores := node.Report.Cores
+		if cores.XrayDisabled || (cores.XrayAvailable != nil && !*cores.XrayAvailable) {
+			return false
+		}
+		if slices.Contains(node.Report.Panel.Capabilities, "inbounds.cores.v1") {
+			return slices.Contains(node.Report.Panel.Capabilities, "inbounds.xray.v1")
+		}
+		if cores.XrayAvailable != nil {
+			return *cores.XrayAvailable
+		}
+		return cores.XrayVersion != ""
+	default:
+		return false
+	}
 }
 
 // QuickAddLocalInbounds creates one-click nodes on this panel with the same
@@ -957,6 +999,10 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 		trafficAge, err := a.SettingService.GetTrafficAge()
 		if err != nil {
 			return "", err
+		}
+		data["nodeCores"], err = a.SettingService.NodeCores()
+		if err != nil {
+			return nil, err
 		}
 		data["config"] = json.RawMessage(config)
 		data["clients"] = clients

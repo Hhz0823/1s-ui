@@ -35,8 +35,9 @@ type Inbound struct {
 }
 
 const (
-	CoreTypeSingBox = "sing-box"
-	CoreTypeXray    = "xray"
+	CoreTypeHysteria = "hysteria2"
+	CoreTypeSingBox  = "sing-box"
+	CoreTypeXray     = "xray"
 	// 10 GiB/s is above practical panel use while still preventing absurd values.
 	MaxInboundBandwidthLimit int64 = 10 * 1024 * 1024 * 1024
 	// 1 PiB per month is far beyond any VPS plan.

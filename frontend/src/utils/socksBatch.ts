@@ -35,7 +35,7 @@ export function parseSocks(value: string): Exit | undefined {
   return {id:0, type:'socks', version:'5', tag:'',server,server_port:Number(port),username,password}
 }
 
-export async function previewSocks(api:Api, text:string, label:string, revision:number, signal:AbortSignal) {
+export async function previewSocks(api:Api, text:string, label:string, revision:number, signal:AbortSignal, previous:Preview[]=[], retryLine?:number) {
   if (!label.trim() || /[\x00-\x1f\x7f]/.test(label) || new TextEncoder().encode(label).length > 100) throw new Error('batchLabelError')
   const lines = text.split(/\r?\n/).map((s,i)=>({line:i+1,value:s.trim()})).filter(l=>l.value)
   if (!lines.length || lines.length>32) throw new Error('batchSize')
@@ -58,13 +58,22 @@ export async function previewSocks(api:Api, text:string, label:string, revision:
     const saved = (db.outbounds ?? []).filter(o=>sameAccount(o,x))
     const existing = saved.find(o=>(o.password ?? '')===x.password)
     if (!existing && saved.length) { item.reason='batchConflict';continue }
-    if (existing && wan.settings.landings?.some(b=>b.outbound_id===existing.id)) item.reason='batchBound'
+    if (existing && wan.settings.landings?.some(b=>b.outbound_id===existing.id)) { item.reason='batchBound';continue }
     jobs.push({item, exit:existing ? {...x,id:existing.id,tag:existing.tag} : x})
   }
   // Check through an online relay only. Routing stays dynamic after import.
   const relays = onlineRelays(wan)
   for (let i=0;i<jobs.length;i+=3) {
     await Promise.all(jobs.slice(i,i+3).map(async ({item,exit})=>{
+      const prior=previous.find(p=>p.line===item.line)
+      if (retryLine && retryLine!==item.line && prior && prior.address===item.address && !prior.reason?.match(/^batch(Bound|Invalid|Conflict|Dup)$/)) {
+        item.country=prior.country
+        item.ip=prior.ip
+        item.ms=prior.ms
+        item.reason=prior.reason
+        return
+      }
+      let reason = 'batchOffline'
       for (const relay of relays) {
         signal.throwIfAborted()
         try {
@@ -73,14 +82,18 @@ export async function previewSocks(api:Api, text:string, label:string, revision:
             username:exit.username,password:exit.password,interval:60,
           })})
           const code = r?.country?.toUpperCase() ?? ''
-          if (!r?.ok || !r.exit_ip || !ip(r.exit_ip) || !/^[A-Z]{2}$/.test(code) || ['XX','ZZ','T1'].includes(code) || regionName(code,'zhHans')===code) continue
+          if (!r?.ok || !r.exit_ip || !ip(r.exit_ip)) continue
           item.ip = r.exit_ip
           item.ms = r.latency_ms
-          item.country = code
+          item.country = /^[A-Z]{2}$/.test(code) && !['XX','ZZ','T1'].includes(code) && regionName(code,'zhHans')!==code ? code : undefined
           return
-        } catch { signal.throwIfAborted() }
+        } catch (e) {
+          signal.throwIfAborted()
+          reason = /too many|429|busy/i.test(String(e)) ? 'batchBusy' :
+            /timeout|timed out|504|超时/i.test(String(e)) ? 'batchTimeout' : 'batchError'
+        }
       }
-      item.reason = 'batchOffline'
+      item.reason = reason
     }))
   }
   const entries = [...(db.inbounds ?? []),...(db.endpoints ?? []),...(db.services ?? [])]
@@ -88,9 +101,9 @@ export async function previewSocks(api:Api, text:string, label:string, revision:
   const ports:{listen_port:number}[] = [...entries]
   // Allocate after probing so response order never affects the names.
   for (const {item,exit} of jobs) {
-    if (!item.country || item.reason) continue
-    const flag = flagEmoji(item.country)
-    const prefix = flag+'-'+regionName(item.country,'zhHans')+'-'
+    if (!item.ip || item.reason) continue
+    const flag = item.country ? flagEmoji(item.country) : 'SOCKS5'
+    const prefix = item.country ? flag+'-'+regionName(item.country,'zhHans')+'-' : flag+'-'
     let seq = 0
     for (const name of used) {
       if (!name?.startsWith(flag+'-')) continue

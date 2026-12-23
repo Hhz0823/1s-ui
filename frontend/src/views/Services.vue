@@ -11,12 +11,9 @@
     @close="closeModal"
   />
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
-  <div class="list-toolbar">
-    <div class="list-toolbar__actions">
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
-    </div>
-    <v-text-field v-model="query" class="list-toolbar__search" :aria-label="$t('list.search')" :placeholder="$t('list.search')" prepend-inner-icon="mdi-magnify" clearable density="compact" hide-details />
-  </div>
+  <ListToolbar v-model="query">
+    <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
+  </ListToolbar>
   <v-data-table
     class="list-table"
     :headers="headers"
@@ -55,6 +52,7 @@
 </template>
 
 <script lang="ts" setup>
+import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import { Srv } from '@/types/services'
 import { computed, ref } from 'vue'

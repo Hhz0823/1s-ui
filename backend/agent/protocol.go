@@ -53,6 +53,7 @@ const (
 	CapabilityPanelAccessV1    = "panel.access.v1"
 	// SD-WAN uplinks: v2 = multi-protocol uplinks, diagnostics and tuning;
 	// reality/hysteria2 are only advertised when the build supports them.
+	CapabilityDNSProbeURL    = "sdwan.dns-test-url.v1"
 	CapabilityDNSProbe       = "sdwan.dns-probe.v1"
 	CapabilityDNSRelay       = "sdwan.dns-relay.v1"
 	RPCMethodDNSRelayLoad    = "sdwan.dns-relay.load"

@@ -19,8 +19,21 @@ func validateInboundRuntimeCore(inbound *model.Inbound) error {
 	if inbound == nil {
 		return nil
 	}
-	if inbound.RuntimeCore() != model.CoreTypeXray {
+	switch inbound.RuntimeCore() {
+	case model.CoreTypeSingBox:
 		return nil
+	case model.CoreTypeHysteria:
+		if inbound.Type != "hysteria2" || inbound.HasSingBoxOnlyLimits() {
+			return common.NewError("Hysteria 2 only supports hysteria2 with protocol bandwidth settings")
+		}
+		if !hyInstalled() {
+			return common.NewError("未安装 Hysteria 2 官方内核，请更新安装或设置 SUI_HYSTERIA_PATH")
+		}
+		_, err := hyOptions(inbound.Options)
+		return err
+	case model.CoreTypeXray:
+	default:
+		return common.NewErrorf("unsupported inbound core %q", inbound.RuntimeCore())
 	}
 	if inbound.Type == "" {
 		return common.NewError("xray inbound type is required")

@@ -1,6 +1,9 @@
 package service
 
 import (
+	"encoding/json"
+	"github.com/Hhz0823/1s-ui/database"
+	"github.com/Hhz0823/1s-ui/database/model"
 	"net"
 	"testing"
 	"time"
@@ -144,5 +147,71 @@ func TestDNSCapacityRecheck(t *testing.T) {
 	}
 	if d.applyRelayLoad(1, DNSRelayLoad{requested: now.Add(time.Minute), Entries: map[uint16]int{23001: 2, 23002: 0}}) {
 		t.Fatal("expired paths kept recheck alive")
+	}
+}
+
+func TestDNSLimitAndControllerTransitions(t *testing.T) {
+	initProxyClientDB(t)
+	t.Setenv("SUI_SDWAN_DNS_LISTEN", "127.0.0.1:0")
+	settings := &SettingService{}
+	if _, err := settings.SetControllerProfile(ControllerProfileFull); err != nil {
+		t.Fatal(err)
+	}
+	db := database.GetDB()
+	node := model.AgentNode{Name: "offline-fixture", Report: json.RawMessage("{}")}
+	if err := db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	exit := model.Outbound{Tag: "test-exit", Type: "socks", Options: json.RawMessage(`{"server":"192.0.2.5","server_port":1080,"version":"5"}`)}
+	if err := db.Create(&exit).Error; err != nil {
+		t.Fatal(err)
+	}
+	cfg := DNSConfig{Enabled: true, NS: "ns.example.net", Limit: 20, Routes: []DNSRoute{{Domain: "demo.example.org", Port: 20991, Landing: exit.Id, Relays: []uint{node.Id}}}}
+	s := SdwanService{}
+	if _, err := s.SaveDNS(cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer StopDomainDNS()
+	// The synthetic agent never connects. Wait for its offline result, then simulate a fresh, healthy sample.
+	for i := 0; i < 150 && len(s.DNSState().Paths["demo.example.org"]) == 0; i++ {
+		time.Sleep(5 * time.Millisecond)
+	}
+	reply := func() string {
+		w := &capturedDNS{}
+		domainDNS.ServeDNS(w, new(dns.Msg).SetQuestion("demo.example.org.", dns.TypeA))
+		return dns.RcodeToString[w.reply.Rcode]
+	}
+	domainDNS.Lock()
+	domainDNS.paths["demo.example.org"] = []DNSPath{{Node: node.Id, IP: "192.0.2.45", At: time.Now().Unix(), RTT: 10}}
+	domainDNS.Unlock()
+	before := reply()
+	cfg = s.DNSState().Config
+	cfg.Limit = 21
+	snapshot, err := s.SaveDNS(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := reply()
+	t.Logf("limit 20->21, simulated healthy entry before=%s after=%s initial after-save path count=%d", before, after, len(snapshot.Paths["demo.example.org"]))
+	if before != "NOERROR" || after != "NOERROR" || len(snapshot.Paths["demo.example.org"]) != 1 {
+		t.Fatal("saving limit lost healthy path")
+	}
+	domainDNS.RLock()
+	addr := domainDNS.servers[0].Listener.Addr().String()
+	domainDNS.RUnlock()
+	mode, err := settings.SetControllerProfile(ControllerProfileMonitor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := new(dns.Msg).SetQuestion("demo.example.org.", dns.TypeSOA)
+	c := dns.Client{Net: "tcp", Timeout: time.Second}
+	if _, _, err := c.Exchange(q, addr); err == nil || s.DNSState().Listening || mode.CanControl {
+		t.Fatal("monitor retained DNS authority")
+	}
+	if _, err := settings.SetControllerProfile(ControllerProfileFull); err != nil || !s.DNSState().Listening {
+		t.Fatalf("resume DNS: %v", err)
+	}
+	if _, err := s.SaveDNS(cfg); err == nil {
+		t.Fatal("accepted stale editor")
 	}
 }

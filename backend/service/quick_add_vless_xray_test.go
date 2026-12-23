@@ -47,7 +47,7 @@ func xrayClientOutbound(t *testing.T, link, fingerprint string) map[string]inter
 	}
 	query := parsed.Query()
 	port, _ := strconv.Atoi(parsed.Port())
-	user := map[string]interface{}{"id": parsed.User.Username(), "encryption": query.Get("encryption")}
+	user := map[string]interface{}{"address": parsed.Hostname(), "port": port, "id": parsed.User.Username(), "encryption": query.Get("encryption")}
 	if flow := query.Get("flow"); flow != "" {
 		user["flow"] = flow
 	}
@@ -98,9 +98,7 @@ func xrayClientOutbound(t *testing.T, link, fingerprint string) map[string]inter
 	}
 	return map[string]interface{}{
 		"protocol": "vless", "tag": "proxy",
-		"settings": map[string]interface{}{"vnext": []interface{}{map[string]interface{}{
-			"address": parsed.Hostname(), "port": port, "users": []interface{}{user},
-		}}},
+		"settings":       user,
 		"streamSettings": stream,
 	}
 }

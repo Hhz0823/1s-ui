@@ -34,9 +34,10 @@
                   <div>
                     <strong v-if="item.row" dir="auto">{{ item.row.tag }}</strong>
                     <strong v-else class="text-medium-emphasis">{{ t('topo.'+item.reason) }}</strong>
-                    <div dir="ltr">{{ item.address }}<template v-if="item.ip"> → {{ item.ip }} · <template v-if="item.reason">{{ flagEmoji(item.country) }} {{ regionName(item.country,locale) }} · </template>{{ item.ms }} ms</template></div>
+                    <div dir="ltr">{{ item.address }}<template v-if="item.ip"> → {{ item.ip }} · <template v-if="!item.country">{{ t('topo.batchUnknown') }} · </template><template v-else-if="item.reason">{{ flagEmoji(item.country) }} {{ regionName(item.country,locale) }} · </template>{{ item.ms }} ms</template></div>
                   </div>
                   <span v-if="item.row" class="text-primary">:{{ item.row.port }}</span>
+                  <v-btn v-else-if="['batchError','batchBusy','batchOffline','batchTimeout'].includes(item.reason||'')" :disabled="busy || probing" size="small" variant="text" @click="check(item.line)">{{ t('topo.checkAgain') }}</v-btn>
                 </div>
               </div>
             </template>
@@ -61,15 +62,18 @@
       </v-card-text>
       <v-card-actions class="flex-wrap">
         <v-btn :disabled="busy" @click="emit('close')">{{ t('actions.close') }}</v-btn>
-        <v-btn v-if="created && link && batch" variant="tonal" @click="download">{{ t('topo.batchDownload') }}</v-btn>
+        <v-btn v-if="remedy" color="primary" variant="flat" :to="remedy.path">{{ t(remedy.title) }}</v-btn>
+        <v-btn v-if="created && !link" color="primary" variant="flat" :loading="busy" @click="readLinks">{{t('topo.retryLinks')}}</v-btn>
+        <v-btn v-if="created && link && batch"  variant="tonal" @click="download">{{ t('topo.batchDownload') }}</v-btn>
         <v-btn v-if="created && link" color="primary" variant="flat" prepend-icon="mdi-content-copy" @click="copy">
           {{ t(copied ? 'topo.autoCopied' : batch ? 'topo.batchCopy' : 'topo.autoCopy') }}
         </v-btn>
         <template v-else-if="batch && !created && !blocked">
-          <v-btn v-if="!preview.length" color="primary" variant="flat" :loading="probing" :disabled="loading || !raw.trim() || !label.trim()" @click="check">{{ t('topo.batchPreview') }}</v-btn>
+          <v-btn v-if="!preview.length" color="primary" variant="flat" :loading="probing" :disabled="loading || !raw.trim() || !label.trim()" @click="check()">{{ t('topo.batchPreview') }}</v-btn>
           <template v-else>
-            <v-btn :disabled="busy" @click="preview=[]; error=''">{{ t('topo.batchBack') }}</v-btn>
-            <v-btn variant="flat" color="primary" :loading="busy" :disabled="!!error || !ready.length || ready.length>free" @click="submit">{{ t('topo.batchMake',{count:ready.length}) }}</v-btn>
+            <v-btn :disabled="busy || probing" @click="preview=[]; error=''">{{ t('topo.batchBack') }}</v-btn>
+            <v-btn :loading="probing" :disabled="busy" @click="check()">{{ t('topo.checkAgain') }}</v-btn>
+            <v-btn variant="flat" color="primary" :loading="busy" :disabled="probing || !!error || !ready.length || ready.length>free" @click="submit">{{ t('topo.batchMake',{count:ready.length}) }}</v-btn>
           </template>
         </template>
         <v-btn v-else-if="!created && !blocked" color="primary" variant="flat" :loading="busy"
@@ -98,6 +102,15 @@ const {t,locale} = useI18n()
 const store = Data()
 const busy = ref(false), loading = ref(true), created = ref(false), copied = ref(false)
 const blocked = ref(''), error = ref(''), link = ref(''), tag = ref(''), host = ref('')
+const remedy = computed(() => {
+  switch (blocked.value) {
+    case 'autoTLS': return { path: '/tls', title: 'pages.tls' }
+    case 'autoMissing': return { path: '/outbounds', title: 'net.exits' }
+    case 'autoRelayMissing': return { path: '/sdwan/relays', title: 'net.relays' }
+    case 'autoEnable':
+    case 'autoFull': return { path: '/sdwan/landings', title: 'net.routingDesk' }
+  }
+})
 const split = ref(false)
 const exitId = ref(0), port = ref<number|null>(null), online = ref(0)
 const choices = ref<(ReturnType<typeof socksChoices>[number] & { label:string, title:string })[]>([])
@@ -115,11 +128,15 @@ async function readFile() {
   if (f.size > 65536) { error.value=t('topo.batchSize'); return }
   try { raw.value=await f.text() } catch { error.value=t('topo.autoRead') }
 }
-async function check() {
+async function check(retryLine?:number) {
   if (probing.value) return
   error.value = ''
   probing.value = true
-  try { preview.value=await previewSocks(api,raw.value,label.value,revision,abort.signal) }
+  try {
+    const [db,wan]=await Promise.all([api<{revision:number}>('api/load'),api<Wan>('api/sdwan')])
+    revision=db.revision
+    free.value=slots(wan)
+    preview.value=await previewSocks(api,raw.value,label.value,revision,abort.signal,preview.value,retryLine) }
   catch (err) {
     const code = err instanceof Error ? err.message : ''
     error.value=t('topo.'+(/^(auto|batch)[A-Z][A-Za-z]+$/.test(code) ? code : 'autoRead'))
@@ -173,8 +190,24 @@ onMounted(async () => {
   } catch { blocked.value = 'autoRead' }
   finally { loading.value = false }
 })
+let saved:{id:number,tag:string,port:number}[]=[]
+async function readLinks(){
+  if (!saved.length) return
+  busy.value=true
+  error.value=''
+  try {
+    const {clients} = await api<{clients:Client[]}>('api/clients?id='+saved.map(c=>c.id).join(','))
+    link.value = saved.map(({id,...row})=>{
+      const client = clients.find(c=>c.id===id)
+      const uri = client && entryLink(client,row.tag)
+      if (!uri || new URL(uri).host !== host.value + ':' + row.port || new URL(uri).searchParams.get('security') !== 'tls') throw new Error('autoReview')
+      return uri
+    }).join('\n')
+  } catch { error.value=t('topo.linksFailed') }
+  finally {busy.value=false}
+}
 async function submit() {
-  if (busy.value || error.value) return
+  if (busy.value || error.value || probing.value || created.value) return
   const rows = props.batch ? ready.value : selected.value && port.value && !conflict.value
     ? [{tag:tag.value.trim(),port:port.value,exit:selected.value}] : []
   if (!rows.length || rows.length > free.value) return
@@ -183,14 +216,8 @@ async function submit() {
     const made = await createEntries(api,{host:host.value,tlsId,revision},rows,()=>RandomUtil.randomUUID())
     created.value = true
     raw.value = ''
-    const {clients} = await api<{clients:Client[]}>('api/clients?id='+made.map(c=>c.id).join(','))
-    link.value = made.map(({id},idx)=>{
-      const row = rows[idx]
-      const client = clients.find(c=>c.id===id)
-      const uri = client && entryLink(client,row.tag)
-      if (!uri || new URL(uri).host !== host.value + ':' + row.port || new URL(uri).searchParams.get('security') !== 'tls') throw new Error('autoReview')
-      return uri
-    }).join('\n')
+    saved=made.map(({id},i)=>({id,tag:rows[i].tag,port:rows[i].port}))
+    await readLinks()
   } catch (err) {
     const code = err instanceof Error ? err.message : ''
     error.value = t('topo.' + (/^(auto|batch)[A-Z][A-Za-z]+$/.test(code) ? code : 'autoReview'))

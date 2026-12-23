@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="1S-UI 是开源的双内核代理与 SD-WAN 管理面板。集中管理服务器、自动选择中转，并将 SOCKS5 出口批量配置为独立的 VLESS 节点。">
-  <title>1S-UI · 代理与 SD-WAN 管理面板</title>
+  <meta name="description" content="1S-UI 是开源的多服务器监控与 SD-WAN 管理面板，支持 sing-box、Xray-core 和官方 Hysteria 2。按协议选择内核，批量创建固定落地的 VLESS 节点，自动切换中转。">
+  <link rel="canonical" href="https://hhz0823.github.io/1s-ui/">
+  <title>1S-UI · 多服务器监控与 SD-WAN 管理面板</title>
   <link rel="icon" href="./site/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./site/overview.css">
   <script src="./site/overview.js" defer></script>
@@ -36,12 +37,12 @@
     <ul id="search-results"></ul><p id="search-empty" role="status" hidden>没有找到匹配的入口。</p>
   </dialog>
   <main id="main">
-    <aside class="notice wrap" aria-label="发布公告"><span>版本更新</span><p><strong>v1.8.6</strong> 已发布，支持批量创建固定落地的 VLESS 节点，按协议查看中转延迟。</p><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.6">发布说明 ↗</a></aside>
+    <aside class="notice wrap" aria-label="发布公告"><span>版本更新</span><p><strong>v1.8.7</strong> 新增官方 Hysteria 2。可按协议选择内核，批量创建中断后可继续。</p><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.7">发布说明 ↗</a></aside>
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <h1 id="hero-title"><span class="wordmark">1S-UI</span>自托管代理与<br>SD-WAN 管理面板</h1>
-        <p class="intro">集中管理 sing-box 和 Xray-core 节点，让用户通过低延迟中转连接指定的落地出口。</p>
-        <div class="actions"><a class="button primary" href="#install">快速开始</a><a class="button outline" href="#faq">常见问题</a></div>
+        <h1 id="hero-title"><span class="wordmark">1S-UI</span>多服务器监控与<br>SD-WAN 管理面板</h1>
+        <p class="intro">统一管理 sing-box、Xray-core 和官方 Hysteria 2 节点。指定落地后，面板为新连接选择低延迟且未满载的中转。</p>
+        <div class="actions"><a class="button primary" href="#install">快速开始</a><a class="button outline" href="#preview">面板预览</a></div>
       </div>
       <section class="fleet" aria-labelledby="fleet-title">
         <header class="fleet-head">
@@ -81,12 +82,12 @@
     </section>
     <section class="wrap feature-section" id="features" aria-label="功能指南">
       <div class="cards">
-        <a href="https://github.com/Hhz0823/1s-ui#资源占用"><h2>双内核运行</h2><p>支持 sing-box 和 Xray-core。完整主控从 1 核、512 MiB 起步，按入站选择内核。</p></a>
-        <a href="https://github.com/Hhz0823/1s-ui#纳管服务器和设备"><h2>多服务器管理</h2><p>使用一次性配对命令接入子服务器，在同一处查看状态、流量并编辑远程入站。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/hysteria2-runtime.md"><h2>按协议选择内核</h2><p>为 8 种协议设定偏好。HY2 可选官方内核、sing-box 或 Xray-core。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui#纳管服务器和设备"><h2>多服务器管理</h2><p>用一次性配对命令接入子服务器。在主控查看在线状态、资源占用和流量，远程创建或编辑节点。</p></a>
         <a href="#routing"><h2>域名自动选路</h2><p>按路径耗时和中转负载回答 DNS 查询。客户端直连中转，出口始终指向指定落地。</p></a>
-        <a href="https://github.com/Hhz0823/1s-ui#简介"><h2>SOCKS5 转 VLESS</h2><p>主控最多绑定 32 条固定落地线路，每个 VLESS 入口按对应出口的实测延迟和中转容量选路。</p></a>
-        <a href="https://github.com/Hhz0823/1s-ui#单独调整协议和节点"><h2>协议高级配置</h2><p>按协议调整传输、TLS 和节点参数，创建后仍可在对应节点的设置中修改。</p></a>
-        <a href="#preview"><h2>面板预览</h2><p>查看浅色与深色模式下的网络总览，了解入口域名、中转应答和固定落地如何显示。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui#简介"><h2>SOCKS5 转 VLESS</h2><p>粘贴 SOCKS5 列表，预览后按行生成 VLESS 节点。每个入口固定一个出口，最多绑定 32 条。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui#一键创建节点"><h2>批量创建与重试</h2><p>一键创建 1–100 个节点，按协议调整传输与 TLS。遇到端口冲突时保留已创建的节点，只重试剩余项。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/sd-wan.md"><h2>固定落地与故障切换</h2><p>首选中转故障时，新连接改用可用的备用中转。全部中转不可用时拒绝新连接，避免出口改变。</p></a>
       </div>
     </section>
     <section class="section wrap routing" id="routing" aria-labelledby="routing-title"><div><h2 id="routing-title">域名选路演示</h2>
@@ -121,24 +122,26 @@
       </figure>
     </section>
     <section class="preview-section section" id="preview" aria-labelledby="preview-title">
-      <div class="wrap"><div class="section-head"><div><h2 id="preview-title">面板预览</h2><p>在网络总览中查看入口域名、当前中转和固定落地。</p></div>
+      <div class="wrap"><div class="section-head"><div><h2 id="preview-title">面板预览</h2><p>在「设置 → 内核类型」为新节点选择默认内核。已有节点保持原配置。</p></div>
         <div class="segments" role="group" aria-label="预览截图外观" hidden><button type="button" data-mode="light" aria-pressed="true">浅色</button><button type="button" data-mode="dark" aria-pressed="false">深色</button></div>
       </div>
-      <figure class="screenshot"><a id="full-preview" href="./screenshots/overview-light.png" aria-label="打开原尺寸面板截图"><picture><source id="dark-shot" media="(prefers-color-scheme: dark)" srcset="./screenshots/overview-dark.png"><img src="./screenshots/overview-light.png" width="1280" height="840" loading="lazy" alt="1S-UI 网络总览，演示域名绑定了一个落地和两台中转"></picture></a></figure></div>
+      <figure class="screenshot"><a id="full-preview" href="./screenshots/node-cores-light.png" aria-label="打开原尺寸面板截图"><picture><source id="dark-shot" media="(prefers-color-scheme: dark)" srcset="./screenshots/node-cores-dark.png"><img src="./screenshots/node-cores-light.png" width="1280" height="890" loading="lazy" alt="1S-UI 的内核类型设置示例，VLESS 使用 Xray-core，Hysteria2 使用官方内核"></picture></a></figure></div>
     </section>
 
     <section class="install section wrap" id="install" aria-labelledby="install-title">
-      <div><h2 id="install-title">安装 1S-UI</h2><p>在使用 systemd 的 Linux 服务器上，以 root 身份执行命令。安装完成后按终端给出的地址打开设置向导。</p>
-        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.6">下载 v1.8.6 安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui#安装">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
+      <div><h2 id="install-title">安装 1S-UI</h2><p>在使用 systemd 的 Linux 服务器上以 root 执行。安装完成后按提示打开设置向导。升级前请备份数据库和证书。</p>
+        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.7">下载 v1.8.7 安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui#安装">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
       </div>
       <div class="terminal"><div class="terminal-head"><span>Linux · Bash</span><button type="button" id="copy" hidden><svg class="icon"><use href="#copy-icon"/></svg><span>复制命令</span></button></div>
-        <pre><code id="command">curl -fL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.6/install.sh -o /tmp/1s-ui-install.sh &amp;&amp; bash /tmp/1s-ui-install.sh v1.8.6</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
+        <pre><code id="command">curl -fL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.7/install.sh -o /tmp/1s-ui-install.sh &amp;&amp; bash /tmp/1s-ui-install.sh v1.8.7</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
       </div>
     </section>
     <section class="section wrap faq" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title">常见问题</h2>
       <details><summary>安装时需要 Nginx 吗？</summary><p>Linux 面板直接提供网页和 API。新装默认访问 <code>http://服务器IP:2095/app/</code>，管理员在首次设置向导中创建。</p></details>
-      <details><summary>域名选路会消耗主控的代理流量吗？</summary><p>域名选路模式下，用户的上传和下载经过中转与落地。主控承担 DNS 查询、管理和路径探测流量。</p></details>
+      <details><summary>已有的 HY2 节点会自动换内核吗？</summary><p>升级会保留原配置。新建节点时可以改选内核。官方 Hysteria 2 每个 UDP 监听使用一个进程，通过本机直接出站。需要固定落地或分流时，请使用对应的 sing-box 入站。<a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/hysteria2-runtime.md">查看内核说明</a></p></details>
+      <details><summary>中转掉线会改变落地 IP 吗？</summary><p>在主控转发的固定落地模式下，新连接会通过其他可用中转到达原来的出口。已断开的连接需要客户端重连。如果没有可用中转，入口将拒绝新连接。</p></details>
+      <details><summary>域名选路会消耗主控的代理流量吗？</summary><p>域名选路时，客户端直连中转。主控只承担 DNS 查询、管理和探测流量。使用主控地址转发的 VLESS 节点则会消耗主控带宽。</p></details>
       <details><summary>如何将已有 SOCKS5 出口分配给 VLESS 节点？</summary><p>在完整主控打开「订阅入口 → 批量 SOCKS5 自动中转」，每行粘贴一个 <code>IP:端口:账号:密码</code>。检测并预览出口后，确认创建节点。可展开二维码复制链接或批量导出 TXT。</p></details>
     </section>
   </main>

@@ -22,17 +22,14 @@
     @save="saveDnsRuleModal"
   />
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.target" @confirm="confirmDelete" />
-  <div class="list-toolbar">
-    <div class="list-toolbar__actions">
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="showDnsModal(-1)">{{ $t('dns.add') }}</v-btn>
-      <v-btn color="primary" variant="outlined" prepend-icon="mdi-plus" @click="showDnsRuleModal(-1)">{{ $t('dns.rule.add') }}</v-btn>
-      <v-btn color="warning" :variant="unchanged ? 'outlined' : 'flat'" prepend-icon="mdi-content-save-outline" :loading="loading" :disabled="unchanged" @click="saveConfig">
-        {{ $t('actions.save') }}
-      </v-btn>
-      <span v-if="!unchanged" class="list-unsaved">{{ $t('list.unsaved') }}</span>
-    </div>
-    <v-text-field v-model="query" class="list-toolbar__search" :placeholder="$t('list.search')" prepend-inner-icon="mdi-magnify" clearable density="compact" hide-details />
-  </div>
+  <ListToolbar v-model="query">
+    <v-btn color="primary" prepend-icon="mdi-plus" @click="showDnsModal(-1)">{{ $t('dns.add') }}</v-btn>
+    <v-btn color="primary" variant="outlined" prepend-icon="mdi-plus" @click="showDnsRuleModal(-1)">{{ $t('dns.rule.add') }}</v-btn>
+    <v-btn color="warning" :variant="unchanged ? 'outlined' : 'flat'" prepend-icon="mdi-content-save-outline" :loading="loading" :disabled="unchanged" @click="saveConfig">
+      {{ $t('actions.save') }}
+    </v-btn>
+    <span v-if="!unchanged" class="list-unsaved">{{ $t('list.unsaved') }}</span>
+  </ListToolbar>
   <section class="list-panel">
     <header class="list-panel__head">{{ $t('pages.basics') }}</header>
     <div class="list-panel__body">
@@ -166,6 +163,7 @@
 </template>
 
 <script lang="ts" setup>
+import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import { computed, ref } from 'vue'
 import DnsVue from '@/layouts/modals/Dns.vue'

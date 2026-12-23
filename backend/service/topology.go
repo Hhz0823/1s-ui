@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,11 +9,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/core"
+	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/proxyprobe"
 )
 
 // These are projections, never raw agent reports, outbound options or relay exports.
@@ -39,6 +43,7 @@ type TopologyPath struct {
 	RTT         int64    `json:"rtt_ms,omitempty"`
 	EntryRTT    int64    `json:"entry_rtt_ms,omitempty"`
 	ExitRTT     int64    `json:"exit_rtt_ms,omitempty"`
+	ConnectMS   *int64   `json:"connect_ms,omitempty"`
 	At          int64    `json:"at,omitempty"`
 	Limit       int      `json:"limit,omitempty"`
 	Active      *int     `json:"active,omitempty"`
@@ -292,14 +297,15 @@ func (g *Topology) sdwan(s *SdwanState) {
 
 // Remote agents return only the fields used by the graph.
 type RelayBinding struct {
-	Pool     uint   `json:"pool"`
-	Name     string `json:"name"`
-	Inbound  uint   `json:"inbound"`
-	Protocol string `json:"protocol"`
-	Port     int    `json:"port"`
-	Exit     string `json:"exit"`
-	Failed   bool   `json:"failed"`
-	Active   *int   `json:"active,omitempty"`
+	Pool      uint   `json:"pool"`
+	Name      string `json:"name"`
+	Inbound   uint   `json:"inbound"`
+	Protocol  string `json:"protocol"`
+	Port      int    `json:"port"`
+	Exit      string `json:"exit"`
+	Failed    bool   `json:"failed"`
+	Active    *int   `json:"active,omitempty"`
+	ConnectMS *int64 `json:"connect_ms,omitempty"`
 }
 
 func relayBindings(pools []model.RelayPool, counts map[core.RouteTags]int) ([]RelayBinding, error) {
@@ -332,11 +338,137 @@ func (s *ConfigService) RelayTopology() ([]RelayBinding, error) {
 	if err != nil {
 		return nil, err
 	}
-	var counts map[core.RouteTags]int
-	if len(pools) > 0 {
-		counts = corePtr.RouteCounts()
+	db := database.GetDB()
+	var socks []model.Outbound
+	if err := db.Where("type = ?", "socks").Find(&socks).Error; err != nil {
+		return nil, err
 	}
-	return relayBindings(pools, counts)
+	if len(pools) == 0 && len(socks) == 0 {
+		return []RelayBinding{}, nil
+	}
+	counts := corePtr.RouteCounts()
+	rows, err := relayBindings(pools, counts)
+	if err != nil || len(socks) == 0 {
+		return rows, err
+	}
+	config, err := s.SettingService.GetConfig()
+	if err != nil {
+		return nil, err
+	}
+	var cfg struct {
+		Route struct{ Rules []map[string]any }
+	}
+	if err := json.Unmarshal([]byte(config), &cfg); err != nil {
+		return nil, err
+	}
+	var ins []model.Inbound
+	if err := db.Select("id", "tag", "type", "core_type", "options").Find(&ins).Error; err != nil {
+		return nil, err
+	}
+	return appendSocksRoutes(rows, cfg.Route.Rules, ins, socks, counts), nil
+}
+
+// Only project unconditional inbound -> SOCKS5 rules. A pool already owns
+// its generated rules. Pool ID zero is reserved for ordinary route bindings.
+func appendSocksRoutes(rows []RelayBinding, rules []map[string]any, ins []model.Inbound, socks []model.Outbound, counts map[core.RouteTags]int) []RelayBinding {
+	exits := make(map[string]string)
+	for _, out := range socks {
+		var o struct {
+			Server  string `json:"server"`
+			Port    int    `json:"server_port"`
+			Version string `json:"version"`
+			Detour  string `json:"detour"`
+		}
+		if json.Unmarshal(out.Options, &o) != nil || (o.Version != "" && o.Version != "5") || o.Detour != "" ||
+			validateUpstream(RelayUpstream{Server: o.Server, Port: o.Port}) != nil {
+			continue
+		}
+		exits[out.Tag] = net.JoinHostPort(strings.Trim(o.Server, "[]"), strconv.Itoa(o.Port))
+	}
+	seen := map[uint]bool{}
+	for _, r := range rows {
+		seen[r.Inbound] = true
+	}
+	byTag := map[string]model.Inbound{}
+	for _, in := range ins {
+		if in.RuntimeCore() == model.CoreTypeSingBox && !seen[in.Id] {
+			byTag[in.Tag] = in
+		}
+	}
+	for _, rule := range rules {
+		tag, _ := rule["outbound"].(string)
+		action, explicit := rule["action"]
+		if tag == "" || (explicit && action != "route") {
+			continue
+		}
+		unconditional := len(rule) == 2 && !explicit || len(rule) == 3 && explicit
+		for _, inbound := range relayRuleTargetInbounds(rule, byTag) {
+			// An earlier conditional or non-SOCKS route can split the traffic.
+			in, ok := byTag[inbound]
+			delete(byTag, inbound)
+			if !ok || !unconditional || exits[tag] == "" {
+				continue
+			}
+			row := RelayBinding{Name: in.Tag, Inbound: in.Id, Protocol: in.Type, Port: relayListenPort(in), Exit: exits[tag]}
+			if row.Port < 1 {
+				continue
+			}
+			if counts != nil {
+				count := counts[core.RouteTags{Inbound: in.Tag, Outbound: tag}]
+				row.Active = &count
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+// Only an explicit remote snapshot probes the relay's own configured exits.
+// Never dial addresses supplied by the controller or during dashboard polling.
+func (s *ConfigService) ProbeRelayTopology(ctx context.Context, structured bool) ([]RelayBinding, error) {
+	rows, err := s.RelayTopology()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	times := map[string]*int64{}
+	slots := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+schedule:
+	for _, row := range rows {
+		if times[row.Exit] != nil {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			break schedule
+		case slots <- struct{}{}:
+		}
+		ms := new(int64)
+		times[row.Exit] = ms
+		wg.Go(func() {
+			defer func() { <-slots }()
+			// Zero denotes a failed connection. Missing means no measurement.
+			if elapsed, err := proxyprobe.ConnectTime(ctx, row.Exit); err == nil {
+				*ms = elapsed
+			}
+		})
+	}
+	wg.Wait()
+	for i := range rows {
+		r := &rows[i]
+		r.ConnectMS = times[r.Exit]
+		// v1.8.5 controllers only render the exit label and discard new fields.
+		if !structured && r.ConnectMS != nil {
+			if *r.ConnectMS > 0 {
+				r.Exit += fmt.Sprintf(" · TCP %d ms", *r.ConnectMS)
+			} else {
+				r.Exit += " · TCP ×"
+			}
+		}
+	}
+	return rows, nil
 }
 
 func (g *Topology) relays(server string, rows []RelayBinding) {
@@ -346,10 +478,11 @@ func (g *Topology) relays(server string, rows []RelayBinding) {
 		g.Nodes[entry] = TopologyNode{Kind: "entry", Label: fmt.Sprintf("%s · %d", strings.ToUpper(r.Protocol), r.Port), Protocol: r.Protocol}
 		g.Nodes[exit] = TopologyNode{Kind: "exit", Label: r.Exit, Protocol: "SOCKS5"}
 		p := TopologyPath{ID: scope, Kind: "pool", Group: r.Name, Nodes: []string{entry, server, exit}, State: "configured", EntryActive: r.Active}
-		if r.Active != nil {
+		p.ConnectMS = r.ConnectMS
+		if r.Active != nil || r.ConnectMS != nil {
 			p.At = g.SampledAt
 		}
-		if r.Failed {
+		if r.Failed || r.ConnectMS != nil && *r.ConnectMS == 0 {
 			p.State = "failed"
 		}
 		g.add(p)
@@ -369,7 +502,7 @@ func (s *SdwanService) RemoteTopology(id uint, actor string) (*Topology, error) 
 	}
 	var rows []RelayBinding
 	if slices.Contains(n.Report.Panel.Capabilities, agent.CapabilityTopology) {
-		reply, err := s.dispatch(id, agent.RPCMethodRelayTopology, struct{}{}, actor)
+		reply, err := s.dispatch(id, agent.RPCMethodRelayTopology, map[string]bool{"connect_ms": true}, actor)
 		if err != nil {
 			return nil, err
 		}

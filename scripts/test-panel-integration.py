@@ -35,6 +35,9 @@ def run(binary, dist, tmp):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SUI_")}
     env.update(SUI_DB_FOLDER=str(tmp), SUI_CONTROL_SOCKET=str(tmp / "control.sock"),
                SUI_FRONTEND_DIR=str(dist), SUI_API_LISTEN="127.0.0.1", SUI_API_PORT=str(panel), SUI_SKIP_CORE="true")
+    hy = os.environ.get("PANEL_TEST_HYSTERIA")
+    if hy:
+        env["SUI_HYSTERIA_PATH"] = str(Path(hy).resolve())
     xray = os.environ.get("PANEL_TEST_XRAY")
     if xray:
         env.update(SUI_XRAY_PATH=str(Path(xray).resolve()), SUI_XRAY_CONFIG=str(tmp / "xray.json"), SUI_SKIP_CORE="false")
@@ -125,6 +128,14 @@ def run(binary, dist, tmp):
             assert save(b, y, 409)["conflict"]
             assert api(b, "config")["config"]["log"]["level"] == "warn"
             api(a, "save", {"object": "config", "action": "set", "data": "{}"}, status=400)
+            snap = api(a, "settings?snapshot=1")
+            assert snap["settings"]["nodeCore.hysteria2"] == "hysteria2"
+            ack = api(a, "save", {"object": "settings", "action": "set", "expected_revision": snap["revision"],
+                                  "data": json.dumps({"nodeCore.vmess": "xray"})})
+            assert ack["saved"] and ack["settings"]["nodeCore.vmess"] == "xray"
+            assert api(b, "load")["nodeCores"]["vmess"] == "xray"
+            assert api(b, "settings?snapshot=1")["settings"]["nodeCore.vmess"] == "xray"
+            print("PASS: protocol core preferences persist across administrator sessions")
             # An unwritable marker after commit is a saved change with an actionable warning.
             (tmp / ".frontend_apply_required").mkdir(exist_ok=True)
             snap = api(a, "settings?snapshot=1")
@@ -138,6 +149,16 @@ def run(binary, dist, tmp):
             saved = api(a, "inbounds?id=" + str(node["id"]))["inbounds"][0]
             assert (saved["listen"], saved["tcp_keep_alive"]) == ("127.0.0.1", "45s")
             api(a, "restartSb", {})
+            if hy:
+                with socket.socket(type=socket.SOCK_DGRAM) as udp:
+                    udp.bind(("127.0.0.1", 0))
+                    hyport = udp.getsockname()[1]
+                item = api(a, "inbounds/quick-add", body={"protocol": "hysteria2", "count": 1, "port": hyport,
+                           "public_host": "127.0.0.1", "advanced": {"listen": "127.0.0.1", "bbr_profile": "standard"}})["created"][0]
+                assert item["link"].startswith("hysteria2://")
+                assert api(a, "status?r=xry")["hy2"]["active"] == 1
+                assert api(a, "inbounds?id=" + str(item["id"]))["inbounds"][0]["core_type"] == "hysteria2"
+                print("PASS: official Hysteria 2 quick add, share link and process health")
             inventory = api(a, "network-center/node", body=dict(target=0, action="inventory"))
             assert any(r.get("tag") == saved["tag"] and r["port"] == proxy and
                        r["protocol"] == "mixed" and r["evidence"] == "listening" for r in inventory)
@@ -207,6 +228,6 @@ def run(binary, dist, tmp):
 
 if __name__ == "__main__":
     binary, dist = map(lambda p: Path(p).resolve(), sys.argv[1:])
-    assert sum(".ops-brand-mark{" in p.read_text() for p in (dist / "assets").glob("*.css")) == 1, "duplicated/missing global theme"
+    assert sum(p.read_text().count("--ui-accent:") for p in (dist / "assets").glob("*.css")) == 1, "duplicated/missing global theme"
     with tempfile.TemporaryDirectory(prefix="panel-ci-") as tmp:
         run(binary, dist, Path(tmp))

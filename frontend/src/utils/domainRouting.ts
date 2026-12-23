@@ -1,5 +1,5 @@
 export type DomainEntry = {domain:string;port:number;landing:number|null;relays:number[]}
-export type DomainConfig = {enabled:boolean;ns:string;limit:number;routes:DomainEntry[]|null}
+export type DomainConfig = {revision?:number;enabled:boolean;ns:string;limit:number;routes:DomainEntry[]|null}
 export type DomainPath = {node:number;ip?:string;rtt_ms:number;entry_rtt_ms:number;exit_rtt_ms:number;active:number;at:number;error?:string}
 export type DomainState = {listening:boolean;config:DomainConfig;paths:Record<string,DomainPath[]>;answers?:Record<string,number[]>;sampled_at?:number;error?:string}
 export const normalizeDomain = (s:string) => s.trim().toLowerCase().replace(/\.$/, '')

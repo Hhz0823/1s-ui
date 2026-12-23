@@ -33,6 +33,8 @@ const Data = defineStore('Data', {
     lastLoad: 0,
     revision: null as number | null,
     saveWarning: "",
+    lastSaveConflict: false,
+    nodeCores: {} as Record<string,string>,
     reloadItems: localStorage.getItem("reloadItems")?.split(',')?? <string[]>[],
     subURI: "",
     enableTraffic: false,
@@ -154,6 +156,12 @@ const Data = defineStore('Data', {
       if (data.hostRequirements) this.hostRequirements = data.hostRequirements
       if (Object.hasOwn(data, 'subURI')) this.subURI = data.subURI ?? ''
       if (Object.hasOwn(data, 'enableTraffic')) this.enableTraffic = data.enableTraffic
+      if (data.nodeCores) this.nodeCores = data.nodeCores
+      if (data.settings) {
+        for (const [key, value] of Object.entries(data.settings)) {
+          if (key.startsWith('nodeCore.') && typeof value === 'string') this.nodeCores[key.slice('nodeCore.'.length)] = value
+        }
+      }
       if (data.config) this.config = data.config
       if (Object.hasOwn(data, 'clients')) this.clients = data.clients ?? []
       if (Object.hasOwn(data, 'inbounds')) this.inbounds = data.inbounds ?? []
@@ -180,6 +188,7 @@ const Data = defineStore('Data', {
     },
     async save (object: string, action: string, data: any, initUsers?: number[], draftRevision?: number | null): Promise<boolean> {
       const expected = draftRevision === undefined ? this.revision : draftRevision
+      this.lastSaveConflict = false
       let postData = {
         expected_revision: expected,
         object: object,
@@ -188,19 +197,22 @@ const Data = defineStore('Data', {
         initUsers: initUsers?.join(',') ?? undefined
       }
       const msg = await HttpUtils.post('api/save', postData)
+      this.lastSaveConflict = Boolean(msg.obj?.conflict)
       if (msg.obj?.conflict) await this.loadData()
       if (msg.success) {
         const warning = msg.obj?.apply_error || msg.obj?.refresh_error
         if (warning) {
           this.saveWarning = i18n.global.t(msg.obj.apply_error ? 'review.applyFailed' : 'review.refreshFailed') + ' · ' + warning
           push.warning({ message: this.saveWarning })
+        } else {
+          this.saveWarning = ""
+          const objectName = ['tls', 'config', 'settings'].includes(object) ? object : object.substring(0, object.length - 1)
+          push.success({
+            title: i18n.global.t('success'),
+            duration: 5000,
+            message: i18n.global.t('actions.' + action) + " " + i18n.global.t(object === 'settings' ? 'pages.settings' : 'objects.' + objectName)
+          })
         }
-        const objectName = ['tls', 'config', 'settings'].includes(object) ? object : object.substring(0, object.length - 1)
-        if (!warning) push.success({
-          title: i18n.global.t('success'),
-          duration: 5000,
-          message: i18n.global.t('actions.' + action) + " " + i18n.global.t(object === 'settings' ? 'pages.settings' : 'objects.' + objectName)
-        })
         if (!msg.obj?.refresh_error && this.revision === expected) this.setNewData(msg.obj)
         else { await this.loadData() }
       }

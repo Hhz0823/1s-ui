@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -243,6 +244,9 @@ func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*mod
 			if !ok {
 				continue
 			}
+			if inbound.RuntimeCore() == model.CoreTypeHysteria && clientHysteria2Password(client.Config) == "" {
+				continue
+			}
 			newLinks := util.LinkGenerator(client.Config, inbound, hostname, client.Remark)
 			for _, newLink := range newLinks {
 				newClientLinks = append(newClientLinks, map[string]string{
@@ -270,7 +274,21 @@ func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*mod
 }
 
 func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, inboundId uint, hostname string) error {
-	clientIds := strings.Split(initIds, ",")
+	initIds = strings.TrimSpace(initIds)
+	if initIds == "" {
+		return nil
+	}
+	rawIds := strings.Split(initIds, ",")
+	clientIds := make([]string, 0, len(rawIds))
+	for _, id := range rawIds {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			clientIds = append(clientIds, id)
+		}
+	}
+	if len(clientIds) == 0 {
+		return nil
+	}
 	var clients []model.Client
 	err := tx.Model(model.Client{}).Where("id in ?", clientIds).Find(&clients).Error
 	if err != nil {
@@ -281,11 +299,17 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 	if err != nil {
 		return err
 	}
+	isOfficialHy := inbound.RuntimeCore() == model.CoreTypeHysteria
 	for _, client := range clients {
+		if isOfficialHy && clientHysteria2Password(client.Config) == "" {
+			continue
+		}
 		// Add inbounds
 		var clientInbounds []uint
 		json.Unmarshal(client.Inbounds, &clientInbounds)
-		clientInbounds = append(clientInbounds, inboundId)
+		if !slices.Contains(clientInbounds, inboundId) {
+			clientInbounds = append(clientInbounds, inboundId)
+		}
 		client.Inbounds, err = json.MarshalIndent(clientInbounds, "", "  ")
 		if err != nil {
 			return err
@@ -385,7 +409,10 @@ func (s *ClientService) UpdateLinksByInboundChange(tx *gorm.DB, inbounds *[]mode
 		for _, client := range clients {
 			var clientLinks, newClientLinks []map[string]string
 			json.Unmarshal(client.Links, &clientLinks)
-			newLinks := util.LinkGenerator(client.Config, &inbound, hostname, client.Remark)
+			var newLinks []string
+			if inbound.RuntimeCore() != model.CoreTypeHysteria || clientHysteria2Password(client.Config) != "" {
+				newLinks = util.LinkGenerator(client.Config, &inbound, hostname, client.Remark)
+			}
 			for _, newLink := range newLinks {
 				newClientLinks = append(newClientLinks, map[string]string{
 					"remark": inbound.Tag,
@@ -594,6 +621,14 @@ func (s *ClientService) ResetAllClientsTraffic() error {
 	}
 
 	return nil
+}
+
+func clientHysteria2Password(raw json.RawMessage) string {
+	var cfg struct{ Hysteria2 struct{ Password string } }
+	if json.Unmarshal(raw, &cfg) != nil {
+		return ""
+	}
+	return cfg.Hysteria2.Password
 }
 
 func setConfigIdentity(client *model.Client) error {

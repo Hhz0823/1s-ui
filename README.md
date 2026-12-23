@@ -1,16 +1,33 @@
 # 1S-UI
 
-1S-UI 是面向多台 VPS 的代理与 SD-WAN 管理面板，基于 [S-UI](https://github.com/alireza0/s-ui) 开发。你可以在同一个网页里绑定服务器、选择落地出口、创建节点，并查看每台中转的延迟与负载。支持 sing-box 和 Xray-core，Linux 面板直接提供网页与 API，无需安装 Nginx。
+**用一个面板监控多台服务器，批量创建代理节点，管理固定落地和中转线路。**
 
-[项目介绍页](https://hhz0823.github.io/1s-ui/) · [下载 v1.8.6](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.6) · [安装与升级](#安装) · [更新日志](CHANGELOG.md) · [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
+1S-UI 是基于 [S-UI](https://github.com/alireza0/s-ui) 开发的开源自托管面板。单台 VPS 可以直接创建节点，多台服务器可以由主控统一管理。Linux 面板自带 Web 服务，无需 Nginx。
+
+[项目主页](https://hhz0823.github.io/1s-ui/) · [下载 v1.8.7](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.7) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
+
+[English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
 
 ## 简介
 
-**给用户一个固定落地。** 在「域名选路」为入口域名选择落地和候选中转。主控测量经过中转和落地的整条路径，在可用且未满载的中转中优先返回耗时最低者。客户端直连中转，主控承担 DNS、管理和探测流量。DNS 缓存与客户端重连决定切换何时生效。[配置入口域名](docs/sdwan-domain-routing.md)
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 查看服务器状态 | 在「服务器监控」接入子服务器，查看在线状态、资源占用、延迟和流量。可直接打开远程入站编辑器。[接入指南](#纳管服务器和设备) |
+| 为不同协议选择内核 | 在「设置 → 内核类型」为 8 种协议指定默认内核。常规入站支持 sing-box 与 Xray-core，新建 HY2 默认优先使用官方 Hysteria 2。[内核与适用范围](docs/hysteria2-runtime.md) |
+| 将 SOCKS5 批量转成 VLESS | 在完整主控的「订阅入口 → 批量 SOCKS5 自动中转」逐行粘贴 `IP:端口:账号:密码`。预览后按行创建节点，每条绑定自己的出口，最多 32 条。[配置固定落地](docs/sd-wan.md) |
+| 让客户端直连中转 | 在「域名选路」指定落地和候选中转。主控负责 DNS、管理和探测，业务流量从客户端直接到中转。切换时间受 DNS 缓存和客户端重连影响。[域名选路指南](docs/sdwan-domain-routing.md) |
 
-**把已有 SOCKS5 出口交付为 VLESS 节点。** 在完整主控的「订阅入口 → 批量 SOCKS5 自动中转」按每行一个 `IP:端口:账号:密码` 粘贴，检测并预览后确认创建。每个节点使用主控地址，固定到对应的 SOCKS5 出口，主控最多绑定 32 条。可展开节点二维码，扫码导入或点击复制链接。若要直接连接 SOCKS5，可在「落地出站 → 高级导入 → 旧版直连映射」中创建，每批最多 100 条。
+**主控转发与域名选路的区别**　使用主控地址的 VLESS 入口会经过主控转发。主控根据全程延迟和剩余容量为新连接选择中转。某条中转故障时，后续连接优先走备用线路，固定落地保持不变。全部中转不可用或满载时，绑定入口拒绝新连接。
 
-**集中运维服务器。** 主控通过一次性配对命令接入子服务器。管理员可以远程编辑入站、按协议配置传输和 TLS、查看流量及在线状态。家中的 Linux、飞牛 NAS 和 OpenWrt 设备也可作为代理客户端，由面板或安卓 App 管理。[设备接入](#纳管服务器和设备) · [OpenWrt 指南](docs/openwrt-lite.md)
+## v1.8.7 新功能
+
+在「设置 → 内核类型」保存常用选择，创建节点时仍可为本次操作单独改选。下图的示例将 VLESS 交给 Xray-core，将 Hysteria2 交给官方内核。修改偏好不会迁移已有节点。
+
+![1S-UI 为八种协议选择新建节点的默认内核](docs/screenshots/node-cores-light.png)
+
+- **只重试未完成的节点**　如果一键创建在中途失败，已创建的节点和分享链接会保留。处理冲突后，点击「重试剩余」即可继续。
+- **独立恢复**　订阅端口冲突时仍可登录后台。单个官方 HY2 监听启动失败时，其他节点继续运行。到「系统概况与双内核」查看原因。
+- **升级前注意**　官方 HY2 每个监听使用一个进程，通过本机直接出站。需要固定落地或 sing-box 分流时，请继续使用相应的 sing-box 入站。[完整发布说明](.github/release-notes/v1.8.7.md)
 
 ## 截图
 
@@ -55,7 +72,7 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-下载与架构匹配的单文件安装器后执行 `sudo bash 1s-ui-linux-amd64.run`。要绑定子服务器，可追加 `--join '一次性配对地址'`。也可以把分拆的安装资料放在同一目录，执行 `sudo bash ./install.sh --bundle .`。面板与 Agent 复用一份可执行文件；支持 xz 时优先下载压缩版，并验证发布清单。仅监控的机器使用独立 Agent 小包。Xray 首次安装仍需下载官方压缩包和摘要。
+下载与架构匹配的单文件安装器后执行 `sudo bash 1s-ui-linux-amd64.run`。要绑定子服务器，可追加 `--join '一次性配对地址'`。也可以把分拆的安装资料放在同一目录，执行 `sudo bash ./install.sh --bundle .`。面板与 Agent 复用一份可执行文件；支持 xz 时优先下载压缩版，并验证发布清单。仅监控的机器使用独立 Agent 小包。首次安装 Xray-core 和官方 Hysteria 2 时仍需联网下载对应组件和校验文件。
 
 - 新装默认面向统一管理，运行 sing-box 和 Xray。绑定子服务器使用主控生成的 `--connect` 命令；`--client` 可显式安装客户端。升级保留已有 Xray 禁用设置。未经选择不安装反代。
 - 在 **中转服务器 → 添加子服务器** 填写名称和子服务器可达的主控地址，复制一次性命令到子服务器执行。待上线后返回中转页，选择 **加入组网**。已有面板也可以粘贴一次性连接地址。
@@ -70,8 +87,8 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
-- 在命令末尾加上版本号（例如 `v1.8.6`）可以安装指定版本。
-- 安装内容包括原生 Web、sing-box、Xray-core 和 Agent。支持 Xray 的 Linux 架构默认同时运行双内核，Agent 绑定后启动。
+- 在命令末尾加上版本号（例如 `v1.8.7`）可以安装指定版本。
+- 完整安装包含原生 Web、sing-box 和 Agent。支持的 Linux 架构默认同时运行 sing-box 和 Xray-core。官方 Hysteria 2 按入站启动，可用 `--no-hy2` 跳过安装。Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
 
@@ -121,6 +138,8 @@ s-ui uninstall  # 卸载
 
 ### 更新
 
+升级前请备份 `/usr/local/s-ui/db` 和自定义证书。建议先升级主控，再逐台升级子服务器及 Agent。首次启用官方 HY2 时请确认目标机已安装 `hysteria`，详见[安装与检查](docs/hysteria2-runtime.md#安装与检查)。
+
 - **面板内**：在 **设置 → 前端与后端 → 版本更新** 检查新版本，点 **更新到最新版本**（Linux、systemd、安装在 `/usr/local/s-ui` 时可用）。更新器只下载当前架构的 Release 包，校验新程序后原子替换并重启；数据库、入站、证书和 Xray-core 都会保留，网页界面一起更新。
 - **命令行**：重新运行安装命令，数据同样保留。v1.6.3 及更早版本自带的 `s-ui update` 会下载过时的安装脚本，请改用安装命令。
 - **下载线路**：在 **设置 → 前端与后端 → 下载线路** 选择，默认自动切换。服务器连不上 api.github.com 时，更新和 Xray-core 安装会改走 github.com 或加速镜像：Xray-core 按官方或面板内置的 SHA256 校验；面板更新包在拿不到 GitHub 的校验值时，只从 GitHub 或你在 **GitHub 加速地址** 里填写的地址下载。
@@ -151,14 +170,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.6'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.7'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.6'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.7'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -179,7 +198,7 @@ wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/ma
 
 ### 一键创建节点
 
-**入站管理 → 一键添加节点** 一次创建 1–100 条节点，端口、标签、用户、证书、REALITY 密钥和分享链接一次生成；主控在服务器详情点 **管理入站**，可以用同样的方式给子服务器建节点。VLESS 有六种模式，选择只有 Xray-core 支持的模式时会自动改用 Xray-core：
+**订阅入口 → 一键添加节点** 一次创建 1–100 条节点，端口、标签、用户、证书、REALITY 密钥和分享链接一次生成；主控在服务器详情点 **管理入站**，可以用同样的方式给子服务器建节点。VLESS 有六种模式，选择只有 Xray-core 支持的模式时会自动改用 Xray-core：
 
 | 模式 | 内核 | v2rayN | v2rayNG | 小火箭（Shadowrocket） | Anywhere | PassWall / PassWall 2 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -254,7 +273,7 @@ App 有三个标签：
 
 ## OpenWrt 软路由
 
-OpenWrt 版是给软路由和小内存设备的单进程精简版：面板、sing-box、Agent 和网页界面在同一个进程里，约 50 MB 内存，Go 堆上限为内存的四分之一（48–256 MiB），保留双内核 内核。
+OpenWrt 版是给软路由和小内存设备的单进程精简版：面板、sing-box、Agent 和网页界面在同一个进程里，约 50 MB 内存，Go 堆上限为内存的四分之一（48–256 MiB），仅运行 sing-box。
 
 - 和 PassWall 一样当透明代理用：订阅、测速、自动选择、三种分流模式、防污染 DNS（经 dnsmasq），透明代理整个局域网。
 - 作为主控的检测点，节点监测和测速从家里的网络发起。
@@ -378,13 +397,15 @@ install-openwrt.sh  OpenWrt 安装
 
 ## 更新日志
 
-v1.8.6 支持批量创建固定落地的自动中转 VLESS 节点、查看各协议延迟和下游 SOCKS5 状态，并记录中转到期时间与月度流量。[版本说明](.github/release-notes/v1.8.6.md) · [历次更新](CHANGELOG.md)
+v1.8.7 新增官方 Hysteria 2、按协议选择内核、批量续建和中转故障避让。[版本说明](.github/release-notes/v1.8.7.md) · [历次更新](CHANGELOG.md)
 
 ---
 
 ## English
 
-1S-UI manages sing-box and Xray-core nodes across multiple servers. Assign a fixed exit to an entry domain and the controller returns a healthy relay based on measured path time and capacity. Clients connect directly to that relay. When a relay becomes unavailable, clients can pick up the new route on their next DNS lookup and reconnect.
+1S-UI is a self-hosted dashboard for monitoring servers, provisioning proxy nodes and managing SD-WAN routes. Set a preferred core for each of eight protocols. New HY2 nodes default to the official Hysteria 2 server when available. You can also choose sing-box or Xray-core. Official HY2 listeners use direct egress on their host. [Core selection guide](docs/hysteria2-runtime.md)
+
+Assign a fixed exit to an entry domain and the controller returns a healthy relay based on measured path time and capacity. Clients connect directly to that relay. When a relay becomes unavailable, clients can pick up the new route on their next DNS lookup and reconnect.
 
 On a full controller, open **Subscription entries → Batch SOCKS5 auto-relay**. Paste one `IP:port:username:password` per line, preview the exits and confirm creation. Each VLESS link uses the controller address and stays bound to its SOCKS5 exit. The controller chooses an available relay for new connections. For direct connections to SOCKS5, use **Exit outbounds → Advanced import → Legacy direct mapping**.
 
@@ -396,7 +417,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.6` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.7` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 
@@ -422,7 +443,7 @@ To add a VPS, click **Server Monitor → Add child server** on the controller, w
 | Home client (fnOS NAS, Linux) | Same as a managed child | Plus the proxy client |
 | OpenWrt router | 256MB RAM recommended | One process of about 50 MB |
 
-Linux servers run both cores concurrently by default. Use `--singbox-only` for a single-core installation.
+Linux servers run sing-box and Xray-core concurrently by default on supported architectures. The official Hysteria 2 server starts on demand for each configured listener. Use `--no-hy2` to skip its installation or `--singbox-only` for a single-core installation.
 
 ## 日本語
 

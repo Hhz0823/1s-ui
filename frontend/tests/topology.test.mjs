@@ -40,6 +40,11 @@ test('on-demand relay snapshots stop indicating active traffic when stale',()=>{
   const row=topologyRows(source,remote,61).rows[0]
   assert.equal(row.entry_active,undefined)
   assert.equal(row.state,'stale')
+  const [path]=remote.r1.paths
+  delete path.entry_active
+  path.connect_ms=46
+  assert.equal(topologyRows(source,remote,60).rows[0].connect_ms,46)
+  assert.equal(topologyRows(source,remote,61).rows[0].connect_ms,undefined)
 })
 
 test('monitor links focus only a server in the current graph',()=>{

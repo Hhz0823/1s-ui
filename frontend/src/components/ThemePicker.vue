@@ -1,12 +1,12 @@
 <template>
   <div class="theme-picker" :class="{ 'theme-picker--compact': compact }">
-    <div v-if="compact" class="appearance-quick" role="group" :aria-label="$t('ops.appearance')">
+    <div class="appearance-quick" role="group" :aria-label="$t('ops.appearance')">
       <button v-for="choice in quickModes" :key="choice.name" :data-theme="choice.name" type="button" :aria-pressed="active === choice.name" @click="choose(choice.name)">
         <v-icon :icon="choice.icon" size="19"/>{{ $t(choice.label) }}
       </button>
     </div>
-    <v-btn v-if="compact && allowPresets" variant="text" block class="mt-2" :aria-expanded="expanded" @click="expanded=!expanded">{{ $t('setting.themeMore') }}</v-btn>
-    <template v-for="group in (compact && !expanded ? [] : groups)" :key="group.key">
+    <v-btn v-if="allowPresets" variant="text" block class="mt-2" :append-icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" :aria-expanded="expanded" @click="expanded=!expanded">{{ $t('setting.themeMore') }}</v-btn>
+    <template v-for="group in (allowPresets && expanded ? groups : [])" :key="group.key">
       <div class="theme-picker__label">{{ $t(group.label) }}</div>
       <div class="theme-picker__grid">
         <button
@@ -27,7 +27,7 @@
             </span>
           </span>
           <span class="theme-tile__name">
-            <v-icon :icon="th.value === systemTheme ? 'mdi-laptop' : th.icon" size="14" />
+            <v-icon :icon="th.icon" size="14" />
             <span>{{ $t('theme.' + th.value) }}</span>
           </span>
           <v-icon v-if="active === th.value" class="theme-tile__check" icon="mdi-check-circle" size="16" />
@@ -40,10 +40,9 @@
 <script lang="ts" setup>
 import { computed, ref } from 'vue'
 import { useTheme } from 'vuetify'
-import { appearance, resolveTheme, setAppearance, systemTheme, themeChoices, themeSwatch } from '@/plugins/themes'
+import { appearance, setAppearance, systemTheme, themeChoices, themeSwatch } from '@/plugins/themes'
 
 defineProps<{ compact?: boolean; allowPresets?:boolean }>()
-const expanded = ref(false)
 
 const theme = useTheme()
 const active = computed(() => appearance.theme)
@@ -54,34 +53,21 @@ const quickModes = [
   {name:'opsDark', label:'theme.dark', icon:'mdi-moon-waning-crescent'},
   {name:'orbit', label:'theme.orbit', icon:'mdi-orbit'},
 ]
+const extraThemes = themeChoices.filter(t => !quickModes.some(q => q.name === t.value))
+const expanded = ref(extraThemes.some(t => t.value === active.value))
 const groups = [
-  { key: 'light', label: 'setting.themeLightGroup', items: themeChoices.filter(t => !t.dark) },
-  { key: 'dark', label: 'setting.themeDarkGroup', items: themeChoices.filter(t => t.dark) },
-  { key: 'auto', label: 'setting.themeAutoGroup', items: [{ value: systemTheme, icon: 'mdi-laptop', dark: false }] },
+  { key: 'light', label: 'setting.themeLightGroup', items: extraThemes.filter(t => !t.dark) },
+  { key: 'dark', label: 'setting.themeDarkGroup', items: extraThemes.filter(t => t.dark) },
 ]
 
 const previewStyle = (name: string) => {
-  if (name !== systemTheme) {
-    const c = themeSwatch(theme, name)
-    return {
-      '--tile-bg': c.background,
-      '--tile-surface': c.surface,
-      '--tile-primary': c.primary,
-      '--tile-secondary': c.secondary,
-      '--tile-ink': c.ink,
-    }
-  }
-  // Half light, half dark: the two themes "system" switches between.
-  const light = themeSwatch(theme, appearance.themeLight)
-  const dark = themeSwatch(theme, appearance.themeDark)
-  const now = themeSwatch(theme, resolveTheme(systemTheme))
+  const c = themeSwatch(theme, name)
   return {
-    '--tile-bg': `linear-gradient(135deg, ${light.background} 50%, ${dark.background} 50%)`,
-    '--tile-bar': 'transparent',
-    '--tile-surface': now.surface,
-    '--tile-primary': now.primary,
-    '--tile-secondary': now.secondary,
-    '--tile-ink': now.ink,
+    '--tile-bg': c.background,
+    '--tile-surface': c.surface,
+    '--tile-primary': c.primary,
+    '--tile-secondary': c.secondary,
+    '--tile-ink': c.ink,
   }
 }
 
@@ -158,7 +144,7 @@ const choose = (name: string) => setAppearance('theme', name)
   position: absolute;
   inset: 0 auto 0 0;
   width: 18%;
-  background: var(--tile-bar, var(--tile-surface));
+  background: var(--tile-surface);
   border-inline-end: 1px solid rgba(128, 128, 128, 0.18);
 }
 

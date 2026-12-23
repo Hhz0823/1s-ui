@@ -496,3 +496,53 @@ func TestSdwanOptimizeUpgradesTunesAndRemeasures(t *testing.T) {
 		t.Fatalf("state does not expose the latest job: %#v (%v)", state, err)
 	}
 }
+
+func TestSplitPreflightAndRollback(t *testing.T) {
+	if !core.NaiveOutboundSupported || !sdwanHysteria2Supported {
+		t.Skip("split build required")
+	}
+	setupQuickAddTest(t)
+	if _, err := (&SettingService{}).SetControllerMode(true); err != nil {
+		t.Fatal(err)
+	}
+	setSdwanJobForTest(t, nil)
+	outbound := json.RawMessage(`{"type":"shadowsocks","server":"198.51.100.61","server_port":8388,"method":"2022-blake3-aes-128-gcm","password":"AAAAAAAAAAAAAAAAAAAAAA==:AAAAAAAAAAAAAAAAAAAAAA=="}`)
+	response := SdwanProvisionResponse{Server: "198.51.100.61", Uplinks: []SdwanUplink{{Protocol: SdwanProtocolShadowsocks, Port: 8388, Outbound: outbound}}}
+
+	for _, id := range []uint{1, 2} {
+		if err := saveSdwanMemberUplinks(id, response); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls []uint
+	online := false
+	s := SdwanService{restartCore: func() error { return nil }, getNode: func(id uint) (*AgentNodeView, error) {
+		n := &AgentNodeView{Id: id, PublicHost: "198.51.100.61", Managed: true, Online: id == 1 || online}
+		n.Report.Panel.Capabilities = []string{agent.CapabilitySdwanV2, agent.CapabilitySdwanHysteria2, agent.CapabilitySdwanNaive}
+		return n, nil
+	}, rpc: func(id uint, method string, input any, actor string) (*agent.RPCResponse, error) {
+		calls = append(calls, id)
+		data := response
+		if slices.Contains(input.(SdwanProvisionRequest).Protocols, SdwanProtocolNaive) {
+			if id == 2 {
+				return nil, errors.New("test timeout")
+			}
+			data.Uplinks = []SdwanUplink{{Protocol: SdwanProtocolNaive}, {Protocol: SdwanProtocolHysteria2}}
+		}
+		b, _ := json.Marshal(data)
+		return &agent.RPCResponse{Payload: b}, nil
+	}}
+	cfg := defaultSdwanSettings()
+	cfg.Mode = SdwanModeSplit
+	if _, err := s.SaveSdwanSettings(cfg, "tester"); err == nil || len(calls) != 0 {
+		t.Fatalf("preflight made calls %v (%v)", calls, err)
+	}
+	online = true
+	if _, err := s.SaveSdwanSettings(cfg, "tester"); err == nil || !strings.Contains(err.Error(), "test timeout") || strings.Contains(err.Error(), "rollback failed") || !slices.Equal(calls, []uint{1, 2, 1, 2}) {
+		t.Fatalf("expected both peers to roll back: %v, %v", calls, err)
+	}
+	stored, err := loadSdwanSettings(database.GetDB())
+	if err != nil || stored.Mode == SdwanModeSplit || stored.Revision != cfg.Revision {
+		t.Fatalf("partial commit: %v", err)
+	}
+}

@@ -7,12 +7,16 @@
         {{ t('topo.nodeQr') }}
       </v-card-title>
       <v-card-text class="text-center">
-        <div class="font-weight-bold text-wrap text-break" dir="auto">{{ tag }}</div>
+        <v-select v-if="items.length>1" v-model="index" :items="items.map((i,value)=>({title:i.name||i.tag,value}))" :label="t('topo.nodeQr')" hide-details class="mb-3" />
+        <div class="font-weight-bold text-wrap text-break" dir="auto">{{ current.tag }}</div>
         <v-progress-circular v-if="loading" indeterminate color="primary" class="my-6" />
-        <v-alert v-else-if="!link" type="warning" variant="tonal" class="mt-4">{{ t('topo.qrMissing') }}</v-alert>
+        <v-alert v-else-if="!link" type="warning" variant="tonal" class="mt-4">
+          {{ t('topo.qrMissing') }}
+          <v-btn v-if="current.user" size="small" variant="text" @click="retry++">{{ t('topo.retryLinks') }}</v-btn>
+        </v-alert>
         <template v-else>
-          <div class="text-medium-emphasis text-body-2 text-break mb-3" dir="ltr">VLESS · {{ address }}</div>
-          <button v-if="fits" class="entry-qr" type="button" :aria-label="t('topo.autoCopy')+' · '+tag" @click="copy">
+          <div class="text-medium-emphasis text-body-2 text-break mb-3" dir="ltr">{{ address }}</div>
+          <button v-if="fits" class="entry-qr" type="button" :aria-label="t('topo.autoCopy')+' · '+current.tag" @click="copy">
             <QrcodeVue render-as="svg" :value="link" :margin="4" level="M" :size="288" />
           </button>
           <div class="mt-2 text-body-2" aria-live="polite">
@@ -35,30 +39,44 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, ref} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import QrcodeVue from 'qrcode.vue'
 import Data from '@/store/modules/data'
-import {entryLink} from '@/utils/autoVless'
 import {copyText} from '@/utils/clipboard'
 
-const props = defineProps<{user: number, entry: number, tag: string}>()
+const props = defineProps<{items:{user?:number,entry?:number,tag:string,name?:string,link?:string}[]}>()
+const index=ref(0), retry=ref(0)
+const current=computed(()=>props.items[index.value])
 const emit = defineEmits<{close: []}>()
 const {t} = useI18n()
 const loading = ref(true), copied = ref(false), manual = ref(false)
 const link = ref('')
-const address = computed(() => link.value && new URL(link.value).host)
+const address = computed(() => {
+  try {
+    const url = new URL(link.value)
+    const protocol=url.protocol.slice(0,-1).toUpperCase()
+    return protocol==='VMESS' ? protocol : protocol+' · '+url.host
+  } catch { return '' }
+})
 // QR version 40 at level M fits up to 2331 bytes in byte mode.
 const fits = computed(() => new TextEncoder().encode(link.value).length <= 2331)
 
-onMounted(async () => {
+watch([current,retry],async ([item],_,cleanup)=>{
+  let active=true
+  cleanup(()=>{active=false})
+  manual.value=copied.value=false
+  link.value=item?.link || ''
+  loading.value=false
+  if (link.value || !item?.user || !item.entry) return
+  loading.value=true
   try {
-    const client = await Data().loadClients(props.user)
-    if (client.id === props.user && client.enable && client.inbounds?.includes(props.entry))
-      link.value = entryLink(client, props.tag)
-  } catch { link.value = '' }
-  finally { loading.value = false }
-})
+    const client=await Data().loadClients(item.user)
+    if(active && client.id===item.user && client.enable && client.inbounds?.includes(item.entry))
+      link.value=client.links?.find(l=>l.type==='local' && l.remark===item.tag)?.uri || ''
+  } catch { if(active) link.value='' }
+  finally { if(active) loading.value=false }
+},{immediate:true})
 
 async function copy() {
   try { await copyText(link.value); copied.value = true; manual.value = false }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -17,14 +18,15 @@ import (
 )
 
 var (
-	LastUpdate          atomic.Int64
-	corePtr             *core.Core
-	xrayPtr             *core.XrayRuntime
-	startCoreMu         sync.Mutex
-	configSaveMu        sync.Mutex
-	startCoreInProgress bool
-	lastStartFailTime   time.Time
-	startCooldown       = 15 * time.Second
+	LastUpdate  atomic.Int64
+	corePtr     *core.Core
+	xrayPtr     *core.XrayRuntime
+	startCoreMu sync.Mutex
+
+	configSaveMu sync.Mutex
+
+	lastStartFailTime time.Time
+	startCooldown     = 15 * time.Second
 )
 
 type ConfigService struct {
@@ -146,33 +148,25 @@ func (s *ConfigService) GetConfigWithDB(data string, db *gorm.DB) (*[]byte, erro
 }
 
 func (s *ConfigService) StartCore() error {
-	startCoreMu.Lock()
-	if startCoreInProgress {
-		startCoreMu.Unlock()
+	if !startCoreMu.TryLock() {
 		return common.NewError("core operation already in progress")
 	}
-	if time.Since(lastStartFailTime) < startCooldown {
-		remaining := startCooldown - time.Since(lastStartFailTime)
-		logger.Info("start core cooldown ", remaining.Round(time.Second))
-		startCoreMu.Unlock()
-		return common.NewErrorf("core restart cooldown active: %s remaining", remaining.Round(time.Second))
-	}
-	startCoreInProgress = true
-	startCoreMu.Unlock()
-	defer func() {
-		startCoreMu.Lock()
-		startCoreInProgress = false
-		startCoreMu.Unlock()
-	}()
+	defer startCoreMu.Unlock()
+	return s.startCoreWithOpHeld()
+}
 
+func (s *ConfigService) startCoreWithOpHeld() error {
 	// When Xray owns the low-memory runtime slot, an automatic sing-box start
 	// must not create a second resident core. Xray remains active until the
 	// administrator explicitly switches back to sing-box.
-	if xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning()) {
-		return s.ensureXrayCore(false, false)
-	}
+	exclusive := xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning())
+	if !exclusive && corePtr != nil && !corePtr.IsRunning() {
+		if time.Since(lastStartFailTime) < startCooldown {
+			remaining := startCooldown - time.Since(lastStartFailTime)
+			logger.Info("start core cooldown ", remaining.Round(time.Second))
+			return common.NewErrorf("core restart cooldown active: %s remaining", remaining.Round(time.Second))
+		}
 
-	if !corePtr.IsRunning() {
 		logger.Info("starting core")
 		rawConfig, err := s.GetConfig("")
 		if err != nil {
@@ -180,20 +174,17 @@ func (s *ConfigService) StartCore() error {
 		}
 		err = s.startSingBox(*rawConfig)
 		if err != nil {
-			startCoreMu.Lock()
 			lastStartFailTime = time.Now()
-			startCoreMu.Unlock()
 			logger.Error("start sing-box err:", err.Error())
 			return err
 		}
+		lastStartFailTime = time.Time{}
 		logger.Info("sing-box started")
 	}
 
 	err := s.ensureXrayCore(false, false)
-	if err != nil {
-		startCoreMu.Lock()
-		lastStartFailTime = time.Now()
-		startCoreMu.Unlock()
+	if hyErr := reconcileHy(database.GetDB(), true); hyErr != nil {
+		err = errors.Join(err, hyErr)
 	}
 	return err
 }
@@ -202,29 +193,24 @@ func (s *ConfigService) RestartCore() error {
 	if xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning()) {
 		return s.restartSingBoxCore()
 	}
-	err := s.StopCore()
-	if err != nil {
+	startCoreMu.Lock()
+	defer startCoreMu.Unlock()
+	if err := s.stopCoreWithOpHeld(); err != nil {
 		return err
 	}
-	startCoreMu.Lock()
 	lastStartFailTime = time.Time{}
-	startCoreMu.Unlock()
-	return s.StartCore()
+	return s.startCoreWithOpHeld()
 }
 
 func (s *ConfigService) restartSingBoxCore() error {
-	startCoreMu.Lock()
-	if startCoreInProgress {
-		startCoreMu.Unlock()
+	if !startCoreMu.TryLock() {
 		return common.NewError("core operation already in progress")
 	}
-	startCoreInProgress = true
-	startCoreMu.Unlock()
-	defer func() {
-		startCoreMu.Lock()
-		startCoreInProgress = false
-		startCoreMu.Unlock()
-	}()
+	defer startCoreMu.Unlock()
+	return s.restartSingBoxCoreWithOpHeld()
+}
+
+func (s *ConfigService) restartSingBoxCoreWithOpHeld() error {
 	rawConfig, err := s.GetConfig("")
 	if err != nil {
 		return err
@@ -261,6 +247,13 @@ func (s *ConfigService) restartSingBoxCore() error {
 }
 
 func (s *ConfigService) StopCore() error {
+	startCoreMu.Lock()
+	defer startCoreMu.Unlock()
+	return s.stopCoreWithOpHeld()
+}
+
+func (s *ConfigService) stopCoreWithOpHeld() error {
+	stopHy()
 	var result error
 	if xrayPtr != nil {
 		if err := xrayPtr.Stop(); err != nil {
@@ -268,9 +261,10 @@ func (s *ConfigService) StopCore() error {
 			result = err
 		}
 	}
-	err := corePtr.Stop()
-	if err != nil {
-		result = err
+	if corePtr != nil {
+		if err := corePtr.Stop(); err != nil {
+			result = err
+		}
 	}
 	logger.Info("sing-box stopped")
 	return result
@@ -285,34 +279,18 @@ func (s *ConfigService) RestartXrayCore() error {
 }
 
 func (s *ConfigService) restartXrayCore(manual bool) error {
-	startCoreMu.Lock()
-	if startCoreInProgress {
-		startCoreMu.Unlock()
+	if !startCoreMu.TryLock() {
 		return common.NewError("core operation already in progress")
 	}
-	startCoreInProgress = true
-	startCoreMu.Unlock()
-	defer func() {
-		startCoreMu.Lock()
-		startCoreInProgress = false
-		startCoreMu.Unlock()
-	}()
+	defer startCoreMu.Unlock()
 	return s.ensureXrayCore(true, manual)
 }
 
 func (s *ConfigService) StartXrayCoreIfNeeded() error {
-	startCoreMu.Lock()
-	if startCoreInProgress {
-		startCoreMu.Unlock()
+	if !startCoreMu.TryLock() {
 		return common.NewError("core operation already in progress")
 	}
-	startCoreInProgress = true
-	startCoreMu.Unlock()
-	defer func() {
-		startCoreMu.Lock()
-		startCoreInProgress = false
-		startCoreMu.Unlock()
-	}()
+	defer startCoreMu.Unlock()
 	return s.ensureXrayCore(false, false)
 }
 
@@ -394,18 +372,10 @@ func shouldRestoreSingBoxAfterXrayStop(lowResource, xrayWasRunning, singBoxRunni
 }
 
 func (s *ConfigService) StopXrayCore() error {
-	startCoreMu.Lock()
-	if startCoreInProgress {
-		startCoreMu.Unlock()
+	if !startCoreMu.TryLock() {
 		return common.NewError("core operation already in progress")
 	}
-	startCoreInProgress = true
-	startCoreMu.Unlock()
-	defer func() {
-		startCoreMu.Lock()
-		startCoreInProgress = false
-		startCoreMu.Unlock()
-	}()
+	defer startCoreMu.Unlock()
 	return s.stopXrayCoreAndRestoreSingBox()
 }
 
@@ -473,6 +443,33 @@ func (s *ConfigService) CheckWarp(tag string, link string) core.CheckWarpResult 
 		return core.CheckWarpResult{Error: "core not running"}
 	}
 	return core.CheckWarp(corePtr.GetCtx(), tag, link)
+}
+
+// RefreshClientAccess applies expiry and quota changes committed outside the editor.
+func (s *ConfigService) RefreshClientAccess(ids []uint) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	configSaveMu.Lock()
+	defer configSaveMu.Unlock()
+	startCoreMu.Lock()
+	defer startCoreMu.Unlock()
+	db := database.GetDB()
+	result := s.InboundService.RestartInbounds(db, ids)
+	if xrayPtr != nil && xrayPtr.IsRunning() {
+		affected, err := inboundIDsContainXray(db, ids)
+		if err == nil && affected {
+			err = s.ensureXrayCore(true, false)
+		}
+		result = errors.Join(result, err)
+	}
+	hyAffected, hyCheckErr := inboundIDsContainHy(db, ids)
+	if hyCheckErr != nil {
+		result = errors.Join(result, hyCheckErr)
+	} else if hyAffected {
+		result = errors.Join(result, reconcileHy(db, false))
+	}
+	return result
 }
 
 func inboundIDsContainXray(tx *gorm.DB, ids []uint) (bool, error) {
@@ -578,6 +575,7 @@ func (s *ConfigService) Save(obj string, act string, data json.RawMessage, initU
 func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage, initUsers string, loginUser string, hostname string) (objs []string, err error) {
 	objs = []string{obj}
 	restartXray := false
+	affectsHy := false
 	restartWithConfig := false
 	runtimeMayHaveChanged := false
 	frontendEntryChanged := false
@@ -585,8 +583,21 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	statsPersistenceLocked := false
 	var oldSingBoxConfig, oldXrayConfig *[]byte
 	xrayApplied := false
-	configOperation := false
+	handoffXrayApplied := false
+	handoffXrayStopped := false
 	singBoxChanged := false
+	var inboundPlan *inboundHandoffPlan
+	var undoHandoff func() error
+	var undoHy func() error
+	var applyHy func() (func() error, error)
+	var clientSingBoxInbounds []uint
+	var restoreSingBoxInboundIDs []uint
+	var restoreSingBoxServiceIDs []uint
+	var hyStrictIDs map[uint]bool
+
+	// Serialize listener changes with lifecycle operations and the health check.
+	startCoreMu.Lock()
+	defer startCoreMu.Unlock()
 
 	db := database.GetDB()
 	tx := db.Begin()
@@ -595,13 +606,6 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	}
 	committed := false
 	defer func() {
-		if configOperation {
-			defer func() {
-				startCoreMu.Lock()
-				startCoreInProgress = false
-				startCoreMu.Unlock()
-			}()
-		}
 		if statsPersistenceLocked {
 			statsPersistenceMu.Unlock()
 		}
@@ -609,20 +613,44 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 			if rollbackErr := tx.Rollback().Error; rollbackErr != nil && err == nil {
 				err = rollbackErr
 			}
+			if undoHandoff != nil {
+				if rbErr := undoHandoff(); rbErr != nil {
+					err = common.NewErrorf("%v; runtime rollback failed: %v", err, rbErr)
+				}
+			}
+			if undoHy != nil {
+				if rbErr := undoHy(); rbErr != nil {
+					err = common.NewErrorf("%v; Hysteria 2 rollback failed: %v", err, rbErr)
+				}
+			}
 			if xrayApplied {
-				restoreErr := xrayPtr.Stop()
-				if oldXrayConfig != nil && restoreErr == nil {
-					restoreErr = xrayPtr.Start(*oldXrayConfig)
+				var restoreErr error
+				if oldXrayConfig != nil {
+					restoreErr = xrayPtr.Restart(*oldXrayConfig)
+				} else {
+					restoreErr = xrayPtr.Stop()
 				}
 				if restoreErr != nil {
 					err = common.NewErrorf("%v; Xray rollback failed: %v", err, restoreErr)
+				}
+			}
+			if len(restoreSingBoxInboundIDs) > 0 && corePtr != nil && corePtr.IsRunning() {
+				if rbErr := s.InboundService.RestartInbounds(db, restoreSingBoxInboundIDs); rbErr != nil {
+					logger.Error("restore sing-box inbounds after failed save:", rbErr)
+					err = common.NewErrorf("%v; failed to restore sing-box inbounds: %v", err, rbErr)
+				}
+			}
+			if len(restoreSingBoxServiceIDs) > 0 && corePtr != nil && corePtr.IsRunning() {
+				if rbErr := s.ServicesService.RestartServices(db, restoreSingBoxServiceIDs); rbErr != nil {
+					logger.Error("restore sing-box services after failed save:", rbErr)
+					err = common.NewErrorf("%v; failed to restore sing-box services: %v", err, rbErr)
 				}
 			}
 			if singBoxChanged {
 				var restoreErr error
 				if oldSingBoxConfig != nil {
 					restoreErr = s.restoreSingBoxConfig(*oldSingBoxConfig)
-				} else if corePtr.IsRunning() {
+				} else if corePtr != nil && corePtr.IsRunning() {
 					restoreErr = corePtr.Stop()
 				}
 				if restoreErr != nil {
@@ -630,7 +658,7 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 					err = common.NewErrorf("%v; failed to restore sing-box: %v", err, restoreErr)
 				}
 			} else if err != nil && runtimeMayHaveChanged && corePtr != nil && corePtr.IsRunning() {
-				if restoreErr := s.restartSingBoxCore(); restoreErr != nil {
+				if restoreErr := s.restartSingBoxCoreWithOpHeld(); restoreErr != nil {
 					logger.Error("restore core after failed save:", restoreErr)
 					err = common.NewErrorf("%v; failed to restore core: %v", err, restoreErr)
 				}
@@ -640,30 +668,56 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 
 	switch obj {
 	case "clients":
-		runtimeMayHaveChanged = true
 		var inboundIds []uint
 		inboundIds, err = s.ClientService.Save(tx, act, data, hostname)
 		if err == nil && len(inboundIds) > 0 {
 			objs = append(objs, "inbounds")
-			err = s.InboundService.RestartInbounds(tx, inboundIds)
-			if err != nil {
-				return nil, common.NewErrorf("failed to update users for inbounds: %v", err)
+			clientSingBoxInbounds, err = filterInboundIDsByCore(tx, inboundIds, model.CoreTypeSingBox)
+			if err == nil {
+				restartXray, err = inboundIDsContainXray(tx, inboundIds)
 			}
-			restartXray, err = inboundIDsContainXray(tx, inboundIds)
+			if err == nil {
+				var hyIds []uint
+				hyIds, err = filterInboundIDsByCore(tx, inboundIds, model.CoreTypeHysteria)
+				if err == nil && len(hyIds) > 0 {
+					affectsHy = true
+					hyStrictIDs = make(map[uint]bool, len(hyIds))
+					for _, id := range hyIds {
+						hyStrictIDs[id] = true
+					}
+				}
+			}
 		}
 	case "tls":
-		runtimeMayHaveChanged = true
-		err = s.TlsService.Save(tx, act, data, hostname)
+		var tlsInbounds, tlsServices []uint
+		tlsInbounds, tlsServices, err = tlsAffectedSingBoxResources(db, act, data)
+		if err == nil {
+			restoreSingBoxInboundIDs = tlsInbounds
+			restoreSingBoxServiceIDs = tlsServices
+			err = s.TlsService.Save(tx, act, data, hostname)
+		}
 		if err == nil {
 			restartXray, err = tlsChangeAffectsXray(tx, act, data)
 		}
+		if err == nil {
+			affectsHy, err = tlsChangeAffectsHy(tx, act, data)
+			if err == nil && affectsHy {
+				if tlsID, idErr := tlsActionID(act, data); idErr == nil && tlsID > 0 {
+					var hyIds []uint
+					if err = tx.Model(model.Inbound{}).
+						Where("tls_id = ? AND core_type = ?", tlsID, model.CoreTypeHysteria).
+						Pluck("id", &hyIds).Error; err == nil && len(hyIds) > 0 {
+						hyStrictIDs = make(map[uint]bool, len(hyIds))
+						for _, id := range hyIds {
+							hyStrictIDs[id] = true
+						}
+					}
+				}
+			}
+		}
 		objs = append(objs, "clients", "inbounds")
 	case "inbounds":
-		restartXray, err = inboundChangeAffectsXray(tx, act, data)
-		if err == nil {
-			runtimeMayHaveChanged = true
-			err = s.InboundService.Save(tx, act, data, initUsers, hostname)
-		}
+		inboundPlan, err = s.InboundService.prepareInboundSave(tx, act, data, initUsers, hostname)
 		objs = append(objs, "clients")
 	case "outbounds":
 		runtimeMayHaveChanged = true
@@ -707,9 +761,17 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	if err != nil {
 		return nil, err
 	}
-	if restartXray {
-		if err = s.validateXrayConfig(tx); err != nil {
-			return nil, err
+
+	if obj != "inbounds" {
+		if restartXray {
+			if err = s.validateXrayConfig(tx); err != nil {
+				return nil, err
+			}
+		}
+		if affectsHy {
+			if applyHy, err = prepareHy(tx, hyStrictIDs); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -725,6 +787,20 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		return nil, err
 	}
 
+	if obj == "inbounds" {
+		undoHandoff, handoffXrayApplied, handoffXrayStopped, err = s.executeInboundHandoff(tx, inboundPlan)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	if obj == "clients" && len(clientSingBoxInbounds) > 0 && corePtr != nil && corePtr.IsRunning() {
+		restoreSingBoxInboundIDs = clientSingBoxInbounds
+		if err = s.InboundService.RestartInbounds(tx, clientSingBoxInbounds); err != nil {
+			return nil, common.NewErrorf("failed to update users for inbounds: %v", err)
+		}
+	}
+
 	if restartWithConfig {
 		var newConfig *[]byte
 		source := ""
@@ -737,14 +813,6 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		if err = core.ValidateConfig(*newConfig); err != nil {
 			return nil, err
 		}
-		startCoreMu.Lock()
-		if startCoreInProgress {
-			startCoreMu.Unlock()
-			return nil, common.NewError("core operation already in progress")
-		}
-		startCoreInProgress = true
-		configOperation = true
-		startCoreMu.Unlock()
 		singBoxRunning := corePtr != nil && corePtr.IsRunning()
 		exclusiveXray := xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning())
 		if corePtr != nil && !exclusiveXray && (!config.IsSkipCore() || singBoxRunning) {
@@ -768,37 +836,44 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 
 	// Xray -test checks syntax but never binds ports. Apply the candidate
 	// before committing so an external listener cannot leave a broken DB.
-	if restartXray && xrayPtr != nil && !config.IsXrayDisabled() && !config.IsXrayOnDemand() && (xrayPtr.IsRunning() || !config.IsSkipCore()) {
-		candidate, buildErr := s.getXrayConfig(tx)
-		if buildErr != nil {
-			return nil, buildErr
+	if obj != "inbounds" && restartXray {
+		hasNewXray, countErr := dbHasXrayInbounds(tx)
+		if countErr != nil {
+			return nil, countErr
 		}
-		startCoreMu.Lock()
-		if startCoreInProgress {
-			startCoreMu.Unlock()
-			return nil, common.NewError("core operation already in progress")
-		}
-		startCoreInProgress = true
-		configOperation = true
-		startCoreMu.Unlock()
-		if xrayPtr.IsRunning() {
-			oldXrayConfig, err = s.GetXrayConfig()
-			if err != nil {
-				return nil, err
+		xrayRunning := xrayPtr != nil && xrayPtr.IsRunning()
+		if xrayShouldApplyLive(xrayRunning, hasNewXray) {
+			if xrayRunning {
+				oldXrayConfig, err = s.GetXrayConfig()
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !hasNewXray && (isSingboxOnlyRuntime() || config.IsXrayOnDemand()) {
+				xrayApplied = true
+				if err = xrayPtr.Stop(); err != nil {
+					return nil, err
+				}
+			} else {
+				candidate, buildErr := s.getXrayConfig(tx)
+				if buildErr != nil {
+					return nil, buildErr
+				}
+				xrayApplied = true
+				if err = xrayPtr.Restart(*candidate); err != nil {
+					return nil, err
+				}
 			}
 		}
-		if runtimeMayHaveChanged && corePtr != nil && corePtr.IsRunning() {
-			oldSingBoxConfig, err = s.GetConfig("")
-			if err != nil {
-				return nil, err
-			}
-			singBoxChanged = true
-		}
-		xrayApplied = true
-		if err = xrayPtr.Restart(*candidate); err != nil {
+	}
+
+	if applyHy != nil {
+		undoHy, err = applyHy()
+		if err != nil {
 			return nil, err
 		}
 	}
+
 	if err = tx.Commit().Error; err != nil {
 		return nil, err
 	}
@@ -815,7 +890,12 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	}
 
-	if xrayApplied {
+	if handoffXrayApplied || xrayApplied {
+		if handoffXrayStopped && lowResourceExclusiveCoreMode() && corePtr != nil && !corePtr.IsRunning() && !config.IsSkipCore() {
+			if err = s.startCoreWithOpHeld(); err != nil {
+				return objs, &ConfigApplyError{common.NewErrorf("configuration saved, but core update failed: %v", err)}
+			}
+		}
 		return objs, nil
 	}
 	if restartWithConfig {
@@ -825,17 +905,17 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	} else if corePtr != nil && !corePtr.IsRunning() {
 		if shouldReloadRunningXray(restartXray, xrayPtr != nil && xrayPtr.IsRunning()) {
-			err = s.RestartXrayCoreIfNeeded()
+			err = s.ensureXrayCore(true, false)
 		} else if config.IsSkipCore() {
 			logger.Info("configuration saved in safe mode; proxy core remains stopped")
 			if restartXray && xrayPtr != nil && xrayPtr.IsRunning() {
-				err = s.RestartXrayCoreIfNeeded()
+				err = s.ensureXrayCore(true, false)
 			}
 		} else {
-			err = s.StartCore()
+			err = s.startCoreWithOpHeld()
 		}
 	} else if restartXray {
-		err = s.RestartXrayCoreIfNeeded()
+		err = s.ensureXrayCore(true, false)
 	}
 	if err != nil {
 		return objs, &ConfigApplyError{common.NewErrorf("configuration saved, but core update failed: %v", err)}

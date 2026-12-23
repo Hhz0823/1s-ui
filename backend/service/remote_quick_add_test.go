@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,7 +10,8 @@ import (
 
 func TestAllocateRemoteQuickAddSkipsUsedPortsAndTags(t *testing.T) {
 	ports, tags, err := allocateRemoteQuickAdd([]map[string]interface{}{
-		{"listen_port": float64(30000), "tag": "node-1"},
+		// InboundService.GetAll returns a RawMessage before HTTP serialization.
+		{"listen_port": json.RawMessage("30000"), "tag": "node-1"},
 		{"listen_port": float64(30002), "tag": "node-2"},
 	}, 30000, 3, "node", "socks")
 	if err != nil {

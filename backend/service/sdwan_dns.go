@@ -40,10 +40,11 @@ type DNSRoute struct {
 	Relays  []uint `json:"relays"`
 }
 type DNSConfig struct {
-	Enabled bool       `json:"enabled"`
-	NS      string     `json:"ns"`
-	Limit   int        `json:"limit"`
-	Routes  []DNSRoute `json:"routes"`
+	Revision uint64     `json:"revision"`
+	Enabled  bool       `json:"enabled"`
+	NS       string     `json:"ns"`
+	Limit    int        `json:"limit"`
+	Routes   []DNSRoute `json:"routes"`
 }
 type DNSPath struct {
 	canRecheck  bool
@@ -139,6 +140,10 @@ func (s *SdwanService) DNSState() DNSState {
 // Called with the read lock held. The UI and authoritative DNS use the same selection rule.
 func (d *routeDNS) snapshot(now time.Time) DNSState {
 	state := DNSState{Config: d.cfg, Listening: len(d.servers) > 0, Error: d.failure, SampledAt: now.Unix(), Answers: map[string][]uint{}, Paths: map[string][]DNSPath{}}
+	state.Config.Routes = slices.Clone(d.cfg.Routes)
+	for i := range state.Config.Routes {
+		state.Config.Routes[i].Relays = slices.Clone(d.cfg.Routes[i].Relays)
+	}
 	for name, rows := range d.paths {
 		state.Paths[name] = slices.Clone(rows)
 		if !state.Listening || !state.Config.Enabled {
@@ -207,6 +212,10 @@ func (s *SdwanService) SaveDNS(cfg DNSConfig) (DNSState, error) {
 	if err != nil {
 		return DNSState{}, err
 	}
+	if cfg.Revision != prior.Revision {
+		return DNSState{}, errors.New("域名选路已更新，请重新载入配置 / DNS configuration changed; reload before saving")
+	}
+	cfg.Revision++
 	for i, r := range cfg.Routes {
 		cfg.Routes[i].Salt = rand.Text()
 		for _, v := range prior.Routes {
@@ -241,6 +250,10 @@ func (s *SdwanService) SaveDNS(cfg DNSConfig) (DNSState, error) {
 	}
 	return s.DNSState(), nil
 }
+func sameDNSEntry(a, b DNSRoute) bool {
+	return a.Domain == b.Domain && a.Port == b.Port && a.Salt == b.Salt && a.Landing == b.Landing
+}
+
 func (d *routeDNS) configure(cfg DNSConfig, save bool) error {
 	var started []*dns.Server
 	if cfg.Enabled && len(d.servers) == 0 {
@@ -288,11 +301,34 @@ func (d *routeDNS) configure(cfg DNSConfig, save bool) error {
 		}
 	}
 	d.Lock()
+	// A limit or NS edit needs no new relay leases. Keep the current probes in flight.
+	if cfg.Enabled && d.cfg.Enabled && d.cancel != nil && slices.EqualFunc(cfg.Routes, d.cfg.Routes, func(a, b DNSRoute) bool {
+		return sameDNSEntry(a, b) && slices.Equal(a.Relays, b.Relays)
+	}) {
+		d.cfg = cfg
+		d.Unlock()
+		return nil
+	}
 	if d.cancel != nil {
 		d.cancel()
 		d.cancel = nil
 	}
-	d.paths = map[string][]DNSPath{}
+	retained := map[string][]DNSPath{}
+	if cfg.Enabled && d.cfg.Enabled {
+		for _, next := range cfg.Routes {
+			for _, old := range d.cfg.Routes {
+				if !sameDNSEntry(next, old) {
+					continue
+				}
+				for _, p := range d.paths[next.Domain] {
+					if slices.Contains(next.Relays, p.Node) && eligible(p, time.Now(), cfg.Limit) {
+						retained[next.Domain] = append(retained[next.Domain], p)
+					}
+				}
+			}
+		}
+	}
+	d.paths = retained
 	d.loads = make(map[uint]DNSRelayLoad)
 	d.cfg = cfg
 	d.failure = ""
@@ -495,7 +531,7 @@ func (d *routeDNS) monitor(ctx context.Context, cfg DNSConfig) {
 						rows = append(rows, p)
 					}
 					d.paths[r.Domain] = rows
-					full := p.Active >= cfg.Limit
+					full := p.Active >= d.cfg.Limit
 					if p.canRecheck && p.Error == "" && load.Entries != nil {
 						full = d.applyRelayLoad(node, load)
 					}
@@ -637,6 +673,13 @@ func inspectDNSPath(ctx context.Context, r DNSRoute, id uint) (p DNSPath, load D
 		return
 	}
 	lease := DNSRelayLease{Port: r.Port, Key: key, Exit: exit}
+	probeURL := defaultSdwanTestURL
+	if settings, err := loadSdwanSettings(database.GetDB()); err == nil && validHTTPURL(settings.TestURL) {
+		probeURL = settings.TestURL
+	}
+	if slices.Contains(n.Report.Panel.Capabilities, agent.CapabilityDNSProbeURL) {
+		lease.TestURL = probeURL
+	}
 	// Older agents reject unknown fields. Keep their lease and client key unchanged.
 	if slices.Contains(n.Report.Panel.Capabilities, agent.CapabilityDNSProbe) {
 		h := hmac.New(sha256.New, secret)
@@ -680,7 +723,7 @@ func inspectDNSPath(ctx context.Context, r DNSRoute, id uint) (p DNSPath, load D
 		return
 	}
 	defer box.Close()
-	res := proxyprobe.RunDialer(ctx, defaultSdwanTestURL, net.JoinHostPort(p.IP, strconv.Itoa(int(r.Port))), func(ctx context.Context, h, port string) (net.Conn, error) { return box.Dial(ctx, "probe", h, port) })
+	res := proxyprobe.RunDialer(ctx, probeURL, net.JoinHostPort(p.IP, strconv.Itoa(int(r.Port))), func(ctx context.Context, h, port string) (net.Conn, error) { return box.Dial(ctx, "probe", h, port) })
 	if !res.OK || res.Status != 204 {
 		p.Error = "unreachable"
 		return

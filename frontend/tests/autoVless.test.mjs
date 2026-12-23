@@ -155,3 +155,24 @@ test('an entry QR and its copy button share only the selected local VLESS link',
   links.push({type:'local',remark:tag,uri:uri+'#old'})
   assert.equal(entryLink({links},tag),uri+'#'+encodeURIComponent(tag))
 })
+
+test('reachable exit without GeoIP stays usable and probe errors keep distinct reasons', async () => {
+  const probes=[]
+  const api = async (path, init) => {
+    if (path === 'api/load') return {revision:7}
+    if (path === 'api/sdwan') return {settings:{enabled:true},can_control:true,core_running:true,members:[{node_id:1,managed:true,online:true,paths:[{}]}]}
+    const host = JSON.parse(init.body).host
+    probes.push(host)
+    if (host.endsWith('.2')) throw Error('Gateway Timeout')
+    if (host.endsWith('.3')) throw Error('too many proxy checks')
+    return {ok:true,exit_ip:host,latency_ms:12,country:'ZZ'}
+  }
+  const result = await previewSocks(api, '192.0.2.1:1080\n192.0.2.2:1080\n192.0.2.3:1080','demo',7,new AbortController().signal)
+  assert.equal(result[0].row.exit.server,'192.0.2.1')
+  assert.equal(result[0].row.tag,'SOCKS5-001-demo')
+  assert.equal(result[1].reason,'batchTimeout')
+  assert.equal(result[2].reason,'batchBusy')
+  probes.length=0
+  await previewSocks(api, '192.0.2.1:1080\n192.0.2.2:1080\n192.0.2.3:1080','demo',7,new AbortController().signal,result,2)
+  assert.deepEqual(probes,['192.0.2.2'])
+})

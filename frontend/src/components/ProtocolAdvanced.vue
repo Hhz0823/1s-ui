@@ -14,10 +14,10 @@
       <v-card-text>
         <p class="mb-3">{{ $t(direct ? 'nodeOptions.saveHint' : mode === 'quick' ? 'advancedConfig.quickHint' : 'advancedConfig.editHint') }}</p>
         <p v-if="xray" class="mb-3">{{ $t('advancedConfig.xrayHint') }}</p>
-        <ProtocolFields v-if="draftObject" :key="fieldsKey" :model-value="draftObject" :mode="mode" :protocol="protocol" :xray="xray" @update:model-value="writeDraft" @valid="fieldsValid=$event" />
+        <ProtocolFields v-if="draftObject" :key="fieldsKey" :model-value="draftObject" :mode="mode" :protocol="protocol" :xray="xray" :official-hy="officialHy" @update:model-value="writeDraft" @valid="fieldsValid=$event" />
         <v-row v-if="mode === 'quick'" dense class="mb-2">
           <v-col cols="12" sm="6"><v-text-field v-model="listen" :disabled="!draftObject" :label="$t('review.listen')" placeholder="127.0.0.1" dir="ltr" hide-details="auto" /></v-col>
-          <v-col cols="12" sm="6"><v-text-field v-model="keepAlive" :disabled="!draftObject" :label="$t('review.keepAlive')" :placeholder="xray ? '45' : '45s'" :suffix="xray ? 's' : undefined" dir="ltr" hide-details="auto" /></v-col>
+          <v-col v-if="!officialHy" cols="12" sm="6"><v-text-field v-model="keepAlive" :disabled="!draftObject" :label="$t('review.keepAlive')" :placeholder="xray ? '45' : '45s'" :suffix="xray ? 's' : undefined" dir="ltr" hide-details="auto" /></v-col>
         </v-row>
         <v-textarea
           v-model="draft"
@@ -57,6 +57,7 @@ const props = defineProps<{
   mode: 'inbound' | 'outbound' | 'endpoint' | 'quick'
   protocol: string
   xray?: boolean
+  officialHy?: boolean
   direct?: boolean
   disabled?: boolean
 }>()
@@ -76,6 +77,7 @@ const reserved = computed(() => new Set([
   ...(props.mode === 'quick' ? ['tls', 'listen_port', 'password', 'method', 'out_json', 'addrs', 'cdn', 'encryption', 'decryption'] : []),
 ]))
 const docs = computed(() => {
+  if (props.officialHy) return 'https://v2.hysteria.network/docs/advanced/Full-Server-Config/'
   if (props.xray) return 'https://xtls.github.io/en/config/inbound.html'
   const section = props.mode === 'quick' ? 'inbound' : props.mode
   const protocol = props.protocol === 'warp' ? 'wireguard' : props.protocol
@@ -169,7 +171,9 @@ function insertExample() {
   const current = parse()
   if (!current) return
   let example: Record<string, any>
-  if (props.xray) {
+  if (props.officialHy) {
+    example = { up_mbps: 100, down_mbps: 100, bbr_profile: 'standard' }
+  } else if (props.xray) {
     example = { streamSettings: { sockopt: { tcpKeepAliveIdle: 45 } } }
   } else if (props.mode === 'endpoint') {
     example = { udp_timeout: '5m' }

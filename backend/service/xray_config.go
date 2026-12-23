@@ -105,6 +105,13 @@ func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}
 
 	result := make([]map[string]interface{}, 0, len(inbounds))
 	for _, inbound := range inbounds {
+		inactive, err := inactiveAccounts(db, inbound.Id, inbound.Type)
+		if err != nil {
+			return nil, err
+		}
+		if inactive {
+			continue
+		}
 		if inbound.Type == "vless" {
 			configs, err := s.buildXrayVlessInbounds(db, inbound)
 			if err != nil {
@@ -114,7 +121,6 @@ func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}
 			continue
 		}
 		var config map[string]any
-		var err error
 		switch inbound.Type {
 		case "vmess":
 			config, err = s.buildXrayVMessInbound(db, inbound)

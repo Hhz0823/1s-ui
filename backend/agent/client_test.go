@@ -118,3 +118,10 @@ func TestEmbeddedAgentRestartsPanelCore(t *testing.T) {
 		t.Fatalf("embedded ping = %+v", result)
 	}
 }
+
+func TestQuickAddLinksRequireSecureTransport(t *testing.T) {
+	raw := []byte(`{"include_links":true,"Include_Links":true,"count":2}`)
+	if string(stripQuickAddLinks(raw)) != `{"count":2}` {
+		t.Fatal("link flag survived on plain WS")
+	}
+}

@@ -1,6 +1,9 @@
 package core
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"testing"
@@ -82,5 +85,46 @@ func TestRelayCapacityAndRTT(t *testing.T) {
 	_ = packet.Close()
 	if load.counts[1] != 0 {
 		t.Fatal("packet closure did not release the reservation exactly once")
+	}
+}
+
+type namedTestRelay struct {
+	relayTestOutbound
+	tag string
+}
+
+func (p namedTestRelay) Tag() string { return p.tag }
+
+func TestRelayFailoverAcrossConnections(t *testing.T) {
+	b := &relayBalance{
+		load:    &relayLoad{counts: map[uint]int{}},
+		history: urltest.NewHistoryStorage(),
+		opt:     RelayBalanceOptions{Limit: 1, Interval: 60},
+		check:   make(chan struct{}, 1),
+	}
+	for i, name := range []string{"fast", "backup"} {
+		b.opt.Paths = append(b.opt.Paths, RelayCandidate{Tag: name, Relay: uint(i + 1)})
+		b.paths = append(b.paths, namedTestRelay{tag: name})
+		b.history.StoreURLTestHistory(name, &adapter.URLTestHistory{Time: time.Now(), Delay: uint16(10 + i*20)})
+	}
+	var attempts []string
+	dial := func(o adapter.Outbound) (string, error) {
+		attempts = append(attempts, o.Tag())
+		if o.Tag() == "fast" {
+			return "", errors.New("relay down")
+		}
+		return o.Tag(), nil
+	}
+	for i := 0; i < 3; i++ {
+		name, err := relayDial(context.Background(), b, "tcp", dial, func(s string, release func()) string { release(); return s })
+		if err != nil || name != "backup" {
+			t.Fatalf("connection %d: %q, %v", i, name, err)
+		}
+	}
+	if got := fmt.Sprint(attempts); got != "[fast backup backup backup]" || len(b.check) != 1 {
+		t.Fatalf("attempts %s, queued probes %d", got, len(b.check))
+	}
+	if b.load.counts[1] != 0 || b.load.counts[2] != 0 {
+		t.Fatal("leaked capacity")
 	}
 }

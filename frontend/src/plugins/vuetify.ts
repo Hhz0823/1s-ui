@@ -18,7 +18,8 @@ import { resolveTheme } from './themes'
 // Composables
 import { createVuetify } from 'vuetify'
 
-// https://vuetifyjs.com/en/introduction/why-vuetify/#feature-guides
+const field = { variant: 'solo-filled', rounded: 'lg', density: 'comfortable', flat: true }
+
 export default createVuetify({
   icons: {
     defaultSet: 'panel',
@@ -29,26 +30,12 @@ export default createVuetify({
   },
   defaults: {
     VRow: { density: 'comfortable' },
-    VTextField: {
-      variant: 'solo-filled',
-      rounded: 'lg',
-      density: 'comfortable',
-    },
-    VSelect: {
-      variant: 'solo-filled',
-      rounded: 'lg',
-      density: 'comfortable',
-    },
-    VCombobox: {
-      variant: 'solo-filled',
-      rounded: 'lg',
-      density: 'comfortable',
-    },
-    VTextarea: {
-      variant: 'solo-filled',
-      rounded: 'lg',
-      density: 'comfortable',
-    },
+    VTextField: field,
+    VSelect: field,
+    VCombobox: field,
+    VTextarea: field,
+    VAutocomplete: field,
+    VFileInput: field,
     VSwitch: { color: 'primary' },
     VBtn: {
       rounded: 'lg',

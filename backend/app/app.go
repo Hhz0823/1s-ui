@@ -95,10 +95,8 @@ func (a *APP) Start() error {
 		return err
 	}
 
-	err = a.subServer.Start()
-	if err != nil {
-		cancel()
-		return err
+	if err = a.subServer.Start(); err != nil {
+		logger.Warning("start sub server err (retrying in background): ", err)
 	}
 
 	if config.GetFrontendDir() != "" && service.FrontendEntryApplyRequired() {
@@ -142,16 +140,13 @@ func (a *APP) Stop() {
 	service.StopDomainDNS()
 	service.StopEmbeddedAgent()
 	a.cronJob.Stop()
-	err := a.subServer.Stop()
-	if err != nil {
+	if err := a.subServer.Stop(); err != nil {
 		logger.Warning("stop Sub Server err:", err)
 	}
-	err = a.webServer.Stop()
-	if err != nil {
+	if err := a.webServer.Stop(); err != nil {
 		logger.Warning("stop Web Server err:", err)
 	}
-	err = a.configService.StopCore()
-	if err != nil {
+	if err := a.configService.StopCore(); err != nil {
 		logger.Warning("stop Core err:", err)
 	}
 }
@@ -173,7 +168,9 @@ func (a *APP) initLog() {
 
 func (a *APP) RestartApp() {
 	a.Stop()
-	a.Start()
+	if err := a.Start(); err != nil {
+		logger.Error("restart app err: ", err)
+	}
 }
 
 func (a *APP) GetCore() *core.Core {

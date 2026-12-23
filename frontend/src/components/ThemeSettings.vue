@@ -2,7 +2,7 @@
   <div class="theme-settings">
     <div class="text-subtitle-2 font-weight-bold mb-3" style="letter-spacing: 0.02em;">{{ $t('setting.themeSection') }}</div>
     <div class="theme-settings__hint">{{ $t('setting.themeHint') }}</div>
-    <theme-picker />
+    <theme-picker allow-presets />
 
     <v-row class="mt-3">
       <template v-if="appearance.theme === systemTheme">
@@ -32,7 +32,7 @@
           <div class="accent-row">
             <button
               v-for="color in accentChoices"
-              :key="color || 'theme'"
+              :key="color || 'theme'" :aria-pressed="appearance.accent === color" :aria-label="color || $t('setting.themeAccentAuto')"
               type="button"
               class="accent-swatch"
               :class="{ 'accent-swatch--active': appearance.accent === color, 'accent-swatch--auto': !color }"
@@ -61,27 +61,15 @@
       </v-col>
 
       <v-col cols="12" sm="6" md="4">
-        <div class="ui-choice-field">
-          <div class="ui-choice-label">{{ $t('setting.uiRadius') }}</div>
-          <div class="ui-choice-group">
-            <button
-              v-for="option in radiusOptions"
-              :key="option.value"
-              type="button"
-              class="ui-choice-button"
-              :class="{ 'is-active': appearance.radius === option.value }"
-              @click="setAppearance('radius', option.value)"
-            >
-              {{ option.title }}
-            </button>
-          </div>
-        </div>
+        <ChoiceField :model-value="appearance.radius" :label="$t('setting.uiRadius')" :options="radiusOptions"
+          @update:model-value="setAppearance('radius', $event)" />
       </v-col>
     </v-row>
   </div>
 </template>
 
 <script lang="ts" setup>
+import ChoiceField from '@/components/ChoiceField.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ThemePicker from '@/components/ThemePicker.vue'

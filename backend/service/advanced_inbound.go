@@ -77,6 +77,9 @@ func applyQuickAddAdvanced(request RemoteQuickAddRequest, inbound map[string]any
 	if err = json.Unmarshal(raw, &parsed); err != nil {
 		return err
 	}
+	if parsed.RuntimeCore() == model.CoreTypeHysteria {
+		return validateInboundRuntimeCore(&parsed)
+	}
 	if parsed.RuntimeCore() == model.CoreTypeXray {
 		return checkXrayAdvancedBlocks(request.Advanced)
 	}

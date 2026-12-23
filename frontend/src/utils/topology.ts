@@ -21,6 +21,7 @@ export interface Path {
   rtt_ms?: number
   entry_rtt_ms?: number
   exit_rtt_ms?: number
+  connect_ms?: number
   at?: number
   limit?: number
   active?: number
@@ -73,8 +74,9 @@ export function topologyRows(snapshot: Snapshot, remotes: Record<string, Graph>,
   const answers = new Set(Array.from(rows.values()).filter(p=>p.kind==='dns'&&p.state==='selected').map(p=>p.nodes[0]))
   for (const p of rows.values()) {
     if(p.kind==='dns' && !answers.has(p.nodes[0]) && !['disabled','pending'].includes(p.state)) p.noAnswer=true
-    if(p.kind==='pool' && p.at && now-p.at>=60 && p.entry_active!=null){
+    if(p.kind==='pool' && p.at && now-p.at>=60 && (p.entry_active!=null || p.connect_ms!=null)){
       p.entry_active=undefined
+      p.connect_ms=undefined
       if(p.state==='configured') p.state='stale'
     }
   }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {roleAllowsPage,primaryPages} from '../src/utils/panelRoles.ts'
+import {roleAllowsPage,primaryPages,homePage,panelGroups,menuTrail} from '../src/utils/panelRoles.ts'
 import {domainIssue,currentAnswers} from '../src/utils/domainRouting.ts'
 
 test('role shortcuts land on usable pages and remote editing is hidden from monitoring',()=>{
@@ -28,4 +28,26 @@ test('only show confirmed non-expired server answers, including separate address
 test('full controllers keep the SD-WAN overview accessible from monitoring', () => {
   assert.equal(primaryPages('full')[0], '/agents')
   assert.ok(roleAllowsPage('full','/sdwan/overview'))
+})
+
+test('desktop navigation and the mobile dock stay in sync across all four workspaces', () => {
+  for (const [profile, commerce, home] of [
+    ['full', false, '/agents'], ['full', true, '/agents'], ['monitor', false, '/agents'], ['client', false, '/'],
+  ]) {
+    const groups = panelGroups(profile, commerce)
+    const paths = groups.flatMap(group => group.items.map(item => item.path))
+    const dock = primaryPages(profile, commerce)
+    assert.equal(homePage(profile), home)
+    assert.equal(paths[0], home)
+    assert.equal(dock[0], home)
+    assert.equal(new Set(paths).size, paths.length)
+    assert.equal(new Set(dock).size, 3)
+    assert.ok(dock.every(path => paths.includes(path)))
+    assert.ok(paths.every(path => roleAllowsPage(profile, path)))
+    assert.equal(paths.includes('/sdwan/domains'), profile === 'full')
+    assert.equal(paths.includes('/inbounds'), profile !== 'monitor')
+    assert.equal(menuTrail('/agents/9', groups).item.path, '/agents')
+    assert.equal(menuTrail('/agents/9', groups).item.title === 'workspace.commerce', commerce)
+    assert.equal(menuTrail('/agents-old', groups).item, undefined)
+  }
 })

@@ -15,28 +15,21 @@
         <v-container style="padding: 0;" :hidden="loading">
           <v-row>
             <v-col cols="12" sm="6" md="4">
-              <v-select
-                hide-details
-                label="Core"
-                :items="coreItems"
-                v-model="inbound.core_type"
-                @update:modelValue="changeCore">
-              </v-select>
+              <v-select v-model="inbound.type" :label="$t('type')" :items="inboundTypeItems"
+                hide-details @update:modelValue="chooseType" />
             </v-col>
             <v-col cols="12" sm="6" md="4">
-              <v-select
-              hide-details
-              :label="$t('type')"
-              :items="inboundTypeItems"
-              v-model="inbound.type"
-              @update:modelValue="changeType">
-              </v-select>
+              <v-select v-model="inbound.core_type" :label="$t('nodeCore.core')" :items="coreItems"
+                :disabled="coreItems.length < 2" hide-details @update:modelValue="changeCore" />
             </v-col>
             <v-col cols="12" sm="6" md="4">
               <v-text-field v-model="inbound.tag" :label="$t('objects.tag')" hide-details></v-text-field>
             </v-col>
           </v-row>
-          <v-row v-if="inbound.listen_port && inbound.type !== inTypes.Tun">
+          <v-alert v-if="coreFallback" type="warning" variant="tonal" density="compact" class="my-2">
+            {{ $t('nodeCore.fallback') }}
+          </v-alert>
+          <v-row v-if="!isHy && inbound.listen_port && inbound.type !== inTypes.Tun">
             <v-col cols="12" sm="6">
               <v-text-field
                 v-model.number="uploadLimitMbps"
@@ -64,7 +57,7 @@
               />
             </v-col>
           </v-row>
-          <v-row v-if="inbound.listen_port && inbound.type !== inTypes.Tun">
+          <v-row v-if="!isHy && inbound.listen_port && inbound.type !== inTypes.Tun">
             <v-col cols="12" sm="4">
               <v-text-field
                 v-model.number="trafficLimitGB"
@@ -120,7 +113,8 @@
               <Direct v-if="inbound.type == inTypes.Direct" :data="inbound" />
               <Shadowsocks v-if="inbound.type == inTypes.Shadowsocks" direction="in" :data="inbound" />
               <Hysteria v-if="inbound.type == inTypes.Hysteria" direction="in" :data="inbound" />
-              <Hysteria2 v-if="inbound.type == inTypes.Hysteria2 && !isXray" direction="in" :data="inbound" />
+              <v-alert v-if="isHy" type="info" variant="tonal" density="compact">{{ $t('topo.hyHint') }}</v-alert>
+              <Hysteria2 v-if="inbound.type == inTypes.Hysteria2 && !isXray" :official="isHy" direction="in" :data="inbound" />
               <XrayHysteria2 v-if="inbound.type == inTypes.Hysteria2 && isXray" :data="inbound" />
               <Naive v-if="inbound.type == inTypes.Naive" direction="in" :data="inbound" />
               <ShadowTls v-if="inbound.type == inTypes.ShadowTLS" direction="in" :data="inbound" />
@@ -178,7 +172,7 @@
           :model-value="inbound"
           mode="inbound"
           :protocol="inbound.type"
-          :xray="isXray"
+          :xray="isXray" :official-hy="isHy"
           :disabled="loading"
           @update:model-value="acceptOptions"
         />
@@ -230,14 +224,17 @@ import XrayTransport from '@/components/XrayTransport.vue'
 import AddrVue from '@/components/Addr.vue'
 import OutJsonVue from '@/components/OutJson.vue'
 import Data from '@/store/modules/data'
+import { compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/quickAddDraft'
 
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
-  props: ['openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable'],
+  props: ['openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable', 'availableCores'],
   emits: ['close'],
   data() {
     return {
+      originalType: '',
+      originalCore: '',
       draftRevision: null as number | null,
       inbound: createInbound("direct",{ id:0, "tag": "" }),
       title: "add",
@@ -282,18 +279,6 @@ export default {
         InTypes.Trojan,
         InTypes.Shadowsocks,
       ],
-      xrayTypeItems: [
-        { title: 'VLESS', value: InTypes.VLESS },
-        { title: 'VMess', value: InTypes.VMess },
-        { title: 'Trojan', value: InTypes.Trojan },
-        { title: 'Shadowsocks', value: InTypes.Shadowsocks },
-        { title: 'SOCKS', value: InTypes.SOCKS },
-        { title: 'HTTP', value: InTypes.HTTP },
-        { title: 'Mixed', value: InTypes.Mixed },
-        { title: 'Hysteria2', value: InTypes.Hysteria2 },
-        { title: 'Dokodemo-door', value: InTypes.DokodemoDoor },
-        { title: 'WireGuard', value: InTypes.WireGuard },
-      ],
       OnlyTLS: [InTypes.Hysteria, InTypes.Hysteria2, InTypes.TUIC, InTypes.Naive, InTypes.AnyTls ],
     }
   },
@@ -319,6 +304,8 @@ export default {
         return
       }
       this.inbound = inboundArray[0]
+      this.originalType = this.inbound.type
+      this.originalCore = this.inbound.core_type
       if (this.inbound.core_type == CoreTypes.Xray) {
         this.inbound.upload_limit = 0
         this.inbound.download_limit = 0
@@ -359,25 +346,29 @@ export default {
         values: [],
       }
     },
-    changeCore() {
-      if (!this.inbound.listen_port) this.inbound.listen_port = RandomUtil.randomIntRange(10000, 60000)
-      if (this.isXray) {
+    chooseType() {
+      const type = this.inbound.type
+      if (!this.id || !this.coreItems.some(item => item.value === this.inbound.core_type)) {
+        this.inbound.core_type = preferredCore(type, Data().nodeCores, this.targetCores) ?? this.coreItems[0].value
+      }
+      this.changeCore()
+    },
+    changeCore(selectedCore?: string) {
+      if (this.isXray || this.isHy) {
         this.inbound.upload_limit = 0
         this.inbound.download_limit = 0
         this.inbound.traffic_limit = 0
         this.inbound.ip_limit = 0
       }
-      if (this.isXray && !this.xrayTypeItems.some((item) => item.value == this.inbound.type)) {
-        this.inbound.type = InTypes.VLESS
-      }
-      this.changeType()
-    },
-    changeType() {
       if (!this.inbound.listen_port) this.inbound.listen_port = RandomUtil.randomIntRange(10000, 60000)
       // Tag change only in add inbound
       const tag = this.$props.id > 0 ? this.inbound.tag : this.inbound.type + "-" + this.inbound.listen_port
       // Use previous data
+      const keepHy = !!selectedCore && this.inbound.type === InTypes.Hysteria2
+      const addresses = keepHy ? this.inbound.addrs : undefined
       const prevConfig = {
+        ...(keepHy && { tls_id: this.inbound.tls_id }),
+        ...(keepHy && !this.isXray && 'obfs' in this.inbound && this.inbound.obfs && { obfs: this.inbound.obfs }),
         id: this.inbound.id,
         core_type: this.inbound.core_type,
         tag,
@@ -391,7 +382,7 @@ export default {
       }
       this.inbound = createInbound(this.inbound.type, this.inbound.type != this.inTypes.Tun ? prevConfig : { tag: tag }, this.effectiveHost)
       if (this.HasInData.includes(this.inbound.type)){
-        this.inbound.addrs = []
+        this.inbound.addrs = addresses ?? []
         this.inbound.out_json = {}
       } else {
         delete this.inbound.addrs
@@ -408,7 +399,7 @@ export default {
     },
     async saveChanges() {
       if (!this.$props.visible) return
-      if (this.isXray) {
+      if (this.isXray || this.isHy) {
         this.inbound.upload_limit = 0
         this.inbound.download_limit = 0
         this.inbound.traffic_limit = 0
@@ -443,12 +434,29 @@ export default {
     },
   },
   computed: {
-    coreItems() {
-      const items = [{ title: 'sing-box', value: CoreTypes.SingBox }]
-      if (!isOpenWrtLite) {
-        items.push({ title: 'Xray-core', value: CoreTypes.Xray })
+    targetCores(): string[] {
+      const cores = this.availableCores ?? this.dataSource?.availableCores
+      if (Array.isArray(cores) && cores.length) return cores
+      return isOpenWrtLite ? [CoreTypes.SingBox] : fullCores
+    },
+    coreItems(): {title:string, value:string}[] {
+      // The full editor also handles protocols outside the quick-add catalog.
+      const type = this.inbound.type
+      const cores = compatibleCores(type, this.targetCores)
+      let items: {title:string, value:string}[]
+      if (cores.length) items = [...cores]
+      else if (type === InTypes.WireGuard || type === InTypes.DokodemoDoor) items = [{title:'Xray-core', value:CoreTypes.Xray}]
+      else items = [{title:'sing-box', value:CoreTypes.SingBox}]
+      if (this.id > 0 && this.originalType === type && this.inbound.core_type === this.originalCore && !items.some(item => item.value === this.inbound.core_type)) {
+        items.push({ title: coreLabel(this.inbound.core_type), value: this.inbound.core_type })
       }
       return items
+    },
+    coreFallback(): boolean {
+      if (this.id > 0) return false
+      const preferred = preferredCore(this.inbound.type, Data().nodeCores)
+      const selected = preferredCore(this.inbound.type, Data().nodeCores, this.targetCores)
+      return Boolean(preferred && selected && preferred !== selected)
     },
     // Downloads through a CDN, set by one-click creation (see xhttp_cdn.go).
     inboundCdn(): { domain: string, port: number } | null {
@@ -503,13 +511,13 @@ export default {
     isXray() {
       return this.inbound.core_type == CoreTypes.Xray
     },
+    isHy():boolean {return this.inbound.core_type===CoreTypes.Hysteria},
     inboundTypeItems() {
-      if (this.isXray) {
-        return this.xrayTypeItems
-      }
-      return Object.keys(this.inTypes)
-        .map((key,index) => ({title: key, value: Object.values(this.inTypes)[index]}))
-        .filter((item) => item.value != InTypes.DokodemoDoor && item.value != InTypes.WireGuard)
+      return Object.entries(InTypes)
+        .filter(([,type]) => this.targetCores.includes(CoreTypes.Xray) ||
+          (this.id > 0 && type === this.inbound.type) ||
+          (type !== InTypes.DokodemoDoor && type !== InTypes.WireGuard))
+        .map(([title, value]) => ({ title, value }))
     },
     hasTlsPanel() {
       if (this.isXray) {
@@ -537,6 +545,13 @@ export default {
       if (newValue) {
         this.draftRevision = Data().revision
         this.loading = true
+      }
+    },
+    targetCores() {
+      if (!this.visible || this.id > 0) return
+      if (!this.coreItems.some(item => item.value === this.inbound.core_type)) {
+        this.inbound.core_type = preferredCore(this.inbound.type, Data().nodeCores, this.targetCores) ?? this.coreItems[0].value
+        this.changeCore()
       }
     },
   },

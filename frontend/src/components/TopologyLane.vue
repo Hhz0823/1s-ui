@@ -43,6 +43,7 @@ function curve(i:number) {
             <small v-else>{{t('topo.'+(nodes[id]?.kind||'missing'))}}<template v-if="nodes[id]?.protocol && !(first.kind==='pool' && !side)"> · {{nodes[id].protocol?.toUpperCase()}}</template></small>
             <b v-if="nodes[id]?.protocol==='DNS'" dir="ltr">{{title(id).split(':')[0]}}<wbr><span class="port">:{{title(id).split(':')[1]}}</span></b>
             <b v-else dir="auto">{{title(id)}}</b>
+            <small v-if="side && first.connect_ms!=null" dir="ltr">TCP · {{first.connect_ms ? first.connect_ms+' ms' : t('topo.failed')}}</small>
           </span>
         </button>
         <div v-if="branched || !side" :class="['channel','wire'+side]">

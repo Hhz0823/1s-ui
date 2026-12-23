@@ -1,6 +1,6 @@
 <template>
   <section class="proxy-client">
-    <header class="pc-header">
+    <header class="page-heading pc-header">
       <div>
         <h1>{{ $t('proxyClient.title') }}</h1>
         <p>{{ $t('proxyClient.hint') }}</p>
@@ -443,10 +443,9 @@ const maskUrl = (value: string) => {
 const resetForm = () => {
   if (!state.value) return
   form.value = JSON.parse(JSON.stringify(state.value.settings))
-  lists.bypass_ips = state.value.settings.bypass_ips.join('\n')
-  lists.proxy_ips = state.value.settings.proxy_ips.join('\n')
-  lists.direct_domains = state.value.settings.direct_domains.join('\n')
-  lists.proxy_domains = state.value.settings.proxy_domains.join('\n')
+  for (const key of ['bypass_ips', 'proxy_ips', 'direct_domains', 'proxy_domains'] as const) {
+    lists[key] = (state.value.settings[key] ?? []).join('\n')
+  }
 }
 
 const applyState = (next: State | null, resetSettings = false) => {
@@ -571,9 +570,8 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 
 <style scoped>
 .proxy-client { display: grid; gap: 14px; }
-.pc-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.pc-header h1 { margin: 0; font-size: 1.35rem; line-height: 1.3; }
-.pc-header p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), .62); max-width: 780px; }
+.pc-header { align-items:flex-start; }
+.pc-header p { max-width: 780px; }
 .pc-actions { display: flex; align-items: center; gap: 10px; }
 .pc-device { min-width: 240px; }
 .pc-status { display: grid; grid-template-columns: minmax(200px, 1fr) auto minmax(220px, 1fr); gap: 16px; align-items: center; padding: 14px 16px;

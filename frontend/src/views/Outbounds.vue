@@ -32,33 +32,21 @@
     @close="closeStats"
   />
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
-  <div class="list-toolbar resource-tools outbounds-tools">
-    <div class="list-toolbar__actions">
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
-      <v-btn color="primary" variant="outlined" prepend-icon="mdi-playlist-plus" @click="showBulkModal">{{ $t('actions.addbulk') }}</v-btn>
-      <v-btn v-if="Data().controllerMode.can_control" color="primary" variant="tonal" prepend-icon="mdi-lan-connect" to="/inbounds?create=batch">{{ $t('topo.batchTitle') }}</v-btn>
-      <v-menu>
-        <template #activator="{props}"><v-btn v-bind="props" variant="text" append-icon="mdi-chevron-down">{{ $t('net.legacyMenu') }}</v-btn></template>
-        <v-list><v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('relay.importVless')" @click="showSocksImport = true" /></v-list>
-      </v-menu>
-      <v-btn variant="outlined" prepend-icon="mdi-cloud-sync" :loading="creatingWarp" :disabled="creatingWarp" @click="createWarpOutbound">
-        {{ $t('actions.addWarp') }}
-        <v-tooltip activator="parent" location="top" :text="$t('out.warpSafeTip')"></v-tooltip>
-      </v-btn>
-      <v-btn variant="outlined" prepend-icon="mdi-speedometer" :loading="testingAll" :disabled="testingAll || checkableTags.length === 0" @click="checkAllOutbounds">
-        {{ $t('actions.testAll') }}
-      </v-btn>
-    </div>
-    <v-text-field
-      v-model="query"
-      class="list-toolbar__search"
-      :aria-label="$t('list.search')" :placeholder="$t('list.search')"
-      prepend-inner-icon="mdi-magnify"
-      clearable
-      density="compact"
-      hide-details
-    />
-  </div>
+  <ListToolbar v-model="query" class="resource-tools outbounds-tools">
+    <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
+    <v-btn v-if="Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-lan-connect" to="/inbounds?create=batch">{{ $t('topo.batchTitle') }}</v-btn>
+    <v-menu>
+      <template #activator="{props}"><v-btn v-bind="props" :loading="creatingWarp" variant="outlined" append-icon="mdi-chevron-down">{{ $t('net.legacyMenu') }}</v-btn></template>
+      <v-list density="compact">
+        <v-list-item prepend-icon="mdi-playlist-plus" :title="$t('actions.addbulk')" @click="showBulkModal" />
+        <v-list-item prepend-icon="mdi-cloud-sync" :title="$t('actions.addWarp')" :subtitle="$t('out.warpSafeTip')" :disabled="creatingWarp" @click="createWarpOutbound" />
+        <v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('relay.importVless')" @click="showSocksImport = true" />
+      </v-list>
+    </v-menu>
+    <v-btn variant="outlined" prepend-icon="mdi-speedometer" :loading="testingAll" :disabled="testingAll || checkableTags.length === 0" @click="checkAllOutbounds">
+      {{ $t('actions.testAll') }}
+    </v-btn>
+  </ListToolbar>
   <v-data-table
     class="list-table resource-table outbounds-table"
     :headers="headers"
@@ -124,6 +112,7 @@
 </template>
 
 <script lang="ts" setup>
+import ListToolbar from '@/components/ListToolbar.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import Data from '@/store/modules/data'
 import HttpUtils from '@/plugins/httputil'

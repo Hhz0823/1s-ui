@@ -190,5 +190,18 @@ func (s *SettingService) setControllerProfile(profile, configured string) (*Cont
 	}
 	s.CloseAgentAddressPairing()
 	invalidateHostRequirementsCache()
-	return s.GetControllerModeStatus()
+	status, err := s.GetControllerModeStatus()
+	if err != nil {
+		return nil, err
+	}
+	if !status.CanControl {
+		domainDNS.change.Lock()
+		_ = domainDNS.configure(DNSConfig{}, false)
+		domainDNS.change.Unlock()
+	} else if !(&SdwanService{}).DNSState().Listening {
+		if err := StartDomainDNS(); err != nil {
+			return status, common.NewErrorf("profile saved; DNS startup failed: %v", err)
+		}
+	}
+	return status, nil
 }

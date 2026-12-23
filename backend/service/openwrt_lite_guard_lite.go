@@ -13,6 +13,9 @@ func validateInboundRuntimeCore(inbound *model.Inbound) error {
 	if inbound.RuntimeCore() == model.CoreTypeXray {
 		return common.NewError("Xray-core is disabled in OpenWrt Lite build")
 	}
+	if inbound.RuntimeCore() != model.CoreTypeSingBox {
+		return common.NewError("only sing-box is available in OpenWrt Lite")
+	}
 	return nil
 }
 

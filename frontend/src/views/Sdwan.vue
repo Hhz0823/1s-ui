@@ -1,8 +1,7 @@
 <template>
 <section class="network-desk" aria-labelledby="network-heading">
- <FleetTabs v-if="section==='relays'"/>
  <DeleteConfirm v-model="removal.visible" :title="$t('sdwan.remove')" :message="$t('panelUX.removeHint')" :target="removal.name" :loading="busy==='remove-'+removal.id" @confirm="removeMember"/>
- <header class="desk-header" :class="{'desk-header--single':section==='domains'}"><div><h1 id="network-heading">{{ $t(section==='domains'?'dnsSteer.title':section==='landings'?'net.routingDesk':'net.'+section) }}</h1><p>{{ $t(section==='domains'?'dnsSteer.hint':'net.'+section+'Hint') }}</p></div><div class="page-actions"><v-btn v-if="section==='overview'" to="/inbounds?create=quick" color="primary" variant="flat" prepend-icon="mdi-plus">{{ $t('pages.quickAddNode') }}</v-btn><v-btn v-if="section==='landings'" to="/outbounds" variant="tonal" prepend-icon="mdi-map-marker-outline">{{ $t('net.exits') }}</v-btn>
+ <header class="page-heading desk-header" :class="{'desk-header--single':section==='domains'}"><div><h1 id="network-heading">{{ $t(section==='domains'?'dnsSteer.title':section==='landings'?'net.routingDesk':'net.'+section) }}</h1><p>{{ $t(section==='domains'?'dnsSteer.hint':'net.'+section+'Hint') }}</p></div><div class="page-actions"><v-btn v-if="section==='overview'" to="/inbounds?create=quick" color="primary" variant="flat" prepend-icon="mdi-plus">{{ $t('pages.quickAddNode') }}</v-btn><v-btn v-if="section==='landings'" to="/outbounds" variant="tonal" prepend-icon="mdi-map-marker-outline">{{ $t('net.exits') }}</v-btn>
   <v-btn v-if="section==='landings' && state?.can_control" color="primary" variant="flat" prepend-icon="mdi-plus" to="/inbounds?create=auto">{{ $t('topo.autoVless') }}</v-btn>
   <v-btn v-if="section==='landings'" to="/inbounds" variant="text" prepend-icon="mdi-access-point-network">{{ $t('net.entries') }}</v-btn>
   <v-btn v-if="section==='diagnostics'" variant="tonal" prepend-icon="mdi-speedometer" :loading="busy==='test'" :disabled="!state?.active || !!busy || !state.can_control" @click="runTest">{{ $t('sdwan.testNow') }}</v-btn>
@@ -75,7 +74,7 @@
       </article>
     </div>
 
-    <h2 class="sdwan-section adaptive-ink">{{ $t('sdwan.addServers') }}</h2>
+    <h2 class="sdwan-section">{{ $t('sdwan.addServers') }}</h2>
     <v-alert v-if="candidates.length === 0" type="info" variant="tonal" density="compact">{{ $t('sdwan.noCandidates') }}</v-alert>
     <div v-else class="sdwan-grid">
       <article v-for="node in candidates" :key="node.node_id" class="sdwan-item" :class="{'binding-target':String(node.node_id)===route.query.node}">
@@ -171,7 +170,7 @@
           <v-btn v-if="!state.landing_exits?.length" class="mb-3" to="/outbounds" variant="tonal" prepend-icon="mdi-plus">{{ $t('actions.add') }} · {{ $t('fixedExit.exit') }}</v-btn>
           <v-text-field v-model.number="form.relay_limit" type="number" min="1" max="100000" :label="$t('fixedExit.capacity')" density="compact" hide-details class="mb-4" />
           <div v-for="(b,i) in form.landings" :key="i" :id="'binding-'+b.inbound_id" :class="{'binding-target':String(b.inbound_id)===route.query.entry}" class="binding-row">
-            <v-select density="compact" v-model="b.inbound_id" :items="fixedEntries" item-title="tag" item-value="id" :label="$t('fixedExit.entry')" hide-details />
+            <v-select density="compact" v-model="b.inbound_id" :items="fixedEntries" item-title="tag" item-value="id" :label="$t('fixedExit.entry')" hide-details="auto" :error-messages="bindingIssue(i) ? $t('topo.bindingIssue') : ''" />
             <v-icon class="binding-direction" icon="mdi-arrow-right" size="17" aria-hidden="true" />
             <v-select density="compact" v-model="b.outbound_id" :items="state.landing_exits ?? []" item-title="tag" item-value="id" :label="$t('fixedExit.exit')" hide-details />
             <v-btn icon="mdi-delete-outline" class="binding-del" size="small" variant="text" :aria-label="$t('actions.del')+' · '+(state.landing_entries?.find((e:any)=>e.id===b.inbound_id)?.tag??(i+1))" @click="form.landings.splice(i,1)" />
@@ -185,7 +184,7 @@
     <section v-if="savedExits.length" class="latency-pane">
             <div class="section-tools" id="latency">
               <h2>{{ $t('topo.protocolLatency') }}</h2>
-              <v-btn variant="tonal" color="primary" prepend-icon="mdi-speedometer" :loading="busy==='test'" :disabled="!!busy || !state.can_control || !state.core_running" @click="runTest">{{ $t('topo.measure') }}</v-btn>
+              <v-btn variant="tonal" color="primary" prepend-icon="mdi-speedometer" :loading="busy==='test' || measuring" :disabled="!!busy || !state.can_control || !state.core_running" @click="runTest">{{ $t('topo.measure') }}</v-btn>
             </div>
             <p class="mode-note">{{ $t('topo.protocolTip',{seconds:state.settings.interval}) }}</p>
             <section v-for="id in savedExits" :key="id" class="path-panel">
@@ -232,7 +231,6 @@ import SdwanTuning from '@/components/SdwanTuning.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { regionName, bytes, trafficUsed, renewalLink } from '@/utils/monitor'
 import type { AgentNode } from '@/types/agents'
-import FleetTabs from '@/components/monitor/FleetTabs.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import { useSocksChecks } from '@/utils/inboundChecks'
 
@@ -339,6 +337,7 @@ const run = async (key: string, path: string, body?: unknown) => {
     const next = await api(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
     applyState(next, key !== 'settings')
     push.success({ message: i18n.global.t('success') })
+    return true
   } catch (error: any) {
     if(key==='settings') void nextTick(()=>load(true))
     push.error({ message: error?.message || i18n.global.t('failed') })
@@ -353,7 +352,11 @@ function testedAt(id:number){
   return ts ? new Date(ts*1000).toLocaleTimeString() : ''
 }
 const savedExits=computed(()=>[...new Set<number>((state.value?.settings?.landings??[]).map((b:any)=>b.outbound_id))])
-const invalidBindings=computed(()=>!Number.isInteger(form.relay_limit)||form.relay_limit<1||form.relay_limit>100000||form.landings.some((b,i)=>!b.inbound_id||!b.outbound_id||form.landings.findIndex(x=>x.inbound_id===b.inbound_id)!==i))
+function bindingIssue(i:number){
+  const b=form.landings[i]
+  return !b.inbound_id || !b.outbound_id || form.landings.findIndex(x=>x.inbound_id===b.inbound_id)!==i
+}
+const invalidBindings=computed(()=>!Number.isInteger(form.relay_limit)||form.relay_limit<1||form.relay_limit>100000||form.landings.some((_,i)=>bindingIssue(i)))
 const saveSettings = () => {
   if(stale.value || invalidBindings.value) return
   return run('settings','api/sdwan/settings',{...form})
@@ -362,14 +365,27 @@ const addMember = (id: number) => run('add-' + id, `api/sdwan/members/${id}`)
 const removal=ref({visible:false,id:0,name:''})
 const removeMember=async()=>{if(busy.value)return;const id=removal.value.id;await run('remove-'+id,`api/sdwan/members/${id}/delete`);if(!state.value?.members.some((m:any)=>m.node_id===id))removal.value.visible=false}
 const resync = () => run('resync', 'api/sdwan/resync')
-const runTest = async () => {
-  await run('test','api/sdwan/test')
-  if(section.value==='landings') {
-    clearTimeout(testTimer)
-    testTimer=setTimeout(()=>load(true),6500)
-  }
-}
+const measuring=ref(false)
 let testTimer:ReturnType<typeof setTimeout>
+let disposed=false
+const runTest = async () => {
+  if(measuring.value) return
+  const before=new Map(savedExits.value.map(id=>[id,testedAt(id)]))
+  if(!await run('test','api/sdwan/test') || disposed || section.value!=='landings' || !before.size) return
+  measuring.value=true
+  const until=Date.now()+30000
+  const check=async()=>{
+    if(disposed) return
+    await load(true)
+    if(disposed) return
+    const updated=[...before].every(([id,ts])=>!savedExits.value.includes(id) || (testedAt(id) && testedAt(id)!==ts))
+    if(updated || Date.now()>=until){
+      measuring.value=false
+      if(!updated)push.warning({message:i18n.global.t('topo.batchTimeout')})
+    }else testTimer=setTimeout(check,2000)
+  }
+  testTimer=setTimeout(check,2000)
+}
 // One-click tuning may change settings (tolerance), so reload the form too.
 const onJobFinished = (kind: string) => load(kind !== 'optimize')
 
@@ -412,7 +428,7 @@ onMounted(() => {
   }})
   timer = setInterval(() => { if (!document.hidden && !busy.value) load(true) }, 15000)
 })
-onBeforeUnmount(() => { clearTimeout(testTimer); if (timer) clearInterval(timer) })
+onBeforeUnmount(() => { disposed=true;clearTimeout(testTimer); if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
@@ -457,8 +473,8 @@ onBeforeUnmount(() => { clearTimeout(testTimer); if (timer) clearInterval(timer)
   .protocol-cell { font-size:.8rem; }
 }
 .network-desk{container-type:inline-size;display:block;color:rgb(var(--v-theme-on-surface));padding-bottom:12px}
-.desk-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 16px}.desk-overline{font:650 10px/1.5 ui-monospace,monospace;letter-spacing:.13em;color:rgb(var(--v-theme-primary));display:flex;align-items:center;gap:7px}.desk-overline span{width:15px;height:2px;background:currentColor}
-.desk-header h1{font-size:clamp(27px,3vw,40px);font-weight:690;letter-spacing:-.05em;line-height:1.18;margin:5px 0}.desk-header p,.settings-footer span{color:rgba(var(--v-theme-on-surface),.71);font-size:.88rem}.page-actions,.section-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.section-tools{margin:0 0 12px}.section-tools h2{margin-inline-end:auto;font-size:1.25rem}
+.desk-header{margin-bottom:var(--ops-gap)}
+.desk-header p,.settings-footer span{color:rgba(var(--v-theme-on-surface),.71);font-size:.88rem}.page-actions,.section-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.section-tools{margin:0 0 12px}.section-tools h2{margin-inline-end:auto;font-size:1.25rem}
 .gateway-heading{font-size:1.15rem;margin:20px 0 10px}.gateway-link{display:inline-flex;align-items:center;padding:9px 0;margin-bottom:10px;color:rgb(var(--v-theme-primary))}
 .role-note,.desk-panel,.sdwan-settings{background:rgb(var(--v-theme-surface));border:1px solid rgba(var(--v-theme-on-surface),.15);border-radius:18px}.desk-panel{padding:clamp(14px,2vw,24px)}.role-note{padding:8px 14px;display:flex;gap:8px;align-items:center;font-size:.82rem;margin-bottom:12px}.role-note a{margin-inline-start:auto;white-space:nowrap;color:rgb(var(--v-theme-primary))}
 .policy-summary{display:flex;flex-wrap:wrap;gap:12px 32px;padding:0 0 15px;margin-bottom:15px;border-bottom:1px solid rgba(var(--v-theme-on-surface),.14)}.policy-summary dt{font-size:.78rem;color:rgba(var(--v-theme-on-surface),.72)}.policy-summary dd{font-size:.93rem;font-weight:650;overflow-wrap:anywhere}.settings-footer{border-top:1px solid rgba(var(--v-theme-on-surface),.14);padding:12px 20px}
@@ -511,7 +527,6 @@ onBeforeUnmount(() => { clearTimeout(testTimer); if (timer) clearInterval(timer)
   .page-actions { flex-wrap:wrap; gap:5px; }
   .page-actions .v-btn:not(.v-btn--icon), .section-tools .v-btn { padding-inline:9px !important; font-size:.8rem; }
   .page-actions .v-btn :deep(.v-btn__prepend) { display:none; }
-  .desk-header h1 { margin-top:0; }
   .section-tools h2 { font-size:1rem; }
   .desk-panel .section-tools h2 { width:100%; }
 }

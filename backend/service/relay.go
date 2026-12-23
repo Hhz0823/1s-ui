@@ -1697,7 +1697,7 @@ func updateRelayRouteRules(tx *gorm.DB, items []model.RelayItem, ipv6Only, remov
 	return tx.Model(&model.Setting{}).Where("key = ?", "config").Update("value", string(updated)).Error
 }
 
-func relayRuleTargetInbounds(entry map[string]interface{}, targets map[string]string) []string {
+func relayRuleTargetInbounds[T any](entry map[string]interface{}, targets map[string]T) []string {
 	var values []string
 	switch inbound := entry["inbound"].(type) {
 	case []interface{}:

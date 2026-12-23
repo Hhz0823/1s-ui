@@ -197,3 +197,21 @@ func TestExchangeAgentPairingAcceptsPublicAddressOnly(t *testing.T) {
 func serverURLFromRequest(r *http.Request) string {
 	return "http://" + r.Host
 }
+
+func TestResumePairingAfterLocalFailure(t *testing.T) {
+	t.Setenv("SUI_AGENT_ENV_FILE", t.TempDir()+"/client")
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		json.NewEncoder(w).Encode(map[string]any{"success": true, "obj": map[string]string{"panel_url": serverURLFromRequest(r) + "/app/", "token": strings.Repeat("x", 43)}})
+	}))
+	defer srv.Close()
+	for i := 0; i < 2; i++ {
+		if _, token, err := resumeAgentPairing(srv.URL+"/app/agent/v1/pair#"+strings.Repeat("b", 43), false, "", srv.Client()); err != nil || token != strings.Repeat("x", 43) {
+			t.Fatalf("retry #%d: %v", i, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("consumed pairing %d times", calls)
+	}
+}

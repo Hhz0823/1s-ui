@@ -55,7 +55,7 @@ async function refresh(){
   }catch(e){error.value=String(e)}
   finally{refreshing.value=false}
 }
-async function loadServer(id:string){
+async function loadServer(id:string, background=false){
   const n=graph.value.nodes[id]
   if(!n?.managed || !n.server_id || loadingServer.value) return
   loadingServer.value=id
@@ -64,7 +64,7 @@ async function loadServer(id:string){
     const data=await fetchBackendObject<Graph>('api/agents/'+n.server_id+'/topology',{signal:abort.signal})
     if(!snapshot.value?.nodes[id]?.managed) return
     remotes.value[id]=data
-    if(id===selected.value && data.paths.length){tab.value='pool';focus.value=true;query.value=''}
+    if(!background && id===selected.value && data.paths.length){tab.value='pool';focus.value=true;query.value=''}
   }catch(e){remoteError.value=String(e)}
   finally{loadingServer.value=''}
 }
@@ -73,7 +73,10 @@ onMounted(()=>{
   document.addEventListener('visibilitychange',refresh)
   timer=window.setInterval(()=>{
     if(!document.hidden && snapshot.value) now.value=snapshot.value.sampled_at+Math.floor((Date.now()-received)/1000)
-    if(Date.now()-lastAttempt>=15000) void refresh()
+    if(!document.hidden && Date.now()-lastAttempt>=15000) {
+      void refresh()
+      if(remotes.value[selected.value] && snapshot.value?.nodes[selected.value]?.online) void loadServer(selected.value,true)
+    }
   },5000)
 })
 onBeforeUnmount(()=>{
@@ -192,7 +195,7 @@ async function save(remove=false){
 
 <template>
   <section class="topology">
-    <header class="bar">
+    <header class="page-heading bar">
       <div><h1>{{tr('title')}}</h1><p>{{tr(monitor?'monitorHint':'hint')}}</p></div>
       <div class="actions">
         <small v-if="snapshot">{{tr('updated')}} {{time(snapshot.sampled_at)}}</small>
@@ -261,7 +264,7 @@ async function save(remove=false){
             <SocksChecks :checks="socks.get(activeNode.server_id || 0)" :online="!!activeNode.online" />
             <v-btn v-if="activeNode.managed" size="small" variant="tonal" color="primary" prepend-icon="mdi-cloud-download-outline"
               :loading="loadingServer===selected" :disabled="!!loadingServer" @click="loadServer(selected)">{{tr('load')}}</v-btn>
-            <p v-if="remotes[selected]">{{tr('remote')}} · {{time(remotes[selected].sampled_at)}} · {{remotes[selected].paths.length}} {{tr('count')}}</p>
+            <p v-if="remotes[selected]">{{tr('remote')}} · {{time(remotes[selected].sampled_at)}} <strong v-if="now-remotes[selected].sampled_at>=60">{{tr('stale')}}</strong> · {{remotes[selected].paths.length}} {{tr('count')}}</p>
             <p v-if="remoteError" role="alert" class="warn">{{remoteError}}</p>
           </div>
           <div class="bar">
@@ -274,6 +277,7 @@ async function save(remove=false){
             <p v-if="p.reason">{{reason(p)}}</p>
             <p v-if="p.entry_rtt_ms">{{tr('upstream')}} · {{p.entry_rtt_ms}} ms</p>
             <p v-if="p.exit_rtt_ms">{{tr('downstream')}} · {{p.exit_rtt_ms}} ms</p>
+            <p v-if="p.connect_ms!=null">{{tr('to')}} TCP · {{p.connect_ms ? p.connect_ms+' ms' : tr('failed')}}</p>
             <p v-if="p.active!=null">{{tr('capacity')}} · {{p.active}} / {{p.limit}}</p>
             <p v-if="p.entry_active!=null">{{tr('traffic')}} {{p.entry_active}}<template v-if="p.kind==='dns'"> · {{tr('probes')}} {{p.probes||0}}</template></p>
             <p v-else-if="p.kind==='dns' && p.active!=null">{{tr('legacy')}}</p>
@@ -326,7 +330,6 @@ async function save(remove=false){
 .topology button:not(.v-btn){appearance:none;cursor:pointer;font-family:inherit}
 .metrics button::before,.segments button::before,.editLink::before,.orphans button::before{background:none}
 .metrics button,.segments button,.editLink,.orphans button,.search input{border:0;background:transparent;color:inherit;appearance:none;font-family:inherit}
-.topology h1{font-size:clamp(25px,3vw,34px);font-weight:600;letter-spacing:-.025em}
 h2,h3{font-weight:600;font-size:17px}
 .topology p,.editor p,.topology small,.metrics span,.legend,.check,.pager{color:var(--ui-secondary);font-size:13px}
 .surface{background:var(--ui-surface);border-radius:var(--ui-radius-card,14px);border:1px solid var(--ui-separator)}

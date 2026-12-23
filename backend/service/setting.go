@@ -1,12 +1,14 @@
 package service
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,6 +93,55 @@ var defaultValueMap = map[string]string{
 type SettingService struct {
 }
 
+// One setting per protocol lets the settings editor merge concurrent changes
+// without overwriting unrelated choices. Only shared inbound protocols qualify.
+const nodeCorePrefix = "nodeCore."
+
+func selectableProtocol(protocol string) bool {
+	return slices.Contains(remoteQuickAddProtocols[model.CoreTypeSingBox], protocol) &&
+		slices.Contains(remoteQuickAddProtocols[model.CoreTypeXray], protocol)
+}
+
+func defaultNodeCore(protocol string) string {
+	if protocol == "hysteria2" {
+		return model.CoreTypeHysteria
+	}
+	return model.CoreTypeSingBox
+}
+
+// Only expose these non-secret preferences in the panel's initial snapshot.
+func (s *SettingService) NodeCores() (map[string]string, error) {
+	var rows []model.Setting
+	if err := database.GetDB().Where("key LIKE ?", nodeCorePrefix+"%").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	values := make(map[string]string, len(rows))
+	for _, row := range rows {
+		proto := strings.TrimPrefix(row.Key, nodeCorePrefix)
+		if selectableProtocol(proto) {
+			values[proto] = row.Value
+		}
+	}
+	return values, nil
+}
+
+func (s *SettingService) ApplyNodeCore(request *RemoteQuickAddRequest) error {
+	protocol := strings.ToLower(strings.TrimSpace(request.Protocol))
+	if strings.TrimSpace(request.CoreType) != "" || !selectableProtocol(protocol) {
+		return nil
+	}
+	row, err := s.getSetting(nodeCorePrefix + protocol)
+	if database.IsNotFound(err) {
+		request.CoreType = defaultNodeCore(protocol)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	request.CoreType = row.Value
+	return nil
+}
+
 const frontendApplyMarker = ".frontend_apply_required"
 
 var frontendEntrySettingKeys = map[string]struct{}{
@@ -122,6 +173,13 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 				return nil, err
 			}
 			allSetting[key] = defaultValue
+		}
+	}
+
+	for _, proto := range remoteQuickAddProtocols[model.CoreTypeSingBox] {
+		key := nodeCorePrefix + proto
+		if _, ok := allSetting[key]; !ok && selectableProtocol(proto) {
+			allSetting[key] = defaultNodeCore(proto)
 		}
 	}
 
@@ -558,7 +616,19 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 	if err != nil {
 		return err
 	}
+	if err = validateBuiltInSubSettings(tx, settings); err != nil {
+		return err
+	}
 	for key, obj := range settings {
+		if protocol, ok := strings.CutPrefix(key, nodeCorePrefix); ok {
+			if !selectableProtocol(protocol) || !slices.Contains(remoteQuickAddProtocols[obj], protocol) {
+				return common.NewErrorf("unsupported inbound protocol/core combination %q / %q", protocol, obj)
+			}
+			if err := tx.Where(&model.Setting{Key: key}).Assign(model.Setting{Value: obj}).FirstOrCreate(&model.Setting{}).Error; err != nil {
+				return err
+			}
+			continue
+		}
 		if SignedSubBase() != "" {
 			switch key {
 			case "subURI", "subListen", "subPort", "subDomain", "subPath", "subCertFile", "subKeyFile":
@@ -573,11 +643,8 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 			key == proxyClientSettingsKey || key == monitorAppClientKey {
 			continue
 		}
-		// Secure file existence check
-		if obj != "" && (key == "webCertFile" ||
-			key == "webKeyFile" ||
-			key == "subCertFile" ||
-			key == "subKeyFile") {
+		// Secure file existence check (subCertFile/subKeyFile are validated on change above)
+		if obj != "" && (key == "webCertFile" || key == "webKeyFile") {
 			err = s.fileExists(obj)
 			if err != nil {
 				return common.NewError(" -> ", obj, " is not exists")
@@ -709,4 +776,69 @@ func (s *SettingService) GetSubClashSprtAll() (bool, error) {
 func (s *SettingService) fileExists(path string) error {
 	_, err := os.Stat(path)
 	return err
+}
+
+// Validate only changes to the built-in listener. A stale certificate on
+// disk must not prevent an administrator from saving unrelated settings.
+func validateBuiltInSubSettings(tx *gorm.DB, settings map[string]string) error {
+	if SignedSubBase() != "" {
+		return nil
+	}
+	keys := []string{"subListen", "subPort", "subCertFile", "subKeyFile"}
+	if !slices.ContainsFunc(keys, func(k string) bool { _, ok := settings[k]; return ok }) {
+		return nil
+	}
+
+	var rows []model.Setting
+	if err := tx.Where("key IN ?", keys).Find(&rows).Error; err != nil {
+		return err
+	}
+	current := make(map[string]string, len(keys))
+	for _, k := range keys {
+		current[k] = defaultValueMap[k]
+	}
+	for _, row := range rows {
+		current[row.Key] = row.Value
+	}
+	value := func(k string) string {
+		if v, ok := settings[k]; ok {
+			v = strings.TrimSpace(v)
+			if k == "subListen" && net.ParseIP(strings.Trim(v, "[]")) != nil {
+				v = strings.Trim(v, "[]")
+			}
+			settings[k] = v
+			return v
+		}
+		return current[k]
+	}
+	cert, key := value("subCertFile"), value("subKeyFile")
+	if cert != current["subCertFile"] || key != current["subKeyFile"] {
+		if (cert == "") != (key == "") {
+			return common.NewError("subscription TLS requires both certificate and key")
+		}
+		if cert != "" {
+			if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+				return common.NewErrorf("invalid subscription TLS certificate/key pair: %v", err)
+			}
+		}
+	}
+	host, rawPort := value("subListen"), value("subPort")
+	if host == current["subListen"] && rawPort == current["subPort"] {
+		return nil
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil || port < 1 || port > 65535 {
+		return common.NewError("subscription port must be between 1 and 65535")
+	}
+	active := GetSubServerStatus()
+	probePort := strconv.Itoa(port)
+	if active.Running && active.Port == port && (sameListenAddress(host, active.Listen) || strings.EqualFold(host, active.Listen)) {
+		// Our own listener would conflict. Still verify that the address is local.
+		probePort = "0"
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, probePort))
+	if err != nil {
+		return common.NewErrorf("subscription listener unavailable: %v", err)
+	}
+	return ln.Close()
 }

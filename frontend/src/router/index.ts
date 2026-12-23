@@ -1,6 +1,6 @@
 // Composables
 import { createRouter, createWebHistory } from 'vue-router'
-import {roleAllowsPage} from '@/utils/panelRoles'
+import { homePage, roleAllowsPage } from '@/utils/panelRoles'
 import Login from '@/views/Login.vue'
 import Setup from '@/views/Setup.vue'
 import Data from '@/store/modules/data'
@@ -26,7 +26,7 @@ const routes = [
       {
         path: '/',
         name: 'pages.home',
-        component: () => import('@/views/Home.vue'),
+        component: () => import('@/components/Main.vue'),
       },
       {
         path: '/topology', name: 'topo.title', component: () => import('@/views/Topology.vue'),
@@ -184,8 +184,8 @@ router.beforeEach(async (to) => {
   loadDataInterval()
   if (!data.controllerModeLoaded) return
   const profile = data.controllerMode.profile
-  if (to.path === '/' && profile === 'full' && data.controllerMode.configured !== 'commerce') {
-    return { path: '/agents', query: to.query, hash: to.hash }
+  if (to.path === '/' && homePage(profile) !== '/') {
+    return { path: homePage(profile), query: to.query, hash: to.hash }
   }
   if (profile !== 'full' && to.path === '/system/overview') return '/'
   if (!roleAllowsPage(profile,to.path)) return profile === 'monitor' || to.path.startsWith('/agents/') ? '/agents' : {path:'/settings',query:{tab:'t0'}}

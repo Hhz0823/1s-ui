@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -52,8 +53,19 @@ func (s *ServerService) GetStatus(request string) *map[string]interface{} {
 			status["sys"] = s.GetSystemInfo()
 		case "sbd":
 			status["sbd"] = s.GetSingboxInfo()
+			status["sub"] = s.GetSubInfo()
+		case "sub":
+			status["sub"] = s.GetSubInfo()
 		case "xry":
-			status["xry"] = s.GetXrayInfo()
+			xray := s.GetXrayInfo()
+			available := false
+			if !config.IsXrayDisabled() {
+				version, _ := agent.XrayVersion()
+				available = version != ""
+			}
+			xray["binary_available"] = available
+			status["xry"] = xray
+			status["hy2"] = hyStatus()
 		case "db":
 			status["db"] = s.GetDatabaseInfo()
 		case "dpl", "deployment":
@@ -161,6 +173,52 @@ func (s *ServerService) GetNetInfo() map[string]interface{} {
 		logger.Warning("can not find io counters")
 	}
 	return info
+}
+
+type SubServerStatus struct {
+	Running     bool   `json:"running"`
+	Retrying    bool   `json:"retrying"`
+	Listen      string `json:"listen,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	Address     string `json:"address,omitempty"`
+	TLS         bool   `json:"tls"`
+	LastError   string `json:"last_error,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	LastAttempt int64  `json:"last_attempt,omitempty"`
+	NextRetry   int64  `json:"next_retry,omitempty"`
+}
+
+var subServerState = struct {
+	sync.RWMutex
+	status SubServerStatus
+}{}
+
+func SetSubServerStatus(status SubServerStatus) {
+	subServerState.Lock()
+	subServerState.status = status
+	subServerState.Unlock()
+}
+
+func GetSubServerStatus() SubServerStatus {
+	subServerState.RLock()
+	defer subServerState.RUnlock()
+	return subServerState.status
+}
+
+func (s *ServerService) GetSubInfo() map[string]interface{} {
+	st := GetSubServerStatus()
+	return map[string]interface{}{
+		"running":      st.Running,
+		"retrying":     st.Retrying,
+		"listen":       st.Listen,
+		"port":         st.Port,
+		"address":      st.Address,
+		"tls":          st.TLS,
+		"last_error":   st.LastError,
+		"attempts":     st.Attempts,
+		"last_attempt": st.LastAttempt,
+		"next_retry":   st.NextRetry,
+	}
 }
 
 func (s *ServerService) GetSingboxInfo() map[string]interface{} {

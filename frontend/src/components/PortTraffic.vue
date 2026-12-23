@@ -1,6 +1,6 @@
 <template>
   <section class="port-traffic" :class="{ 'port-traffic--embedded': embedded }">
-    <header class="traffic-header">
+    <header class="page-heading traffic-header">
       <div>
         <h1 v-if="!embedded">{{ $t('portTraffic.title') }}</h1>
         <h2 v-else>{{ $t('portTraffic.title') }}</h2>
@@ -208,11 +208,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .port-traffic { display: grid; gap: 16px; }
-.traffic-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.traffic-header h1, .traffic-header h2 { margin: 0; line-height: 1.3; }
-.traffic-header h1 { font-size: 1.35rem; }
-.traffic-header h2 { font-size: 1.05rem; }
-.traffic-header p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), .62); }
+.traffic-header { align-items:flex-start; }
+.traffic-header h2 { margin:0; line-height:1.3; font-size:1.05rem; }
 .traffic-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .traffic-table { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .traffic-table th { white-space: nowrap; }

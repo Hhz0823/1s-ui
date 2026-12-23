@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -11,6 +12,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Hhz0823/1s-ui/agent"
+	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	panelutil "github.com/Hhz0823/1s-ui/util"
@@ -53,6 +56,7 @@ var remoteQuickAddClientProtocols = map[string]bool{
 }
 
 type RemoteQuickAddRequest struct {
+	IncludeLinks               bool              `json:"include_links,omitempty"`
 	CoreType                   string            `json:"core_type"`
 	Protocol                   string            `json:"protocol"`
 	Tag                        string            `json:"tag"`
@@ -81,6 +85,7 @@ type RemoteQuickAddRequest struct {
 }
 
 type RemoteQuickAddItem struct {
+	Link       string `json:"link,omitempty"`
 	ID         uint   `json:"id"`
 	Tag        string `json:"tag"`
 	Port       int    `json:"port"`
@@ -89,8 +94,11 @@ type RemoteQuickAddItem struct {
 }
 
 type RemoteQuickAddResponse struct {
-	Revision uint64               `json:"revision"`
-	Created  []RemoteQuickAddItem `json:"created"`
+	Revision     uint64               `json:"revision"`
+	Created      []RemoteQuickAddItem `json:"created"`
+	Remaining    int                  `json:"remaining,omitempty"`
+	FailedPort   int                  `json:"failed_port,omitempty"`
+	PartialError string               `json:"partial_error,omitempty"`
 }
 
 // QuickAddInbounds serves one-click creation requested by the controller.
@@ -112,10 +120,41 @@ func (s *LocalControlService) QuickAddLocalInbounds(request RemoteQuickAddReques
 	if request.ExpectedRevision, err = s.ConfigService.CurrentRevision(); err != nil {
 		return nil, err
 	}
+	request.IncludeLinks = true
 	return s.quickAddInbounds(request, actor)
 }
 
-func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, changeActor string) (_ *RemoteQuickAddResponse, err error) {
+// FallbackCore applies only to an unavailable preference. Explicit choices
+// and Xray-specific transports must be validated instead of substituted.
+func (r *RemoteQuickAddRequest) FallbackCore() {
+	proto := strings.ToLower(strings.TrimSpace(r.Protocol))
+	if proto == "vless" && vlessVariantXrayOnly[strings.ToLower(strings.TrimSpace(r.VlessVariant))] {
+		return
+	}
+	if slices.Contains(remoteQuickAddProtocols[model.CoreTypeSingBox], proto) {
+		r.CoreType = model.CoreTypeSingBox
+	}
+}
+
+func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, changeActor string) (*RemoteQuickAddResponse, error) {
+	explicitCore := strings.TrimSpace(request.CoreType) != ""
+	if err := s.SettingService.ApplyNodeCore(&request); err != nil {
+		return nil, err
+	}
+	if !explicitCore {
+		switch request.CoreType {
+		case model.CoreTypeHysteria:
+			if !hyInstalled() {
+				request.FallbackCore()
+			}
+		case model.CoreTypeXray:
+			if config.IsXrayDisabled() {
+				request.FallbackCore()
+			} else if _, err := agent.XrayVersion(); err != nil {
+				request.FallbackCore()
+			}
+		}
+	}
 	if err := validateRemoteQuickAddRequest(&request); err != nil {
 		return nil, err
 	}
@@ -144,12 +183,14 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 			}
 		}
 	}
+	if request.CoreType == model.CoreTypeHysteria && !hyInstalled() {
+		return nil, common.NewError("未安装 Hysteria 2 官方内核，请在服务器上更新安装或设置 SUI_HYSTERIA_PATH")
+	}
 	if request.CoreType == model.CoreTypeXray {
-		check := s.ConfigService.CheckXray()
-		if check.Disabled {
+		if config.IsXrayDisabled() {
 			return nil, common.NewError("Xray-core is disabled on this server; use sing-box")
 		}
-		if !check.BinaryAvailable {
+		if _, err := agent.XrayVersion(); err != nil {
 			return nil, common.NewError("Xray-core is not installed on this server; install it under Settings first")
 		}
 	}
@@ -209,36 +250,54 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 	}
 
 	var pendingClientID uint
-	// Keep any finished nodes after a partial batch, and clean up generated
-	// records that never got attached to a node. Existing TLS is user-owned.
-	defer func() {
-		if err == nil {
-			return
-		}
+	cleanupPending := func() error {
+		var cleanupErr error
 		if pendingClientID > 0 {
 			configSaveMu.Lock()
 			var unused int64
 			readErr := database.GetDB().Model(&model.Client{}).
 				Where("id = ? AND coalesce(json_array_length(inbounds), 0) = 0", pendingClientID).Count(&unused).Error
-			if readErr == nil && unused > 0 {
-				if _, cleanupErr := s.ConfigService.saveLocked("clients", "del", json.RawMessage(fmt.Sprint(pendingClientID)), "", changeActor, publicHost); cleanupErr != nil {
-					err = common.NewErrorf("%v; cleanup of unused client failed: %v", err, cleanupErr)
-				}
+			if readErr != nil {
+				cleanupErr = readErr
+			} else if unused > 0 {
+				_, cleanupErr = s.ConfigService.saveLocked("clients", "del", json.RawMessage(fmt.Sprint(pendingClientID)), "", changeActor, publicHost)
 			}
 			configSaveMu.Unlock()
 		}
 		if tlsID > 0 && tlsID != request.NaiveTLSID {
 			var count int64
 			db := database.GetDB()
-			if readErr := db.Model(&model.Inbound{}).Where("tls_id = ?", tlsID).Count(&count).Error; readErr == nil && count == 0 {
-				if _, cleanupErr := s.ConfigService.Save("tls", "del", json.RawMessage(fmt.Sprint(tlsID)), "", changeActor, publicHost); cleanupErr != nil {
-					err = common.NewErrorf("%v; cleanup of unused TLS failed: %v", err, cleanupErr)
-				}
+			if readErr := db.Model(&model.Inbound{}).Where("tls_id = ?", tlsID).Count(&count).Error; readErr != nil {
+				cleanupErr = errors.Join(cleanupErr, readErr)
+			} else if count == 0 {
+				_, deleteErr := s.ConfigService.Save("tls", "del", json.RawMessage(fmt.Sprint(tlsID)), "", changeActor, publicHost)
+				cleanupErr = errors.Join(cleanupErr, deleteErr)
 			}
 		}
-	}()
-
+		return cleanupErr
+	}
+	// Only generated, unattached records are eligible for cleanup.
 	created := make([]RemoteQuickAddItem, 0, request.Count)
+	failAt := func(index int, cause error) (*RemoteQuickAddResponse, error) {
+		msg := common.NewErrorf("quick add stopped after %d/%d nodes: %v", len(created), request.Count, cause)
+		if cleanupErr := cleanupPending(); cleanupErr != nil {
+			msg = common.NewErrorf("%v; cleanup: %v", msg, cleanupErr)
+		}
+		if len(created) == 0 {
+			return nil, msg
+		}
+		if currentRev, revErr := s.ConfigService.CurrentRevision(); revErr == nil {
+			revision = currentRev
+		}
+		result := &RemoteQuickAddResponse{
+			Revision: revision, Created: created,
+			Remaining: request.Count - len(created), PartialError: msg.Error(),
+		}
+		if index < len(ports) {
+			result.FailedPort = ports[index]
+		}
+		return result, nil
+	}
 	for index, inbound := range inboundOptions {
 		inbound["tls_id"] = tlsID
 		password := passwords[index]
@@ -253,9 +312,10 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 				}
 				clientName = availableRemoteQuickAddClientName(clientName)
 			}
-			clientID, revision, err = s.createRemoteQuickAddClient(request, clientName, password, revision, changeActor, publicHost)
-			if err != nil {
-				return nil, common.NewErrorf("quick add stopped after %d/%d nodes: %v", len(created), request.Count, err)
+			var clientErr error
+			clientID, revision, clientErr = s.createRemoteQuickAddClient(request, clientName, password, revision, changeActor, publicHost)
+			if clientErr != nil {
+				return failAt(index, clientErr)
 			}
 		}
 
@@ -269,28 +329,50 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 		}
 		rawInbound, marshalErr := json.Marshal(inbound)
 		if marshalErr != nil {
-			return nil, marshalErr
+			return failAt(index, marshalErr)
 		}
 		initUsers := ""
 		if clientID > 0 {
 			initUsers = fmt.Sprintf("%d", clientID)
 		}
-		_, revision, err = s.ConfigService.SaveWithRevision(
+		var saveErr error
+		var savedObjects []string
+		savedObjects, revision, saveErr = s.ConfigService.SaveWithRevision(
 			revision, "inbounds", "new", rawInbound, initUsers,
 			changeActor, publicHost,
 		)
-		if err != nil {
-			return nil, common.NewErrorf("quick add stopped after %d/%d nodes: %v", len(created), request.Count, err)
+		if saveErr != nil && len(savedObjects) == 0 {
+			return failAt(index, saveErr)
 		}
 		pendingClientID = 0
 		var saved model.Inbound
-		if err = database.GetDB().Where("tag = ?", tags[index]).First(&saved).Error; err != nil {
-			return nil, err
+		if readErr := database.GetDB().Where("tag = ?", tags[index]).First(&saved).Error; readErr != nil {
+			return failAt(index, readErr)
 		}
-		created = append(created, RemoteQuickAddItem{
+		var link string
+		if request.IncludeLinks && clientID != 0 {
+			// Return only the local link of this batch's newly created user.
+			var client model.Client
+			if database.GetDB().Select("links").First(&client, clientID).Error == nil {
+				var links []struct{ Type, Remark, URI string }
+				if json.Unmarshal(client.Links, &links) == nil {
+					for _, l := range links {
+						if l.Type == "local" && l.Remark == saved.Tag {
+							link = l.URI
+							break
+						}
+					}
+				}
+			}
+		}
+		created = append(created, RemoteQuickAddItem{Link: link,
 			ID: saved.Id, Tag: tags[index], Port: ports[index],
 			ClientID: clientID, ClientName: clientName,
 		})
+		// An apply error is reported after commit. Never offer the saved node again.
+		if saveErr != nil {
+			return failAt(index+1, saveErr)
+		}
 	}
 	return &RemoteQuickAddResponse{Revision: revision, Created: created}, nil
 }
@@ -305,7 +387,7 @@ func remoteQuickAddTLSServerName(request RemoteQuickAddRequest, publicHost strin
 func validateRemoteQuickAddRequest(request *RemoteQuickAddRequest) error {
 	request.CoreType = strings.TrimSpace(request.CoreType)
 	if request.CoreType == "" {
-		request.CoreType = model.CoreTypeSingBox
+		request.CoreType = defaultNodeCore(strings.ToLower(strings.TrimSpace(request.Protocol)))
 	}
 	request.Protocol = strings.ToLower(strings.TrimSpace(request.Protocol))
 	if !slices.Contains(remoteQuickAddProtocols[request.CoreType], request.Protocol) {
@@ -483,9 +565,15 @@ func intFromInterface(value interface{}) int {
 	switch typed := value.(type) {
 	case int:
 		return typed
+	case int32:
+		return int(typed)
 	case int64:
 		return int(typed)
 	case uint:
+		return int(typed)
+	case uint16:
+		return int(typed)
+	case uint32:
 		return int(typed)
 	case uint64:
 		return int(typed)
@@ -494,6 +582,16 @@ func intFromInterface(value interface{}) int {
 	case json.Number:
 		value, _ := typed.Int64()
 		return int(value)
+	case json.RawMessage:
+		var parsed int
+		if json.Unmarshal(typed, &parsed) == nil {
+			return parsed
+		}
+		var asFloat float64
+		if json.Unmarshal(typed, &asFloat) == nil {
+			return int(asFloat)
+		}
+		return 0
 	default:
 		return 0
 	}

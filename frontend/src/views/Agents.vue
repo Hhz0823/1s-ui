@@ -25,11 +25,11 @@
           <v-alert v-if="monitorEnrollment && pairID" role="status" :type="pairedOnline ? 'success' : 'info'" variant="tonal" density="compact" class="mb-3">
             {{ $t(pairedOnline ? 'workspace.connected' : 'workspace.waiting') }}
           </v-alert>
-          <v-expansion-panels v-if="enroll.managedCommand && !monitorEnrollment" variant="accordion" class="enroll-commands">
+          <v-expansion-panels v-if="enroll.pairURL || enroll.cnManagedCommand" variant="accordion" class="enroll-commands">
             <v-expansion-panel>
               <v-expansion-panel-title>{{ $t('agent.installCommands') }}</v-expansion-panel-title>
               <v-expansion-panel-text>
-          <v-textarea :model-value="enroll.pairURL" :label="$t('agent.simpleAddress')" :hint="$t('agent.simpleAddressHint')" persistent-hint readonly dir="ltr" rows="2" auto-grow class="mb-3">
+          <v-textarea v-if="enroll.pairURL" :model-value="enroll.pairURL" :label="$t('agent.simpleAddress')" :hint="$t('agent.simpleAddressHint')" persistent-hint readonly dir="ltr" rows="2" auto-grow class="mb-3">
             <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.pairURL)" /></template>
           </v-textarea>
                 <v-textarea v-if="enroll.cnManagedCommand" :model-value="enroll.cnManagedCommand" :label="$t('agent.cnManagedCommand')" readonly dir="ltr" rows="3" auto-grow hide-details class="mb-3">
@@ -92,12 +92,13 @@
         </v-alert>
         <v-alert type="info" variant="tonal" density="compact" class="mb-3">{{ $t('agent.connectSimpleHint') }}</v-alert>
         <v-textarea v-model="connect.url" :label="$t('agent.connectInput')" :hint="$t('agent.connectInputHint')" persistent-hint rows="2" auto-grow dir="ltr" autofocus />
+        <v-text-field v-model="connect.publicUrl" :label="$t('topo.panelAddress')" :error-messages="connect.publicUrl.trim() && !publicPanelUrl(connect.publicUrl) ? $t('topo.panelError') : ''" dir="ltr" />
         <v-checkbox v-model="connect.insecure" :label="$t('agent.allowInsecure')" :hint="$t('agent.allowInsecureHint')" persistent-hint density="compact" hide-details="auto" />
       </v-card-text>
       <v-card-actions class="justify-center">
         <v-btn v-if="localConnection.configured" color="warning" variant="tonal" :loading="connect.loading" @click="disconnectController">{{ $t('agent.disconnectController') }}</v-btn>
         <v-btn variant="outlined" @click="connect.visible = false">{{ $t('actions.close') }}</v-btn>
-        <v-btn color="primary" variant="tonal" prepend-icon="mdi-link-variant-plus" :loading="connect.loading" :disabled="!connect.url.trim()" @click="connectToController">{{ $t('agent.connectNow') }}</v-btn>
+        <v-btn color="primary" variant="tonal" prepend-icon="mdi-link-variant-plus" :loading="connect.loading" :disabled="!connect.url.trim() || (!!connect.publicUrl.trim() && !publicPanelUrl(connect.publicUrl))" @click="connectToController">{{ $t('agent.connectNow') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -164,21 +165,19 @@
   </v-dialog>
 
   <section class="monitor-page">
-    <FleetTabs v-if="canControl" />
-    <header class="monitor-heading">
+    <header class="page-heading monitor-heading">
       <div class="monitor-title">
-        <h1>{{ $t('pages.agents') }}</h1>
+        <h1>{{ $t(commerce ? 'workspace.commerce' : controllerMode.monitor_only ? 'workspace.fleet' : 'pages.agents') }}</h1>
         <time v-if="controllerMode.enabled && statVisible.time !== false" :title="$t('monitor.currentTime')">
           <v-icon icon="mdi-clock-outline" size="15" />{{ now.toLocaleTimeString() }}
         </time>
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? loadNodes() : loadLocalConnection()" />
       </div>
       <div class="heading-actions">
-        <v-btn variant="outlined" prepend-icon="mdi-lan" to="/topology">{{ $t('topo.title') }}</v-btn>
         <v-chip v-if="localConnection.configured" color="success" prepend-icon="mdi-link-variant" size="small">
           {{ $t('agent.localConnected') }}
         </v-chip>
-        <v-btn variant="outlined" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ $t('agent.connectController') }}</v-btn>
+        <v-btn v-if="!controllerMode.enabled" variant="outlined" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ $t('agent.connectController') }}</v-btn>
         <v-btn
           v-if="controllerMode.profile === 'client'"
           color="primary"
@@ -188,9 +187,24 @@
           :title="controllerMode.can_enable ? '' : serverRequirementText"
           @click="enableControllerMode"
         >{{ $t('setting.roleEnable') }}</v-btn>
-        <v-btn v-else color="primary" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
+        <v-btn v-else :color="commerce ? undefined : 'primary'" :variant="commerce ? 'outlined' : 'flat'" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
+        <v-btn v-if="commerce" color="primary" prepend-icon="mdi-playlist-plus" to="/inbounds?create=batch">{{ $t('desk.batch') }}</v-btn>
+        <v-menu>
+          <template #activator="{ props }">
+            <v-btn v-bind="props" variant="outlined" icon="mdi-dots-horizontal" size="small" :aria-label="$t('ops.more')" />
+          </template>
+          <v-list density="compact">
+            <v-list-item to="/topology" prepend-icon="mdi-lan" :title="$t('topo.title')" />
+            <template v-if="commerce">
+              <v-list-item prepend-icon="mdi-routes" :title="$t('relay.mappings')" @click="relayTab='pools'" />
+              <v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('relay.importVless')" @click="relayTab='upstream'" />
+            </template>
+            <v-list-item v-if="controllerMode.enabled" prepend-icon="mdi-link-variant-plus" :title="$t('agent.connectController')" @click="openLocalConnect" />
+          </v-list>
+        </v-menu>
       </div>
     </header>
+    <RelayPool v-if="commerce && relayTab" :visible="true" socks-import :initial-tab="relayTab" @close="relayTab = undefined" />
 
     <v-alert v-if="!controllerMode.enabled" type="info" variant="tonal" density="comfortable" border="start" icon="mdi-server-outline">
       {{ $t('agent.controllerDisabledHint') }}
@@ -200,22 +214,31 @@
     </v-alert>
 
     <template v-if="controllerMode.enabled">
-    <FleetSummary v-model:region="region" :nodes="nodes" :regions="regions" :ready="loaded" :visible="statVisible" />
+    <v-alert v-if="loadError" type="warning" variant="tonal" density="compact" role="status">
+      {{ loadError }}
+      <template #append><v-btn variant="text" :loading="loading" @click="loadNodes">{{ $t('actions.update') }}</v-btn></template>
+    </v-alert>
+    <FleetSummary v-if="nodes.length" v-model:region="region" :attention="statusFilter === 'attention'" @attention="toggleAttention" :nodes="nodes" :regions="regions" :ready="loaded" :visible="statVisible" />
 
     <div v-if="nodes.length" class="control-bar">
       <div class="segments status-picker" role="group" :aria-label="$t('agent.status')">
         <button v-for="item in statuses" :key="item.key" type="button"
-          :aria-pressed="statusFilter === item.key" @click="statusFilter = item.key">
+          :aria-pressed="statusFilter === item.key" @click="selectStatus(item.key)">
           {{ $t(item.title) }} <span>{{ item.count }}</span>
         </button>
+        <button v-if="statusFilter === 'attention'" type="button" aria-pressed="true" @click="toggleAttention">{{ $t('monitor.attention') }} <v-icon icon="mdi-close" size="14" /></button>
       </div>
       <label class="search-field">
         <v-icon icon="mdi-magnify" size="18" />
         <input ref="searchField" v-model="query" type="search" :aria-label="$t('ops.searchServers')"
-          :placeholder="$t('ops.searchServers')" aria-keyshortcuts="/" @keydown.esc="query = ''" />
+          :placeholder="$t('ops.searchServers')" aria-keyshortcuts="/" @keydown.esc="!$event.isComposing && (query = '')" />
         <kbd v-if="!query">/</kbd>
       </label>
-      <div class="filters">
+      <button class="tool filter-toggle" type="button" :aria-label="$t('desk.filters')" aria-controls="server-filters"
+        :aria-expanded="showFilters" :class="{active: region || selectedGroup !== 'all' || showFilters}" @click="showFilters = !showFilters">
+        <v-icon icon="mdi-filter-variant" size="20" />
+      </button>
+      <div id="server-filters" class="filters" :class="{expanded:showFilters}">
         <label v-if="regions.length" class="picker" :class="{ active: region }">
           <v-icon icon="mdi-earth" size="16" />
           <span>{{ region ? regionName(region, locale) || region : $t('monitor.region') }}</span>
@@ -284,10 +307,12 @@
       <v-btn size="small" color="primary" variant="tonal" :loading="batch.loading" :disabled="!batch.shell.trim()" @click="batchCmd('exec', { command: batch.shell.trim() })">{{ $t('agent.cmdExec') }}</v-btn>
     </div>
 
-    <v-progress-linear v-if="loading && !loaded" indeterminate />
+    <template v-if="!loaded">
+      <v-progress-linear v-if="loading" indeterminate />
+    </template>
     <div v-else-if="!filteredNodes.length" class="empty-state">
       <v-icon :icon="nodes.length ? 'mdi-magnify' : 'mdi-server-outline'" size="30" />
-      <strong>{{ $t(!loaded ? 'ops.readError' : nodes.length ? 'agent.noMatch' : 'agent.noNodes') }}</strong>
+      <strong>{{ $t(nodes.length ? 'agent.noMatch' : 'agent.noNodes') }}</strong>
       <button v-if="nodes.length" type="button" @click="clearFilters">{{ $t('topo.clear') }}</button>
       <span v-else-if="loaded">{{ $t('ops.emptyHint') }}</span>
     </div>
@@ -457,26 +482,26 @@
 
 <script lang="ts" setup>
 import RegionFlag from '@/components/RegionFlag.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, toRefs } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { hasOpenOverlay } from '@/layouts/default/menu'
 import { useI18n } from 'vue-i18n'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
 import Data from '@/store/modules/data'
 import type { AgentNode, AgentNodeMeta } from '@/types/agents'
 import { copyText } from '@/utils/clipboard'
-import { fetchBackendObject as api, resolveFrontendUrl } from '@/utils/backend'
+import { fetchBackendObject as api, resolveFrontendUrl, publicPanelUrl } from '@/utils/backend'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import { useSocksChecks } from '@/utils/inboundChecks'
-import FleetTabs from '@/components/monitor/FleetTabs.vue'
 import MonthlyFields from '@/components/monitor/MonthlyFields.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
   billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, maxGridColumns, monitorAddresses, monitorGridColumns,
-  monitorRegions, nextBillingDate, osIcon, osName, publicHostForSave, renewalLink, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  monitorRegions, nextBillingDate, osIcon, osName, publicHostForSave, serverNeedsAttention, renewalLink, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 const { t, locale } = useI18n()
@@ -488,15 +513,14 @@ const localBase=computed(()=>{try{return ['localhost','[::1]','0.0.0.0'].include
 const dataStore = Data()
 const nodes = ref<AgentNode[]>([])
 const loading = ref(false)
-const query = ref('')
 const sortKey = ref('default')
 const sortDesc = ref(false)
 const selected = ref<number[]>([])
 const expanded = ref<number[]>([])
 const searchField = ref<HTMLInputElement>()
-const region = ref('')
+const showFilters = ref(false)
 const loaded = ref(false)
-const statusFilter = ref<'all' | 'online' | 'offline'>('all')
+const loadError = ref('')
 const views = [
   { key:'grid', title:'monitor.viewGrid', icon:'mdi-view-grid-outline' },
   { key:'table', title:'monitor.viewTable', icon:'mdi-view-list-outline' },
@@ -505,7 +529,10 @@ const now = ref(new Date())
 const hostRequirements = computed(() => dataStore.hostRequirements)
 const controllerModeLoading = ref(false)
 const controllerMode = computed(() => dataStore.controllerMode)
-const canControl = computed(() => controllerMode.value.can_control !== false)
+const canControl = computed(() => controllerMode.value.profile === 'full' && controllerMode.value.can_control)
+const commerce = computed(() => canControl.value && controllerMode.value.configured === 'commerce')
+const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
+const relayTab = ref<'upstream' | 'pools'>()
 const localConnection = reactive({ supported: false, installed: false, configured: false, running: false, panel_url: '', public_url: '', insecure: false })
 const serverMonitoringAvailable = computed(() => controllerMode.value.enabled && (hostRequirements.value?.can_enable_agents ?? controllerMode.value.can_enable) === true)
 const currentHostMemoryGiB = computed(() => {
@@ -534,9 +561,16 @@ const setGridColumns = (value: number) => {
   gridColumns.value = monitorGridColumns(value)
   writePref('monitorGridColumns', String(gridColumns.value))
 }
-const selectedGroup = ref(readPref('monitorGroup', 'all'))
+type ServerStatus = 'all' | 'online' | 'offline' | 'attention'
+const filters = reactive({
+  query: '', region: '', selectedGroup: readPref('monitorGroup', 'all'), statusFilter: 'all' as ServerStatus,
+})
+const { query, region, selectedGroup, statusFilter } = toRefs(filters)
+let beforeAttention: typeof filters | undefined
 const setViewMode = (mode: 'grid' | 'table') => { viewMode.value = mode; writePref('monitorViewMode', mode) }
-const saveGroup = () => writePref('monitorGroup', selectedGroup.value)
+const saveGroup = () => {
+  if (!beforeAttention) writePref('monitorGroup', selectedGroup.value)
+}
 
 const defaultMeta = (): AgentNodeMeta => ({
   group: '', tags: '', region: '', remark: '', price: 0, currency: '', billing_cycle: 30, expire_at: 0,
@@ -582,7 +616,7 @@ const keyCommandList: Record<KeyKind, { name: KeyCommandName, label: string, hin
 const keyCommands = computed(() => keyCommandList[keyKind.value]
   .map(item => ({ ...item, value: enrollKey[item.name] }))
   .filter(item => item.value))
-const connect = reactive({ visible: false, loading: false, url: '', insecure: false })
+const connect = reactive({ visible: false, loading: false, url: '', publicUrl: publicPanelUrl(), insecure: false })
 const edit = reactive({ visible: false, loading: false, id: 0, name: '', publicHost: '', originalHost: '', meta: defaultMeta(), expireDate: '', trafficLimitGiB: 0 })
 const removeDialog = reactive<{ visible: boolean, loading: boolean, node?: AgentNode }>({ visible: false, loading: false })
 const batch = reactive<{ loading: boolean, shell: string, results: any[], resultVisible: boolean }>({ loading: false, shell: '', results: [], resultVisible: false })
@@ -610,12 +644,32 @@ const statVisible = reactive<Record<string, boolean>>((() => {
   try { return JSON.parse(localStorage.getItem('monitorStatVisible') || '{}') ?? {} } catch { return {} }
 })())
 const saveStatVisible = () => writePref('monitorStatVisible', JSON.stringify(statVisible))
-const clearFilters = () => {
+function validateFilters() {
+  if (region.value && !regions.value.some(r => r.code === region.value)) region.value = ''
+  if (selectedGroup.value !== 'all' && !groups.value.includes(selectedGroup.value)) selectedGroup.value = 'all'
+}
+
+// The summary counts the entire fleet. Inspect it without overwriting the saved group.
+function toggleAttention() {
+  if (beforeAttention) return selectStatus(beforeAttention.statusFilter)
+  beforeAttention = { ...filters }
+  Object.assign(filters, { query: '', region: '', selectedGroup: 'all', statusFilter: 'attention' })
+}
+function selectStatus(status: ServerStatus) {
+  if (beforeAttention) {
+    Object.assign(filters, beforeAttention)
+    beforeAttention = undefined
+    validateFilters()
+  }
+  statusFilter.value = status
+}
+function clearFilters() {
+  if (beforeAttention && !query.value && !region.value && selectedGroup.value === 'all') return toggleAttention()
   query.value = ''
-  selectedGroup.value = 'all'
-  saveGroup()
   region.value = ''
-  statusFilter.value = 'all'
+  selectedGroup.value = 'all'
+  if (!beforeAttention) statusFilter.value = 'all'
+  saveGroup()
 }
 
 const sortOptions = computed(() => [
@@ -660,7 +714,9 @@ const filteredNodes = computed(() => {
   const needle = query.value?.trim().toLowerCase() || ''
   const status = ['online', '在线', '在線'].includes(needle) ? true : ['offline', '离线', '離線'].includes(needle) ? false : undefined
   const result = nodes.value.filter(node => {
-    if (statusFilter.value !== 'all' && node.online !== (statusFilter.value === 'online')) return false
+    if (statusFilter.value === 'attention') {
+      if (!serverNeedsAttention(node)) return false
+    } else if (statusFilter.value !== 'all' && node.online !== (statusFilter.value === 'online')) return false
     if (region.value && regionCode(node) !== region.value) return false
     if (selectedGroup.value !== 'all' && (node.group || '') !== selectedGroup.value) return false
     if (!needle) return true
@@ -712,21 +768,23 @@ const loadNodes = async () => {
   try {
     void refreshSocks()
     nodes.value = await api('api/agents') || []
+    loadError.value = ''
     loaded.value = true
-    if (region.value && !regions.value.some(r => r.code === region.value)) region.value = ''
+    validateFilters()
     selected.value = canControl.value ? selected.value.filter(id => nodes.value.some(node => node.id === id && node.controllable)) : []
-    if (selectedGroup.value !== 'all' && !groups.value.includes(selectedGroup.value)) selectedGroup.value = 'all'
   } catch (error: any) {
-    push.error({ message: error?.message || i18n.global.t('agent.loadFailed') })
+    loadError.value = error?.message || t('agent.loadFailed')
   } finally { loading.value = false }
 }
 const handleVisibilityChange = () => { if (!document.hidden) void loadNodes() }
 // "/" focuses the search box, like the Komari home page.
 const handleKey = (event: KeyboardEvent) => {
   const target = event.target as HTMLElement | null
-  if (event.key !== '/' || target?.closest('input, textarea, [contenteditable="true"]')) return
+  if (event.key !== '/' || event.isComposing || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!searchField.value || target?.isContentEditable || target?.closest('input, textarea, select, [role="textbox"]')) return
+  if (hasOpenOverlay()) return
   event.preventDefault()
-  searchField.value?.focus?.()
+  searchField.value.focus()
 }
 
 const openEnrollment = () => {
@@ -790,7 +848,7 @@ const createEnrollmentAPI = async () => {
     enroll.pairExpiresAt = Number(result.pair_expires_at || 0)
     enroll.command = result.command || ''
     enroll.managedCommand = result.managed_command || ''
-    enroll.cnManagedCommand = result.cn_managed_command || ''
+    enroll.cnManagedCommand = (monitorEnrollment.value ? result.cn_command : result.cn_managed_command) || ''
   } catch (error: any) { push.error({ message: error?.message || i18n.global.t('agent.createFailed') }) }
   finally { enroll.apiLoading = false }
 }
@@ -805,11 +863,11 @@ const rotateNode = async (node: AgentNode) => {
       pairExpiresAt: Number(result.pair_expires_at || 0),
       command: result.command,
       managedCommand: result.managed_command || '',
-      cnManagedCommand: result.cn_managed_command || '',
+      cnManagedCommand: (monitorEnrollment.value ? result.cn_command : result.cn_managed_command) || '',
     })
   } catch (error: any) { push.error({ message: error?.message || i18n.global.t('agent.rotateFailed') }) }
 }
-const openLocalConnect = () => Object.assign(connect, { visible: true, loading: false, url: '', insecure: false })
+const openLocalConnect = () => Object.assign(connect, { visible: true, loading: false, url: '', publicUrl: publicPanelUrl(localConnection.public_url) || publicPanelUrl(), insecure: false })
 const loadControllerMode = async () => {
   controllerModeLoading.value = true
   await dataStore.loadControllerMode(true)
@@ -839,7 +897,7 @@ const connectToController = async () => {
   try {
     const result = await api('api/agents/connect-local', {
       method: 'POST',
-      body: JSON.stringify({ connect_url: connect.url.trim(), public_url: resolveFrontendUrl(), insecure: connect.insecure }),
+      body: JSON.stringify({ connect_url: connect.url.trim(), public_url: publicPanelUrl(connect.publicUrl), insecure: connect.insecure }),
     })
     connect.visible = false
     push.success({ message: i18n.global.t('agent.connectSuccess', { panel: result?.panel_url || '-' }) })
@@ -982,14 +1040,12 @@ onBeforeUnmount(() => {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
   font-variant-numeric: tabular-nums;
 }
-.monitor-heading, .monitor-title, .heading-actions, .batch-bar,
+.monitor-title, .heading-actions, .batch-bar,
 .control-bar, .filters, .view-actions, .segments, .picker, .search-field, .sort-field {
   display: flex; align-items: center; gap: 8px;
 }
 .monitor-heading, .heading-actions, .batch-bar, .control-bar { flex-wrap: wrap; }
-.monitor-heading { justify-content: space-between; gap: 12px; }
 .monitor-title { gap: 16px; }
-.monitor-title h1 { margin: 0; line-height: 1.3; font-size: 1.85rem; font-weight: 600; letter-spacing: -.025em; }
 .monitor-title time { display: flex; align-items: center; gap: 5px; color: var(--caption); font-size: .84rem; }
 .heading-actions .v-btn--variant-outlined { background: var(--ops-surface) !important; border: 1px solid var(--line) !important; }
 .control-bar { gap: 10px; min-width: 0; margin-block: 5px 0; font-size: .84rem; }
@@ -1025,6 +1081,7 @@ onBeforeUnmount(() => {
 .sort-field { min-width: 0; gap: 0; }
 .sort-field .picker { background: none; border: 0; height: 100%; }
 .sort-field button { flex-shrink: 0; width: var(--control-height); height: 100%; border-inline-start: 1px solid var(--line); border-radius: 0 10px 10px 0; }
+.filter-toggle.tool { display:none; }
 .tool { width: var(--control-height); color: var(--ui-label); }
 .tool:disabled { opacity: .4; cursor: default; }
 .control-bar button:enabled:hover, .node-footer button:hover { color: var(--ui-link); }
@@ -1142,7 +1199,9 @@ onBeforeUnmount(() => {
 }
 @media(max-width: 980px) {
   .view-actions { margin-inline-start: auto; }
-  .filters { order: 1; width: 100%; }
+  .filters { order: 2; width: 100%; }
+  .filter-toggle.tool { display:inline-flex; order:1; }
+  .filters:not(.expanded) { display:none; }
 }
 @media(max-width: 740px) {
   .monitor-page { gap: 12px; }
@@ -1150,10 +1209,10 @@ onBeforeUnmount(() => {
   .monitor-title { width: 100%; gap: 6px; }
   .monitor-title h1 { margin-inline-end: auto; font-size: 1.45rem; }
   .heading-actions { gap: 6px; width: 100%; }
-  .heading-actions .v-btn { flex-grow: 1; }
-  .heading-actions .v-btn:not(.v-btn--icon) { padding-inline: 9px !important; font-size: .8rem; }
+  .heading-actions .v-btn:not(.v-btn--icon) { flex-grow: 1; padding-inline: 9px !important; font-size: .8rem; }
   .status-picker button { gap: 4px; padding-inline: 8px; }
-  .search-field { order: 1; flex-basis: 100%; }
+  .search-field { order: 1; flex: 1 1 calc(100% - var(--control-height) - 12px); }
+  .status-picker:has(button:nth-child(4)) { flex-wrap:wrap; }
   .picker { flex: 1; justify-content: space-between; gap: 3px; padding-inline: 8px; }
   .sort-field { flex: 1.55; }
   .node-grid { gap: 11px; }

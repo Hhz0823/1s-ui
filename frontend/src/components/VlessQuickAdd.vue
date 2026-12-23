@@ -150,8 +150,9 @@ const compatText = computed(() => {
 
 // Choosing an Xray-only variant moves the node to Xray-core; moving the node
 // back to sing-box falls back to a variant sing-box can run.
-watch(() => props.data.variant, (variant) => {
-  if (!variantAllowed(variant)) {
+watch(() => props.data.variant, (variant, previous) => {
+  // An old dialog's variant must not override the preferred core on mount.
+  if (!variantAllowed(variant) || (previous === undefined && !isXray.value && needsXray(variant))) {
     props.data.variant = singBoxDefault()
     return
   }

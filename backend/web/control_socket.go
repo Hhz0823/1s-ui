@@ -112,7 +112,12 @@ func (s *Server) startControlSocket() error {
 		case agent.RPCMethodProxyInventory:
 			result, callErr = service.ProxyInventory(r.Context())
 		case agent.RPCMethodRelayTopology:
-			result, callErr = local.ConfigService.RelayTopology()
+			var payload struct {
+				ConnectMS bool `json:"connect_ms"`
+			}
+			if callErr = decodeLocalRPCPayload(request.Payload, &payload); callErr == nil {
+				result, callErr = local.ConfigService.ProbeRelayTopology(r.Context(), payload.ConnectMS)
+			}
 		case agent.RPCMethodRelayGet:
 			result, callErr = local.ConfigService.GetRelayData()
 		case agent.RPCMethodRelayCreate:

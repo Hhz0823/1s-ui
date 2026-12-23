@@ -1,4 +1,14 @@
 ﻿export default {
+  desk: {
+    monitor: '监控',
+    network: '网络选路',
+    resources: '节点与用户',
+    manage: '运维设置',
+    find: '搜索页面',
+    entries: '入口',
+    batch: '批量建节点',
+    filters: '更改筛选',
+  },
   workspace: {
     generateCommand: "生成安装命令",
     tunnel: "使用 HTTP 面板时，先在自己的电脑上建立 SSH 隧道，保持会话打开。可将 root 换成你的 SSH 用户。",
@@ -8,7 +18,7 @@
     monitor: "面板监控模式",
     monitorHint: "在卡片中查看服务器状态，通过一条命令接入子服务器。",
     standard: "普通模式",
-    standardHint: "使用原有的 1S-UI 首页和管理工具。",
+    standardHint: "管理服务器、节点和用户，可选择主控或客户端。",
     admin: "创建管理员",
     signIn: "登录方式",
     noPassword: "无密码（SSH 登录）",
@@ -726,6 +736,14 @@
       msg: "请复制令牌并保存到安全的地方。它将不再显示。",
       token: "令牌",
     },
+  },
+  nodeCore: {
+    title: "内核类型",
+    core: "运行内核",
+    heading: "新建节点的默认内核",
+    hint: "对本机和受管服务器生效。创建时可改选，不影响已有节点和固定落地线路。",
+    reset: "恢复默认内核",
+    fallback: "这台服务器不支持该协议的默认内核，已选用可用内核。",
   },
   setting: {
     uiStylePanel: "面板（宝塔 / 1Panel）",

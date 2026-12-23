@@ -1,4 +1,14 @@
 ﻿export default {
+  desk: {
+    monitor: '監控',
+    network: '網路選路',
+    resources: '節點與使用者',
+    manage: '維運設定',
+    find: '搜尋頁面',
+    entries: '入口',
+    batch: '批次建立節點',
+    filters: '調整篩選',
+  },
   workspace: {
     generateCommand: "產生安裝指令",
     tunnel: "使用 HTTP 面板時，先在自己的電腦上建立 SSH 通道並保持連線。可將 root 換成你的 SSH 使用者。",
@@ -8,7 +18,7 @@
     monitor: "面板監控模式",
     monitorHint: "以卡片檢視伺服器狀態，透過一行指令接入子伺服器。",
     standard: "普通模式",
-    standardHint: "使用原有的 1S-UI 首頁及管理工具。",
+    standardHint: "管理伺服器、節點和使用者，可選擇主控或用戶端。",
     admin: "建立管理員",
     signIn: "登入方式",
     noPassword: "無密碼（SSH 登入）",
@@ -659,6 +669,14 @@
       msg: "請複製下面的憑據並儲存在安全的地方。它將不再顯示。",
       token: "憑據",
     },
+  },
+  nodeCore: {
+    title: "核心類型",
+    core: "執行核心",
+    heading: "新建節點的預設核心",
+    hint: "依協定選擇本機和受管伺服器的預設核心。建立時可單獨改選，現有節點和固定出口線路保持不變。",
+    reset: "還原預設核心",
+    fallback: "這台伺服器不支援此協定的預設核心，已選用可用核心。",
   },
   setting: {
     uiStylePanel: "面板（寶塔 / 1Panel）",

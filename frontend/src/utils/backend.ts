@@ -40,6 +40,17 @@ export const resolveBackendWebSocketUrl = (path: string) => {
 export const resolveFrontendUrl = (path = '') =>
   new URL(path.replace(/^\/+/, ''), new URL(runtimeConfig.basePath, window.location.origin)).toString()
 
+// An SSH tunnel's loopback origin cannot open this panel from the controller.
+export const publicPanelUrl = (url = resolveFrontendUrl()) => {
+  if(!url.trim()) return ''
+  try {
+    const u=new URL(url.trim())
+    if(!['http:','https:'].includes(u.protocol) || u.username || u.password || u.search || u.hash ||
+      /^(localhost\.?|127\..*|0\.0\.0\.0|\[::1?\])$/i.test(u.hostname))return ''
+    return u.href
+  }catch{return ''}
+}
+
 export const backendFetch = (path: string, init: RequestInit = {}) => {
   const headers = new Headers(init.headers)
   if (!headers.has('X-Requested-With')) headers.set('X-Requested-With', 'XMLHttpRequest')

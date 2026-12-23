@@ -94,6 +94,8 @@ export async function createEntries(api: Api, target: Target, rows: Row[], uuid:
       existing.push(exit)
     }
   }
+  // Generate before writing any resources. The injected generator also works on HTTP.
+  const credentials = rows.map(() => ({name:'user-'+uuid().slice(0,12),id:uuid()}))
   const entries: Entry[] = [], added: Exit[] = [], bindings: Binding[] = []
   const previous = current.settings.landings ?? []
   const apply = (state: Wan, landings: Binding[]) => api<Wan>('api/sdwan/settings', {
@@ -128,9 +130,9 @@ export async function createEntries(api: Api, target: Target, rows: Row[], uuid:
           const paths = check.landing_paths?.[b.outbound_id] ?? []
           return latest.settings.mode==='split' ? check.settings.mode==='split' && ['tcp','udp'].every(n=>paths.some(p=>p.network===n)) : paths.length>0
         })) throw new Error('autoVerify')
-    const clients = entries.map(entry => {
-      const name = 'user-' + crypto.randomUUID().slice(0,12)
-      return {id:0,name,enable:true,inbounds:[entry.id],links:[],config:{vless:{name,uuid:uuid(),flow:''}},
+    const clients = entries.map((entry,index) => {
+      const {name,id} = credentials[index]
+      return {id:0,name,enable:true,inbounds:[entry.id],links:[],config:{vless:{name,uuid:id,flow:''}},
         up:0,down:0,expiry:0,volume:0,desc:'',group:'',remark:''}
     })
     const result = clients.length === 1 ? await save('clients','new',clients[0]) : await save('clients','addbulk',clients)

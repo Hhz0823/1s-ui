@@ -5,6 +5,9 @@
    <v-btn v-if="summary" to="/sdwan/domains" color="primary" variant="tonal" append-icon="mdi-chevron-right">{{ t(configured.length?'panelUX.manageDomains':'dnsSteer.add') }}</v-btn>
   </header>
   <v-alert v-if="snapshot.error" density="compact" type="error" variant="tonal" role="alert">{{ snapshot.error }}</v-alert>
+  <v-alert v-if="!summary && dirty && form.revision!==snapshot.config.revision" type="warning" variant="tonal" role="alert">
+   {{t('topo.autoChanged')}} <v-btn variant="text" @click="canLeave() && reset(snapshot)">{{ t('topo.refresh') }}</v-btn>
+  </v-alert>
   <dl v-if="summary && configured.length" class="domain-metrics">
    <div><dt>{{ t('dnsSteer.domain') }}</dt><dd>{{ configured.length }}</dd></div>
    <div><dt>{{ t('panelUX.withAnswer') }}</dt><dd>{{ unconfirmed || !snapshot.answers ? '—' : configured.filter(r=>answers(r.domain).length).length }}</dd></div>

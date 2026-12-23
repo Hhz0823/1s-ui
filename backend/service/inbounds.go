@@ -119,181 +119,218 @@ func (s *InboundService) FromIds(ids []uint) ([]*model.Inbound, error) {
 }
 
 func (s *InboundService) Save(tx *gorm.DB, act string, data json.RawMessage, initUserIds string, hostname string) error {
+	plan, err := s.prepareInboundSave(tx, act, data, initUserIds, hostname)
+	if err != nil {
+		return err
+	}
+	return applySingBoxInboundPlanStandalone(plan)
+}
+
+func applySingBoxInboundPlanStandalone(plan *inboundHandoffPlan) error {
+	if plan == nil || corePtr == nil {
+		return nil
+	}
+	if plan.hadOld && plan.oldCore == model.CoreTypeSingBox {
+		if !plan.hasNew || plan.newCore != model.CoreTypeSingBox || plan.oldTag != plan.newTag {
+			corePtr.RemoveInboundLimit(plan.oldTag)
+		}
+		if corePtr.IsRunning() {
+			if err := corePtr.RemoveInbound(plan.oldTag); err != nil && err != os.ErrInvalid {
+				return err
+			}
+			if inst := corePtr.GetInstance(); inst != nil {
+				inst.ConnTracker().CloseConnByInbound(plan.oldTag)
+			}
+		}
+	}
+	if plan.hasNew && plan.newCore == model.CoreTypeSingBox {
+		corePtr.SetInboundLimit(plan.newTag, plan.newLimit)
+		if corePtr.IsRunning() && plan.newSingBoxCfg != nil {
+			if err := corePtr.AddInbound(plan.newSingBoxCfg); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// prepareInboundSave validates and applies inbound DB mutations inside tx and
+// snapshots the previous/next sing-box inbound configs without mutating any
+// live core listener yet. ConfigService.saveLocked uses the returned plan to
+// hand off listeners across sing-box, Xray, and official Hysteria 2 in strict
+// release-then-bind order.
+func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.RawMessage, initUserIds string, hostname string) (*inboundHandoffPlan, error) {
 	var err error
+	plan := &inboundHandoffPlan{}
 
 	switch act {
 	case "new", "edit":
 		var inbound model.Inbound
 		err = inbound.UnmarshalJSON(data)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if err = checkListenConflict(tx, &inbound, act == "edit"); err != nil {
+			return nil, err
 		}
 		if err = validateInboundRuntimeCore(&inbound); err != nil {
-			return err
+			return nil, err
 		}
 		if full, marshalErr := inbound.MarshalFull(); marshalErr == nil {
 			if err = validateXHTTPCDN(*full); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if inbound.RuntimeCore() == model.CoreTypeXray && inbound.HasSingBoxOnlyLimits() {
-			return common.NewError("Xray inbound speed, traffic and IP limits are not supported; set upload_limit, download_limit, traffic_limit and ip_limit to 0")
+			return nil, common.NewError("Xray inbound speed, traffic and IP limits are not supported; set upload_limit, download_limit, traffic_limit and ip_limit to 0")
 		}
 		if inbound.TlsId > 0 {
 			err = tx.Model(model.Tls{}).Where("id = ?", inbound.TlsId).Find(&inbound.Tls).Error
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if inbound.RuntimeCore() == model.CoreTypeSingBox {
 			raw, marshalErr := inbound.MarshalJSON()
 			if marshalErr != nil {
-				return marshalErr
+				return nil, marshalErr
 			}
 			if err = core.ValidateInboundJSON(raw); err != nil {
-				return err
+				return nil, err
 			}
 		}
 
-		var oldTag string
-		oldCoreType := model.CoreTypeSingBox
 		if act == "edit" {
 			var oldInbound model.Inbound
-			err = tx.Model(model.Inbound{}).Select("tag", "core_type", "traffic_used", "traffic_period_start").Where("id = ?", inbound.Id).Find(&oldInbound).Error
+			err = tx.Model(model.Inbound{}).Preload("Tls").Where("id = ?", inbound.Id).Find(&oldInbound).Error
 			if err != nil {
-				return err
+				return nil, err
 			}
-			oldTag = oldInbound.Tag
-			oldCoreType = oldInbound.RuntimeCore()
-			if oldTag != inbound.Tag || oldCoreType != inbound.RuntimeCore() {
-				bound, e := usesLanding(tx, inbound.Id, true)
-				if e != nil {
-					return e
+			if oldInbound.Id > 0 {
+				plan.hadOld = true
+				plan.oldID = oldInbound.Id
+				plan.oldTag = oldInbound.Tag
+				plan.oldCore = oldInbound.RuntimeCore()
+				plan.oldLimit = inboundCoreLimit(oldInbound)
+				if plan.oldTag != inbound.Tag || plan.oldCore != inbound.RuntimeCore() {
+					bound, e := usesLanding(tx, inbound.Id, true)
+					if e != nil {
+						return nil, e
+					}
+					if bound {
+						return nil, common.NewError("remove the SD-WAN landing binding before renaming the entry or changing its core")
+					}
 				}
-				if bound {
-					return common.NewError("remove the SD-WAN landing binding before renaming the entry or changing its core")
+				// Usage is counted by the stats job; the editor never sets it.
+				inbound.TrafficUsed = oldInbound.TrafficUsed
+				inbound.TrafficPeriodStart = oldInbound.TrafficPeriodStart
+				if plan.oldCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
+					oldRaw, marshalErr := oldInbound.MarshalJSON()
+					if marshalErr != nil {
+						return nil, marshalErr
+					}
+					plan.oldSingBoxCfg, err = s.addUsers(tx, oldRaw, oldInbound.Id, oldInbound.Type)
+					if err != nil {
+						return nil, err
+					}
 				}
 			}
-			// Usage is counted by the stats job; the editor never sets it.
-			inbound.TrafficUsed = oldInbound.TrafficUsed
-			inbound.TrafficPeriodStart = oldInbound.TrafficPeriodStart
 		} else {
 			inbound.TrafficUsed = 0
 			inbound.TrafficPeriodStart = trafficPeriodStart(time.Now().In(trafficLocation()), inbound.TrafficResetDay).Unix()
 		}
-		if corePtr != nil {
-			if oldTag != "" && oldTag != inbound.Tag {
-				corePtr.RemoveInboundLimit(oldTag)
-			}
-			corePtr.SetInboundLimit(inbound.Tag, inboundCoreLimit(inbound))
-		}
-
-		if corePtr != nil && corePtr.IsRunning() {
-			if act == "edit" && oldCoreType == model.CoreTypeSingBox {
-				err = corePtr.RemoveInbound(oldTag)
-				if err != nil && err != os.ErrInvalid {
-					return err
-				}
-			}
-			if act == "edit" && corePtr.GetInstance() != nil {
-				corePtr.GetInstance().ConnTracker().CloseConnByInbound(oldTag)
-			}
-
-			if inbound.RuntimeCore() == model.CoreTypeSingBox {
-				inboundConfig, err := inbound.MarshalJSON()
-				if err != nil {
-					return err
-				}
-
-				if act == "edit" {
-					inboundConfig, err = s.addUsers(tx, inboundConfig, inbound.Id, inbound.Type)
-				} else {
-					inboundConfig, err = s.initUsers(tx, inboundConfig, initUserIds, inbound.Type)
-				}
-				if err != nil {
-					return err
-				}
-
-				err = corePtr.AddInbound(inboundConfig)
-				if err != nil {
-					return err
-				}
-			}
-		}
 
 		err = util.FillOutJson(&inbound, hostname)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		// Keep traffic counted by the stats job while this edit was open.
 		err = tx.Omit("traffic_used", "traffic_period_start").Save(&inbound).Error
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if act == "new" {
 			err = tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).
 				Update("traffic_period_start", inbound.TrafficPeriodStart).Error
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		switch act {
 		case "new":
 			err = s.ClientService.UpdateClientsOnInboundAdd(tx, initUserIds, inbound.Id, hostname)
 		case "edit":
-			err = s.ClientService.UpdateLinksByInboundChange(tx, &[]model.Inbound{inbound}, hostname, oldTag)
+			err = s.ClientService.UpdateLinksByInboundChange(tx, &[]model.Inbound{inbound}, hostname, plan.oldTag)
 		}
 		if err != nil {
-			return err
+			return nil, err
+		}
+
+		plan.hasNew = true
+		plan.newID = inbound.Id
+		plan.newTag = inbound.Tag
+		plan.newCore = inbound.RuntimeCore()
+		plan.newLimit = inboundCoreLimit(inbound)
+		if plan.newCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
+			inboundConfig, marshalErr := inbound.MarshalJSON()
+			if marshalErr != nil {
+				return nil, marshalErr
+			}
+			if act == "edit" {
+				plan.newSingBoxCfg, err = s.addUsers(tx, inboundConfig, inbound.Id, inbound.Type)
+			} else {
+				plan.newSingBoxCfg, err = s.initUsers(tx, inboundConfig, initUserIds, inbound.Type)
+			}
+			if err != nil {
+				return nil, err
+			}
 		}
 	case "del":
 		var tag string
 		err = json.Unmarshal(data, &tag)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var oldInbound model.Inbound
-		err = tx.Model(model.Inbound{}).Select("id", "core_type").Where("tag = ?", tag).Scan(&oldInbound).Error
+		err = tx.Model(model.Inbound{}).Preload("Tls").Where("tag = ?", tag).Find(&oldInbound).Error
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if bound, e := usesLanding(tx, oldInbound.Id, true); e != nil {
-			return e
-		} else if bound {
-			return common.NewError("请先解除固定落地绑定 / Unbind the fixed exit before deleting this entry")
-		}
-		if corePtr != nil {
-			corePtr.RemoveInboundLimit(tag)
-		}
-		if corePtr != nil && corePtr.IsRunning() {
-			if oldInbound.RuntimeCore() == model.CoreTypeSingBox {
-				err = corePtr.RemoveInbound(tag)
-				if err != nil && err != os.ErrInvalid {
-					return err
+		if oldInbound.Id > 0 {
+			if bound, e := usesLanding(tx, oldInbound.Id, true); e != nil {
+				return nil, e
+			} else if bound {
+				return nil, common.NewError("请先解除固定落地绑定 / Unbind the fixed exit before deleting this entry")
+			}
+			plan.hadOld = true
+			plan.oldID = oldInbound.Id
+			plan.oldTag = oldInbound.Tag
+			plan.oldCore = oldInbound.RuntimeCore()
+			plan.oldLimit = inboundCoreLimit(oldInbound)
+			if plan.oldCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
+				oldRaw, marshalErr := oldInbound.MarshalJSON()
+				if marshalErr != nil {
+					return nil, marshalErr
+				}
+				plan.oldSingBoxCfg, err = s.addUsers(tx, oldRaw, oldInbound.Id, oldInbound.Type)
+				if err != nil {
+					return nil, err
 				}
 			}
-			if corePtr.GetInstance() != nil {
-				corePtr.GetInstance().ConnTracker().CloseConnByInbound(tag)
-			}
 		}
-		var id uint
-		err = tx.Model(model.Inbound{}).Select("id").Where("tag = ?", tag).Scan(&id).Error
+		err = s.ClientService.UpdateClientsOnInboundDelete(tx, oldInbound.Id, tag)
 		if err != nil {
-			return err
-		}
-		err = s.ClientService.UpdateClientsOnInboundDelete(tx, id, tag)
-		if err != nil {
-			return err
+			return nil, err
 		}
 		err = tx.Where("tag = ?", tag).Delete(model.Inbound{}).Error
 		if err != nil {
-			return err
+			return nil, err
 		}
 	default:
-		return common.NewErrorf("unknown action: %s", act)
+		return nil, common.NewErrorf("unknown action: %s", act)
 	}
-	return nil
+	return plan, nil
 }
 
 func (s *InboundService) UpdateOutJsons(tx *gorm.DB, inboundIds []uint, hostname string) error {
@@ -334,7 +371,9 @@ func (s *InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 		if err != nil {
 			return nil, err
 		}
-		inboundsJson = append(inboundsJson, inboundJson)
+		if inboundJson != nil {
+			inboundsJson = append(inboundsJson, inboundJson)
+		}
 	}
 	return inboundsJson, nil
 }
@@ -426,6 +465,19 @@ func vlessInboundSupportsVision(inbound map[string]interface{}) bool {
 	return true
 }
 
+// An empty account list means anonymous access to HTTP/SOCKS. Never publish
+// such a listener just because the last account expired or was disabled.
+func inactiveAccounts(db *gorm.DB, inboundID uint, kind string) (bool, error) {
+	switch kind {
+	case "mixed", "socks", "http", "shadowsocks":
+	default:
+		return false, nil
+	}
+	var inactive bool
+	err := db.Raw(`SELECT COUNT(*)>0 AND COALESCE(MAX(enable),0)=0 FROM clients WHERE ? IN (SELECT value FROM json_each(inbounds))`, inboundID).Scan(&inactive).Error
+	return inactive, err
+}
+
 func (s *InboundService) addUsers(db *gorm.DB, inboundJson []byte, inboundId uint, inboundType string) ([]byte, error) {
 	if !s.hasUser(inboundType) {
 		return inboundJson, nil
@@ -437,6 +489,9 @@ func (s *InboundService) addUsers(db *gorm.DB, inboundJson []byte, inboundId uin
 		return nil, err
 	}
 
+	if inactive, err := inactiveAccounts(db, inboundId, inboundType); err != nil || inactive {
+		return nil, err
+	}
 	condition := fmt.Sprintf("%d IN (SELECT json_each.value FROM json_each(clients.inbounds))", inboundId)
 	inbound["users"], err = s.fetchUsers(db, inboundType, condition, inbound)
 	if err != nil {
@@ -485,7 +540,11 @@ func (s *InboundService) initUsers(db *gorm.DB, inboundJson []byte, clientIds st
 	}
 
 	condition := fmt.Sprintf("id IN (%s)", strings.Join(validClientIds, ","))
-	inbound["users"], err = s.fetchUsers(db, inboundType, condition, inbound)
+	users, err := s.fetchUsers(db, inboundType, condition, inbound)
+	if err == nil && len(users) == 0 && (inboundType == "mixed" || inboundType == "socks" || inboundType == "http" || inboundType == "shadowsocks") {
+		return nil, nil
+	}
+	inbound["users"] = users
 	if err != nil {
 		return nil, err
 	}
@@ -521,6 +580,9 @@ func (s *InboundService) RestartInbounds(tx *gorm.DB, ids []uint) error {
 		inboundConfig, err = s.addUsers(tx, inboundConfig, inbound.Id, inbound.Type)
 		if err != nil {
 			return err
+		}
+		if inboundConfig == nil {
+			continue
 		}
 		err = corePtr.AddInbound(inboundConfig)
 		if err != nil {

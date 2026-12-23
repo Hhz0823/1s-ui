@@ -219,6 +219,19 @@ func Run(ctx context.Context, spec Spec) Result {
 // DialFunc opens a connection to host:port through the node under test.
 type DialFunc func(ctx context.Context, host, port string) (net.Conn, error)
 
+// ConnectTime measures only the TCP connection to the proxy. No credentials
+// or application data are sent.
+func ConnectTime(ctx context.Context, server string) (int64, error) {
+	started := time.Now()
+	dialer := &net.Dialer{Timeout: 6 * time.Second, ControlContext: dialControl}
+	conn, err := dialer.DialContext(ctx, "tcp", server)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	return since(started, time.Now()), nil
+}
+
 // RunDialer checks a node once through dial, which reaches the target
 // through the node (a sing-box outbound built from its share link). When
 // server is set (host:port of a TCP node), a plain TCP connection to it comes
@@ -237,14 +250,10 @@ func RunDialer(ctx context.Context, target string, server string, dial DialFunc)
 	targetURL, _ := url.Parse(normalized)
 
 	if server != "" {
-		started := time.Now()
-		dialer := &net.Dialer{Timeout: 6 * time.Second, ControlContext: dialControl}
-		conn, err := dialer.DialContext(ctx, "tcp", server)
+		result.ConnectMs, err = ConnectTime(ctx, server)
 		if err != nil {
 			return failed(result, StageConnect, err)
 		}
-		result.ConnectMs = since(started, time.Now())
-		_ = conn.Close()
 	}
 
 	started := time.Now()

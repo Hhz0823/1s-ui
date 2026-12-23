@@ -11,6 +11,7 @@ cur_dir=$(pwd)
 # Decision flags
 INSTALL_KIND=""              # client | full (minimal/managed remain aliases)
 INSTALL_PANEL=1
+SKIP_HY2=0
 INSTALL_XRAY=0
 DISABLE_XRAY=0              # 1 = low-resource runtime cannot use Xray
 XRAY_ON_DEMAND=0            # 1 = Xray is installed but never auto-started
@@ -131,6 +132,7 @@ usage() {
   --bundle DIR          从本地发布包安装面板，使用随包 SHA256SUMS 校验
   --with-xray           启用 sing-box + Xray-core 双内核（默认）
   --no-xray             跳过并禁用 Xray-core
+  --no-hy2              跳过安装官方 Hysteria 2
   --singbox-only        仅使用 sing-box 内核：不下载、不启动 Xray-core
   --with-proxy          用 Caddy 提供外部反代
   --no-proxy            不安装反代
@@ -187,6 +189,7 @@ parse_args() {
             FORCE_XRAY=1
             shift
             ;;
+        --no-hy2) SKIP_HY2=1; shift ;;
         --no-xray)
             FORCE_XRAY=0
             shift
@@ -1236,6 +1239,29 @@ install_reverse_proxy() {
     return 1
 }
 
+# Official Hysteria 2. Do not replace an administrator-provided binary.
+install_hysteria() {
+    [[ "$SINGBOX_ONLY" -eq 0 && "$SKIP_HY2" -eq 0 ]] || return 0
+    local dest=/usr/local/s-ui/bin/hysteria target file expected
+    [[ ! -x "$dest" ]] || return 0
+    case "$(arch)" in
+        amd64|arm64|386|s390x|riscv64|loong64) target=$(arch) ;;
+        armv7) target=arm ;;
+        armv5|armv6) target=armv5 ;;
+        *) echo "当前架构缺少官方 Hysteria 2 预编译包，跳过"; return 0 ;;
+    esac
+    local base="https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.1"
+    file="hysteria-linux-$target"
+    echo "安装官方 Hysteria 2 v2.14.1（创建 HY2 入站后启动）"
+    gh_download "$base/hashes.txt" "$1/hy2.sum" || return 1
+    echo "c4a5ece1641cff38bac186ac3288d6bf815ed0d55bfc94743352659156b34401  $1/hy2.sum" | sha256sum -c - || return 1
+    expected=$(awk -v name="build/$file" '$2==name {print $1;exit}' "$1/hy2.sum")
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+    gh_download "$base/$file" "$1/hy2" || return 1
+    echo "$expected  $1/hy2" | sha256sum -c - || return 1
+    install -d /usr/local/s-ui/bin && install -m 0755 "$1/hy2" "$dest"
+}
+
 install_xray() {
     [[ "$INSTALL_XRAY" -eq 1 ]] || return 0
     # Reuse the installed component on upgrades. Updates remain available in the panel.
@@ -1891,6 +1917,9 @@ install_s-ui() {
     if [[ "$INSTALL_XRAY" -eq 1 ]] && ! /usr/local/s-ui/bin/xray version >/dev/null 2>&1; then
         runtime_files+=(/usr/local/s-ui/bin/xray /usr/local/s-ui/bin/geoip.dat /usr/local/s-ui/bin/geosite.dat)
     fi
+    if [[ ! -x /usr/local/s-ui/bin/hysteria && "$SINGBOX_ONLY" -eq 0 && "$SKIP_HY2" -eq 0 ]]; then
+        runtime_files+=(/usr/local/s-ui/bin/hysteria)
+    fi
     backup="$workdir/rollback"
     mkdir "$backup" || exit 1
     for file in "${runtime_files[@]}"; do
@@ -1942,6 +1971,7 @@ install_s-ui() {
     # systemd: SUI_SKIP_CORE + GOMEMLIMIT before first start
     apply_systemd_optimize || exit 1
     prepare_services
+    install_hysteria "$workdir" || { echo -e "${red}Hysteria 2 安装或校验失败，将恢复原安装。无需 HY2 时可加 --no-hy2。${plain}"; exit 1; }
     install_xray "$workdir" || { echo -e "${red}Xray-core 安装失败，正在恢复原安装${plain}"; exit 1; }
 
     local has_db=0

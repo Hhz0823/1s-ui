@@ -1,9 +1,9 @@
 <template>
   <section class="user-traffic-page">
-    <header class="page-header">
+    <header class="page-heading page-header">
       <div>
-        <h1 class="adaptive-ink">{{ $t('userTraffic.title') }}</h1>
-        <p class="adaptive-ink">{{ $t('userTraffic.hint') }}</p>
+        <h1>{{ $t('userTraffic.title') }}</h1>
+        <p>{{ $t('userTraffic.hint') }}</p>
       </div>
       <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
     </header>
@@ -12,7 +12,7 @@
       <v-btn-toggle v-model="range" mandatory divided color="primary" density="comfortable" @update:model-value="rangeChanged">
         <v-btn v-for="option in rangeOptions" :key="option.value" :value="option.value">{{ option.title }}</v-btn>
       </v-btn-toggle>
-      <span v-if="result.start && result.end" class="range-caption adaptive-ink" dir="ltr">{{ rangeCaption }}</span>
+      <span v-if="result.start && result.end" class="range-caption" dir="ltr">{{ rangeCaption }}</span>
     </div>
 
     <div class="view-toolbar">
@@ -90,8 +90,8 @@
       <section v-if="viewMode !== 'trend'" class="ranking-section">
         <div class="ranking-toolbar">
           <div>
-            <h2 class="adaptive-ink">{{ $t('userTraffic.ranking') }}</h2>
-            <p class="adaptive-ink">{{ $t('userTraffic.rankingHint') }}</p>
+            <h2>{{ $t('userTraffic.ranking') }}</h2>
+            <p>{{ $t('userTraffic.rankingHint') }}</p>
           </div>
           <v-text-field
             v-model="query"
@@ -424,11 +424,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .user-traffic-page { display: grid; gap: 16px; padding-bottom: 8px; }
-.page-header, .range-toolbar, .ranking-toolbar, .trend-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
-.page-header h1, .ranking-toolbar h2, .trend-header h2 { margin: 0; letter-spacing: 0; }
-.page-header h1 { font-size: 1.35rem; }
+.range-toolbar, .ranking-toolbar, .trend-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.ranking-toolbar h2, .trend-header h2 { margin: 0; letter-spacing: 0; }
 .ranking-toolbar h2, .trend-header h2 { font-size: 1.05rem; }
-.page-header p, .ranking-toolbar p, .trend-header p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), .62); }
+.ranking-toolbar p, .trend-header p { margin: 4px 0 0; color: rgba(var(--v-theme-on-surface), .62); }
 .range-toolbar { flex-wrap: wrap; }
 .range-toolbar :deep(.v-btn-toggle) { height: auto; flex-wrap: wrap; }
 .range-caption { color: rgba(var(--v-theme-on-surface), .58); font-size: .76rem; }

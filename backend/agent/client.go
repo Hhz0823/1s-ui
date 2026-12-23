@@ -285,7 +285,11 @@ func runWebSocket(ctx context.Context, cfg ClientConfig) error {
 					}
 				}
 			case MsgTypeRPCRequest:
-				request := RPCRequest{ID: msg.ID, Method: msg.Method, Payload: msg.Payload}
+				payload := msg.Payload
+				if wsURL.Scheme != "wss" && msg.Method == RPCMethodInboundQuickAdd {
+					payload = stripQuickAddLinks(payload)
+				}
+				request := RPCRequest{ID: msg.ID, Method: msg.Method, Payload: payload}
 				select {
 				case rpcSlots <- struct{}{}:
 					go func(request RPCRequest) {
@@ -585,12 +589,44 @@ func cpuTotals(value cpu.TimesStat) (float64, float64) {
 	return total, total - value.Idle - value.Iowait
 }
 
+func stripQuickAddLinks(payload json.RawMessage) json.RawMessage {
+	if len(payload) == 0 {
+		return payload
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
+		return payload
+	}
+	for key := range fields {
+		if strings.EqualFold(key, "include_links") {
+			delete(fields, key)
+		}
+	}
+	cleaned, err := json.Marshal(fields)
+	if err != nil {
+		return payload
+	}
+	return cleaned
+}
+
 func applyPanelCoreStatus(report *Report) {
 	if report == nil || report.Panel.Cores == nil {
 		return
 	}
 	report.Cores.SingBoxRunning = report.Panel.Cores.SingBoxRunning
 	report.Cores.XrayRunning = report.Panel.Cores.XrayRunning
+	if report.Panel.Cores.XrayAvailable != nil {
+		available := *report.Panel.Cores.XrayAvailable
+		report.Cores.XrayAvailable = &available
+	}
+	if report.Panel.Cores.XrayAvailable != nil || report.Panel.Cores.XrayDisabled {
+		report.Cores.XrayDisabled = report.Panel.Cores.XrayDisabled
+	}
+	if report.Panel.Cores.XrayDisabled || (report.Panel.Cores.XrayAvailable != nil && !*report.Panel.Cores.XrayAvailable) {
+		report.Cores.XrayVersion = ""
+	} else if report.Panel.Cores.XrayVersion != "" {
+		report.Cores.XrayVersion = report.Panel.Cores.XrayVersion
+	}
 }
 
 func estimateNetRate(sent, recv uint64) NetworkUsage {
@@ -647,13 +683,16 @@ func collectProcessStatus() (int, CoreStatus) {
 			status.XrayRunning = true
 		}
 	}
-	if version, err := xrayVersion(); err == nil {
+	if config.IsXrayDisabled() {
+		status.XrayDisabled = true
+	} else if version, err := XrayVersion(); err == nil {
 		status.XrayVersion = version
 	}
 	return len(processes), status
 }
 
-func xrayVersion() (string, error) {
+// XrayVersion caches the probe across status requests until the binary changes.
+func XrayVersion() (string, error) {
 	path := config.GetXrayPath()
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {

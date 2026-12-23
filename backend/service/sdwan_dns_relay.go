@@ -19,6 +19,7 @@ import (
 // Only a full controller can renew these listeners through the existing authenticated Agent RPC.
 // A disappeared assignment expires without writing proxy credentials to the managed server's database.
 type DNSRelayLease struct {
+	TestURL  string         `json:"test_url,omitempty"`
 	Port     uint16         `json:"port"`
 	Key      string         `json:"key"`
 	ProbeKey string         `json:"probe_key,omitempty"`
@@ -127,12 +128,20 @@ type DNSRelayReport struct {
 }
 
 func RenewDNSRelay(l DNSRelayLease) (DNSRelayReport, error) {
+	target := l.TestURL
+	if target == "" {
+		target = defaultSdwanTestURL
+	}
+	if !validHTTPURL(target) {
+		return DNSRelayReport{}, errors.New("invalid DNS probe URL")
+	}
+	l.TestURL = "" // The target is not part of the leased listener configuration.
 	box, report, err := renewDNSRelay(l)
 	if err != nil {
 		return report, err
 	}
 	// Measure from the relay itself, using the assigned proxy for the response as well.
-	q := proxyprobe.RunDialer(context.Background(), defaultSdwanTestURL, "", func(ctx context.Context, host, port string) (net.Conn, error) {
+	q := proxyprobe.RunDialer(context.Background(), target, "", func(ctx context.Context, host, port string) (net.Conn, error) {
 		return box.Dial(ctx, "landing", host, port)
 	})
 	if q.OK && q.Status == 204 {

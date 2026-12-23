@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/agent"
@@ -53,7 +55,69 @@ type pairingAPIResponse struct {
 	} `json:"obj"`
 }
 
+// Preserve the issued credential through local heartbeat, disk and service failures.
+// An identical retry must never consume a second enrollment window.
+var localPairingMu sync.Mutex
+
+type pendingPairing struct {
+	Request    string
+	Connection LocalAgentConnection
+	Token      string
+	Until      int64
+}
+
+func pendingAgentPath() string {
+	return envOrDefault("SUI_AGENT_ENV_FILE", defaultLocalAgentEnvFile) + ".pending"
+}
+func resumeAgentPairing(link string, insecure bool, public string, client *http.Client) (*LocalAgentConnection, string, error) {
+	link = strings.TrimSpace(link)
+	if _, _, err := parseAgentPairingLink(link); err != nil {
+		return nil, "", err
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%t\x00%s", link, insecure, public))))
+	file := pendingAgentPath()
+	b, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, "", err
+	}
+	var p pendingPairing
+	if len(b) > 0 && json.Unmarshal(b, &p) == nil && p.Request == key && p.Until > time.Now().Unix() && p.Token != "" {
+		return &p.Connection, p.Token, nil
+	}
+	// Check that the private directory is writable before exchanging a one-time code.
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		return nil, "", err
+	}
+	probe, err := os.CreateTemp(filepath.Dir(file), ".pair-check-*")
+	if err != nil {
+		return nil, "", err
+	}
+	_ = probe.Close()
+	_ = os.Remove(probe.Name())
+	c, token, err := exchangeAgentPairing(context.Background(), link, insecure, public, client)
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := json.Marshal(pendingPairing{key, *c, token, time.Now().Add(30 * time.Minute).Unix()})
+	if err == nil {
+		err = writePrivateFile(file, raw)
+	}
+	if err != nil {
+		return nil, "", common.NewErrorf("Pairing accepted, but credential storage failed. Fix disk permissions and reconnect the existing node with a new code: %v", err)
+	}
+	time.AfterFunc(30*time.Minute, func() {
+		localPairingMu.Lock()
+		defer localPairingMu.Unlock()
+		if current, err := os.ReadFile(file); err == nil && bytes.Equal(current, raw) {
+			_ = os.Remove(file)
+		}
+	})
+	return c, token, nil
+}
+
 func (s *AgentService) ConnectLocalController(rawLink string, insecure bool, publicURL string) (*LocalAgentConnection, error) {
+	localPairingMu.Lock()
+	defer localPairingMu.Unlock()
 	if runtime.GOOS != "linux" {
 		return nil, common.NewError("connecting this panel as a managed server requires Linux")
 	}
@@ -75,7 +139,7 @@ func (s *AgentService) ConnectLocalController(rawLink string, insecure bool, pub
 		}
 		publicURL = normalizedURL
 	}
-	connection, token, err := exchangeAgentPairing(context.Background(), rawLink, insecure, publicURL, nil)
+	connection, token, err := resumeAgentPairing(rawLink, insecure, publicURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -96,10 +160,10 @@ func (s *AgentService) ConnectLocalController(rawLink string, insecure bool, pub
 		"SUI_AGENT_PUBLIC_URL="+publicURL,
 	)
 	if output, err := check.CombinedOutput(); err != nil {
-		return nil, common.NewErrorf("the controller accepted the connection API, but the Agent connection check failed: %s", limitedOutput(output, err))
+		return nil, common.NewErrorf("已配对，修复网络后 30 分钟内可用原链接重试 / Agent check failed, retry the same link within 30 minutes: %s", limitedOutput(output, err))
 	}
 	if err := writePrivateFile(envPath, []byte(content)); err != nil {
-		return nil, common.NewErrorf("pairing succeeded but Agent configuration could not be saved: %v", err)
+		return nil, common.NewErrorf("已配对，修复写入权限后 30 分钟内可用原链接重试 / Agent configuration failed: %v", err)
 	}
 
 	commands := [][]string{
@@ -111,10 +175,11 @@ func (s *AgentService) ConnectLocalController(rawLink string, insecure bool, pub
 	for _, args := range commands {
 		cmd := exec.Command("systemctl", args...)
 		if output, err := cmd.CombinedOutput(); err != nil {
-			return nil, common.NewErrorf("Agent configuration was saved, but systemd could not start it: %s", limitedOutput(output, err))
+			return nil, common.NewErrorf("已保存配置，修复服务后 30 分钟内可用原链接重试 / systemd start failed: %s", limitedOutput(output, err))
 		}
 	}
 	connection.PublicURL = publicURL
+	_ = os.Remove(pendingAgentPath())
 	return connection, nil
 }
 
@@ -155,6 +220,11 @@ func (s *AgentService) GetLocalControllerStatus() (*LocalAgentConnectionStatus, 
 }
 
 func (s *AgentService) DisconnectLocalController() (*LocalAgentConnectionStatus, error) {
+	localPairingMu.Lock()
+	defer localPairingMu.Unlock()
+	if err := os.Remove(pendingAgentPath()); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	if runtime.GOOS != "linux" {
 		return nil, common.NewError("disconnecting a managed server requires Linux")
 	}
@@ -397,7 +467,7 @@ func (s *AgentService) connectEmbeddedAgent(rawLink string, insecure bool, publi
 		}
 		publicURL = normalizedURL
 	}
-	connection, token, err := exchangeAgentPairing(context.Background(), rawLink, insecure, publicURL, nil)
+	connection, token, err := resumeAgentPairing(rawLink, insecure, publicURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -412,18 +482,19 @@ func (s *AgentService) connectEmbeddedAgent(rawLink string, insecure bool, publi
 	checkCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := agent.SendOnce(checkCtx, cfg); err != nil {
-		return nil, common.NewErrorf("the controller accepted the connection API, but the Agent connection check failed: %v", err)
+		return nil, common.NewErrorf("已配对，修复网络后 30 分钟内可用原链接重试 / Agent check failed, retry the same link within 30 minutes: %v", err)
 	}
 	content := fmt.Sprintf(
 		"SUI_AGENT_PANEL=%s\nSUI_AGENT_TOKEN=%s\nSUI_AGENT_INTERVAL=15s\nSUI_AGENT_INSECURE=%t\nSUI_AGENT_PUBLIC_URL=%s\n",
 		connection.PanelURL, token, insecure, publicURL,
 	)
 	if err := writePrivateFile(envOrDefault("SUI_AGENT_ENV_FILE", defaultLocalAgentEnvFile), []byte(content)); err != nil {
-		return nil, common.NewErrorf("pairing succeeded but Agent configuration could not be saved: %v", err)
+		return nil, common.NewErrorf("已配对，修复写入权限后 30 分钟内可用原链接重试 / Agent configuration failed: %v", err)
 	}
 	if err := StartEmbeddedAgent(); err != nil {
 		return nil, err
 	}
 	connection.PublicURL = publicURL
+	_ = os.Remove(pendingAgentPath())
 	return connection, nil
 }

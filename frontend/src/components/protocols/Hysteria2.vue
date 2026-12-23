@@ -38,7 +38,7 @@
       <v-card subtitle="Hysteria2 Masquerade" v-if="data.masquerade != undefined">
         <v-row>
           <v-col cols="12" sm="6" md="4">
-            <v-select v-model="masqueradeType" hide-details :label="$t('type')" :items="masqTypes"></v-select>
+            <v-select v-model="masqueradeType" hide-details :label="$t('type')" :items="official ? masqTypes.filter(m=>m.value==='proxy') : masqTypes"></v-select>
           </v-col>
           <v-col cols="12" sm="8" v-if="masqueradeType == ''">
             <v-text-field
@@ -162,7 +162,7 @@ import Headers from '@/components/Headers.vue'
 import { i18n } from '@/locales'
 
 export default {
-  props: ['direction', 'data'],
+  props: ['direction', 'data', 'official'],
   data() {
     return {
       menu: false,
@@ -207,7 +207,7 @@ export default {
     },
     optionMasq: {
       get(): boolean { return this.$props.data.masquerade != undefined },
-      set(v:boolean) { this.$props.data.masquerade = v ? "" : undefined }
+      set(v:boolean) { this.$props.data.masquerade = v ? (this.official ? {type:"proxy",url:""} : "") : undefined }
     },
     optionMPort: {
       get(): boolean { return this.$props.data.server_ports != undefined },

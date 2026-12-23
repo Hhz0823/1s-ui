@@ -1,11 +1,9 @@
 <template>
-  <v-row style="margin-bottom: 10px;">
-    <v-col cols="12" justify="center" align="center">
-      <v-btn variant="outlined" color="warning" @click="saveConfig" :loading="loading" :disabled="stateChange">
-        {{ $t('actions.save') }}
-      </v-btn>
-    </v-col>
-  </v-row>
+  <div class="d-flex justify-end mb-4">
+    <v-btn color="primary" prepend-icon="mdi-content-save-outline" @click="saveConfig" :loading="loading" :disabled="stateChange">
+      {{ $t('actions.save') }}
+    </v-btn>
+  </div>
   <v-expansion-panels>
     <v-expansion-panel :title="$t('basic.log.title')">
       <v-expansion-panel-text>

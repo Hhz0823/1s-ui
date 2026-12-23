@@ -174,3 +174,58 @@ func TestQuickAddRejectsInvalidAdvancedOptionsBeforeCreatingRecords(t *testing.T
 		t.Fatalf("invalid options changed configuration revision from %d to %d: %v", revision, current, err)
 	}
 }
+
+func TestNodeCoreDefaults(t *testing.T) {
+	control := setupQuickAddTest(t)
+	settings := &control.SettingService
+	snapshot, err := settings.GetAllSetting()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (*snapshot)["nodeCore.hysteria2"] != "hysteria2" || (*snapshot)["nodeCore.vless"] != "sing-box" {
+		t.Fatal("missing initial choices")
+	}
+	rev, err := control.CurrentRevision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(raw string) error {
+		_, next, err := control.SaveWithRevision(rev, "settings", "set", json.RawMessage(raw), "", "test", "localhost")
+		if err == nil {
+			rev = next
+		}
+		return err
+	}
+	for _, bad := range []string{`{"nodeCore.vm ess":"xray"}`, `{"nodeCore.vless":"hysteria2"}`, `{"nodeCore.hysteria2":"invalid"}`, `{"nodeCore.tuic":"xray"}`} {
+		if err := save(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	if err := save(`{"nodeCore.hysteria2":"sing-box","nodeCore.vmess":"xray"}`); err != nil {
+		t.Fatal(err)
+	}
+	q := RemoteQuickAddRequest{Protocol: "VMess"}
+	if err := settings.ApplyNodeCore(&q); err != nil || q.CoreType != "xray" {
+		t.Fatalf("default lost: %+v, %v", q, err)
+	}
+	q.CoreType = "sing-box"
+	if err := settings.ApplyNodeCore(&q); err != nil || q.CoreType != "sing-box" {
+		t.Fatal("overrode explicit selection")
+	}
+	res, err := control.QuickAddLocalInbounds(RemoteQuickAddRequest{Protocol: "hysteria2", Count: 1, Port: 43381, PublicHost: "127.0.0.1"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev = res.Revision
+	if err := save(`{"nodeCore.hysteria2":"xray"}`); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := (&SettingService{}).NodeCores()
+	if err != nil || stored["hysteria2"] != "xray" || stored["vmess"] != "xray" {
+		t.Fatalf("snapshot %v, %v", stored, err)
+	}
+	var entry model.Inbound
+	if err = database.GetDB().First(&entry, res.Created[0].ID).Error; err != nil || entry.RuntimeCore() != model.CoreTypeSingBox || entry.Type != "hysteria2" {
+		t.Fatal("changed existing inbound or ignored default")
+	}
+}
