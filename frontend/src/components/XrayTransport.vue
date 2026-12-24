@@ -17,6 +17,9 @@
           v-model="transport.mode"
         ></v-select>
       </v-col>
+      <v-col cols="12" sm="6" md="4" v-if="data.type === 'vless' && transport.type === 'xhttp'">
+        <v-switch hide-details color="primary" label="HTTP/3 (TLS · UDP)" true-value="h3" false-value="auto" v-model="transport.http_version" />
+      </v-col>
       <v-col cols="12" sm="6" md="4" v-if="hasHost">
         <v-text-field hide-details label="Host" v-model="transport.host"></v-text-field>
       </v-col>

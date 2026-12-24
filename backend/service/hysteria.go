@@ -104,7 +104,7 @@ func hyOptions(raw []byte) (map[string]any, error) {
 		Up     uint32 `json:"up_mbps"`
 		Down   uint32 `json:"down_mbps"`
 		Ignore bool   `json:"ignore_client_bandwidth"`
-		Obfs   struct{ Type, Password string }
+		Obfs   *HY2Obfs
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return nil, err
@@ -126,11 +126,15 @@ func hyOptions(raw []byte) (map[string]any, error) {
 		}
 		out["bandwidth"] = bandwidth
 	}
-	if o.Obfs.Type != "" || o.Obfs.Password != "" {
-		if o.Obfs.Type != "salamander" || len(o.Obfs.Password) < 4 {
-			return nil, errors.New("Hysteria 2 requires salamander with a password of at least 4 bytes")
+	if o.Obfs != nil {
+		if err := o.Obfs.check(); err != nil {
+			return nil, err
 		}
-		out["obfs"] = map[string]any{"type": "salamander", "salamander": map[string]string{"password": o.Obfs.Password}}
+		settings := map[string]any{"password": o.Obfs.Password}
+		if o.Obfs.Type == "gecko" {
+			settings["minPacketSize"], settings["maxPacketSize"] = o.Obfs.sizes()
+		}
+		out["obfs"] = map[string]any{"type": o.Obfs.Type, o.Obfs.Type: settings}
 	}
 	// Only translate options with equivalent semantics. Never pass through
 	// arbitrary auth, ACL, executable, file or stats settings.

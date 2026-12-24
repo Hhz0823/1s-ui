@@ -22,7 +22,7 @@ import { protocolFields,readOption,writeOption,type Field,type Scope } from '@/u
 const props=defineProps<{modelValue:Record<string,any>;mode:Scope;protocol:string;xray?:boolean;officialHy?:boolean}>()
 const emit=defineEmits<{'update:modelValue':[Record<string,any>];valid:[boolean]}>()
 const { t,locale }=useI18n()
-const fields=computed(()=>protocolFields(props.mode,props.protocol,props.xray))
+const fields=computed(()=>protocolFields(props.mode,props.protocol,props.xray,props.officialHy))
 const coreLabel=computed(()=>props.officialHy?'Hysteria 2':props.xray?'Xray-core':'sing-box')
 const title=computed(()=>t('nodeOptions.protocol',{protocol:props.protocol}))
 const label=(f:Field)=>String(locale.value).startsWith('zh')?f.zh:f.en

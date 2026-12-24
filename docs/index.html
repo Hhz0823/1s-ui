@@ -37,7 +37,7 @@
     <ul id="search-results"></ul><p id="search-empty" role="status" hidden>没有找到匹配的入口。</p>
   </dialog>
   <main id="main">
-    <aside class="notice wrap" aria-label="发布公告"><span>版本更新</span><p><strong>v1.8.7</strong> 新增官方 Hysteria 2。可按协议选择内核，批量创建中断后可继续。</p><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.7">发布说明 ↗</a></aside>
+    <aside class="notice wrap" aria-label="发布公告"><span>版本更新</span><p><strong>v1.8.8</strong> 支持 HY2 混淆与端口跳跃，新增 Xray MASQUE 和 VLESS + XHTTP/3。</p><a href="https://github.com/Hhz0823/1s-ui/releases">发布说明 ↗</a></aside>
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
         <h1 id="hero-title"><span class="wordmark">1S-UI</span>多服务器监控与<br>SD-WAN 管理面板</h1>
@@ -130,10 +130,10 @@
 
     <section class="install section wrap" id="install" aria-labelledby="install-title">
       <div><h2 id="install-title">安装 1S-UI</h2><p>在使用 systemd 的 Linux 服务器上以 root 执行。安装完成后按提示打开设置向导。升级前请备份数据库和证书。</p>
-        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.7">下载 v1.8.7 安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui#安装">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
+        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/latest">下载稳定版安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui#安装">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
       </div>
       <div class="terminal"><div class="terminal-head"><span>Linux · Bash</span><button type="button" id="copy" hidden><svg class="icon"><use href="#copy-icon"/></svg><span>复制命令</span></button></div>
-        <pre><code id="command">curl -fL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.7/install.sh -o /tmp/1s-ui-install.sh &amp;&amp; bash /tmp/1s-ui-install.sh v1.8.7</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
+        <pre><code id="command">curl -fL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui-install.sh &amp;&amp; bash /tmp/1s-ui-install.sh</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
       </div>
     </section>
     <section class="section wrap faq" id="faq" aria-labelledby="faq-title">

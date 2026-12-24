@@ -11,7 +11,7 @@ import (
 // translate into valid Xray-core configuration.
 var xraySupportedInboundTypes = map[string]bool{
 	"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
-	"socks": true, "http": true, "mixed": true, "hysteria2": true,
+	"socks": true, "http": true, "mixed": true, "hysteria2": true, "masque": true,
 	"dokodemo-door": true, "wireguard": true,
 }
 
@@ -39,7 +39,7 @@ func validateInboundRuntimeCore(inbound *model.Inbound) error {
 		return common.NewError("xray inbound type is required")
 	}
 	if !xraySupportedInboundTypes[inbound.Type] {
-		return common.NewErrorf("xray inbound type <%s> is not supported; supported: vless, vmess, trojan, shadowsocks, socks, http, mixed, hysteria2, dokodemo-door, wireguard", inbound.Type)
+		return common.NewErrorf("xray inbound type <%s> is not supported; supported: vless, vmess, trojan, shadowsocks, socks, http, mixed, hysteria2, masque, dokodemo-door, wireguard", inbound.Type)
 	}
 	return nil
 }

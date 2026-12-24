@@ -68,6 +68,9 @@ func (s *InboundService) GetAll() (*[]map[string]interface{}, error) {
 			"ip_limit":       inbound.IPLimit,
 			"tls_id":         inbound.TlsId,
 		}
+		if inbound.HopPorts > 0 {
+			inbData["hop_ports"] = inbound.HopPorts
+		}
 		if inbound.Options != nil {
 			var restFields map[string]json.RawMessage
 			if err := json.Unmarshal(inbound.Options, &restFields); err != nil {
@@ -170,6 +173,12 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 		if err != nil {
 			return nil, err
 		}
+		if err = validateHYTransport(&inbound); err != nil {
+			return nil, err
+		}
+		if err = checkHopSockets(&inbound); err != nil {
+			return nil, err
+		}
 		if err = checkListenConflict(tx, &inbound, act == "edit"); err != nil {
 			return nil, err
 		}
@@ -205,6 +214,15 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 			err = tx.Model(model.Inbound{}).Preload("Tls").Where("id = ?", inbound.Id).Find(&oldInbound).Error
 			if err != nil {
 				return nil, err
+			}
+			if oldInbound.HopPorts > 0 && inbound.HopPorts == 0 {
+				o := mapFromRaw(inbound.OutJson)
+				delete(o, "server_ports")
+				delete(o, "hop_interval")
+				inbound.OutJson, err = json.Marshal(o)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if oldInbound.Id > 0 {
 				plan.hadOld = true
@@ -408,7 +426,7 @@ func (s *InboundService) SyncCoreBandwidthLimits(db *gorm.DB) error {
 
 func (s *InboundService) hasUser(inboundType string) bool {
 	switch inboundType {
-	case "mixed", "socks", "http", "shadowsocks", "vmess", "trojan", "naive", "hysteria", "shadowtls", "tuic", "hysteria2", "vless", "anytls":
+	case "mixed", "socks", "http", "shadowsocks", "vmess", "trojan", "naive", "hysteria", "shadowtls", "tuic", "hysteria2", "vless", "anytls", "masque":
 		return true
 	}
 	return false

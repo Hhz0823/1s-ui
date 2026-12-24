@@ -446,7 +446,10 @@ func quickAddUsedPorts(inbounds []map[string]interface{}) map[int]bool {
 	used := make(map[int]bool, len(inbounds))
 	for _, inbound := range inbounds {
 		if port := intFromInterface(inbound["listen_port"]); port > 0 {
-			used[port] = true
+			width := min(1024, max(1, intFromInterface(inbound["hop_ports"])))
+			for i := 0; i < width; i++ {
+				used[port+i] = true
+			}
 		}
 		if cdn, ok := inbound["cdn"].(map[string]interface{}); ok {
 			if port := intFromInterface(cdn["port"]); port > 0 {

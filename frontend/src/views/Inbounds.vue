@@ -156,17 +156,8 @@
               hide-details
             ></v-select>
           </v-col>
-          <v-col cols="12" v-if="quickAdd.hasObfs">
-            <v-text-field
-              v-model="quickAdd.obfsPassword"
-              :label="$t('types.hy.obfs')"
-              hide-details
-              readonly
-            >
-              <template v-slot:append-inner>
-                <v-icon icon="mdi-refresh" @click="quickAdd.obfsPassword = RandomUtil.randomShadowsocksPassword(16)" style="cursor: pointer;" />
-              </template>
-            </v-text-field>
+          <v-col cols="12" v-if="quickAdd.protocol === 'hysteria2'">
+            <Hy2Transport :data="quickAdd.hy2" :port="Number(quickAdd.port)" :count="Number(quickAdd.count)" />
           </v-col>
           <NaiveQuickAdd
             v-if="quickAdd.protocol === 'naive'"
@@ -326,6 +317,8 @@ import { fetchBackendObject } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
 import { quickProtocols, compatibleCores, preferredCore, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
 import { useInboundChecks } from '@/utils/inboundChecks'
+import Hy2Transport from '@/components/Hy2Transport.vue'
+import { hyDraft, hyPayload } from '@/utils/quickAddDraft'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
@@ -431,10 +424,9 @@ const quickAdd = ref({
   port: RandomUtil.randomIntRange(10000, 60000),
   password: '',
   method: '2022-blake3-aes-256-gcm',
-  obfsPassword: '',
+  hy2: hyDraft(RandomUtil.randomSeq(32)),
   hasPassword: false,
   hasMethod: false,
-  hasObfs: false,
   naive: createNaiveQuickAddOptions(location.hostname),
   advanced: {} as Record<string, any>,
   vless: createVlessQuickAddOptions(),
@@ -505,7 +497,6 @@ watch(() => [quickAdd.value.protocol, quickAdd.value.core_type], ([protocol, cor
   const q = quickAdd.value
   q.hasPassword = protocol === 'shadowsocks'
   q.hasMethod = q.hasPassword && core !== CoreTypes.Xray
-  q.hasObfs = protocol === 'hysteria2' && core !== CoreTypes.Xray
   if (q.hasPassword && core === CoreTypes.Xray && q.method !== '2022-blake3-aes-256-gcm') {
     q.method = '2022-blake3-aes-256-gcm'
     q.password = randomPasswordForMethod(q.method)
@@ -622,6 +613,7 @@ const openQuickAdd = async () => {
   clearQuickDrafts()
   resetQuickAddPartial()
   quickAdd.value.count = 1
+  quickAdd.value.hy2 = hyDraft(RandomUtil.randomSeq(32))
   quickAdd.value.tagCustomized = false
   regenerateQuickAdd()
   quickAdd.value.visible = true
@@ -742,7 +734,7 @@ const createQuickNode = async () => {
         password,
         advanced: quickAdd.value.advanced,
         method: quickAdd.value.method,
-        obfs_password: quickAdd.value.hasObfs ? quickAdd.value.obfsPassword : undefined,
+        ...(proto === 'hysteria2' && hyPayload(quickAdd.value.hy2)),
         naive_username: quickAdd.value.naive.username.trim(),
         naive_server: naiveServer,
         naive_mode: quickAdd.value.naive.mode,

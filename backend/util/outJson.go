@@ -2,6 +2,7 @@ package util
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/util/common"
@@ -64,6 +65,15 @@ func FillOutJson(i *model.Inbound, hostname string) error {
 		hysteriaOut(&outJson, *inbound)
 	case "hysteria2":
 		hysteria2Out(&outJson, *inbound)
+		if i.HopPorts > 0 {
+			p, ok := (*inbound)["listen_port"].(float64)
+			if !ok {
+				return fmt.Errorf("missing HY2 listen_port")
+			}
+			port := int(p)
+			outJson["server_ports"] = []string{fmt.Sprintf("%d:%d", port, port+i.HopPorts-1)}
+			outJson["hop_interval"] = fmt.Sprintf("%ds", i.HopInterval)
+		}
 	case "tuic":
 		tuicOut(&outJson, *inbound)
 	case "vless":

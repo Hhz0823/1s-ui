@@ -23,7 +23,7 @@ func applyQuickAddAdvanced(request RemoteQuickAddRequest, inbound map[string]any
 	}
 	for key, value := range request.Advanced {
 		switch key {
-		case "id", "type", "tag", "core_type", "listen_port", "tls", "tls_id", "users",
+		case "id", "obfs", "hop_ports", "hop_interval_seconds", "type", "tag", "core_type", "listen_port", "tls", "tls_id", "users",
 			"password", "method", "addrs", "out_json", "cdn", "decryption", "encryption",
 			"traffic_used", "traffic_period_start":
 			return fmt.Errorf("%q is managed by quick add", key)
@@ -108,6 +108,8 @@ func xrayQuickAddOption(protocol, key string) bool {
 		return key == "allow_transparent" || key == "transport"
 	case "hysteria2":
 		return key == "transport" || key == "masquerade" || key == "udp_idle_timeout"
+	case "masque":
+		return key == "masque_path" || key == "masque_alpn" || key == "masque_mtu" || key == "masque_address"
 	case "dokodemo-door":
 		return key == "network" || key == "address" || key == "port" || key == "follow_redirect"
 	}

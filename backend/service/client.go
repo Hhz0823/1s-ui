@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -207,6 +208,38 @@ func (s *ClientService) preserveTimestamps(tx *gorm.DB, client *model.Client) {
 	client.OnlineAt = existing.OnlineAt
 }
 
+// Existing accounts predate MASQUE. Provision an independent password only
+// when the account is assigned to a MASQUE inbound.
+func clientInboundLinks(client *model.Client, inbound *model.Inbound, hostname string) ([]string, error) {
+	if inbound.Type == "masque" {
+		if client.Name == "" || strings.Contains(client.Name, ":") {
+			return nil, common.NewError("MASQUE requires a non-empty username without a colon")
+		}
+		cfg := map[string]json.RawMessage{}
+		if len(client.Config) > 0 {
+			if err := json.Unmarshal(client.Config, &cfg); err != nil {
+				return nil, err
+			}
+		}
+		if cfg == nil {
+			cfg = map[string]json.RawMessage{}
+		}
+		if _, ok := cfg["masque"]; !ok {
+			cfg["masque"] = mustJSON(map[string]string{"username": client.Name, "password": rand.Text()})
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				return nil, err
+			}
+			client.Config = raw
+		}
+	}
+	links := util.LinkGenerator(client.Config, inbound, hostname, client.Remark)
+	if inbound.Type == "masque" && len(links) == 0 {
+		return nil, common.NewError("MASQUE requires a username and password")
+	}
+	return links, nil
+}
+
 func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*model.Client, hostname string) error {
 	clientInboundIds := make([][]uint, len(clients))
 	var allIds []uint
@@ -247,7 +280,10 @@ func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*mod
 			if inbound.RuntimeCore() == model.CoreTypeHysteria && clientHysteria2Password(client.Config) == "" {
 				continue
 			}
-			newLinks := util.LinkGenerator(client.Config, inbound, hostname, client.Remark)
+			newLinks, err := clientInboundLinks(client, inbound, hostname)
+			if err != nil {
+				return err
+			}
 			for _, newLink := range newLinks {
 				newClientLinks = append(newClientLinks, map[string]string{
 					"remark": inbound.Tag,
@@ -317,7 +353,10 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 		// Add links
 		var clientLinks, newClientLinks []map[string]string
 		json.Unmarshal(client.Links, &clientLinks)
-		newLinks := util.LinkGenerator(client.Config, &inbound, hostname, client.Remark)
+		newLinks, err := clientInboundLinks(&client, &inbound, hostname)
+		if err != nil {
+			return err
+		}
 		for _, newLink := range newLinks {
 			newClientLinks = append(newClientLinks, map[string]string{
 				"remark": inbound.Tag,
@@ -411,7 +450,10 @@ func (s *ClientService) UpdateLinksByInboundChange(tx *gorm.DB, inbounds *[]mode
 			json.Unmarshal(client.Links, &clientLinks)
 			var newLinks []string
 			if inbound.RuntimeCore() != model.CoreTypeHysteria || clientHysteria2Password(client.Config) != "" {
-				newLinks = util.LinkGenerator(client.Config, &inbound, hostname, client.Remark)
+				newLinks, err = clientInboundLinks(&client, &inbound, hostname)
+				if err != nil {
+					return err
+				}
 			}
 			for _, newLink := range newLinks {
 				newClientLinks = append(newClientLinks, map[string]string{

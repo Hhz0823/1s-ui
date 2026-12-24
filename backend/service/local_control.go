@@ -66,6 +66,9 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 	xrayAvailable := cores.XrayVersion != ""
 	cores.XrayAvailable = &xrayAvailable
 	capabilities := []string{
+		"inbounds.hy2.transport.v1",
+		"inbounds.quick_add.vless.h3",
+		"inbounds.masque.v1",
 		agent.CapabilityMetricsV1,
 		agent.CapabilityLatencyV1,
 		agent.CapabilityInboundReadV1,

@@ -15,6 +15,8 @@ func listenNetworks(in *model.Inbound) (tcp, udp bool) {
 	kind, _ := o["network"].(string)
 	transport, _ := o["transport"].(map[string]any)
 	switch in.Type {
+	case "masque":
+		return o["masque_alpn"] == "h2", o["masque_alpn"] != "h2"
 	case "hysteria", "hysteria2", "tuic", "wireguard":
 		return false, true
 	case "naive", "shadowsocks", "direct", "dokodemo-door":
@@ -29,6 +31,10 @@ func listenNetworks(in *model.Inbound) (tcp, udp bool) {
 		return true, in.RuntimeCore() == model.CoreTypeXray && o["udp"] != false
 	}
 	switch transport["type"] {
+	case "xhttp":
+		if transport["http_version"] == "h3" {
+			return false, true
+		}
 	case "quic", "kcp", "mkcp":
 		return false, true
 	}
@@ -52,7 +58,7 @@ func checkListenConflict(db *gorm.DB, in *model.Inbound, editing bool) error {
 	}
 	tcp, udp := listenNetworks(in)
 	var rows []model.Inbound
-	if err := db.Select("id", "core_type", "tag", "type", "options").Find(&rows).Error; err != nil {
+	if err := db.Select("id", "core_type", "tag", "type", "options", "hop_ports", "out_json").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -60,16 +66,22 @@ func checkListenConflict(db *gorm.DB, in *model.Inbound, editing bool) error {
 			continue
 		}
 		other, p := inboundListenPort(row.Options)
-		if p != port || !sameListenAddress(host, other) {
+		if !sameListenAddress(host, other) || p == 0 {
+			continue
+		}
+		if udp && reservedHopOverlap(&row, port, port+max(in.HopPorts, 1)-1) {
+			return common.NewErrorf("UDP port range conflicts with %s", row.Tag)
+		}
+		if p != port && !(udp && p > port && p < port+in.HopPorts) {
 			continue
 		}
 		t, u := listenNetworks(&row)
-		if t && tcp || u && udp {
+		if p == port && t && tcp || u && udp {
 			network := "TCP"
-			if !t || !tcp {
+			if !t || !tcp || p != port {
 				network = "UDP"
 			}
-			return common.NewErrorf("%s %d 已被 %s 入站 %s 占用 / listener already in use", network, port, row.RuntimeCore(), row.Tag)
+			return common.NewErrorf("%s %d 已被 %s 入站 %s 占用 / listener already in use", network, p, row.RuntimeCore(), row.Tag)
 		}
 	}
 	return nil

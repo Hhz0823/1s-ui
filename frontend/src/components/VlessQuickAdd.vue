@@ -124,7 +124,7 @@ const singBoxDefault = (): VlessQuickAddVariant => props.singBoxReality === fals
 
 const variantItems = computed(() => vlessQuickAddVariants.map(item => ({
   value: item.value,
-  title: i18n.global.t(`quickAdd.variants.${item.key}`),
+  title: item.key === 'xhttpH3' ? 'TLS + XHTTP / HTTP/3 (QUIC)' : i18n.global.t(`quickAdd.variants.${item.key}`),
   subtitle: i18n.global.t(props.unsupportedVariants.includes(item.value)
     ? 'quickAdd.needsPanelUpgrade'
     : needsXray(item.value) ? 'quickAdd.xrayOnly' : 'quickAdd.anyCore'),
@@ -133,6 +133,8 @@ const variantItems = computed(() => vlessQuickAddVariants.map(item => ({
 
 const compatText = computed(() => {
   switch (props.data.variant) {
+    case 'tls-xhttp-h3':
+      return 'Xray-core · VLESS + TLS · ALPN h3 · XHTTP stream-one · UDP'
     case 'reality-vision':
       return i18n.global.t(isXray.value ? 'quickAdd.compat.realityVisionXray' : 'quickAdd.compat.realityVision')
     case 'reality-xhttp':

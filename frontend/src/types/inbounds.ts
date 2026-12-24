@@ -17,6 +17,7 @@ export const InTypes = {
   Mixed: 'mixed',
   SOCKS: 'socks',
   HTTP: 'http',
+  MASQUE: 'masque',
   Shadowsocks: 'shadowsocks',
   VMess: 'vmess',
   Trojan: 'trojan',
@@ -60,6 +61,8 @@ export interface Listen {
 
 interface InboundBasics extends Listen {
   id: number
+  hop_ports?: number
+  hop_interval_seconds?: number
   core_type: CoreType
   type: InType
   tag: string
@@ -109,6 +112,12 @@ export interface Direct extends InboundBasics {
 export interface Mixed extends InboundBasics {}
 export interface SOCKS extends InboundBasics {}
 export interface HTTP extends InboundBasics {}
+export interface Masque extends InboundBasics {
+  masque_alpn: 'h2' | 'h3'
+  masque_path: string
+  masque_mtu: number
+  masque_address?: string
+}
 export interface Shadowsocks extends InboundBasics {
   method: string
   password: string
@@ -173,7 +182,9 @@ export interface Hysteria2 extends InboundBasics {
   up_mbps?: number
   down_mbps?: number
   obfs?: {
-    type?: "salamander"
+    type?: "salamander" | "gecko"
+    min_packet_size?: number
+    max_packet_size?: number
     password: string
   }
   ignore_client_bandwidth?: boolean
@@ -251,6 +262,7 @@ type InterfaceMap = {
   direct: Direct
   mixed: Mixed
   socks: SOCKS
+  masque: Masque
   http: SOCKS
   shadowsocks: Shadowsocks
   vmess: VMess
@@ -277,6 +289,7 @@ const defaultValues: Record<InType, Inbound> = {
   direct: <Direct>{ type: InTypes.Direct },
   mixed: <Mixed>{ type: InTypes.Mixed },
   socks: <SOCKS>{ type: InTypes.SOCKS },
+  masque: <Masque>{ type: InTypes.MASQUE, core_type: CoreTypes.Xray, tls_id: 0, masque_alpn: 'h3', masque_mtu: 1280, masque_path: '/.well-known/masque/ip/*/*/' },
   http: <HTTP>{ type: InTypes.HTTP, tls_id: 0 },
   shadowsocks: <Shadowsocks>{ type: InTypes.Shadowsocks, method: '2022-blake3-aes-256-gcm' },
   vmess: <VMess>{ type: InTypes.VMess, tls_id: 0, transport: {} },

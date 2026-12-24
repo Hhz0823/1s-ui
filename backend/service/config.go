@@ -183,6 +183,7 @@ func (s *ConfigService) startCoreWithOpHeld() error {
 	}
 
 	err := s.ensureXrayCore(false, false)
+	err = errors.Join(err, syncHopRules(database.GetDB()))
 	if hyErr := reconcileHy(database.GetDB(), true); hyErr != nil {
 		err = errors.Join(err, hyErr)
 	}
@@ -254,7 +255,7 @@ func (s *ConfigService) StopCore() error {
 
 func (s *ConfigService) stopCoreWithOpHeld() error {
 	stopHy()
-	var result error
+	result := applyHopRules("")
 	if xrayPtr != nil {
 		if err := xrayPtr.Stop(); err != nil {
 			logger.Warning("stop xray err:", err)
@@ -605,11 +606,15 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		return nil, tx.Error
 	}
 	committed := false
+	previousHops := activeHopRules
 	defer func() {
 		if statsPersistenceLocked {
 			statsPersistenceMu.Unlock()
 		}
 		if !committed {
+			if previousHops != activeHopRules {
+				err = errors.Join(err, applyHopRules(previousHops))
+			}
 			if rollbackErr := tx.Rollback().Error; rollbackErr != nil && err == nil {
 				err = rollbackErr
 			}
@@ -874,6 +879,11 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	}
 
+	if obj == "inbounds" {
+		if err = syncHopRules(tx); err != nil {
+			return nil, err
+		}
+	}
 	if err = tx.Commit().Error; err != nil {
 		return nil, err
 	}

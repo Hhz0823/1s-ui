@@ -13,7 +13,9 @@ import (
 	"github.com/Hhz0823/1s-ui/util/common"
 )
 
-var InboundTypeWithLink = []string{"socks", "http", "mixed", "shadowsocks", "naive", "hysteria", "hysteria2", "anytls", "tuic", "vless", "trojan", "vmess"}
+const MasqueDefaultPath = "/.well-known/masque/ip/*/*/"
+
+var InboundTypeWithLink = []string{"masque", "socks", "http", "mixed", "shadowsocks", "naive", "hysteria", "hysteria2", "anytls", "tuic", "vless", "trojan", "vmess"}
 
 // Note: dokodemo-door and wireguard are operational inbounds without share-link clients.
 
@@ -128,6 +130,8 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 			return xrayVmessLink(userConfig["vmess"], *inbound, Addrs)
 		case "trojan":
 			return xrayTrojanLink(userConfig["trojan"], *inbound, Addrs)
+		case "masque":
+			return masqueLink(userConfig["masque"], *inbound, Addrs)
 		case "hysteria2":
 			return hysteria2Link(userConfig["hysteria2"], *inbound, Addrs)
 		}
@@ -680,6 +684,13 @@ func hysteria2Link(
 			if obfsType, ok := obfs["type"].(string); ok {
 				params = append(params, LinkParam{"obfs", obfsType})
 			}
+			if obfs["type"] == "gecko" {
+				for _, entry := range [][2]string{{"min_packet_size", "minPacketSize"}, {"max_packet_size", "maxPacketSize"}} {
+					if n, ok := obfs[entry[0]]; ok {
+						params = append(params, LinkParam{entry[1], fmt.Sprint(n)})
+					}
+				}
+			}
 			if obfsPassword, ok := obfs["password"].(string); ok {
 				params = append(params, LinkParam{"obfs-password", obfsPassword})
 			}
@@ -689,8 +700,12 @@ func hysteria2Link(
 		} else {
 			params = append(params, LinkParam{"fastopen", "0"})
 		}
-		if mport := serverPortsForLink(decodeOutJSON(inbound)); mport != "" {
+		out := decodeOutJSON(inbound)
+		if mport := serverPortsForLink(out); mport != "" {
 			params = append(params, LinkParam{"mport", mport})
+			if interval, ok := out["hop_interval"].(string); ok && interval != "" {
+				params = append(params, LinkParam{"hopinterval", strings.TrimSuffix(interval, "s")})
+			}
 		}
 
 		uri := fmt.Sprintf("hysteria2://%s@%s", escapeLinkUserInfo(password), linkHostPort(addr))
@@ -783,6 +798,32 @@ func vlessLink(
 	return links
 }
 
+func masqueLink(user, in map[string]any, addrs []map[string]any) []string {
+	name, _ := user["username"].(string)
+	pass, _ := user["password"].(string)
+	if name == "" || pass == "" {
+		return nil
+	}
+	path, _ := in["masque_path"].(string)
+	if path == "" {
+		path = MasqueDefaultPath
+	}
+	alpn, _ := in["masque_alpn"].(string)
+	if alpn == "" {
+		alpn = "h3"
+	}
+	var links []string
+	for _, addr := range addrs {
+		params := []LinkParam{{"type", "masque"}, {"path", path}, {"xmux", "1"}}
+		tls, _ := addr["tls"].(map[string]any)
+		getXrayTlsParams(&params, tls, "allowInsecure")
+		params = append(removeLinkParam(params, "alpn"), LinkParam{"alpn", alpn})
+		uri := "masque://" + url.UserPassword(name, pass).String() + "@" + linkHostPort(addr)
+		links = append(links, addParams(uri, params, linkRemark(addr)))
+	}
+	return links
+}
+
 func xrayVlessLink(
 	userConfig map[string]interface{},
 	inbound map[string]interface{},
@@ -810,6 +851,9 @@ func xrayVlessLink(
 		if flow, ok := userConfig["flow"].(string); ok && flow != "" &&
 			XrayVlessVisionAllowed(linkTransportType(params), encryption != "none", tlsOn) {
 			params = append(params, LinkParam{"flow", flow})
+		}
+		if transport, _ := inbound["transport"].(map[string]any); transport["type"] == "xhttp" && transport["http_version"] == "h3" {
+			params = append(removeLinkParam(params, "alpn"), LinkParam{"alpn", "h3"})
 		}
 		if extra := xhttpCDNExtra(inbound); extra != "" {
 			params = append(params, LinkParam{"extra", extra})

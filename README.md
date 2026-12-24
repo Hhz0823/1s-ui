@@ -4,7 +4,7 @@
 
 1S-UI 是基于 [S-UI](https://github.com/alireza0/s-ui) 开发的开源自托管面板。单台 VPS 可以直接创建节点，多台服务器可以由主控统一管理。Linux 面板自带 Web 服务，无需 Nginx。
 
-[项目主页](https://hhz0823.github.io/1s-ui/) · [下载 v1.8.7](https://github.com/Hhz0823/1s-ui/releases/tag/v1.8.7) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
+[项目主页](https://hhz0823.github.io/1s-ui/) · [下载稳定版](https://github.com/Hhz0823/1s-ui/releases/latest) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
 
 [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
 
@@ -19,7 +19,13 @@
 
 **主控转发与域名选路的区别**　使用主控地址的 VLESS 入口会经过主控转发。主控根据全程延迟和剩余容量为新连接选择中转。某条中转故障时，后续连接优先走备用线路，固定落地保持不变。全部中转不可用或满载时，绑定入口拒绝新连接。
 
-## v1.8.7 新功能
+## v1.8.8 新功能
+
+在「入站管理 → 更多 → 一键添加节点」选择 Hysteria2，点击 **Salamander + 跳端口** 或 **Gecko + 跳端口**。普通「添加」窗口也支持这两种组合。保存前请核对 UDP 范围，并在云防火墙放行相应端口。[配置步骤和内核限制](docs/hysteria2-runtime.md#混淆与端口跳跃)
+
+Xray-core 可创建 MASQUE 和 VLESS + XHTTP/3 节点。「进阶配置」按内核提供 QUIC 参数。[完整发布说明](.github/release-notes/v1.8.8.md)
+
+## 选择默认内核
 
 在「设置 → 内核类型」保存常用选择，创建节点时仍可为本次操作单独改选。下图的示例将 VLESS 交给 Xray-core，将 Hysteria2 交给官方内核。修改偏好不会迁移已有节点。
 
@@ -27,7 +33,7 @@
 
 - **只重试未完成的节点**　如果一键创建在中途失败，已创建的节点和分享链接会保留。处理冲突后，点击「重试剩余」即可继续。
 - **独立恢复**　订阅端口冲突时仍可登录后台。单个官方 HY2 监听启动失败时，其他节点继续运行。到「系统概况与双内核」查看原因。
-- **升级前注意**　官方 HY2 每个监听使用一个进程，通过本机直接出站。需要固定落地或 sing-box 分流时，请继续使用相应的 sing-box 入站。[完整发布说明](.github/release-notes/v1.8.7.md)
+- **升级前注意**　官方 HY2 每个监听使用一个进程，通过本机直接出站。需要固定落地或 sing-box 分流时，请继续使用相应的 sing-box 入站。
 
 ## 截图
 
@@ -45,7 +51,7 @@
 | --- | --- |
 | 服务器监控 | Komari 风格的网格 / 表格视图，分组、地区、标签、价格、到期和月流量；在线状态、CPU、内存、磁盘、负载、进程、网速、TCP / UDP 连接数、延迟、P95 和丢包，实时到 30 天的历史曲线 |
 | 远程管理 | 远程增删改查和启停入站、一次创建 1–100 条节点、IPv6 / 上游 SOCKS5 中转、批量命令、网页终端；主控一键登录子服务器自己的面板 |
-| 代理协议 | sing-box：Mixed、SOCKS、HTTP、Shadowsocks、VMess、Trojan、VLESS、Hysteria2、ShadowTLS、TUIC、Naive、AnyTLS、Direct；Xray-core：VLESS、VMess、Trojan、Shadowsocks、SOCKS、HTTP、Mixed、Hysteria2、Dokodemo-door、WireGuard，传输 XHTTP、RAW、mKCP、gRPC、WebSocket、HTTPUpgrade |
+| 代理协议 | sing-box：Mixed、SOCKS、HTTP、Shadowsocks、VMess、Trojan、VLESS、Hysteria2、ShadowTLS、TUIC、Naive、AnyTLS、Direct；Xray-core：VLESS、VMess、Trojan、Shadowsocks、SOCKS、HTTP、Mixed、Hysteria2、MASQUE、Dokodemo-door、WireGuard，传输 XHTTP（含 HTTP/3）、RAW、mKCP、gRPC、WebSocket、HTTPUpgrade |
 | 一键创建 | VLESS 六种模式（默认 REALITY + Vision，另有 XHTTP、抗量子 VLESS Encryption、XHTTP 下载走 CDN）、NaiveProxy、Hysteria2、TUIC、AnyTLS 等；证书、密钥、用户和链接一次生成 |
 | TLS 与订阅 | ACME、ECH、REALITY、证书指纹锁定；Clash、JSON 和标准链接三种订阅，sing-box App 用普通订阅链接也会自动拿到 sing-box 配置 |
 | 流量 | 端口实时速率与累计流量、用户流量与带宽排行；sing-box 入站可限速，可设每月流量上限、重置日和客户端 IP 数上限 |
@@ -87,7 +93,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
-- 在命令末尾加上版本号（例如 `v1.8.7`）可以安装指定版本。
+- 在命令末尾加上版本号（例如 `v1.8.8`）可以安装指定版本。
 - 完整安装包含原生 Web、sing-box 和 Agent。支持的 Linux 架构默认同时运行 sing-box 和 Xray-core。官方 Hysteria 2 按入站启动，可用 `--no-hy2` 跳过安装。Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
@@ -170,14 +176,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.7'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.8'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.7'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.8'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -397,7 +403,7 @@ install-openwrt.sh  OpenWrt 安装
 
 ## 更新日志
 
-v1.8.7 新增官方 Hysteria 2、按协议选择内核、批量续建和中转故障避让。[版本说明](.github/release-notes/v1.8.7.md) · [历次更新](CHANGELOG.md)
+v1.8.8 支持 HY2 混淆与端口跳跃、Xray MASQUE 和 VLESS + XHTTP/3。[版本说明](.github/release-notes/v1.8.8.md) · [历次更新](CHANGELOG.md)
 
 ---
 
@@ -417,7 +423,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.7` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.8` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 

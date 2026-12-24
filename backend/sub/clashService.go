@@ -2,6 +2,7 @@ package sub
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/logger"
@@ -189,6 +190,14 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 				if obfs, ok := obMap["obfs"].(map[string]interface{}); ok {
 					proxy["obfs"] = obfs["type"]
 					proxy["obfs-password"] = obfs["password"]
+					if obfs["type"] == "gecko" {
+						if v, ok := obfs["min_packet_size"]; ok {
+							proxy["obfs-min-packet-size"] = v
+						}
+						if v, ok := obfs["max_packet_size"]; ok {
+							proxy["obfs-max-packet-size"] = v
+						}
+					}
 				}
 			}
 
@@ -199,6 +208,11 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 					ports = append(ports, strings.ReplaceAll(portRange, ":", "-"))
 				}
 				proxy["ports"] = strings.Join(ports, ",")
+				if v, ok := obMap["hop_interval"].(string); ok {
+					if n, e := strconv.Atoi(strings.TrimSuffix(v, "s")); e == nil {
+						proxy["hop-interval"] = n
+					}
+				}
 			}
 		case "anytls":
 			proxy["password"] = obMap["password"]

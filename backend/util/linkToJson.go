@@ -527,11 +527,22 @@ func hy2FromLink(uri string, i int) (*map[string]interface{}, string, error) {
 	if up > 0 {
 		hy2["up_mbps"] = up
 	}
-	if obfs := strings.ToLower(query.Get("obfs")); obfs == "salamander" {
-		hy2["obfs"] = map[string]interface{}{
-			"type":     "salamander",
-			"password": query.Get("obfs-password"),
+	if obfs := strings.ToLower(query.Get("obfs")); obfs == "salamander" || obfs == "gecko" {
+		o := map[string]interface{}{"type": obfs, "password": query.Get("obfs-password")}
+		if obfs == "gecko" {
+			lo, hi := 512, 1200
+			if query.Has("minPacketSize") {
+				lo, _ = strconv.Atoi(query.Get("minPacketSize"))
+			}
+			if query.Has("maxPacketSize") {
+				hi, _ = strconv.Atoi(query.Get("maxPacketSize"))
+			}
+			if lo < 1 || hi < lo || hi > 2048 {
+				return nil, "", common.NewError("invalid Gecko packet sizes")
+			}
+			o["min_packet_size"], o["max_packet_size"] = lo, hi
 		}
+		hy2["obfs"] = o
 	} else if obfs != "" && obfs != "none" && obfs != "plain" {
 		return nil, "", common.NewErrorf("unsupported hysteria2 obfs %q", obfs)
 	}
@@ -546,6 +557,17 @@ func hy2FromLink(uri string, i int) (*map[string]interface{}, string, error) {
 	}
 	if len(hopPorts) > 0 {
 		hy2["server_ports"] = hopPorts
+		interval := query.Get("hopinterval")
+		if interval == "" {
+			interval = query.Get("hop-interval")
+		}
+		if interval != "" {
+			n, e := strconv.Atoi(strings.TrimSuffix(interval, "s"))
+			if e != nil || n < 5 || n > 86400 {
+				return nil, "", common.NewError("invalid HY2 hop interval")
+			}
+			hy2["hop_interval"] = strconv.Itoa(n) + "s"
+		}
 	}
 	return &hy2, tag, nil
 }

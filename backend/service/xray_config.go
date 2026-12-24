@@ -134,6 +134,11 @@ func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}
 			config, err = s.buildXrayHTTPInbound(db, inbound)
 		case "mixed":
 			config, err = s.buildXrayMixedInbound(db, inbound)
+		case "masque":
+			config, err = s.buildXrayMasqueInbound(db, inbound)
+			if err == nil && config == nil {
+				continue
+			}
 		case "hysteria2":
 			config, err = s.buildXrayHysteria2Inbound(db, inbound)
 		case "dokodemo-door":
@@ -449,6 +454,42 @@ func (s *InboundService) buildXrayMixedInbound(db *gorm.DB, inbound *model.Inbou
 	return config, nil
 }
 
+func (s *InboundService) buildXrayMasqueInbound(db *gorm.DB, in *model.Inbound) (map[string]any, error) {
+	full, listen, port, _, _, err := xrayInboundBasics(in, "masque")
+	if err != nil {
+		return nil, err
+	}
+	if in.Tls == nil || xrayRealityEnabled(in.Tls) {
+		return nil, common.NewError("MASQUE requires TLS")
+	}
+	alpn := stringValue((*full)["masque_alpn"], "h3")
+	path := stringValue((*full)["masque_path"], util.MasqueDefaultPath)
+	mtu := intValue((*full)["masque_mtu"], 1280)
+	if (alpn != "h3" && alpn != "h2") || !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?# \t\n\r") || mtu < 1280 || mtu > 65535 {
+		return nil, common.NewError("MASQUE requires h3 or h2, a valid path and MTU 1280–65535")
+	}
+	users, err := s.fetchXrayAccountClients(db, in.Id, "masque")
+	if err != nil || len(users) == 0 {
+		return nil, err
+	} // Never open an unauthenticated listener.
+	for _, user := range users {
+		user["email"] = user["user"]
+		delete(user, "user")
+	}
+	stream := map[string]any{"network": "masque", "masqueSettings": map[string]any{"path": path}}
+	if err = addXraySecurity(stream, in.Tls); err != nil {
+		return nil, err
+	}
+	tls, ok := stream["tlsSettings"].(map[string]any)
+	if !ok {
+		return nil, common.NewError("MASQUE requires TLS certificates")
+	}
+	tls["alpn"] = []string{alpn}
+	address := stringValue((*full)["masque_address"], "10.207.91.1/24")
+	return map[string]any{"tag": in.Tag, "listen": listen, "port": port, "protocol": "masque",
+		"settings": map[string]any{"users": users, "mtu": mtu, "address": []string{address}}, "streamSettings": stream}, nil
+}
+
 func (s *InboundService) buildXrayHysteria2Inbound(db *gorm.DB, inbound *model.Inbound) (map[string]interface{}, error) {
 	full, listen, port, transport, _, err := xrayInboundBasics(inbound, "hysteria")
 	if err != nil {
@@ -465,6 +506,21 @@ func (s *InboundService) buildXrayHysteria2Inbound(db *gorm.DB, inbound *model.I
 	streamSettings, err := buildXrayStreamSettings(inbound, transport, "hysteria")
 	if err != nil {
 		return nil, err
+	}
+	if (*full)["obfs"] != nil {
+		var opts struct{ Obfs HY2Obfs }
+		if err := json.Unmarshal(inbound.Options, &opts); err != nil {
+			return nil, err
+		}
+		if err := opts.Obfs.check(); err != nil {
+			return nil, err
+		}
+		mask := map[string]any{"password": opts.Obfs.Password}
+		if opts.Obfs.Type == "gecko" {
+			lo, hi := opts.Obfs.sizes()
+			mask["packetSize"] = fmt.Sprintf("%d-%d", lo, hi)
+		}
+		streamSettings["finalmask"] = map[string]any{"udp": []any{map[string]any{"type": "salamander", "settings": mask}}}
 	}
 	if idleTimeout := toInt((*full)["udp_idle_timeout"]); idleTimeout > 0 {
 		streamSettings["hysteriaSettings"].(map[string]interface{})["udpIdleTimeout"] = idleTimeout
@@ -974,6 +1030,13 @@ func buildXrayStreamSettings(inbound *model.Inbound, transport map[string]interf
 		}
 	}
 
+	if network == "xhttp" && transport["http_version"] == "h3" {
+		tls, ok := stream["tlsSettings"].(map[string]any)
+		if !ok || inbound.Type != "vless" {
+			return nil, common.NewError("XHTTP/3 requires VLESS + TLS")
+		}
+		tls["alpn"] = []string{"h3"}
+	}
 	return stream, nil
 }
 

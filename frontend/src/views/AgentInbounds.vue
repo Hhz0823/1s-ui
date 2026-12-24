@@ -51,9 +51,10 @@
           <v-col v-if="quickAdd.protocol === 'shadowsocks'" cols="12">
             <v-select v-model="quickAdd.method" :label="$t('in.ssMethod')" :items="shadowsocksMethods" hide-details />
           </v-col>
-          <v-col v-if="quickAdd.protocol === 'hysteria2' && quickAdd.core_type !== CoreTypes.Xray" cols="12">
+          <v-col v-if="quickAdd.protocol === 'hysteria2'" cols="12">
             <v-alert v-if="quickAdd.core_type===CoreTypes.Hysteria" type="info" variant="tonal" density="compact">{{ $t('topo.hyHint') }}</v-alert>
-            <v-text-field v-model="quickAdd.obfs_password" :label="$t('types.hy.obfs')" hide-details>
+            <Hy2Transport v-if="supportsHyTransport" :data="quickAdd.hy2" :port="Number(quickAdd.port)" :count="Number(quickAdd.count)" />
+            <v-text-field v-else-if="quickAdd.core_type !== CoreTypes.Xray" v-model="quickAdd.obfs_password" :label="$t('types.hy.obfs')" hide-details>
               <template #append-inner>
                 <v-btn icon="mdi-refresh" size="x-small" variant="text" :title="$t('actions.update')" @click="quickAdd.obfs_password = RandomUtil.randomShadowsocksPassword(16)" />
               </template>
@@ -70,7 +71,7 @@
             :data="quickAdd.vless"
             :xray-available="xrayAvailable"
             :sing-box-reality="singBoxReality"
-            :unsupported-variants="supportsXhttpVision ? [] : ['reality-xhttp-vision']"
+            :unsupported-variants="unsupportedVless"
             :cdn-supported="supportsCdnDownlink"
             :port="Number(quickAdd.port)"
           />
@@ -117,6 +118,8 @@
     :tlsConfigs="tlsConfigs"
     :dataSource="dataSource"
     :advanced-available="supportsAdvanced"
+    :legacy-hy="!supportsHyTransport"
+    :legacy-masque="!capabilities.has('inbounds.masque.v1')"
     :connectionHost="connectionHost"
     @close="closeModal"
   />
@@ -215,6 +218,8 @@ import type { Graph } from '@/utils/topology'
 import EntryQr from '@/components/EntryQr.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import Hy2Transport from '@/components/Hy2Transport.vue'
+import { hyDraft, hyPayload } from '@/utils/quickAddDraft'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
@@ -254,6 +259,7 @@ const quickAdd = reactive({
   port: RandomUtil.randomIntRange(10000, 60000),
   method: '2022-blake3-aes-256-gcm',
   obfs_password: '',
+  hy2: hyDraft(RandomUtil.randomSeq(32)),
   naive: createNaiveQuickAddOptions(''),
   advanced: {} as Record<string, any>,
   vless: createVlessQuickAddOptions(),
@@ -266,11 +272,16 @@ const connectionHost = computed(() => {
   return node.value?.report?.ipv4?.[0] || node.value?.report?.ipv6?.[0] || ''
 })
 const capabilities = computed(() => new Set<string>(node.value?.report?.panel?.capabilities || []))
+const supportsHyTransport = computed(() => capabilities.value.has('inbounds.hy2.transport.v1'))
 const supportsAdvanced = computed(() => capabilities.value.has('inbounds.advanced.v1'))
 const supportsQuickAdd = computed(() => Boolean(node.value?.managed) && capabilities.value.has('inbounds.quick_add.v1'))
 const supportsNaiveQuickAdd = computed(() => capabilities.value.has('inbounds.quick_add.naive.v1'))
 // Servers without it build the self-signed TLS node whatever the dialog asks.
 const supportsVlessVariants = computed(() => capabilities.value.has('inbounds.quick_add.vless.v2'))
+const unsupportedVless = computed(() => [
+  ...(!supportsXhttpVision.value ? ['reality-xhttp-vision' as const] : []),
+  ...(!capabilities.value.has('inbounds.quick_add.vless.h3') ? ['tls-xhttp-h3' as const] : []),
+])
 const supportsXhttpVision = computed(() => capabilities.value.has('inbounds.quick_add.vless.xhttp_vision'))
 const supportsCdnDownlink = computed(() => capabilities.value.has('inbounds.quick_add.vless.cdn'))
 const singBoxReality = computed(() => capabilities.value.has('sdwan.reality'))
@@ -286,7 +297,7 @@ const availableCores = computed(() => [
   CoreTypes.SingBox, ...(xrayAvailable.value ? [CoreTypes.Xray] : []), ...(officialHy.value ? [CoreTypes.Hysteria] : []),
 ])
 const protocolOptions = computed(() => quickProtocols.filter(item =>
-  (item.value !== 'naive' || supportsNaiveQuickAdd.value) && item.cores.some(c => availableCores.value.includes(c.value))))
+  (item.value !== 'masque' || capabilities.value.has('inbounds.masque.v1')) && (item.value !== 'naive' || supportsNaiveQuickAdd.value) && item.cores.some(c => availableCores.value.includes(c.value))))
 const coreOptions = computed(() => compatibleCores(quickAdd.protocol, availableCores.value))
 const defaultCore = computed(() => preferredCore(quickAdd.protocol, Data().nodeCores, availableCores.value))
 const unavailableDefault = computed(() => Boolean(defaultCore.value) && preferredCore(quickAdd.protocol, Data().nodeCores) !== defaultCore.value)
@@ -439,6 +450,7 @@ const openQuickAdd = async () => {
   }
   if (defaultCore.value) quickAdd.core_type = defaultCore.value
   quickAdd.count = 1
+  quickAdd.hy2 = hyDraft(RandomUtil.randomSeq(32))
   clearQuickDrafts()
   resetQuickAddPartial()
   regenerateQuickAdd()
@@ -498,7 +510,8 @@ const createQuickNodes = async () => {
         port,
         advanced: supportsAdvanced.value ? quickAdd.advanced : undefined,
         method: quickAdd.method,
-        obfs_password: quickAdd.protocol === 'hysteria2' && quickAdd.core_type !== CoreTypes.Xray ? quickAdd.obfs_password : undefined,
+        ...(quickAdd.protocol === 'hysteria2' && (supportsHyTransport ? hyPayload(quickAdd.hy2)
+          : {obfs_password: quickAdd.core_type !== CoreTypes.Xray ? quickAdd.obfs_password : undefined})),
         password: quickAdd.protocol === 'naive' ? quickAdd.naive.password : undefined,
         naive_username: quickAdd.naive.username,
         naive_server: quickAdd.naive.server,

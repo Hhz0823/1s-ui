@@ -26,7 +26,7 @@
       </v-col>
     </v-row>
     <v-row>
-      <v-col cols="12" sm="6" md="4" v-if="data.obfs != undefined">
+      <v-col cols="12" sm="6" md="4" v-if="(direction !== 'in' || legacyHy) && data.obfs != undefined">
       <v-text-field
         :label="$t('types.hy.obfs')"
         hide-details
@@ -136,7 +136,7 @@
         </template>
         <v-card>
           <v-list>
-            <v-list-item>
+            <v-list-item v-if="direction !== 'in' || legacyHy">
               <v-switch v-model="optionObfs" color="primary" :label="$t('types.hy.obfs')" hide-details></v-switch>
             </v-list-item>
             <template v-if="direction == 'in'">
@@ -162,7 +162,7 @@ import Headers from '@/components/Headers.vue'
 import { i18n } from '@/locales'
 
 export default {
-  props: ['direction', 'data', 'official'],
+  props: ['direction', 'data', 'official', 'legacyHy'],
   data() {
     return {
       menu: false,

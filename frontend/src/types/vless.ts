@@ -1,4 +1,4 @@
-export type VlessQuickAddVariant = 'reality-vision' | 'reality-xhttp' | 'reality-xhttp-vision' | 'enc-vision' | 'enc-xhttp' | 'tls'
+export type VlessQuickAddVariant = 'reality-vision' | 'reality-xhttp' | 'reality-xhttp-vision' | 'enc-vision' | 'enc-xhttp' | 'tls-xhttp-h3' | 'tls'
 
 export interface VlessQuickAddOptions {
   variant: VlessQuickAddVariant
@@ -28,7 +28,7 @@ export function normalizeCdnDomain(value: string): string {
 }
 
 // Variants the panel only builds on Xray-core.
-export const vlessXrayOnlyVariants: VlessQuickAddVariant[] = ['reality-xhttp', 'reality-xhttp-vision', 'enc-vision', 'enc-xhttp']
+export const vlessXrayOnlyVariants: VlessQuickAddVariant[] = ['reality-xhttp', 'reality-xhttp-vision', 'enc-vision', 'enc-xhttp', 'tls-xhttp-h3']
 
 export const vlessQuickAddVariants: { value: VlessQuickAddVariant, key: string }[] = [
   { value: 'reality-vision', key: 'realityVision' },
@@ -36,6 +36,7 @@ export const vlessQuickAddVariants: { value: VlessQuickAddVariant, key: string }
   { value: 'reality-xhttp-vision', key: 'realityXhttpVision' },
   { value: 'enc-vision', key: 'encVision' },
   { value: 'enc-xhttp', key: 'encXhttp' },
+  { value: 'tls-xhttp-h3', key: 'xhttpH3' },
   { value: 'tls', key: 'tls' },
 ]
 

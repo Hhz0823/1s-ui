@@ -1,8 +1,8 @@
 package service
 
 import (
+	"crypto/rand"
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +43,7 @@ var remoteQuickAddProtocols = func() map[string][]string {
 
 var remoteQuickAddTLSProtocols = map[string]bool{
 	"vmess": true, "vless": true, "trojan": true, "hysteria2": true,
-	"tuic": true, "naive": true, "anytls": true,
+	"tuic": true, "naive": true, "anytls": true, "masque": true,
 }
 
 // Every protocol with a share link gets its own user. SOCKS/HTTP/Mixed used to
@@ -52,7 +52,7 @@ var remoteQuickAddClientProtocols = map[string]bool{
 	"mixed": true, "socks": true, "http": true,
 	"shadowsocks": true, "vmess": true, "vless": true, "trojan": true,
 	"hysteria2": true, "tuic": true, "naive": true,
-	"anytls": true,
+	"anytls": true, "masque": true,
 }
 
 type RemoteQuickAddRequest struct {
@@ -64,6 +64,9 @@ type RemoteQuickAddRequest struct {
 	Port                       int               `json:"port"`
 	Password                   string            `json:"password"`
 	Method                     string            `json:"method"`
+	Obfs                       *HY2Obfs          `json:"obfs,omitempty"`
+	HopPorts                   int               `json:"hop_ports,omitempty"`
+	HopInterval                int               `json:"hop_interval_seconds,omitempty"`
 	ObfsPassword               string            `json:"obfs_password"`
 	HandshakeServer            string            `json:"handshake_server"`
 	NaiveUsername              string            `json:"naive_username"`
@@ -206,6 +209,17 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 	ports, tags, err := allocateRemoteQuickAdd(items, request.Port, request.Count, request.Tag, request.Protocol)
 	if err != nil {
 		return nil, err
+	}
+	if request.HopPorts > 0 {
+		used := quickAddUsedPorts(items)
+		for i := range ports {
+			ports[i] = request.Port + i*request.HopPorts
+			for p := ports[i]; p < ports[i]+request.HopPorts; p++ {
+				if used[p] {
+					return nil, fmt.Errorf("UDP %d 已被其他节点占用", p)
+				}
+			}
+		}
 	}
 	var cdn *quickAddCDN
 	if request.CDNDomain != "" {
@@ -407,6 +421,14 @@ func validateRemoteQuickAddRequest(request *RemoteQuickAddRequest) error {
 		if unicode.IsControl(value) {
 			return common.NewError("quick add tag contains control characters")
 		}
+	}
+	if request.HopPorts != 0 || request.HopInterval != 0 {
+		if request.Protocol != "hysteria2" || request.HopPorts < 2 || request.HopPorts > 1024 || request.Port < 1024 || request.Port+request.Count*request.HopPorts > 65536 || request.HopInterval < 5 || request.HopInterval > 86400 {
+			return fmt.Errorf("HY2 跳端口范围或间隔无效，请检查批量端口是否超过 65535")
+		}
+	}
+	if request.Obfs != nil && request.Protocol != "hysteria2" {
+		return fmt.Errorf("obfs only applies to HY2")
 	}
 	request.Method = strings.TrimSpace(request.Method)
 	if request.Method == "" {
@@ -651,13 +673,35 @@ func buildRemoteQuickAddInbound(request RemoteQuickAddRequest, tag string, port 
 	case "hysteria2":
 		if isXray {
 			inbound["transport"] = map[string]interface{}{"type": "hysteria", "udp_idle_timeout": 60}
-		} else {
-			obfsPassword := strings.TrimSpace(request.ObfsPassword)
-			if obfsPassword == "" {
-				obfsPassword = base64.StdEncoding.EncodeToString([]byte(common.Random(16)))
-			}
-			inbound["obfs"] = map[string]interface{}{"type": "salamander", "password": obfsPassword}
 		}
+		if request.HopPorts > 0 {
+			inbound["hop_ports"] = request.HopPorts
+			inbound["hop_interval_seconds"] = request.HopInterval
+		}
+		// An omitted selector retains the old defaults for existing API clients.
+		if request.Obfs != nil || !isXray || request.ObfsPassword != "" {
+			obfs := HY2Obfs{Type: "salamander", Password: request.ObfsPassword}
+			if request.Obfs != nil {
+				obfs = *request.Obfs
+			}
+			if obfs.Type != "none" {
+				if strings.TrimSpace(obfs.Password) == "" {
+					obfs.Password = rand.Text()
+				}
+				if err := obfs.check(); err != nil {
+					return nil, err
+				}
+				encoded, err := json.Marshal(obfs)
+				if err != nil {
+					return nil, err
+				}
+				inbound["obfs"] = mapFromRaw(encoded)
+			}
+		}
+	case "masque":
+		inbound["masque_path"] = panelutil.MasqueDefaultPath
+		inbound["masque_alpn"] = "h3"
+		inbound["masque_mtu"] = 1280
 	case "tuic":
 		inbound["congestion_control"] = "cubic"
 	case "naive":
@@ -729,8 +773,8 @@ func (s *LocalControlService) createRemoteQuickAddClient(request RemoteQuickAddR
 		configValue["hysteria2"] = map[string]interface{}{"name": name, "password": password}
 	case "tuic":
 		configValue["tuic"] = map[string]interface{}{"name": name, "uuid": uuidValue, "password": password}
-	case "naive":
-		configValue["naive"] = map[string]interface{}{"username": name, "password": password}
+	case "naive", "masque":
+		configValue[request.Protocol] = map[string]interface{}{"username": name, "password": password}
 	case "anytls":
 		configValue["anytls"] = map[string]interface{}{"name": name, "password": password}
 	default:

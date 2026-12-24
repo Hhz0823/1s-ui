@@ -114,7 +114,8 @@
               <Shadowsocks v-if="inbound.type == inTypes.Shadowsocks" direction="in" :data="inbound" />
               <Hysteria v-if="inbound.type == inTypes.Hysteria" direction="in" :data="inbound" />
               <v-alert v-if="isHy" type="info" variant="tonal" density="compact">{{ $t('topo.hyHint') }}</v-alert>
-              <Hysteria2 v-if="inbound.type == inTypes.Hysteria2 && !isXray" :official="isHy" direction="in" :data="inbound" />
+              <Hy2Transport v-if="inbound.type === inTypes.Hysteria2 && !legacyHy" :data="inbound" :port="Number(inbound.listen_port)" />
+              <Hysteria2 :legacy-hy="legacyHy" v-if="inbound.type == inTypes.Hysteria2 && !isXray" :official="isHy" direction="in" :data="inbound" />
               <XrayHysteria2 v-if="inbound.type == inTypes.Hysteria2 && isXray" :data="inbound" />
               <Naive v-if="inbound.type == inTypes.Naive" direction="in" :data="inbound" />
               <ShadowTls v-if="inbound.type == inTypes.ShadowTLS" direction="in" :data="inbound" />
@@ -125,7 +126,7 @@
               <DokodemoDoor v-if="inbound.type == inTypes.DokodemoDoor" :data="inbound" />
               <Wireguard v-if="inbound.type == inTypes.WireGuard" :data="inbound" />
               <XrayTransport v-if="isXray && inbound.type != inTypes.Hysteria2 && inbound.type != inTypes.WireGuard && inbound.type != inTypes.DokodemoDoor && Object.hasOwn(inbound,'transport')" :data="inbound" />
-              <Transport v-else-if="Object.hasOwn(inbound,'transport')" :data="inbound" />
+              <Transport v-else-if="!isXray && Object.hasOwn(inbound,'transport')" :data="inbound" />
               <v-alert
                 v-if="isXray && inboundCdn"
                 type="info"
@@ -207,6 +208,7 @@ import Direct from '@/components/protocols/Direct.vue'
 import Users from '@/components/Users.vue'
 import Shadowsocks from '@/components/protocols/Shadowsocks.vue'
 import Hysteria from '@/components/protocols/Hysteria.vue'
+import Hy2Transport from '@/components/Hy2Transport.vue'
 import Hysteria2 from '@/components/protocols/Hysteria2.vue'
 import Naive from '@/components/protocols/Naive.vue'
 import ShadowTls from '@/components/protocols/ShadowTls.vue'
@@ -229,7 +231,7 @@ import { compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/qu
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
-  props: ['openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable', 'availableCores'],
+  props: ['legacyMasque','legacyHy', 'openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable', 'availableCores'],
   emits: ['close'],
   data() {
     return {
@@ -242,7 +244,7 @@ export default {
       side: "s",
       coreTypes: CoreTypes,
       inTypes: InTypes,
-      inboundWithUsers: ['mixed', 'socks', 'http', 'shadowsocks', 'vmess', 'trojan', 'naive', 'hysteria', 'shadowtls', 'tuic', 'hysteria2', 'vless', 'anytls'],
+      inboundWithUsers: ['masque', 'mixed', 'socks', 'http', 'shadowsocks', 'vmess', 'trojan', 'naive', 'hysteria', 'shadowtls', 'tuic', 'hysteria2', 'vless', 'anytls'],
       initUsers: {
         model: 'none',
         values: <any>[],
@@ -260,6 +262,7 @@ export default {
         InTypes.AnyTls,
         InTypes.TUIC,
         InTypes.Hysteria2,
+        InTypes.MASQUE,
         InTypes.Naive,
       ],
       HasTls: [
@@ -270,6 +273,7 @@ export default {
         InTypes.Hysteria,
         InTypes.TUIC,
         InTypes.Hysteria2,
+        InTypes.MASQUE,
         InTypes.VLESS,
         InTypes.AnyTls,
       ],
@@ -279,7 +283,7 @@ export default {
         InTypes.Trojan,
         InTypes.Shadowsocks,
       ],
-      OnlyTLS: [InTypes.Hysteria, InTypes.Hysteria2, InTypes.TUIC, InTypes.Naive, InTypes.AnyTls ],
+      OnlyTLS: [InTypes.MASQUE, InTypes.Hysteria, InTypes.Hysteria2, InTypes.TUIC, InTypes.Naive, InTypes.AnyTls ],
     }
   },
   methods: {
@@ -366,9 +370,10 @@ export default {
       // Use previous data
       const keepHy = !!selectedCore && this.inbound.type === InTypes.Hysteria2
       const addresses = keepHy ? this.inbound.addrs : undefined
+      const previousOut = keepHy ? this.inbound.out_json : undefined
       const prevConfig = {
-        ...(keepHy && { tls_id: this.inbound.tls_id }),
-        ...(keepHy && !this.isXray && 'obfs' in this.inbound && this.inbound.obfs && { obfs: this.inbound.obfs }),
+        ...(keepHy && { tls_id: this.inbound.tls_id, hop_ports: this.inbound.hop_ports, hop_interval_seconds: this.inbound.hop_interval_seconds }),
+        ...(keepHy && 'obfs' in this.inbound && this.inbound.obfs && { obfs: this.inbound.obfs }),
         id: this.inbound.id,
         core_type: this.inbound.core_type,
         tag,
@@ -383,7 +388,7 @@ export default {
       this.inbound = createInbound(this.inbound.type, this.inbound.type != this.inTypes.Tun ? prevConfig : { tag: tag }, this.effectiveHost)
       if (this.HasInData.includes(this.inbound.type)){
         this.inbound.addrs = addresses ?? []
-        this.inbound.out_json = {}
+        this.inbound.out_json = previousOut ?? {}
       } else {
         delete this.inbound.addrs
         delete this.inbound.out_json
@@ -445,7 +450,7 @@ export default {
       const cores = compatibleCores(type, this.targetCores)
       let items: {title:string, value:string}[]
       if (cores.length) items = [...cores]
-      else if (type === InTypes.WireGuard || type === InTypes.DokodemoDoor) items = [{title:'Xray-core', value:CoreTypes.Xray}]
+      else if (type === InTypes.MASQUE || type === InTypes.WireGuard || type === InTypes.DokodemoDoor) items = [{title:'Xray-core', value:CoreTypes.Xray}]
       else items = [{title:'sing-box', value:CoreTypes.SingBox}]
       if (this.id > 0 && this.originalType === type && this.inbound.core_type === this.originalCore && !items.some(item => item.value === this.inbound.core_type)) {
         items.push({ title: coreLabel(this.inbound.core_type), value: this.inbound.core_type })
@@ -514,15 +519,16 @@ export default {
     isHy():boolean {return this.inbound.core_type===CoreTypes.Hysteria},
     inboundTypeItems() {
       return Object.entries(InTypes)
+        .filter(([,type]) => type !== InTypes.MASQUE || !this.legacyMasque)
         .filter(([,type]) => this.targetCores.includes(CoreTypes.Xray) ||
           (this.id > 0 && type === this.inbound.type) ||
-          (type !== InTypes.DokodemoDoor && type !== InTypes.WireGuard))
+          (type !== InTypes.MASQUE && type !== InTypes.DokodemoDoor && type !== InTypes.WireGuard))
         .map(([title, value]) => ({ title, value }))
     },
     hasTlsPanel() {
       if (this.isXray) {
         // Stream-level TLS/Reality for proxy inbounds; SOCKS/HTTP/Mixed optional.
-        return [InTypes.VLESS, InTypes.VMess, InTypes.Trojan, InTypes.Hysteria2, InTypes.SOCKS, InTypes.HTTP, InTypes.Mixed].includes(this.inbound.type)
+        return [InTypes.VLESS, InTypes.VMess, InTypes.Trojan, InTypes.Hysteria2, InTypes.MASQUE, InTypes.SOCKS, InTypes.HTTP, InTypes.Mixed].includes(this.inbound.type)
       }
       return this.HasTls.includes(this.inbound.type)
     },
@@ -555,7 +561,7 @@ export default {
       }
     },
   },
-  components: { ProtocolAdvanced,
+  components: { Hy2Transport, ProtocolAdvanced,
     Listen, InTls, Hysteria2, Naive, Direct, Shadowsocks,
     Users, Hysteria, ShadowTls, TProxy, Multiplex, Tuic, Tun,
     AnyTls, Transport, XrayTransport, AddrVue, OutJsonVue, Dial, DokodemoDoor, Wireguard, XrayHysteria2

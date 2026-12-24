@@ -11,7 +11,7 @@
             <v-select
             hide-details
             :label="$t('type')"
-            :items="Object.keys(srvTypes).map((key,index) => ({title: key, value: Object.values(srvTypes)[index]}))"
+            :items="Object.entries(srvTypes).filter(([key,value]) => !['CCM','OCM'].includes(key) || value === srv.type).map(([title,value]) => ({title,value}))"
             v-model="srv.type"
             @update:modelValue="changeType">
             </v-select>

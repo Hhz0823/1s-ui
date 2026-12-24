@@ -43,6 +43,7 @@ const (
 	VlessVariantRealityXHTTPVision = "reality-xhttp-vision"
 	VlessVariantEncVision          = "enc-vision"
 	VlessVariantEncXHTTP           = "enc-xhttp"
+	VlessVariantTLSH3              = "tls-xhttp-h3"
 	VlessVariantTLS                = "tls"
 
 	vlessVisionFlow          = "xtls-rprx-vision"
@@ -57,6 +58,7 @@ var vlessVariantCDN = map[string]bool{
 }
 
 var vlessVariantXrayOnly = map[string]bool{
+	VlessVariantTLSH3:        true,
 	VlessVariantRealityXHTTP: true, VlessVariantRealityXHTTPVision: true,
 	VlessVariantEncVision: true, VlessVariantEncXHTTP: true,
 }
@@ -67,7 +69,7 @@ func normalizeQuickAddVlessVariant(request *RemoteQuickAddRequest) error {
 	case "":
 		variant = VlessVariantTLS
 	case VlessVariantRealityVision, VlessVariantRealityXHTTP, VlessVariantRealityXHTTPVision,
-		VlessVariantEncVision, VlessVariantEncXHTTP, VlessVariantTLS:
+		VlessVariantEncVision, VlessVariantEncXHTTP, VlessVariantTLSH3, VlessVariantTLS:
 	default:
 		return common.NewErrorf("unsupported VLESS variant %q", request.VlessVariant)
 	}
@@ -117,7 +119,7 @@ func vlessVariantEncryption(variant string) bool {
 }
 
 func vlessVariantXHTTP(variant string) bool {
-	return variant == VlessVariantRealityXHTTP || variant == VlessVariantEncXHTTP || variant == VlessVariantRealityXHTTPVision
+	return variant == VlessVariantTLSH3 || variant == VlessVariantRealityXHTTP || variant == VlessVariantEncXHTTP || variant == VlessVariantRealityXHTTPVision
 }
 
 // quickAddVlessFlow is the user flow of a variant: XTLS Vision runs on raw TCP
@@ -141,6 +143,8 @@ func quickAddVlessInbound(inbound map[string]interface{}, request RemoteQuickAdd
 	isXray := request.CoreType == model.CoreTypeXray
 	variant := effectiveVlessVariant(request)
 	switch {
+	case variant == VlessVariantTLSH3:
+		inbound["transport"] = map[string]any{"type": "xhttp", "path": randomXHTTPPath(), "mode": "stream-one", "http_version": "h3"}
 	case vlessVariantXHTTP(variant):
 		// An empty host accepts any Host header, so clients may omit it.
 		inbound["transport"] = map[string]interface{}{"type": "xhttp", "path": randomXHTTPPath(), "host": "", "mode": "auto"}

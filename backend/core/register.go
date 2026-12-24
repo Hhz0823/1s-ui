@@ -38,8 +38,6 @@ import (
 	"github.com/sagernet/sing-box/protocol/vless"
 	"github.com/sagernet/sing-box/protocol/vmess"
 	"github.com/sagernet/sing-box/protocol/wireguard"
-	"github.com/sagernet/sing-box/service/ccm"
-	"github.com/sagernet/sing-box/service/ocm"
 	originca "github.com/sagernet/sing-box/service/origin_ca"
 	"github.com/sagernet/sing-box/service/resolved"
 	"github.com/sagernet/sing-box/service/ssmapi"
@@ -138,8 +136,7 @@ func ServiceRegistry() *service.Registry {
 	ssmapi.RegisterService(registry)
 
 	registerDERPService(registry)
-	ccm.RegisterService(registry)
-	ocm.RegisterService(registry)
+	hysteria2.RegisterRealmService(registry)
 
 	return registry
 }

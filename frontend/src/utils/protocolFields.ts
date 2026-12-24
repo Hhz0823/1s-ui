@@ -20,6 +20,14 @@ const zeroRTT=flag('zero_rtt_handshake','0-RTT handshake','0-RTT 握手')
 const mtu=num('mtu','MTU (bytes)','MTU（字节）',1,65535)
 const timeout=duration('connect_timeout','Connect timeout','连接超时')
 const systemProxy=flag('set_system_proxy','Set system proxy','设置系统代理')
+const singQuic=[
+  duration('idle_timeout','QUIC idle timeout','QUIC 空闲超时'),duration('keep_alive_period','QUIC keepalive','QUIC 保活间隔'),
+  num('initial_packet_size','Initial packet size (bytes)','初始包大小（字节）',1200,1452),
+  flag('disable_path_mtu_discovery','Disable path MTU discovery','禁用路径 MTU 探测'),
+  num('max_concurrent_streams','Concurrent streams','最大并发流数',1),
+  num('stream_receive_window','Stream receive window (bytes)','单流接收窗口（字节）',16384),
+  num('connection_receive_window','Connection receive window (bytes)','连接接收窗口（字节）',16384),
+]
 const inbound:Record<string,Field[]>={
   mixed:[resolver,systemProxy], socks:[resolver,udpTime], http:[resolver,systemProxy],
   direct:[network,text('override_address','Destination override','覆盖目标地址'),num('override_port','Destination port','覆盖目标端口',1,65535)],
@@ -36,13 +44,25 @@ const inbound:Record<string,Field[]>={
 const sniff=flag('sniffing.enabled','Protocol sniffing','协议识别')
 const tcpInterval=num('streamSettings.sockopt.tcpKeepAliveInterval','TCP keepalive interval (s)','TCP 保活间隔（秒）',1)
 const fallback=[text('fallback.server','Fallback host','回落主机'),num('fallback.server_port','Fallback port','回落端口',1,65535)]
+const quicPath='streamSettings.finalmask.quicParams.'
+const xrayQuic=[
+  choice(quicPath+'congestion','QUIC congestion control','QUIC 拥塞控制','bbr','reno','brutal'),
+  {...bbr,path:quicPath+'bbrProfile'},
+  num(quicPath+'maxIdleTimeout','Max idle timeout (s)','最大空闲时间（秒）',4,120),
+  num(quicPath+'keepAlivePeriod','Keepalive (s)','保活时间（秒）',2,60),
+  flag(quicPath+'disablePathMTUDiscovery','Disable path MTU discovery','禁用路径 MTU 探测'),
+]
 const xray:Record<string,Field[]>={
   mixed:[flag('udp','UDP forwarding','UDP 转发'),sniff],socks:[flag('udp','UDP forwarding','UDP 转发'),sniff],
   http:[flag('allow_transparent','Transparent HTTP proxy','透明 HTTP 代理'),sniff],
   vmess:[flag('disableInsecureEncryption','Reject insecure encryption','拒绝不安全加密'),tcpInterval],
   vless:[tcpInterval,sniff],trojan:[...fallback,tcpInterval],
   shadowsocks:[choice('network','Network','网络类型','tcp','udp','tcp,udp'),sniff],
-  hysteria2:[num('udp_idle_timeout','UDP idle timeout (s)','UDP 空闲超时（秒）',1),sniff],
+  masque:[choice('masque_alpn','HTTP version (ALPN)','HTTP 版本（ALPN）','h3','h2'),
+    text('masque_path','CONNECT-IP path','CONNECT-IP 路径','/.well-known/masque/ip/*/*/'),
+    text('masque_address','Tunnel IP prefix','隧道 IP 前缀','10.207.91.1/24'),
+    num('masque_mtu','Tunnel MTU','隧道 MTU',1280,65535)],
+  hysteria2:[...xrayQuic,num('udp_idle_timeout','UDP idle timeout (s)','UDP 空闲超时（秒）',1),sniff],
   'dokodemo-door':[text('address','Forward address','转发地址'),num('port','Forward port','转发端口',1,65535),flag('follow_redirect','Follow redirected destination','跟随重定向目标')],
   wireguard:[mtu,num('workers','Worker threads','工作线程',1)],
 }
@@ -62,7 +82,8 @@ const outbound:Record<string,Field[]>={
 }
 const wg=[mtu,num('workers','Worker threads','工作线程',1),udpTime]
 const endpoint:Record<string,Field[]>={wireguard:wg,warp:wg,tailscale:[text('hostname','Hostname','主机名'),flag('accept_routes','Accept routes','接受路由'),flag('ephemeral','Ephemeral device','临时设备')]}
-export function protocolFields(scope:Scope, protocol:string, isXray=false):Field[] {
+export function protocolFields(scope:Scope, protocol:string, isXray=false, officialHy=false):Field[] {
+  if ((scope==='inbound' || scope==='quick') && !isXray && !officialHy && ['hysteria2','tuic'].includes(protocol)) return [...inbound[protocol],...singQuic]
   if(scope==='client'){
     const fields=(outbound[protocol]??[]).filter(f=>!['data_directory','default','interrupt_exist_connections','url','interval','tolerance'].includes(f.path))
     return [...fields, ...[timeout,tfo].filter(f=>!fields.some(i=>i.path===f.path))]

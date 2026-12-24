@@ -81,6 +81,7 @@ export function shuffleConfigs(configs: Config, key?: string) {
     switch (k) {
       case "mixed":
       case "socks":
+      case "masque":
       case "http":
       case "anytls":
       case "trojan":
@@ -126,6 +127,7 @@ export function randomConfigs(user: string): Config {
       username: user,
       password: mixedPassword,
     },
+    masque: { username: user, password: RandomUtil.randomSeq(32) },
     http: {
       username: user,
       password: mixedPassword,

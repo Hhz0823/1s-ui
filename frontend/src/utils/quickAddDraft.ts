@@ -16,6 +16,15 @@ export const factoryCore = (protocol: string) => protocol === 'hysteria2' ? 'hys
 export const fullCores = Object.keys(coreNames)
 export const coreLabel = (core: string) => coreNames[core as keyof typeof coreNames] ?? core
 
+// No credentials are reused between newly opened dialogs.
+export function hyDraft(password: string): Record<string,any> {
+  return {obfs:{type:'salamander',password}}
+}
+
+export function hyPayload(hy: Record<string,any>) {
+  return {obfs:hy.obfs ?? {type:'none'}, hop_ports:hy.hop_ports, hop_interval_seconds:hy.hop_interval_seconds}
+}
+
 export type QuickAddCreatedItem = {
   id: number
   tag: string

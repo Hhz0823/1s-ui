@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope, nextTick, reactive } from 'vue'
-import { compatibleCores, configurableProtocols, preferredCore, quickAddPartialInfo, useQuickAddDraft } from '../src/utils/quickAddDraft.ts'
+import { hyDraft, hyPayload, compatibleCores, configurableProtocols, preferredCore, quickAddPartialInfo, useQuickAddDraft } from '../src/utils/quickAddDraft.ts'
+
+test('HY2 presets keep server and client options together', () => {
+  const data = hyDraft('test-password')
+  assert.equal(hyPayload(data).obfs.type,'salamander')
+  data.obfs = {...data.obfs,type:'gecko',min_packet_size:512,max_packet_size:1200}
+  Object.assign(data,{hop_ports:20, hop_interval_seconds:15})
+  assert.deepEqual(hyPayload(data),data)
+  delete data.obfs
+  assert.equal(hyPayload(data).obfs.type,'none')
+  assert.equal(preferredCore('masque', {}),'xray')
+  assert.equal(preferredCore('masque', {},['sing-box']),undefined)
+})
 
 test('protocol preferences respect the target server and single-core protocols', () => {
   assert.equal(configurableProtocols.length, 8)

@@ -25,6 +25,10 @@ type Inbound struct {
 	// Maximum distinct client IPs with open connections; 0 means unlimited.
 	IPLimit int `json:"ip_limit" form:"ip_limit" gorm:"column:ip_limit;default:0;not null"`
 
+	// Panel-managed HY2 ports. Existing client-only ranges in out_json stay untouched.
+	HopPorts    int `json:"hop_ports" gorm:"default:0;not null"`
+	HopInterval int `json:"hop_interval_seconds" gorm:"default:0;not null"`
+
 	// Foreign key to tls table
 	TlsId uint `json:"tls_id" form:"tls_id"`
 	Tls   *Tls `json:"tls" form:"tls" gorm:"foreignKey:TlsId;references:Id"`
@@ -116,6 +120,18 @@ func (i *Inbound) UnmarshalJSON(data []byte) error {
 	for key := range inboundLimitKeys {
 		delete(raw, key)
 	}
+
+	ports, err := inboundIntegerField(raw["hop_ports"], "hop_ports", 1024)
+	if err != nil {
+		return err
+	}
+	interval, err := inboundIntegerField(raw["hop_interval_seconds"], "hop_interval_seconds", 86400)
+	if err != nil {
+		return err
+	}
+	i.HopPorts, i.HopInterval = int(ports), int(interval)
+	delete(raw, "hop_ports")
+	delete(raw, "hop_interval_seconds")
 
 	// TlsId
 	if val, exists := raw["tls_id"].(float64); exists {
@@ -218,6 +234,10 @@ func (i Inbound) MarshalFull() (*map[string]interface{}, error) {
 	combined["traffic_period_start"] = i.TrafficPeriodStart
 	combined["ip_limit"] = i.IPLimit
 	combined["tls_id"] = i.TlsId
+	if i.HopPorts > 0 {
+		combined["hop_ports"] = i.HopPorts
+		combined["hop_interval_seconds"] = i.HopInterval
+	}
 	combined["addrs"] = i.Addrs
 	combined["out_json"] = i.OutJson
 

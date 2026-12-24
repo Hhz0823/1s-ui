@@ -71,7 +71,7 @@
         </v-col>
       </template>
     </v-row>
-    <v-row v-if="[inTypes.Hysteria, inTypes.Hysteria2].includes(type)">
+    <v-row v-if="!inData.hop_ports && [inTypes.Hysteria, inTypes.Hysteria2].includes(type)">
       <v-col cols="12" sm="8">
         <v-text-field
           :label="$t('rule.portRange') + ' ' + $t('commaSeparated')"

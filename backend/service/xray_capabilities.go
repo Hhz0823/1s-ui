@@ -45,6 +45,7 @@ func xrayProtocolCapabilities() []XrayCapability {
 		{ID: "socks", Name: "SOCKS", Supported: true, Shareable: true},
 		{ID: "http", Name: "HTTP", Supported: true, Shareable: true},
 		{ID: "mixed", Name: "Mixed (SOCKS+HTTP)", Supported: true, Shareable: true},
+		{ID: "masque", Name: "MASQUE", Supported: true, Shareable: true},
 		{ID: "hysteria2", Name: "Hysteria2", Supported: true, Shareable: true, Recommended: true},
 		{ID: "dokodemo-door", Name: "Dokodemo-door", Supported: true},
 		{ID: "wireguard", Name: "WireGuard", Supported: true},
