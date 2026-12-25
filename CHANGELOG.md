@@ -7,7 +7,7 @@
 - 一键添加和普通入站均支持 HY2 的 Salamander、Gecko 混淆与端口跳跃。批量创建时每条节点独占一段连续 UDP 端口，分享链接包含混淆与跳端口参数。
 - Linux 面板可用 nftables 管理转发。修改范围、关闭跳跃或删除入站时同步更新规则。已有外部转发保持原状。
 - Xray-core 新增 MASQUE 和 VLESS + XHTTP/3 组合。首次将旧用户绑定到 MASQUE 时，面板会生成独立凭据。
-- 升级内置 sing-box 至 1.14.11，增加按内核显示的 QUIC 设置。[升级注意事项](.github/release-notes/v1.8.8.md)
+- 升级内置 sing-box 至 1.14.11，增加按内核显示的 QUIC 设置。更新 Axios、chi 和 DHCP 依赖。[升级注意事项](.github/release-notes/v1.8.8.md)
 
 ## v1.8.7
 
