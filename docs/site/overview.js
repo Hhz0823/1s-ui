@@ -15,6 +15,48 @@ capacity.addEventListener('click', () => {
   document.querySelector('#selected').textContent = full ? '当前使用中转 B' : '当前使用中转 A';
 });
 
+const views = [...document.querySelectorAll('.views a')];
+const mobile = document.querySelector('#mobile-view');
+const narrow = window.matchMedia('(max-width: 660px)');
+const screenshot = document.querySelector('.stage img');
+const openImage = document.querySelector('#open-image');
+const caption = document.querySelector('.stage figcaption');
+let active = views[0];
+let usePhone = narrow.matches;
+
+function showView(view) {
+  active = view;
+  const phone = usePhone && view.dataset.phone;
+  const src = phone || view.href;
+  for (const link of views) link.setAttribute('aria-current', String(link === view));
+  mobile.hidden = !view.dataset.phone;
+  mobile.setAttribute('aria-pressed', String(!!phone));
+  mobile.title = phone ? '切换电脑视图' : '切换手机视图';
+  mobile.querySelector('use').setAttribute('href', phone ? '#desktop-icon' : '#mobile-icon');
+  openImage.href = document.querySelector('#expand').href = src;
+  screenshot.src = src;
+  screenshot.alt = view.textContent + (phone ? '手机版' : '') + '，' + view.dataset.caption;
+  caption.textContent = view.dataset.caption;
+}
+
+document.querySelector('.stage source').remove();
+showView(active);
+narrow.addEventListener('change', () => {
+  usePhone = narrow.matches;
+  showView(active);
+});
+mobile.addEventListener('click', () => {
+  usePhone = !usePhone;
+  showView(active);
+});
+for (const view of views) {
+  view.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    showView(view);
+  });
+}
+
 const segments = document.querySelector('.segments');
 const darkShot = document.querySelector('#dark-shot');
 const systemMode = window.matchMedia('(prefers-color-scheme: dark)');
@@ -81,9 +123,10 @@ const opener = document.querySelector('#open-search');
 const dialog = document.querySelector('#search-dialog');
 const input = document.querySelector('#search-input');
 const results = document.querySelector('#search-results');
-const entries = [...document.querySelectorAll('.cards a, .notice a, .install-links a, .nav-links a')]
-  .map(link => ({ title: (link.querySelector('h2') || link).textContent.trim(),
-    text: link.textContent.toLocaleLowerCase(), href: link.getAttribute('href') }));
+const entries = [...document.querySelectorAll('.cards a, .release, .install-links a, .nav-links a, .views a')]
+  .map(link => ({ title: (link.querySelector('h3') || link).textContent.trim(),
+    text: (link.textContent + (link.dataset.caption || '')).toLocaleLowerCase(),
+    href: link.dataset.caption ? '#preview' : link.getAttribute('href'), view: link.dataset.caption && link }));
 function filterResults() {
   const query = input.value.trim().toLocaleLowerCase();
   results.replaceChildren();
@@ -91,6 +134,7 @@ function filterResults() {
     const link = document.createElement('a');
     link.textContent = entry.title;
     link.href = entry.href;
+    if (entry.view) link.addEventListener('click', () => showView(entry.view));
     const row = document.createElement('li');
     row.append(link);
     results.append(row);
