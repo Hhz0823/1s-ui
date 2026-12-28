@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/database"
@@ -311,6 +313,27 @@ func TestLastDownloadSourceDoesNotHang(t *testing.T) {
 	_, err := downloadGitHubAssetFrom(client, server.URL, "", 1024, "stalled-*", false, &byteCounter{})
 	if err != errDownloadStalled {
 		t.Fatalf("last source did not stop on idle: %v", err)
+	}
+}
+
+func TestSlowPanelLinkStaysOnSource(t *testing.T) {
+	// The xz and gzip release files both need more than 15 minutes at 30 KiB/s.
+	for _, size := range []int64{32678920, 49723074, 0} {
+		synctest.Test(t, func(t *testing.T) {
+			deadline, done := context.WithTimeout(t.Context(), githubDownloadTimeout)
+			defer done()
+			ctx, cancel := context.WithCancelCause(deadline)
+			defer cancel(nil)
+			counter := &byteCounter{progress: downloadProgress{Total: size}}
+			defer watchDownloadSpeed(counter, cancel, true)()
+			for counter.total.Load() < max(size, 32<<20) {
+				counter.total.Add(30 << 10)
+				time.Sleep(time.Second)
+				if err := context.Cause(ctx); err != nil {
+					t.Fatalf("download of %d bytes interrupted at 30 KiB/s: %v", size, err)
+				}
+			}
+		})
 	}
 }
 

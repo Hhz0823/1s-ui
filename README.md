@@ -124,6 +124,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
+- 在线安装时若终端断开，先确认原任务已结束，再运行同版本的安装命令。有安装锁和私有缓存时，脚本会根据新取的 SHA-256 校验值续传面板及网页包。线路不支持续传时会从头下载，完整校验通过后才解压。
 - 在命令末尾加上版本号（例如 `v1.8.9`）可以安装指定版本。
 - 完整安装包含原生 Web、sing-box 和 Agent。支持的 Linux 架构默认同时运行 sing-box 和 Xray-core。官方 Hysteria 2 按入站启动，可用 `--no-hy2` 跳过安装。Agent 绑定后启动。
 

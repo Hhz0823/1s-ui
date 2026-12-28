@@ -214,6 +214,7 @@ if [[ -n "$bundle" ]]; then
     asset="$small"
     cp -- "$bundle/$small" "$archive"
     cp -- "$bundle/SHA256SUMS" "$sums"
+    verify_agent
 else
     sources=()
     case "$download_line" in
@@ -256,20 +257,17 @@ else
     if awk -v n="$small" '$2==n || $2=="*"n {found=1} END{exit !found}' "$sums"; then asset="$small"; fi
     url="https://github.com/${repo}/releases/download/${version}/${asset}"
 
-    # Each source but the last is dropped when it stays under 64KB/s for 20s.
+    # Keep moving downloads on slow links. Bound stalls on every source.
     echo "Downloading 1S-UI Agent ${version} for ${arch}..."
     downloaded="false"
     index=0
     for source in "${sources[@]}"; do
         index=$((index + 1))
-        curl_args=(--fail --location --connect-timeout 15 --output "$archive")
-        if [[ $index -lt ${#sources[@]} ]]; then
-            curl_args+=(--speed-limit 65536 --speed-time 20)
-        else
-            curl_args+=(--retry 3)
-        fi
+        curl_args=(--fail --location --connect-timeout 15 --max-time 3600 --max-filesize "$((256 << 20))"
+                   --speed-limit 1024 --speed-time 20 --output "$archive")
+        if [[ $index -eq ${#sources[@]} ]]; then curl_args+=(--retry 1 --retry-delay 2); fi
         echo "Source: ${source:-https://github.com/}"
-        if curl "${curl_args[@]}" "${source}${url}"; then
+        if curl "${curl_args[@]}" "${source}${url}" && verify_agent; then
             downloaded="true"
             break
         fi
@@ -280,7 +278,6 @@ else
     fi
 
 fi
-verify_agent
 tar -xzf "$archive" -C "$tmp_dir" s-ui/sui-agent s-ui/s-ui-agent.service
 
 for item in sui-agent s-ui-agent.service; do

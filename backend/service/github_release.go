@@ -50,8 +50,9 @@ var builtinGitHubMirrors = []string{
 var githubWebBase = "https://github.com"
 
 const (
-	githubLookupTimeout   = 15 * time.Second
-	githubDownloadTimeout = 15 * time.Minute
+	githubLookupTimeout = 15 * time.Second
+	// A 47 MiB panel archive takes about 27 minutes on a 30 KiB/s link.
+	githubDownloadTimeout = time.Hour
 )
 
 // newGitHubHTTPClient bounds connecting and waiting for a response, not the
@@ -385,10 +386,9 @@ func checksumFor(sums, name string) string {
 
 // Every source has an idle timeout, even when there is no other mirror.
 var (
-	slowDownloadGrace         = 20 * time.Second
-	slowDownloadMinRate int64 = 64 << 10 // bytes per second
-	errDownloadTooSlow        = errors.New("too slow")
-	errDownloadStalled        = errors.New("download stalled")
+	slowDownloadGrace  = 20 * time.Second
+	errDownloadTooSlow = errors.New("too slow")
+	errDownloadStalled = errors.New("download stalled")
 )
 
 type byteCounter struct {
@@ -410,10 +410,10 @@ func (c *byteCounter) Write(p []byte) (int, error) {
 
 func watchDownloadSpeed(received *byteCounter, cancel context.CancelCauseFunc, hasFallback bool) func() {
 	done := make(chan struct{})
-	grace, minRate := slowDownloadGrace, float64(slowDownloadMinRate)
-	// Don't throw away a slow transfer that can finish within the deadline.
+	grace, minRate := slowDownloadGrace, 1024.0 // bytes/s for chunked downloads
+	// A known-length transfer only needs to finish within the deadline.
 	if size := received.progress.Total; size > 0 {
-		minRate = min(minRate, float64(size)/githubDownloadTimeout.Seconds())
+		minRate = float64(size) / githubDownloadTimeout.Seconds()
 	}
 	go func() {
 		ticker := time.NewTicker(grace / 4)

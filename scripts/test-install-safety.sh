@@ -88,6 +88,46 @@ source "$installer"
 unset SUI_INSTALL_SOURCE_ONLY
 
 (
+    cd "$tmp_dir"
+    if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi
+    name=s-ui-frontend.tar.gz
+    digest=$(printf 'abcdef' | sha256sum | awk '{print $1}')
+    printf '%s *%s\n' "$digest" "$name" >SHA256SUMS
+    mkdir -m 755 unsafe-cache
+    if use_release_cache "$PWD/unsafe-cache"; then fail 'public download cache'; fi
+    use_release_cache "$PWD/cache"
+    part="$RELEASE_CACHE/$name.$digest.part"
+    GH_SOURCES=("first/" "second/")
+    curl() {
+        local out="" resume=0 src="${!#}"
+        [[ " $* " == *" --speed-limit 1024 --speed-time 20 "* && " $* " == *" --max-time 3600 "* ]] || return 99
+        while [[ $# -gt 0 ]]; do
+            case "$1" in -o) out=$2;; --continue-at) resume=1;; esac
+            shift
+        done
+        echo "${src%%/*}:$resume" >>requests
+        if [[ "$src" == first/* ]]; then printf abc >"$out"; return 18; fi
+        if [[ "$src" == reject/* && $resume == 1 ]]; then echo 416; return 22; fi
+        if [[ "$src" == bad/* ]]; then printf 'invalid' >"$out"; return 0; fi
+        if [[ $resume == 1 ]]; then printf def >>"$out"; else printf abcdef >"$out"; fi
+    }
+    ln -s "$PWD/SHA256SUMS" "$part"
+    if get_release_file v1 "$name" "$PWD"; then fail 'cache symlink'; fi
+    unlink "$part"
+    get_release_file v1 "$name" "$PWD" || fail 'mirror resume'
+    get_release_file v1 "$name" "$PWD" || fail 'reuse verified file'
+    assert_eq $'first:0\nsecond:1' "$(cat requests)" 'only missing bytes transferred'
+    printf abc >"$part"
+    : >requests
+    GH_SOURCES=("reject/")
+    get_release_file v1 "$name" "$PWD" || fail 'range rejection'
+    assert_eq $'reject:1\nreject:0' "$(cat requests)" 'one clean retry after 416'
+    printf xyz >"$part"
+    GH_SOURCES=("bad/")
+    if get_release_file v1 "$name" "$PWD" || [[ -e "$part" ]]; then fail 'corrupt partial retained'; fi
+)
+
+(
     release=ubuntu
     MEM_TOTAL_MB=3915
     INSTALL_XRAY=1

@@ -711,7 +711,7 @@ bundle_archive() {
 
 # A preflight never loads modules, applies settings or redeems a pairing link.
 check_install_plan() {
-    local name current="未知" available="未知" queue="未知" base=/proc/sys/net
+    local name expected current="未知" available="未知" queue="未知" base=/proc/sys/net
     require_install_disk_budget 384 || return 1
     command -v systemctl >/dev/null || { echo "缺少 systemctl，需要 Linux + systemd。" >&2; return 1; }
     if [[ "$OFFLINE" == 1 ]] && ! curl --version >/dev/null 2>&1; then
@@ -723,7 +723,9 @@ check_install_plan() {
         [[ -s "$BUNDLE_DIR/VERSION" && -s "$BUNDLE_DIR/SHA256SUMS" ]] || { echo "本地安装包缺少版本或校验清单" >&2; return 1; }
         for name in "$name" s-ui-frontend.tar.gz; do
             [[ -s "$BUNDLE_DIR/$name" ]] || { echo "缺少 $name" >&2; return 1; }
-            gh_verify_release_sha256 "$BUNDLE_DIR/$name" "$name" "" "$BUNDLE_DIR/SHA256SUMS" || return 1
+            expected=$(release_digest "$name" "$BUNDLE_DIR/SHA256SUMS") || return 1
+            matches_sha256 "$BUNDLE_DIR/$name" "$expected" || { echo "$name SHA-256 校验失败" >&2; return 1; }
+            echo "$name SHA-256 校验通过"
         done
     fi
     if [[ -r "$base/ipv4/tcp_congestion_control" ]]; then read -r current < "$base/ipv4/tcp_congestion_control"; fi
@@ -935,54 +937,109 @@ source_name() {
     fi
 }
 
-# gh_download URL OUT saves a github.com (or raw.githubusercontent.com) file,
-# trying each source in turn. A source that is not the last one is dropped
-# when it stays under 64KB/s for 20 seconds.
+# Only the installer holding the installation lock may reuse partial archives.
+# Keep downloads separate from the per-run backups and extracted executables.
+RELEASE_CACHE=""
+use_release_cache() {
+    local dir="$1" mode
+    RELEASE_CACHE=""
+    if ! mkdir -m 700 "$dir" 2>/dev/null; then
+        [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || return 1
+        mode=$(stat -c %a "$dir" 2>/dev/null || stat -f %Lp "$dir") || return 1
+        [[ "$mode" == 700 ]] || return 1
+    fi
+    RELEASE_CACHE="$dir"
+}
+
+release_digest() {
+    local expected
+    command -v sha256sum >/dev/null || { echo "需要 sha256sum 才能验证发布包" >&2; return 1; }
+    expected=$(awk -v n="$1" '$2 == n || $2 == "*" n {print tolower($1)}' "$2") || return 1
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "$1 缺少唯一有效的 SHA-256 校验值" >&2; return 1; }
+    printf '%s' "$expected"
+}
+
+matches_sha256() {
+    local actual
+    actual=$(sha256sum "$1") && [[ "${actual%% *}" == "$2" ]]
+}
+
+# Only archives pinned to the current release digest may resume across sources.
 gh_download() {
-    local url="$1" out="$2" src index=0 total
+    local url="$1" out="$2" expected="${3:-}" src index=0 total attempt resume rc http
+    local limit=3600 max_bytes=$((256 << 20))
+    local args
+    case "$url" in
+        */SHA256SUMS|*/hashes.txt|*.dgst) limit=45; max_bytes=$((1 << 20)) ;;
+        */s-ui-frontend.tar.gz) max_bytes=$((64 << 20)) ;;
+    esac
+    if [[ -s "$out" && $(wc -c <"$out") -gt $max_bytes ]]; then rm -f -- "$out" || return 1; fi
+    if [[ -n "$expected" && -s "$out" ]] && matches_sha256 "$out" "$expected"; then
+        echo "已校验并复用下载文件 ${url##*/}"
+        return 0
+    fi
     resolve_download_sources
     total=${#GH_SOURCES[@]}
     for src in "${GH_SOURCES[@]}"; do
         index=$((index + 1))
-        rm -f "$out"
         echo -e "下载（$(source_name "$src")）：${url}"
-        if command -v curl >/dev/null 2>&1; then
-            local args=(-fL --connect-timeout 15 -o "$out")
-            if [[ $index -lt $total ]]; then
-                args+=(--speed-limit 65536 --speed-time 20)
-            else
-                args+=(--retry 3 --retry-delay 2)
+        for attempt in 1 2; do
+            args=(-fL --connect-timeout 15 --max-time "$limit" --max-filesize "$max_bytes"
+                  --speed-limit 1024 --speed-time 20 -o "$out")
+            resume=0
+            if [[ -n "$expected" && -s "$out" ]]; then
+                echo "尝试断点续传 ${url##*/}，已下载 $(wc -c <"$out") 字节"
+                args+=(--continue-at -)
+                resume=1
             fi
-            curl "${args[@]}" "${src}${url}" && return 0
-        else
-            wget -q --timeout=20 -O "$out" "${src}${url}" && return 0
-        fi
-        [[ $index -lt $total ]] && echo -e "${yellow}$(source_name "$src") 下载失败或太慢，换下一条线路${plain}"
+            rc=0
+            http=$(curl -q "${args[@]}" -w '%{http_code}' "${src}${url}") || rc=$?
+            if [[ $rc == 63 || ( -s "$out" && $(wc -c <"$out") -gt $max_bytes ) ]]; then
+                echo "${url##*/} 超过下载大小限制" >&2
+                rm -f -- "$out" || return 1
+                break
+            fi
+            if [[ $rc == 0 ]]; then
+                if [[ -z "$expected" ]] || matches_sha256 "$out" "$expected"; then return 0; fi
+                echo "${url##*/} SHA-256 校验失败，丢弃不完整或损坏的文件" >&2
+                rm -f -- "$out" || return 1
+                [[ $resume == 1 ]] || break
+            elif [[ $resume == 1 && ( $rc == 33 || "$http" == 416 ) ]]; then
+                echo "该线路无法续传，从头下载 ${url##*/}" >&2
+                rm -f -- "$out" || return 1
+            elif [[ $index -lt $total || $rc == 23 || ( $rc == 22 && "$http" != 5?? && "$http" != 429 && "$http" != 408 ) ]]; then
+                break
+            elif [[ $attempt == 1 ]]; then
+                sleep 2
+            fi
+        done
+        [[ $index -lt $total ]] && echo -e "${yellow}$(source_name "$src") 下载失败，换下一条线路${plain}"
     done
-    rm -f "$out"
+    if [[ -z "$expected" ]]; then rm -f -- "$out"
+    elif [[ -n "$RELEASE_CACHE" && -s "$out" ]]; then
+        echo "已保留下载进度。重新运行同版本安装命令即可尝试续传。" >&2
+    fi
     return 1
 }
 
-# Verify the selected release asset before extracting or installing it.
-gh_verify_release_sha256() {
-    local file="$1" name="$2" version="$3" sums expected actual
-    command -v sha256sum >/dev/null 2>&1 || {
-        echo -e "${red}需要 sha256sum 才能验证发布包${plain}" >&2
-        return 1
-    }
-    sums="${4:-}"
-    if [[ -z "$sums" ]]; then
-        sums=$(mktemp) || return 1
-        if ! gh_download "https://github.com/Hhz0823/1s-ui/releases/download/${version}/SHA256SUMS" "$sums" >/dev/null 2>&1; then
-            rm -f "$sums"; echo "Unable to load SHA256SUMS" >&2; return 1
+# The manifest is fetched anew for every run. Only the validated digest and
+# fixed asset name are used as the cache key, never the remote tag or URL.
+get_release_file() {
+    local version="$1" name="$2" dir="$3" expected old
+    expected=$(release_digest "$name" "$dir/SHA256SUMS") || return 1
+    RELEASE_FILE="$dir/$name"
+    if [[ -n "$BUNDLE_DIR" ]]; then
+        cp -- "$BUNDLE_DIR/$name" "$RELEASE_FILE" || return 1
+        matches_sha256 "$RELEASE_FILE" "$expected" || { echo "$name SHA-256 校验失败" >&2; return 1; }
+    else
+        if [[ -n "$RELEASE_CACHE" ]]; then
+            RELEASE_FILE="$RELEASE_CACHE/$name.$expected.part"
+            [[ ! -L "$RELEASE_FILE" && ( ! -e "$RELEASE_FILE" || -f "$RELEASE_FILE" ) ]] || return 1
+            for old in "$RELEASE_CACHE/$name".*.part; do
+                if [[ -f "$old" && "$old" != "$RELEASE_FILE" ]]; then rm -f -- "$old" || return 1; fi
+            done
         fi
-    fi
-    expected=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' "$sums")
-    [[ -n "${4:-}" ]] || rm -f "$sums"
-    actual=$(sha256sum "$file" | awk '{ print $1 }')
-    if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "$actual" != "$(printf '%s' "$expected" | tr A-F a-f)" ]]; then
-        echo -e "${red}${name} 校验失败：SHA256SUMS 中缺少有效条目或摘要不一致${plain}" >&2
-        return 1
+        gh_download "https://github.com/Hhz0823/1s-ui/releases/download/$version/$name" "$RELEASE_FILE" "$expected" || return 1
     fi
     echo -e "${green}${name} SHA-256 校验通过${plain}"
 }
@@ -1773,18 +1830,12 @@ download_release() {
         gh_download "https://github.com/Hhz0823/1s-ui/releases/download/${version}/SHA256SUMS" "$sums" || return 1
         if command -v xz >/dev/null && awk -v n="$compact" '$2==n || $2=="*"n {found=1} END{exit !found}' "$sums"; then name=$compact; fi
     fi
-    local out="$2/$name"
     DOWNLOAD_TARBALL=""
-    if [[ -n "$BUNDLE_DIR" ]]; then cp -- "$BUNDLE_DIR/$name" "$out" || return 1
-    else gh_download "https://github.com/Hhz0823/1s-ui/releases/download/${version}/$name" "$out" || return 1; fi
-    local sz
+    get_release_file "$version" "$name" "$2" || return 1
+    local out="$RELEASE_FILE" sz
     sz=$(stat -c%s "$out" 2>/dev/null || stat -f%z "$out" 2>/dev/null || echo 0)
     if [[ "${sz:-0}" -lt 5000000 ]]; then
         echo -e "${red}下载文件过小（${sz} bytes），可能 404 或截断${plain}"
-        rm -f "$out"
-        return 1
-    fi
-    if ! gh_verify_release_sha256 "$out" "$name" "$version" "$sums"; then
         rm -f "$out"
         return 1
     fi
@@ -1792,13 +1843,10 @@ download_release() {
 }
 
 download_frontend_release() {
-    local version="$1"
-    local url="https://github.com/Hhz0823/1s-ui/releases/download/${version}/s-ui-frontend.tar.gz"
-    local out="$2/s-ui-frontend.tar.gz"
     FRONTEND_TARBALL=""
     echo -e "下载独立前端"
-    if [[ -n "$BUNDLE_DIR" ]]; then cp -- "$BUNDLE_DIR/s-ui-frontend.tar.gz" "$out" || return 1; else gh_download "$url" "$out" || return 1; fi
-    local sz
+    get_release_file "$1" s-ui-frontend.tar.gz "$2" || return 1
+    local out="$RELEASE_FILE" sz
     sz=$(stat -c%s "$out" 2>/dev/null || stat -f%z "$out" 2>/dev/null || echo 0)
     if [[ "${sz:-0}" -lt 10000 ]] || ! tar tzf "$out" >/dev/null 2>&1; then
         echo -e "${red}独立前端压缩包无效或下载不完整${plain}"
@@ -1807,10 +1855,6 @@ download_frontend_release() {
     fi
     if tar tzf "$out" | awk '/(^|\/)\.\.($|\/)|^\// { bad=1 } END { exit bad ? 0 : 1 }'; then
         echo -e "${red}独立前端压缩包包含不安全路径${plain}"
-        rm -f "$out"
-        return 1
-    fi
-    if ! gh_verify_release_sha256 "$out" "s-ui-frontend.tar.gz" "$version" "$2/SHA256SUMS"; then
         rm -f "$out"
         return 1
     fi
@@ -2060,7 +2104,6 @@ install_s-ui() {
     local tarball="$DOWNLOAD_TARBALL"
     if ! download_frontend_release "$last_version" "$workdir"; then
         echo -e "${red}下载独立前端 s-ui-frontend.tar.gz 失败，未继续升级${plain}"
-        rm -f "$tarball"
         exit 1
     fi
 
@@ -2270,6 +2313,9 @@ fi
 if command -v flock >/dev/null; then
     exec 9>>/run/1s-ui-install.lock || exit 1
     flock -n 9 || { echo "已有 1S-UI 安装任务正在运行" >&2; exit 1; }
+    if [[ -z "$BUNDLE_DIR" ]]; then
+        use_release_cache /usr/local/.s-ui-download || echo "无法安全保存断点，仅在本次安装中重试。" >&2
+    fi
 fi
 # Single safety preparation; it is a no-op when memory or existing Swap is sufficient.
 if ! ensure_swap_if_needed; then
