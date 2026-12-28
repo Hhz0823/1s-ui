@@ -55,18 +55,18 @@ export default createVuetify({
       ops: {
         dark: false,
         colors: {
-          background: '#F2F2F7', surface: '#FFFFFF', primary: '#007AFF',
-          secondary: '#8E8E93', 'tertiary-label': '#AEAEB2', outline: '#D7D7DC', 'control-fill': '#F2F2F7',
-          'on-background': '#1D1D1F', 'on-surface': '#1D1D1F',
-          error: '#BD2634', success: '#257447', warning: '#925100', info: '#0063CF',
+          background: '#F5F7FB', surface: '#FFFFFF', primary: '#285EEB',
+          secondary: '#647188', 'tertiary-label': '#718099', outline: '#D8DFEA', 'control-fill': '#F1F4F9',
+          'on-background': '#141F35', 'on-surface': '#141F35',
+          error: '#C32C45', success: '#057653', warning: '#A2540A', info: '#255BCD',
         },
       },
       opsDark: {
         dark: true,
         colors: {
-          background: '#1C1C1E', surface: '#2C2C2E', primary: '#0A84FF',
-          secondary: '#AEAEB2', 'tertiary-label': '#8E8E93', outline: '#48484A', 'control-fill': '#3A3A3C',
-          'on-background': '#F5F5F7', 'on-surface': '#F5F5F7',
+          background: '#0C111C', surface: '#151D2C', primary: '#427BFF',
+          secondary: '#ACB9CE', 'tertiary-label': '#96A6BF', outline: '#354156', 'control-fill': '#202B40',
+          'on-background': '#EDF3FF', 'on-surface': '#EDF3FF',
           error: '#FF858B', success: '#74D99A', warning: '#FFBC64', info: '#72B7FF',
         },
       },

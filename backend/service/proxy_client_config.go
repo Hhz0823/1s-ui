@@ -33,6 +33,10 @@ func applyProxyClientConfig(db *gorm.DB, config *SingBoxConfig) {
 		return
 	}
 	nodes := proxyClientSelectedNodes(db, settings)
+	if problem := tsubasaClientProblem(settings, nodes); problem != "" {
+		logger.Warning(problem)
+		return
+	}
 	if len(nodes) == 0 {
 		logger.Warning("proxy client is enabled but no node is selected")
 		return

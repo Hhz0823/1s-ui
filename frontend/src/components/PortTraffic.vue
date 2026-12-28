@@ -16,7 +16,14 @@
     <v-progress-linear v-if="loading" indeterminate class="mb-3" />
     <v-alert v-else-if="!items.length && !errorMessage" type="info" variant="tonal">{{ $t('portTraffic.empty') }}</v-alert>
 
-    <v-table v-if="!loading && items.length && !xs" class="traffic-table" density="compact">
+    <div class="traffic-tools" v-if="!loading && items.length">
+      <v-text-field v-model="query" class="traffic-search" density="compact" :label="$t('topo.portSearch')" prepend-inner-icon="mdi-magnify" clearable hide-details />
+      <v-select v-model="filter" density="compact" :items="statusOptions" :label="$t('topo.trafficFilter')" hide-details />
+      <v-select v-model="sortBy" density="compact" :items="sortOptions" :label="$t('topo.sortTraffic')" hide-details />
+      <small>{{ $t('topo.portCount',{shown:rows.length,count:items.length}) }}</small>
+    </div>
+    <div v-if="items.length && !rows.length" class="text-center text-medium-emphasis py-4">{{ $t('topo.noMatches') }}</div>
+    <v-table v-if="!loading && rows.length && !xs" class="traffic-table" density="compact">
       <thead>
         <tr>
           <th>{{ $t('objects.inbound') }}</th>
@@ -30,13 +37,14 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="item in items" :key="item.id">
+        <tr v-for="item in rows" :key="item.id">
           <td><strong>{{ item.tag }}</strong><small>#{{ item.id }}</small></td>
-          <td dir="ltr">{{ address(item) }}</td>
+          <td dir="ltr">{{ address(item) }}<small>{{ wireInfo(item) }}</small></td>
           <td><strong>{{ item.type }}</strong><small>{{ item.core_type || 'sing-box' }}</small></td>
           <td><v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip></td>
-          <td dir="ltr">↑ {{ rate(item.upload_bps) }}<br>↓ {{ rate(item.download_bps) }}</td>
-          <td dir="ltr">↑ {{ bytes(item.upload_bytes) }}<br>↓ {{ bytes(item.download_bytes) }}</td>
+          <td v-if="item.supported" dir="ltr">↑ {{ rate(item.upload_bps) }}<br>↓ {{ rate(item.download_bps) }}</td>
+          <td v-else>{{ $t('topo.missingStats') }}</td>
+          <td dir="ltr">↑ {{ total(item, item.upload_bytes) }}<br>↓ {{ total(item, item.download_bytes) }}</td>
           <td class="traffic-quota">
             <div class="traffic-quota__line">
               <span dir="ltr">{{ quota(item) }}</span>
@@ -44,23 +52,23 @@
               <v-btn v-if="canReset(item)" icon="mdi-restore" size="x-small" variant="text" :loading="resetting == item.id" :title="$t('portTraffic.resetUsage')" @click="resetUsage(item)" />
             </div>
             <v-progress-linear v-if="item.traffic_limit > 0" :model-value="quotaPercent(item)" :color="quotaColor(item)" height="4" rounded />
-            <small v-if="item.traffic_limit > 0">{{ $t('portTraffic.nextReset') }} {{ resetDate(item) }}</small>
+            <small v-if="item.traffic_limit > 0 && item.next_reset > 0">{{ $t('portTraffic.nextReset') }} {{ resetDate(item) }}</small>
           </td>
           <td>{{ limits(item) }}<small v-if="item.supported && item.ip_limit > 0">{{ ipText(item) }}</small></td>
         </tr>
       </tbody>
     </v-table>
 
-    <div v-if="!loading && items.length && xs" class="traffic-cards">
-      <article v-for="item in items" :key="item.id" class="traffic-card">
+    <div v-if="!loading && rows.length && xs" class="traffic-cards">
+      <article v-for="item in rows" :key="item.id" class="traffic-card">
         <header>
-          <div><strong>{{ item.tag }}</strong><small dir="ltr">{{ address(item) }}</small></div>
+          <div><strong>{{ item.tag }}</strong><small dir="ltr">{{ [address(item), wireInfo(item)].filter(Boolean).join(" · ") }}</small></div>
           <v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip>
         </header>
         <div class="traffic-card__meta"><span>{{ item.type }}</span><span>{{ item.core_type || 'sing-box' }}</span></div>
         <dl>
-          <div><dt>{{ $t('portTraffic.realtime') }}</dt><dd dir="ltr">↑ {{ rate(item.upload_bps) }} · ↓ {{ rate(item.download_bps) }}</dd></div>
-          <div><dt>{{ $t('portTraffic.total') }}</dt><dd dir="ltr">↑ {{ bytes(item.upload_bytes) }} · ↓ {{ bytes(item.download_bytes) }}</dd></div>
+          <div><dt>{{ $t('portTraffic.realtime') }}</dt><dd v-if="item.supported" dir="ltr">↑ {{ rate(item.upload_bps) }} · ↓ {{ rate(item.download_bps) }}</dd><dd v-else>{{ $t('topo.missingStats') }}</dd></div>
+          <div><dt>{{ $t('portTraffic.total') }}</dt><dd dir="ltr">↑ {{ total(item, item.upload_bytes) }} · ↓ {{ total(item, item.download_bytes) }}</dd></div>
           <div>
             <dt>{{ $t('portTraffic.monthly') }}</dt>
             <dd>
@@ -68,7 +76,7 @@
               <v-chip v-if="item.exhausted" size="x-small" color="error" variant="tonal" class="ms-1">{{ $t('portTraffic.exhausted') }}</v-chip>
               <v-btn v-if="canReset(item)" icon="mdi-restore" size="x-small" variant="text" :loading="resetting == item.id" :title="$t('portTraffic.resetUsage')" @click="resetUsage(item)" />
               <v-progress-linear v-if="item.traffic_limit > 0" :model-value="quotaPercent(item)" :color="quotaColor(item)" height="4" rounded class="mt-1" />
-              <small v-if="item.traffic_limit > 0" class="d-block">{{ $t('portTraffic.nextReset') }} {{ resetDate(item) }}</small>
+              <small v-if="item.traffic_limit > 0 && item.next_reset > 0" class="d-block">{{ $t('portTraffic.nextReset') }} {{ resetDate(item) }}</small>
             </dd>
           </div>
           <div><dt>{{ $t('portTraffic.limit') }}</dt><dd>{{ limits(item) }}<small v-if="item.supported && item.ip_limit > 0" class="d-block">{{ ipText(item) }}</small></dd></div>
@@ -91,6 +99,10 @@ type TrafficItem = {
   type: string
   core_type: string
   listen: string
+  listen_network?:string
+  hop_ports?:number
+  hop_interval_seconds?:number
+  obfs_type?:string
   port: number
   online: boolean
   listening?: boolean
@@ -122,8 +134,8 @@ let timer: number | undefined
 
 const activity = (item:TrafficItem) => {
   const t = i18n.global.t
-  if(!item.supported) return t('portTraffic.unsupported')
-  if(item.listening===false) return t('net.stopped')
+  if (item.listening === false) return t('net.stopped')
+  if (!item.supported) return t('portTraffic.unsupported')
   const flow = t(item.online || item.upload_bps || item.download_bps ? 'net.traffic':'net.idle')
   return item.listening ? t('net.listening')+' · '+flow : flow
 }
@@ -150,10 +162,41 @@ const load = async () => {
   }
 }
 
+const portCount = (item: TrafficItem) => {
+  const count = item.hop_ports || 1
+  return Number.isInteger(count) && count > 1 && count <= 1024 && item.port + count <= 65536 ? count : 1
+}
 const address = (item: TrafficItem) => {
   const host = item.listen?.includes(':') && !item.listen.startsWith('[') ? `[${item.listen}]` : item.listen || '*'
-  return `${host}:${item.port}`
+  return `${host}:${item.port}` + (portCount(item) > 1 ? `–${item.port + portCount(item) - 1}` : "")
 }
+const wireInfo = (item:TrafficItem) => [item.listen_network?.toUpperCase().replace(',','/'),item.obfs_type,
+  portCount(item) > 1 && item.hop_interval_seconds && item.hop_interval_seconds+'s'].filter(Boolean).join(' · ')
+const query=ref(''), filter=ref('allRows'), sortBy=ref('portNumber')
+const choices=(keys:string[])=>keys.map(value=>({value,title:i18n.global.t('topo.'+value)}))
+const statusOptions=computed(()=>choices(['allRows','flowing','idlePort','highUsage','missingStats']))
+const sortOptions=computed(()=>choices(['portNumber','upRate','downRate','totalTraffic','quotaRate']))
+const score=(item:TrafficItem)=>{
+  switch(sortBy.value){
+    case 'upRate': return item.supported ? item.upload_bps : -1
+    case 'downRate': return item.supported ? item.download_bps : -1
+    case 'totalTraffic': return item.upload_bytes + item.download_bytes
+    case 'quotaRate': return item.traffic_limit ? item.traffic_used / item.traffic_limit : -1
+    default: return 0
+  }
+}
+const rows=computed(()=>{
+  const q=query.value?.trim().toLowerCase() || ''
+  const port=/^\d+$/.test(q) ? Number(q) : -1
+  return items.value.filter(item=>{
+    if (filter.value==='flowing' && !(item.online || item.upload_bps || item.download_bps)) return false
+    if (filter.value==='idlePort' && item.listening!==false) return false
+    if (filter.value==='highUsage' && !item.exhausted && quotaPercent(item)<80) return false
+    if (filter.value==='missingStats' && item.supported) return false
+    return !q || (port>=item.port && port<item.port+portCount(item)) ||
+      [item.tag,item.type,item.core_type,address(item),wireInfo(item)].join(' ').toLowerCase().includes(q)
+  }).sort((a,b)=>score(b)-score(a)||a.port-b.port||a.id-b.id)
+})
 const rate = (value = 0) => value < 1024
   ? `${Math.round(value)} B/s`
   : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB/s` : `${(value / 1024 ** 2).toFixed(2)} MiB/s`
@@ -166,9 +209,11 @@ const limits = (item: TrafficItem) => item.supported
   ? `↑ ${limit(item.upload_limit)} · ↓ ${limit(item.download_limit)}`
   : i18n.global.t('portTraffic.unsupported')
 
+const total = (item: TrafficItem, value: number) =>
+  item.supported || value > 0 ? bytes(value) : i18n.global.t('topo.missingStats')
 const quota = (item: TrafficItem) => item.traffic_limit > 0
-  ? `${bytes(item.traffic_used)} / ${bytes(item.traffic_limit)}`
-  : bytes(item.traffic_used)
+  ? `${total(item, item.traffic_used)} / ${bytes(item.traffic_limit)}`
+  : total(item, item.traffic_used)
 const quotaPercent = (item: TrafficItem) => item.traffic_limit > 0
   ? Math.min(100, (item.traffic_used / item.traffic_limit) * 100)
   : 0
@@ -207,6 +252,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.traffic-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.traffic-tools > :deep(.v-input) { flex:1 1 130px; }
+.traffic-tools > :deep(.traffic-search) { flex:3 1 240px; }
 .port-traffic { display: grid; gap: 16px; }
 .traffic-header { align-items:flex-start; }
 .traffic-header h2 { margin:0; line-height:1.3; font-size:1.05rem; }

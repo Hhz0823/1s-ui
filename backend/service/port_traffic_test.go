@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"path/filepath"
 	"testing"
@@ -92,5 +93,33 @@ func TestOnlineResourcesReturnsSnapshot(t *testing.T) {
 	second, _ := (&StatsService{}).GetOnlines()
 	if len(second.Inbound) != 1 || second.Inbound[0] != "one" {
 		t.Fatalf("GetOnlines returned shared state: %#v", second)
+	}
+}
+
+func TestPortTrafficListenerAndHopMetadata(t *testing.T) {
+	for _, tc := range []struct{ kind, options, network string }{
+		{"hysteria2", `{"obfs":{"type":"gecko","password":"never-share"}}`, "udp"},
+		{"vless", `{"transport":{"type":"xhttp","http_version":"h3"}}`, "udp"},
+		{"masque", `{"masque_alpn":"h2"}`, "tcp"},
+		{"masque", `{"masque_alpn":"h3"}`, "udp"},
+		{"tuic", `{}`, "udp"},
+	} {
+		in := model.Inbound{CoreType: model.CoreTypeXray, Type: tc.kind, Options: json.RawMessage(tc.options)}
+		if tc.kind == "hysteria2" {
+			in.HopPorts = 20
+			in.HopInterval = 15
+		}
+		var item PortTrafficItem
+		describeInbound(&item, in, nil)
+		if item.Network != tc.network {
+			t.Fatalf("%s expected %s, got %s", tc.kind, tc.network, item.Network)
+		}
+		raw, err := json.Marshal(item)
+		if err != nil || bytes.Contains(raw, []byte("never-share")) {
+			t.Fatal("unsafe port metadata")
+		}
+		if tc.kind == "hysteria2" && (item.HopPorts != 20 || item.HopInterval != 15 || item.ObfsType != "gecko") {
+			t.Fatal("missing HY2 details")
+		}
 	}
 }

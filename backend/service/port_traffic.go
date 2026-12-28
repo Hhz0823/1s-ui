@@ -41,11 +41,15 @@ type PortTrafficItem struct {
 	IPLimit         int   `json:"ip_limit"`
 	ActiveIPs       int   `json:"active_ips"`
 	// What the monitor app shows per node; none of it is a secret.
-	Security   string `json:"security,omitempty"`
-	Transport  string `json:"transport,omitempty"`
-	Encryption bool   `json:"encryption,omitempty"`
-	Users      int    `json:"users"`
-	CDN        string `json:"cdn,omitempty"`
+	Security    string `json:"security,omitempty"`
+	Transport   string `json:"transport,omitempty"`
+	Network     string `json:"listen_network,omitempty"`
+	HopPorts    int    `json:"hop_ports,omitempty"`
+	HopInterval int    `json:"hop_interval_seconds,omitempty"`
+	ObfsType    string `json:"obfs_type,omitempty"`
+	Encryption  bool   `json:"encryption,omitempty"`
+	Users       int    `json:"users"`
+	CDN         string `json:"cdn,omitempty"`
 }
 
 type PortTrafficService struct{}
@@ -231,7 +235,8 @@ func describeInbound(item *PortTrafficItem, inbound model.Inbound, reality map[u
 		Transport struct {
 			Type string `json:"type"`
 		} `json:"transport"`
-		Decryption string `json:"decryption"`
+		Obfs       json.RawMessage `json:"obfs"`
+		Decryption string          `json:"decryption"`
 		CDN        struct {
 			Domain string `json:"domain"`
 			Port   int    `json:"port"`
@@ -239,6 +244,26 @@ func describeInbound(item *PortTrafficItem, inbound model.Inbound, reality map[u
 	}
 	if json.Unmarshal(inbound.Options, &options) != nil {
 		return
+	}
+	tcp, udp := listenNetworks(&inbound)
+	switch {
+	case tcp && udp:
+		item.Network = "tcp,udp"
+	case udp:
+		item.Network = "udp"
+	case tcp:
+		item.Network = "tcp"
+	}
+	if inbound.Type == "hysteria2" {
+		item.HopPorts, item.HopInterval = inbound.HopPorts, inbound.HopInterval
+		var obfs struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(options.Obfs, &obfs)
+		switch obfs.Type {
+		case "salamander", "gecko":
+			item.ObfsType = obfs.Type
+		}
 	}
 	item.Transport = options.Transport.Type
 	item.Encryption = options.Decryption != "" && options.Decryption != "none"

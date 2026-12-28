@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"os"
+	"strings"
 
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
@@ -76,6 +77,16 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 			return err
 		}
 
+		if endpoint.Tag == "" || strings.TrimSpace(endpoint.Tag) != endpoint.Tag || (act == "new") != (endpoint.Id == 0) {
+			return common.NewError("invalid endpoint tag or ID")
+		}
+		var duplicate int64
+		if err = tx.Model(&model.Outbound{}).Where("tag = ?", endpoint.Tag).Count(&duplicate).Error; err != nil {
+			return err
+		}
+		if duplicate > 0 {
+			return common.NewError("tag is already used by an outbound")
+		}
 		if endpoint.Type == "warp" {
 			if act == "new" {
 				err = s.WarpService.RegisterWarp(&endpoint)
@@ -115,6 +126,16 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 		if err := core.ValidateEndpointJSON(configData); err != nil {
 			return err
 		}
+		if err = tx.Save(&endpoint).Error; err != nil {
+			return err
+		}
+		graph, err := exitGraph(tx)
+		if err != nil {
+			return err
+		}
+		if err = validateExitLinks(graph, endpoint.Tag); err != nil {
+			return err
+		}
 		if corePtr != nil && corePtr.IsRunning() {
 			if act == "edit" {
 				err = corePtr.RemoveEndpoint(oldTag)
@@ -128,10 +149,6 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 			}
 		}
 
-		err = tx.Save(&endpoint).Error
-		if err != nil {
-			return err
-		}
 	case "del":
 		var tag string
 		err = json.Unmarshal(data, &tag)

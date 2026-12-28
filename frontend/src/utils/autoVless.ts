@@ -3,7 +3,8 @@ import type { tls } from '@/types/tls'
 import type { Monitor } from './monitor'
 
 export type Api = <T>(url: string, init?: RequestInit) => Promise<T>
-type Entry = { id: number, tag: string, type: string, listen_port: number, tls_id: number }
+type Listener = {listen_port?:number, hop_ports?:number, cdn?:{ port?:number }}
+type Entry = Listener & { id: number, tag: string, type: string, listen_port: number, tls_id: number }
 export type Exit = { id: number, tag: string, type: string, server: string, server_port: number, version?: string, username?: string, password?: string }
 type Binding = { inbound_id: number, outbound_id: number }
 export type Wan = {
@@ -31,9 +32,21 @@ export function socksChoices(wan: Wan, outbounds: Exit[], checks: Monitor[]) {
   })
 }
 
-export function availablePort(entries: { listen_port?: number }[]) {
-  const taken = new Set(entries.map(e => e.listen_port))
-  for (let n = 31000; n <= 65535; n++) if (!taken.has(n)) return n
+function reservedPorts(entries: Listener[]) {
+  const taken = new Set<number>()
+  for (const {listen_port, hop_ports, cdn} of entries) {
+    if (cdn?.port) taken.add(cdn.port)
+    if (!listen_port) continue
+    const count = Math.min(1024, Math.max(1, hop_ports || 1))
+    for (let i=0; i<count; i++) taken.add(listen_port + i)
+  }
+  return taken
+}
+
+export function availablePort(entries: Listener[], start=31000) {
+  if (!Number.isInteger(start) || start<1024 || start>65535) return null
+  const taken = reservedPorts(entries)
+  for (let n=start; n<=65535; n++) if (!taken.has(n)) return n
   return null
 }
 
@@ -45,6 +58,18 @@ export function autoBlock(wan: Wan) {
   if (!onlineRelays(wan).length) return 'autoRelayMissing'
   if (slots(wan) <= 0) return 'autoFull'
   return ''
+}
+
+export function invalidNames(rows: Row[], existing: {tag: string}[]) {
+  const used = new Set(existing.map(i => i.tag))
+  for (const {exit} of rows) if (!exit.id) used.add(exit.tag)
+  const invalid = new Set<string>()
+  for (const {tag} of rows) {
+    if (!tag.trim() || tag !== tag.trim() || /[\x00-\x1f\x7f]/.test(tag) ||
+        new TextEncoder().encode(tag).length > 255 || used.has(tag)) invalid.add(tag)
+    used.add(tag)
+  }
+  return invalid
 }
 
 export function entryLink(c: Client, tag: string) {
@@ -77,13 +102,11 @@ export async function createEntries(api: Api, target: Target, rows: Row[], uuid:
   if (revision !== db.revision || !db.tls?.some(t => t.id === tlsId && t.server.enabled && t.server.server_name === host))
     throw new Error('autoChanged')
   const exits = socksChoices(current, db.outbounds, [])
-  const tags = new Set(db.inbounds?.map(i => i.tag))
-  const ports = new Set([...(db.inbounds ?? []), ...(db.endpoints ?? []), ...(db.services ?? [])].map(i => i.listen_port))
+  if (invalidNames(rows, [...(db.inbounds ?? []), ...(db.endpoints ?? []), ...(db.services ?? []), ...(db.outbounds ?? [])]).size) throw new Error('autoInvalid')
+  const ports = reservedPorts([...(db.inbounds ?? []), ...(db.endpoints ?? []), ...(db.services ?? [])])
   const existing = [...(db.outbounds ?? [])]
-  for (const {tag,port,exit} of rows) {
-    if (!tag.trim() || tag !== tag.trim() || new TextEncoder().encode(tag).length > 255 ||
-      !Number.isInteger(port) || port < 1024 || port > 65535 || ports.has(port) || tags.has(tag)) throw new Error('autoInvalid')
-    tags.add(tag)
+  for (const {port,exit} of rows) {
+    if (!Number.isInteger(port) || port < 1024 || port > 65535 || ports.has(port)) throw new Error('autoInvalid')
     ports.add(port)
     if (exit.id) {
       if (!exits.some(o => o.id === exit.id && o.tag === exit.tag && o.server === exit.server && o.server_port === exit.server_port))

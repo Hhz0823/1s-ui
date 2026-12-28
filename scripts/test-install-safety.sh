@@ -534,7 +534,17 @@ fi
         || fail "managed frontend did not move to the rollback directory"
     grep -Fxq 'reload nginx' "$fixture/calls" || fail "legacy port was not released"
     AGENT_WAS_ACTIVE=0
+    PANEL_DB="$fixture/db"
+    printf 'before' >"$PANEL_DB"
+    printf 'old transactions' >"$PANEL_DB-wal"
+    snapshot_panel_database "$fixture/previous" || fail "could not back up SQLite"
+    printf 'migration' >"$PANEL_DB"
+    printf 'stale' >"$PANEL_DB-shm"
+    printf 'later transactions' >"$PANEL_DB-wal"
     rollback_panel_install "$fixture/previous" 0
+    assert_eq before "$(cat "$PANEL_DB")" "restored SQLite"
+    assert_eq 'old transactions' "$(cat "$PANEL_DB-wal")" "restored SQLite WAL"
+    [[ ! -e "$PANEL_DB-shm" ]] || fail "stale SQLite SHM retained"
     [[ -L "$LEGACY_FRONTEND_LINK" ]] || fail "legacy frontend link was not restored"
 )
 
@@ -599,11 +609,110 @@ assert_eq "local" "$PUBLIC_IP_SOURCE" "local IPv4 source"
     printf '[Service]\n' >"$fixture/package/s-ui.service"
     tar -czf "$fixture/old.tar.gz" -C "$fixture/package" .
     extract_panel_release "$fixture/old.tar.gz" "$fixture/old" || fail "legacy release layout rejected"
+    ln -s sui "$fixture/package/bad-link"
+    tar -czf "$fixture/links.tar.gz" -C "$fixture/package" .
+    if extract_panel_release "$fixture/links.tar.gz" "$fixture/links"; then fail "symlink in legacy package"; fi
     : >"$fixture/package/s-ui.service"
+    unlink "$fixture/package/bad-link"
     tar -czf "$fixture/empty.tar.gz" -C "$fixture/package" .
     if extract_panel_release "$fixture/empty.tar.gz" "$fixture/empty"; then fail "empty systemd unit accepted"; fi
     # A full filesystem can leave plausible files even when tar returns failure.
-    tar() { mkdir -p "$4/s-ui"; printf 'partial' >"$4/s-ui/sui"; printf 'partial' >"$4/s-ui/s-ui.service"; return 2; }
+    tar() { if [[ $1 == tvf ]]; then command tar "$@"; return; fi; mkdir -p "$4/s-ui"; printf 'partial' >"$4/s-ui/sui"; printf 'partial' >"$4/s-ui/s-ui.service"; return 2; }
     if extract_panel_release "$fixture/old.tar.gz" "$fixture/partial"; then fail "failed extraction accepted"; fi
 )
-echo "PASS: installer safety and archive extraction checks"
+(
+    START_SERVICE=1; TUNE_PROFILE=off; TUNE_MODE=once; CHECK_ONLY=0
+    CONFIGURE_AGENT=0; CONNECT_URL=""; CONTROLLER_URL=""; AGENT_TOKEN=""; ENROLL_KEY=""; PANEL_URL=""
+    FORCE_PROXY=0; FORCE_XRAY=""; BUNDLE_DIR=""; PROXY_DOMAIN=""
+    if (parse_args --offline); then fail 'offline without package'; fi
+    if (parse_args --bundle "$tmp_dir" --offline --join-prompt); then fail 'offline pairing'; fi
+    (parse_args --bundle "$tmp_dir" --offline --check && [[ "$SKIP_HY2" == 1 && "$FORCE_PROXY" == 0 ]]) || fail 'offline check'
+    (parse_args --join-prompt && [[ "$PROMPT_JOIN" == 1 && "$CONFIGURE_AGENT" == 1 ]]) || fail 'hidden pairing'
+    parse_args --check --manager || fail 'check rejected'
+    assert_eq 1 "$CHECK_ONLY" 'preflight enabled'
+    apply_install_tuning /does/not/exist || fail 'unexpected default tuning'
+    if parse_args --tune; then fail 'missing profile'; fi
+    if parse_args --panel --manager; then fail 'missing panel URL'; fi
+    if (parse_args --tune-auto); then fail 'automatic without profile'; fi
+    if (parse_args --bbr --no-start); then fail 'tuning without control socket'; fi
+    if (parse_args --tune unsafe); then fail 'wrong tuning name'; fi
+    panel() { assert_eq 'tune once bbr --yes' "$*" 'installer BBR request'; }
+    parse_args --bbr && apply_install_tuning panel || fail 'BBR dispatch'
+    if apply_install_tuning false; then fail 'tuning failure ignored'; fi
+)
+(
+    cd "$tmp_dir"
+    BUNDLE_DIR="$tmp_dir"
+    if bundle_archive arm64 >/dev/null 2>&1; then fail "accepted a missing archive"; fi
+    touch s-ui-linux-arm64.tar.gz
+    assert_eq s-ui-linux-arm64.tar.gz "$(bundle_archive arm64)" 'gzip-only local bundle'
+    echo example >s-ui-linux-arm64.tar.xz
+    assert_eq s-ui-linux-arm64.tar.xz "$(bundle_archive arm64)" 'prefer compact when present'
+    assert_eq s-ui-linux-arm64.tar.gz "$(PATH=/nonexistent bundle_archive arm64)" 'gzip without xz'
+    echo frontend >s-ui-frontend.tar.gz
+    echo 'echo "$*" >> "$TEST_COMMAND_LOG"' >install.sh
+    bash "$repo_root/scripts/package-installer.sh" arm64 v1.8.9 . install.sh
+    file=1s-ui-linux-arm64.run
+    bash "$file" --verify || fail 'valid package'
+    cp "$repo_root/scripts/deploy.sh" .
+    if ! command -v sha256sum >/dev/null; then
+        printf '%s\n' '#!/bin/sh' 'exec shasum -a 256 "$@"' >bin/sha256sum
+    fi
+    cat >bin/ssh <<'SSH'
+#!/usr/bin/env bash
+set -eu
+case "${!#}" in
+    'uname -sm') echo "Linux ${TEST_MACHINE:-aarch64}" ;;
+    *) bash -c "${!#}" ;;
+esac
+SSH
+    printf '%s\n' '#!/bin/sh' 'if [ "$1" = -m ]; then echo "${TEST_MACHINE:-aarch64}"; else echo Linux; fi' >bin/uname
+    printf '%s\n' '#!/bin/sh' 'echo 0' >bin/id
+    chmod +x bin/*
+    sha256sum "$file" >SHA256SUMS
+    printf '%s\n' '#!/bin/sh' 'exit 0' >bin/systemctl
+    chmod +x bin/systemctl
+    printf 'local test fixture' >s-ui-agent-linux-arm64.tar.gz
+    sha256sum s-ui-agent-linux-arm64.tar.gz >>SHA256SUMS
+    bash "$repo_root/install-agent.sh" --bundle . --check
+    printf 'corrupted' >>s-ui-agent-linux-arm64.tar.gz
+    if bash "$repo_root/install-agent.sh" --bundle . --check; then fail "bad agent checksum"; fi
+    if bash "$repo_root/install-agent.sh" --check --token; then fail "missing agent token"; fi
+    printf 'v1.8.9\n' >VERSION
+    printf '%s\n' '#!/bin/sh' 'echo mipsel_74kc' >bin/apk
+    chmod +x bin/apk
+    mkdir s-ui-lite
+    echo 1.8.9 >s-ui-lite/VERSION
+    touch s-ui-lite/sui s-ui-lite/s-ui-lite.init
+    tar -czf s-ui-openwrt-mipsel_74kc.tar.gz s-ui-lite
+    sha256sum s-ui-openwrt-mipsel_74kc.tar.gz >>SHA256SUMS
+    check_router() { sh "$repo_root/install-openwrt.sh" --bundle . --check --no-web "$@"; }
+    check_router || fail 'valid local OpenWrt package'
+    if check_router --uninstall; then fail 'uninstall during preflight'; fi
+    echo 'corrupt' >>s-ui-openwrt-mipsel_74kc.tar.gz
+    if check_router; then fail 'bad OpenWrt checksum'; fi
+    : >"$TEST_COMMAND_LOG"
+    bash deploy.sh test --manager --bbr
+    assert_eq 1 "$(grep -c -- '--check --manager --tune bbr' "$TEST_COMMAND_LOG")" 'default preflight'
+    if grep -q -- --yes "$TEST_COMMAND_LOG"; then fail 'unrequested install'; fi
+    if bash deploy.sh '-Fconfig' --apply; then fail 'SSH argument injection'; fi
+    # --apply only reaches the echo fixture, never a real installer.
+    if [[ "$EUID" == 0 ]]; then
+        bash deploy.sh test --apply --client
+        grep -q -- '--yes --client' "$TEST_COMMAND_LOG" || fail 'explicit deploy'
+    fi
+    for pair in x86_64:amd64 aarch64:arm64 i686:386 armv7l:armv7 armv6l:armv6 armv5tel:armv5 s390x:s390x; do
+        target=${pair#*:}
+        if [[ "$target" != arm64 ]]; then
+            cp s-ui-linux-arm64.tar.xz "s-ui-linux-$target.tar.xz"
+            bash "$repo_root/scripts/package-installer.sh" "$target" v1.8.9 . install.sh
+            sha256sum "1s-ui-linux-$target.run" >>SHA256SUMS
+        fi
+        TEST_MACHINE="${pair%:*}" bash deploy.sh test --check --manager || fail "$target preflight"
+    done
+    if TEST_MACHINE=mips bash deploy.sh test --check; then fail 'unknown architecture'; fi
+    printf 'X' >>"$file"
+    if bash "$file" --verify; then fail 'corrupt archive'; fi
+    if bash deploy.sh test --apply; then fail 'bad checksum'; fi
+)
+echo "PASS: installer, preflight, deployment and archive safety"

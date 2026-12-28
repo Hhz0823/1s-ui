@@ -17,13 +17,15 @@
       {{ status.sub.last_error }}
       <v-btn v-if="canManage" variant="text" size="small" to="/settings?tab=t2">{{ $t('setting.sub') }}</v-btn>
     </v-alert>
-    <section class="dash-card">
+    <section class="dash-card core-panel">
       <header class="dash-card__head">
         <h2 class="dash-card__title">{{ $t('dash.cores') }}</h2>
+        <v-btn v-if="canManage" size="small" variant="text" color="primary" prepend-icon="mdi-chip" to="/network-center?tab=cores">{{ $t('networkCenter.matrix') }}</v-btn>
       </header>
-      <div class="dash-core">
+      <div class="engine-pair">
+      <div class="dash-core engine sing">
         <div class="dash-core__head">
-          <span class="dash-core__name">sing-box</span>
+          <span class="dash-core__name"><v-icon icon="mdi-cube-outline" size="20"/>sing-box</span>
           <v-chip size="small" variant="flat" :color="status.sbd == null ? 'default' : status.sbd.running ? 'success' : 'error'">
             {{ status.sbd == null ? '—' : status.sbd.running ? $t('main.info.runningYes') : $t('main.info.runningNo') }}
           </v-chip>
@@ -39,9 +41,9 @@
           <span>{{ $t('online') }} <b>{{ onlineSummary }}</b></span>
         </div>
       </div>
-      <div v-if="!isOpenWrtLite" class="dash-core">
+      <div v-if="!isOpenWrtLite" class="dash-core engine">
         <div class="dash-core__head">
-          <span class="dash-core__name">Xray-core</span>
+          <span class="dash-core__name"><v-icon icon="mdi-lightning-bolt" size="20"/>Xray-core</span>
           <v-chip size="small" variant="flat" :color="xrayState.color">{{ xrayState.text }}</v-chip>
           <v-spacer />
           <v-btn v-if="canManage && status.xry?.disabled" size="small" variant="text" color="primary" prepend-icon="mdi-cog-outline" @click="goXraySettings">
@@ -65,7 +67,8 @@
           <span v-if="status.xry?.last_error" class="text-error" :title="status.xry?.last_error">{{ shortText(status.xry?.last_error) }}</span>
         </div>
       </div>
-      <div v-if="!isOpenWrtLite && status.hy2" class="dash-core">
+      </div>
+      <div v-if="!isOpenWrtLite && status.hy2" class="dash-core hy2">
         <div class="dash-core__head">
           <span class="dash-core__name">Hysteria 2</span>
           <v-chip size="small" variant="tonal" :color="!status.hy2.available || status.hy2.active!==status.hy2.total?'warning':status.hy2.active?'success':'default'">
@@ -97,7 +100,14 @@
     <section class="dash-card">
       <header class="dash-card__head">
         <h2 class="dash-card__title">{{ $t('ops.localResources') }}</h2>
+        <v-btn size="small" variant="tonal" color="primary" prepend-icon="mdi-tune-variant" to="/settings?tab=t5">{{ $t('networkCenter.tune.quick') }}</v-btn>
       </header>
+      <div class="kernel-meta" v-if="sys||tuning">
+        <span v-if="sys?.kernel">{{ $t('dash.kernel') }} <bdi>{{ sys.kernel }}</bdi></span>
+        <span v-if="tuning?.congestion">TCP <bdi>{{tuning.congestion}}</bdi></span>
+        <span v-if="tuning?.qdisc">{{ $t('networkCenter.sysctl.default_qdisc') }} <bdi>{{tuning.qdisc}}</bdi></span>
+        <span v-if="tuning?.supported">{{ $t('networkCenter.tuning') }} <bdi>{{ $t('networkCenter.tune.'+tuning.mode) }}</bdi></span>
+      </div>
       <div class="dash-gauges">
         <RingGauge
           v-for="gauge in gauges"
@@ -173,6 +183,8 @@
 import HttpUtils from '@/plugins/httputil'
 import { HumanReadable } from '@/plugins/utils'
 import Data from '@/store/modules/data'
+import {fetchBackendObject} from '@/utils/backend'
+import type {TunePlan} from '@/utils/tuning'
 import RingGauge from '@/components/dashboard/RingGauge.vue'
 import MonitorChart from '@/components/dashboard/MonitorChart.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
@@ -189,6 +201,7 @@ const theme = useTheme()
 const loading = ref(false)
 const status = ref<any>({})
 const sys = ref<any>(null)
+const tuning = ref<TunePlan>()
 
 // ---- Live status (BaoTa refreshes every 3 seconds) ----
 const pollInterval = 3000
@@ -261,6 +274,8 @@ const handleVisibility = () => {
 }
 
 onMounted(() => {
+  void fetchBackendObject<TunePlan>('api/network-center/tuning',{method:'POST',body:JSON.stringify({target:0,action:'status'})})
+    .then(plan=>tuning.value=plan).catch(()=>{ /* Older panels still show system information. */ })
   void loadSystem()
   void loadStatus()
   timer = setInterval(() => { if (!document.hidden) void loadStatus() }, pollInterval)
@@ -484,6 +499,7 @@ const shortText = (text?: string) => {
 <style scoped>
 .dash {
   display: grid;
+  grid-template-columns:minmax(0,1fr);
   gap: var(--ops-gap);
 }
 
@@ -705,9 +721,20 @@ const shortText = (text?: string) => {
   padding: 12px 20px 14px;
 }
 
-.dash-core + .dash-core {
-  border-top: 1px solid rgba(var(--v-theme-on-surface), 0.07);
-}
+.engine-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr));gap:13px;padding:16px}
+.engine{--engine:var(--ui-link);border:1px solid color-mix(in srgb,var(--engine) 14%,var(--ui-separator));border-radius:13px;background:linear-gradient(120deg,color-mix(in srgb,var(--engine) 6%,var(--ui-surface)),var(--ui-surface))}
+.sing{--engine:color-mix(in srgb,#079b90 82%,var(--ui-label))}
+.engine .dash-core__name,.kernel-meta{display:flex;align-items:center;gap:7px}
+.engine .dash-core__name .v-icon{color:var(--engine);background:color-mix(in srgb,var(--engine) 10%,transparent);border-radius:10px;width:32px;height:32px}
+.core-panel .dash-card__head{border-bottom:none;padding-block-start:10px}
+.core-panel .engine-pair{padding-block-start:6px}
+.engine .dash-core__stats{margin-top:14px;line-height:1.55}
+.dash-core.hy2{padding-top:0}
+.kernel-meta{gap:6px 22px;flex-wrap:wrap;padding:12px 20px 0;color:var(--ui-secondary);font-size:.8rem;line-height:1.6;overflow-wrap:anywhere}
+.kernel-meta bdi{font-family:ui-monospace,monospace;color:var(--ui-label);margin-inline-start:4px;font-weight:540}
+.dash-card .dash-core__head{flex-wrap:wrap}
+.dash-overview .dash-stat__label .v-icon{color:var(--ui-link)}
+.dash-heading .dash-card__tools{justify-content:flex-start}
 
 .dash-core__head {
   display: flex;

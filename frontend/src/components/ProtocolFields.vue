@@ -8,7 +8,7 @@
           clearable density="compact" :hint="f.path" persistent-hint :error-messages="errors[f.path]" @update:model-value="set(f,$event)" />
         <v-textarea v-else-if="f.kind==='list'" :label="label(f)" :model-value="display(f)" rows="2" auto-grow
           density="compact" :hint="f.path" persistent-hint :error-messages="errors[f.path]" @blur="delete raw[f.path]" @update:model-value="set(f,$event)" />
-        <v-text-field v-else :label="label(f)" :model-value="display(f)" :type="f.kind==='integer'?'number':'text'"
+        <v-text-field v-else :label="label(f)" :model-value="display(f)" :type="f.kind==='integer'?'number':f.kind==='password'?'password':'text'" :autocomplete="f.kind==='password'?'off':undefined"
           :min="f.min" :max="f.max" :step="f.kind==='integer'?1:undefined" :placeholder="f.hint" density="compact" dir="ltr"
           :hint="f.path" persistent-hint :error-messages="errors[f.path]" @update:model-value="set(f,$event)" />
       </div>
@@ -23,7 +23,7 @@ const props=defineProps<{modelValue:Record<string,any>;mode:Scope;protocol:strin
 const emit=defineEmits<{'update:modelValue':[Record<string,any>];valid:[boolean]}>()
 const { t,locale }=useI18n()
 const fields=computed(()=>protocolFields(props.mode,props.protocol,props.xray,props.officialHy))
-const coreLabel=computed(()=>props.officialHy?'Hysteria 2':props.xray?'Xray-core':'sing-box')
+const coreLabel=computed(()=>props.protocol==='tsubasa'?'Yamabiko':props.officialHy?'Hysteria 2':props.xray?'Xray-core':'sing-box')
 const title=computed(()=>t('nodeOptions.protocol',{protocol:props.protocol}))
 const label=(f:Field)=>String(locale.value).startsWith('zh')?f.zh:f.en
 const errors=reactive<Record<string,string>>({}),raw=reactive<Record<string,string>>({})

@@ -4,7 +4,7 @@
       <i v-if="item.dot" class="price-tag__dot" />{{ item.label }}
     </span>
     <span v-if="node.next_due" class="price-tag" :style="{'--tag':tagPalette.iris}">{{ $t('topo.nextDue') }} {{ node.next_due }}</span>
-    <a v-if="renewal" :href="renewal" target="_blank" rel="noopener noreferrer" @click.stop>{{ $t('topo.renewSite') }} ↗</a>
+    <a v-if="renewal" :href="renewal" target="_blank" rel="noopener noreferrer" @click.stop="openSite">{{ $t('topo.renewSite') }} ↗</a>
   </div>
 </template>
 
@@ -14,9 +14,13 @@ import { useI18n } from 'vue-i18n'
 import type { AgentNode } from '@/types/agents'
 import { cycleKey, daysLeft, renewalLink, ipFamilyLabel, parseTags, tagPalette } from '@/utils/monitor'
 
-const props = defineProps<{ node: AgentNode }>()
+const props = defineProps<{ node: AgentNode, lead?:number, visit?:(url:string)=>void }>()
 const { t } = useI18n()
 const renewal=computed(()=>renewalLink(props.node.renewal_url))
+
+function openSite(event:MouseEvent){
+  if(props.visit && renewal.value){event.preventDefault();props.visit(renewal.value)}
+}
 
 // Tags follow the monitor card: IP families, price, expiry, then custom tags.
 const items = computed(() => {
@@ -36,7 +40,7 @@ const items = computed(() => {
   const days = daysLeft(node.expire_at)
   if (days != null) {
     const label = days <= 0 ? t('monitor.expired') : days > 36500 ? t('monitor.longTerm') : t('monitor.expiresIn', { n: days })
-    const color = days <= 7 ? tagPalette.red : days <= 15 ? tagPalette.orange : tagPalette.green
+    const color = days <= (props.lead??7) ? tagPalette.red : days <= (props.lead??7)+8 ? tagPalette.orange : tagPalette.green
     result.push({ key: 'expire', label, color })
   }
   parseTags(node.tags).forEach((tag, index) => result.push({ key: `tag-${index}`, label: tag.label, color: tag.color }))

@@ -53,7 +53,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        viewModel.controller.setForeground(false)
+        val controller = viewModel.controller
+        if (!isChangingConfigurations && controller.state.value.live.running) controller.stopSpeedTest()
+        controller.setForeground(false)
         super.onStop()
     }
 }

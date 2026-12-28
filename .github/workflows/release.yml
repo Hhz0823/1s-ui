@@ -46,7 +46,7 @@ jobs:
           npm run build
 
       - name: 打包独立前端
-        run: tar -C frontend/dist -czf s-ui-frontend.tar.gz .
+        run: sh scripts/package-tar.sh -C frontend/dist -czf s-ui-frontend.tar.gz .
 
       - name: 上传前端构建产物
         uses: actions/upload-artifact@v7
@@ -64,7 +64,8 @@ jobs:
           - { platform: amd64, arch: amd64, bootlin: x86-64, naive: true }
           - { platform: arm64, arch: arm64, bootlin: aarch64, naive: true }
           - { platform: armv7, arch: arm, goarm: "7", bootlin: armv7-eabihf, naive: true }
-          - { platform: armv6, arch: arm, goarm: "6", bootlin: armv6-eabihf, naive: true }
+          # The bundled Cronet for linux/arm requires ARMv7.
+          - { platform: armv6, arch: arm, goarm: "6", bootlin: armv6-eabihf, naive: false }
           - { platform: armv5, arch: arm, goarm: "5", bootlin: armv5-eabi, naive: false }
           - { platform: "386", arch: "386", bootlin: x86-i686, naive: true }
           - { platform: s390x, arch: s390x, bootlin: s390x-z13, naive: false }
@@ -169,7 +170,7 @@ jobs:
       - name: 构建 s-ui
         run: |
           set -e
-          BUILD_TAGS="with_quic,with_grpc,with_utls,with_acme,with_gvisor,badlinkname,tfogo_checklinkname0,with_tailscale"
+          BUILD_TAGS="with_onecore,with_quic,with_grpc,with_utls,with_gvisor,with_wireguard,badlinkname,tfogo_checklinkname0,with_openvpn,with_openconnect,with_tailscale,with_cloudflared,with_acme"
           [ "${{ matrix.naive }}" = "true" ] && BUILD_TAGS="${BUILD_TAGS},with_naive_outbound,with_musl"
           (cd backend && go build -trimpath -ldflags="-w -s -checklinkname=0 -linkmode external -extldflags '-static -s'" -tags "$BUILD_TAGS" -o ../sui .)
           (cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-w -s" -o ../sui-agent ./cmd/sui-agent)
@@ -273,6 +274,7 @@ jobs:
         env:
           TAG: ${{ steps.vars.outputs.tag }}
         run: |
+          cp scripts/deploy.sh release-assets/
           for pkg in release-assets/s-ui-linux-*.tar.xz; do
             arch=${pkg##*/s-ui-linux-}; arch=${arch%.tar.xz}
             scripts/package-installer.sh "$arch" "$TAG" release-assets install.sh
@@ -282,7 +284,7 @@ jobs:
         working-directory: release-assets
         run: |
           shopt -s nullglob
-          sha256sum -- *.tar.gz *.tar.xz *.run *.ipk *.apk > SHA256SUMS && cat SHA256SUMS
+          sha256sum -- *.tar.gz *.tar.xz *.run *.ipk *.apk deploy.sh > SHA256SUMS && cat SHA256SUMS
 
       - name: 发布到当前仓库 Release
         uses: softprops/action-gh-release@v3

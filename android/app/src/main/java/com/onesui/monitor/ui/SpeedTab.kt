@@ -31,6 +31,76 @@ import com.onesui.monitor.data.SpeedSuite
 import com.onesui.monitor.data.UdpStats
 import com.onesui.monitor.data.UiState
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PingTab(state: UiState, vm: MonitorController) {
+    val speed = state.ping
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Section("手机与服务器") {
+            Text(
+                "手机可直接发起 4 次 ICMP 测试，或连接测速端口 ${state.features(state.detailPanelId).speedtestPort} 做 TCP 测试。双向 Ping 由手机和服务器各发起 10 次 TCP 往返，手机无需开放端口。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.testing) {
+                    OutlinedButton(onClick = vm::stopSpeedTest) { Text("停止测试") }
+                } else {
+                    OutlinedButton(onClick = { vm.startSpeedTest(SpeedSuite.ICMP) }) { Text("ICMP Ping") }
+                    OutlinedButton(onClick = { vm.startSpeedTest(SpeedSuite.PHONE_PING) }) { Text("TCP Ping") }
+                    Button(onClick = { vm.startSpeedTest(SpeedSuite.BOTH_PING) }) { Text("双向 Ping") }
+                }
+            }
+            if (state.testing) {
+                val progress = speed.progress
+                if (state.speed.running || state.live.running) {
+                    Text("正在运行其他测速")
+                } else if (progress == null) {
+                    Text(if (speed.suite == SpeedSuite.ICMP) "手机正在发送 ICMP 请求…" else "正在连接服务器…")
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else {
+                    val direction = if (progress.phase == SpeedPhase.TCP_PING) "手机 → 服务器" else "服务器 → 手机"
+                    Text("$direction  ${(progress.fraction * 10).toInt()}/10  ${progress.latencyMs?.let(Format::ms).orEmpty()}")
+                    LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+        speed.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        PhaseErrors(speed.errors, SpeedSuite.BOTH_PING.phases)
+        speed.icmpPing?.let { result ->
+            Section("ICMP · 手机 → 服务器") {
+                Text(speed.host, style = MaterialTheme.typography.bodyMedium)
+                PingValue("收到 ${result.received} / ${result.sent} 次回复", result, Modifier)
+                if (result.received == 0) Text("服务器或网络可能未放行 ICMP，可以再试 TCP Ping。")
+            }
+        }
+        val forward = speed.tcpPing
+        val reverse = speed.reversePing
+        if (forward != null || reverse != null) {
+            Section("平均往返延迟") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (forward != null) PingValue("手机 → 服务器", forward, Modifier, tcp = true)
+                    if (reverse != null) PingValue("服务器 → 手机", reverse, Modifier, tcp = true)
+                }
+                Spacer(Modifier.height(12.dp))
+                LineChart(
+                    series = listOfNotNull(
+                        forward?.let { ChartSeries("手机", StatusColors.upload, it.samples) },
+                        reverse?.let { ChartSeries("服务器", StatusColors.download, it.samples) },
+                    ),
+                    maxValue = null, formatValue = Format::ms, startLabel = "第 1 次", endLabel = "第 10 次",
+                )
+                Text(speed.host, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (state.pingHistory.isNotEmpty()) PingHistory(state.pingHistory, vm::clearPingHistory)
+    }
+}
+
 /** Phone-to-server latency and TCP / UDP throughput. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -52,13 +122,13 @@ fun SpeedTab(state: UiState, vm: MonitorController) {
             if (relays.isNotEmpty() || relayed) {
                 Text("从哪里测", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = !relayed, onClick = { vm.setSpeedSource(null) }, enabled = !speed.running, label = { Text("手机") })
+                    FilterChip(selected = !relayed, onClick = { vm.setSpeedSource(null) }, enabled = !state.testing, label = { Text("手机") })
                     relays.forEach { server ->
                         val id = if (server.local) 0L else server.id
                         FilterChip(
                             selected = speed.relayId == id,
                             onClick = { vm.setSpeedSource(server) },
-                            enabled = !speed.running,
+                            enabled = !state.testing,
                             label = { Text(server.name.ifBlank { server.hostname } + if (server.local) "（主控）" else "") },
                         )
                     }
@@ -88,8 +158,8 @@ fun SpeedTab(state: UiState, vm: MonitorController) {
             )
             Spacer(Modifier.height(10.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SpeedSuite.entries.forEach { suite ->
-                    Button(onClick = { vm.startSpeedTest(suite) }, enabled = !speed.running) { Text(suite.label) }
+                SpeedSuite.entries.filterNot { it.phoneOnly }.forEach { suite ->
+                    Button(onClick = { vm.startSpeedTest(suite) }, enabled = !state.testing) { Text(suite.label) }
                 }
                 if (speed.running) {
                     OutlinedButton(onClick = vm::stopSpeedTest) { Text("停止") }
@@ -97,6 +167,8 @@ fun SpeedTab(state: UiState, vm: MonitorController) {
             }
         }
 
+        if (state.ping.running) Text("手机正在测试延迟，进度见「Ping」")
+        if (state.live.running) Text("手机正在测试持续上行，进度见「直播」")
         if (relayed && speed.running) {
             Section(speed.relayCurrent?.let { "正在从 ${speed.relayName} 测试：${it.label}" } ?: "正在准备测速…") {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -125,7 +197,7 @@ fun SpeedTab(state: UiState, vm: MonitorController) {
         if (speed.tcpPing != null || speed.udpPing != null || speed.errors.containsKey(SpeedPhase.TCP_PING) || speed.errors.containsKey(SpeedPhase.UDP_PING)) {
             Section("延迟") {
                 Row {
-                    PingValue("TCP", speed.tcpPing, Modifier.weight(1f))
+                    PingValue("TCP", speed.tcpPing, Modifier.weight(1f), tcp = true)
                     PingValue("UDP", speed.udpPing, Modifier.weight(1f))
                 }
                 PhaseErrors(speed.errors, listOf(SpeedPhase.TCP_PING, SpeedPhase.UDP_PING))
@@ -177,7 +249,7 @@ private fun loss(stats: UdpStats): String =
     String.format(java.util.Locale.US, "%.1f%%", stats.lossPct) + " (${stats.receivedPackets}/${stats.sentPackets})"
 
 @Composable
-private fun PingValue(label: String, stats: PingStats?, modifier: Modifier) {
+private fun PingValue(label: String, stats: PingStats?, modifier: Modifier, tcp: Boolean = false) {
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (stats == null) {
@@ -189,8 +261,9 @@ private fun PingValue(label: String, stats: PingStats?, modifier: Modifier) {
             return@Column
         }
         Text(Format.ms(stats.avgMs), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        val received = if (tcp) "回包 ${stats.received}/${stats.sent}" else "丢包 ${String.format(java.util.Locale.US, "%.0f%%", stats.lossPct)}"
         Text(
-            "最低 ${Format.ms(stats.minMs)} · 最高 ${Format.ms(stats.maxMs)}\n抖动 ${Format.ms(stats.jitterMs)} · 丢包 ${String.format(java.util.Locale.US, "%.0f%%", stats.lossPct)}",
+            "最低 ${Format.ms(stats.minMs)} · 最高 ${Format.ms(stats.maxMs)}\n抖动 ${Format.ms(stats.jitterMs)} · $received",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/database"
+	"github.com/Hhz0823/1s-ui/internal/ipecho"
 	"github.com/Hhz0823/1s-ui/util/common"
 )
 
@@ -54,6 +55,17 @@ func (s *ProxyClientService) CallProxyClient(serverID uint, call ProxyClientCall
 	}
 	if view.Online && !hasCapability(view.Report.Panel.Capabilities, agent.CapabilityProxyClientV1) {
 		return nil, common.NewError("the panel on this server has no proxy client yet; update it")
+	}
+	if call.Action == "exit" && len(call.Data) > 0 {
+		var q struct {
+			Target string `json:"target"`
+		}
+		if err := json.Unmarshal(call.Data, &q); err != nil {
+			return nil, err
+		}
+		if q.Target != "" && q.Target != ipecho.Default && !hasCapability(view.Report.Panel.Capabilities, agent.CapabilityIPCheckV1) {
+			return nil, common.NewError("update the checking server before selecting an IP check endpoint")
+		}
 	}
 	var response *agent.RPCResponse
 	if call.Action == "state" {

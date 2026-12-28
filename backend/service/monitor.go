@@ -54,6 +54,7 @@ type MonitorNode struct {
 
 type MonitorOverview struct {
 	PanelVersion string          `json:"panel_version"`
+	WebPath      string          `json:"web_path,omitempty"`
 	ServerTime   int64           `json:"server_time"`
 	Features     MonitorFeatures `json:"features"`
 	Servers      []MonitorNode   `json:"servers"`
@@ -61,6 +62,9 @@ type MonitorOverview struct {
 
 // MonitorFeatures tells the app what this panel offers to its key.
 type MonitorFeatures struct {
+	// The monitor key grants diagnostics only. Writes also need a short-lived, host-specific grant.
+	HostTuning    bool `json:"host_tuning,omitempty"`
+	Timeline      bool `json:"timeline,omitempty"`
 	Nodes         bool `json:"nodes"`
 	ProxyMonitors bool `json:"proxy_monitors"`
 	ManageProxies bool `json:"manage_proxies"`
@@ -113,11 +117,15 @@ func (s *MonitorService) Overview() (*MonitorOverview, error) {
 		return nil, err
 	}
 	settings := s.SettingService.GetMonitorAppSettings()
+	enabled, _ := s.IsControllerModeEnabled()
+	webPath, _ := s.SettingService.GetWebPath()
 	result := &MonitorOverview{
+		WebPath:      webPath,
 		PanelVersion: config.GetVersion(),
 		ServerTime:   time.Now().Unix(),
 		Features: MonitorFeatures{
-			Nodes: true, ProxyMonitors: true, ManageProxies: settings.Proxies,
+			HostTuning: true,
+			Timeline:   enabled && len(nodes) > 0, Nodes: true, ProxyMonitors: true, ManageProxies: settings.Proxies,
 			Speedtest: settings.Speedtest, SpeedtestPort: settings.SpeedtestPort,
 			NodeMonitors: true, RelaySpeedtest: settings.Speedtest,
 			Clients: true, ManageClients: settings.Client,
@@ -370,4 +378,65 @@ func (s *SettingService) monitorKey() (string, int64) {
 	}
 	created, _ := strconv.ParseInt(createdText, 10, 64)
 	return hash, created
+}
+
+// Each panel has one temporary desktop tuning grant. Store only its digest.
+// It expires on key rotation, revocation, reissue or process restart.
+type TuningAccess struct {
+	Monitor   bool   `json:"monitor"`
+	Target    uint   `json:"target"`
+	ExpiresAt int64  `json:"expires_at"`
+	Code      string `json:"code,omitempty"`
+}
+
+var desktopTuning struct {
+	sync.Mutex
+	monitor, digest string
+	target          uint
+	until           time.Time
+}
+
+func (s *SettingService) DesktopTuningAccess(action string, target uint) (TuningAccess, error) {
+	h := &desktopTuning
+	h.Lock()
+	defer h.Unlock()
+	key, _ := s.monitorKey()
+	result := TuningAccess{Monitor: key != ""}
+	switch action {
+	case "issue":
+		if key == "" {
+			return result, common.NewError("enable a monitor key before authorizing a desktop")
+		}
+		if err := requireHostWrite(); err != nil {
+			return result, err
+		}
+		token, digest, err := newAgentToken()
+		if err != nil {
+			return result, err
+		}
+		h.monitor, h.digest, h.target, h.until = key, digest, target, time.Now().Add(15*time.Minute)
+		result.Code = "1sui-tune:" + token
+	case "revoke":
+		h.monitor, h.digest, h.target, h.until = "", "", 0, time.Time{}
+	case "status":
+	default:
+		return result, common.NewError("invalid desktop authorization request")
+	}
+	if h.monitor == key && key != "" && time.Now().Before(h.until) {
+		result.Target, result.ExpiresAt = h.target, h.until.Unix()
+	}
+	return result, nil
+}
+
+func (s *SettingService) CanTuneFromDesktop(target uint, code string) bool {
+	token, ok := strings.CutPrefix(code, "1sui-tune:")
+	if !ok || !validAgentCredential(token) {
+		return false
+	}
+	h := &desktopTuning
+	h.Lock()
+	defer h.Unlock()
+	key, _ := s.monitorKey()
+	return key != "" && h.monitor == key && h.target == target && time.Now().Before(h.until) &&
+		subtle.ConstantTimeCompare([]byte(hashAgentToken(token)), []byte(h.digest)) == 1
 }

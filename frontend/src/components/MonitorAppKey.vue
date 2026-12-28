@@ -57,6 +57,7 @@ import { push } from 'notivue'
 import HttpUtils from '@/plugins/httputil'
 import { i18n } from '@/locales'
 import { backendBaseUrl, fetchBackendObject } from '@/utils/backend'
+import { encodeBindCode } from '@/utils/monitor'
 import { copyText } from '@/utils/clipboard'
 
 type KeyStatus = { enabled: boolean, created_at: number, proxies: boolean, speedtest: boolean, speedtest_port: number, client: boolean }
@@ -68,15 +69,6 @@ const loading = ref(false)
 const key = ref('')
 const bindCode = ref('')
 const panelUrl = backendBaseUrl()
-
-// The app reads "1sui-monitor:" + base64url(JSON) from the QR code or clipboard.
-const encodeBindCode = (url: string, value: string) => {
-  const json = JSON.stringify({ v: 1, url, key: value })
-  const bytes = new TextEncoder().encode(json)
-  let binary = ''
-  bytes.forEach(b => { binary += String.fromCharCode(b) })
-  return '1sui-monitor:' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
 
 const applyStatus = (value: KeyStatus) => {
   status.value = value

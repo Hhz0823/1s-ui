@@ -1,10 +1,12 @@
-import { oTls } from "./tls"
-import { oMultiplex } from "./multiplex"
-import { Transport } from "./transport"
-import { Dial } from "./dial"
+import type { oTls } from "./tls"
+import type { oMultiplex } from "./multiplex"
+import type { Transport } from "./transport"
+import type { Dial } from "./dial"
 
 export const OutTypes = {
   Direct: 'direct',
+  Xray: 'xray',
+  Tsubasa: 'tsubasa',
   SOCKS: 'socks',
   HTTP: 'http',
   Shadowsocks: 'shadowsocks',
@@ -215,7 +217,7 @@ export interface SSH extends OutboundBasics, Dial  {
   client_version?: string
 }
 
-export interface Selector extends OutboundBasics {
+export interface URLTest extends OutboundBasics {
   outbounds: string[]
   url?: string
   interval?: string
@@ -224,7 +226,7 @@ export interface Selector extends OutboundBasics {
   interrupt_exist_connections?: boolean
 }
 
-export interface URLTest extends OutboundBasics {
+export interface Selector extends OutboundBasics {
   outbounds: string[]
   default?: string
   interrupt_exist_connections?: boolean
@@ -244,6 +246,8 @@ export type Outbound = InterfaceMap[keyof InterfaceMap]
 // Create defaultValues object dynamically
 const defaultValues: Record<OutType, Outbound> = {
   direct: { type: OutTypes.Direct },
+  xray: { type: OutTypes.Xray },
+  tsubasa: { type: OutTypes.Tsubasa, link: '' },
   socks: { type: OutTypes.SOCKS, version: "5" },
   http: { type: OutTypes.HTTP, tls: {} },
   shadowsocks: { type: OutTypes.Shadowsocks, method: 'none', multiplex: {} },
@@ -258,11 +262,11 @@ const defaultValues: Record<OutType, Outbound> = {
   anytls: { type: OutTypes.AnyTls, tls: { enabled: true } },
   tor: { type: OutTypes.Tor, executable_path: './tor', data_directory: '$HOME/.cache/tor', torrc: { ClientOnly: '1' } },
   ssh: { type: OutTypes.SSH },
-  selector: { type: OutTypes.Selector },
-  urltest: { type: OutTypes.URLTest },
+  selector: { type: OutTypes.Selector, outbounds: [] },
+  urltest: { type: OutTypes.URLTest, outbounds: [] },
 }
 
 export function createOutbound<T extends Outbound>(type: string,json?: Partial<T>): Outbound {
-  const defaultObject: Outbound = { ...defaultValues[type], ...(json || {}) }
+  const defaultObject: Outbound = { ...structuredClone(defaultValues[type] ?? {}), ...(json || {}), type }
   return defaultObject
 }

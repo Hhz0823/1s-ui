@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.onesui.monitor.data.DetailTab
 import com.onesui.monitor.data.Format
 import com.onesui.monitor.data.MonitorController
 import com.onesui.monitor.data.Screen
@@ -161,7 +162,11 @@ fun ServersScreen(state: UiState, vm: MonitorController) {
                 }
             }
             items(shown, key = { it.key }) { item ->
-                ServerCard(item.server, if (state.allPanels) item.panel.name else "", state.update.outdated(item.server.version)) { vm.openServer(item) }
+                ServerCard(
+                    item.server, if (state.allPanels) item.panel.name else "", state.update.outdated(item.server.version),
+                    onPing = if (state.features(item.panel.id).speedtest) ({ vm.openServer(item, DetailTab.PING) }) else null,
+                    onClick = { vm.openServer(item) },
+                )
             }
         }
     }
@@ -199,7 +204,10 @@ private fun SummaryCard(servers: List<Server>, state: UiState, loaded: Boolean) 
 }
 
 @Composable
-fun ServerCard(server: Server, panelName: String = "", outdated: Boolean = false, onClick: () -> Unit) {
+fun ServerCard(
+    server: Server, panelName: String = "", outdated: Boolean = false,
+    onPing: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -247,12 +255,15 @@ fun ServerCard(server: Server, panelName: String = "", outdated: Boolean = false
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text(
-                "总流量 ↑ ${Format.bytes(server.network.sent)}  ↓ ${Format.bytes(server.network.recv)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "总流量 ↑ ${Format.bytes(server.network.sent)}  ↓ ${Format.bytes(server.network.recv)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onPing != null) TextButton(onClick = onPing) { Text("Ping") }
+            }
         }
     }
 }

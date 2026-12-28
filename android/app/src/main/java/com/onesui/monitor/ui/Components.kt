@@ -97,6 +97,7 @@ data class ChartSeries(val name: String, val color: Color, val values: List<Doub
  * Minimal line chart: shared X over the samples, filled area under each line.
  * [maxValue] fixes the scale (percent charts); null scales to the data.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LineChart(
     series: List<ChartSeries>,
@@ -110,7 +111,7 @@ fun LineChart(
     val dataMax = series.flatMap { it.values }.maxOrNull() ?: 0.0
     val top = maxValue ?: dataMax.coerceAtLeast(1.0) * 1.15
     Column(modifier) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             series.forEach { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(s.color))
@@ -122,7 +123,6 @@ fun LineChart(
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
             Text("峰值 ${formatValue(dataMax)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(6.dp))

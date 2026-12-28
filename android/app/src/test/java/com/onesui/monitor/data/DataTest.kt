@@ -9,6 +9,77 @@ import java.util.Base64
 
 class DataTest {
     @Test
+    fun liveVerdictRequiresAllWindowsAndDoesNotLeakErrors() {
+        val plan = LivePlan()
+        assertEquals(270.0, plan.estimatedMB, 0.001)
+        assertTrue(runCatching { LivePlan(51, 1) }.isFailure)
+        assertTrue(runCatching { LivePlan(12, 15) }.isFailure)
+        assertTrue(runCatching { LivePlan(rounds = 3) }.isFailure)
+        val samples = List(24) { if (it == 13) 14.9999 else 18.0 }
+        val live = LiveState(samples = samples)
+        assertEquals("未达标", live.verdict)
+        assertEquals(1, live.below)
+        assertTrue(live.report().contains("第 2 轮"))
+        assertTrue(live.report().contains("5–10 秒  <15 Mbps  低于要求"))
+        assertEquals("全部达标", live.copy(samples = List(24) { 15.0 }).verdict)
+        assertEquals("测试未完成", live.copy(samples = samples.take(23)).verdict)
+        assertEquals("测试未完成", live.copy(stopped = true).verdict)
+        val interrupted = live.copy(error = "test.example/SECRET")
+        assertTrue(!interrupted.complete && "SECRET" !in interrupted.report() && "example" !in interrupted.report())
+        val old = MonitorJson.parseSpeedtest(JSONObject("""{"port":5201}"""))
+        assertTrue(!old.liveUpload && old.reversePing == null)
+        val current = MonitorJson.parseSpeedtest(JSONObject("""{"live_upload":true,"reverse_ping":true}"""))
+        assertTrue(current.liveUpload && current.reversePing == true)
+    }
+
+    @Test
+    fun rankingMatchesPortRangesWithoutAssumingMissingCounters() {
+        val ports = MonitorJson.parseNodes(JSONObject("""{"items":[
+            {"id":1,"port":443,"type":"masque","listen_network":"tcp","listening":false,"supported":false},
+            {"id":2,"port":31000,"type":"hysteria2","listen_network":"udp","hop_ports":16,"hop_interval_seconds":30,
+             "obfs_type":"salamander","upload_bps":40,"traffic_used":80,"traffic_limit":100},
+            {"id":3,"port":65535,"type":"vless","transport":"xhttp","listen_network":"udp","hop_ports":6,
+             "upload_bps":10,"download_bps":90,"download_bytes":300,"traffic_used":79,"traffic_limit":100}
+        ]}"""))
+        assertTrue(!ports[0].udpOnly && ports[1].udpOnly && ports[2].udpOnly)
+        assertEquals("31000–31015", ports[1].ports)
+        assertEquals(65535, ports[2].lastPort)
+        fun order(o: PortOrder, f: PortFilter = PortFilter.ALL, q: String = "") = rankedPorts(ports, q, o, f).map { it.port }
+        assertEquals(listOf(31000,65535,443), order(PortOrder.UP))
+        assertEquals(listOf(65535,31000), order(PortOrder.DOWN, PortFilter.ACTIVE))
+        assertEquals(listOf(31000), order(PortOrder.QUOTA, PortFilter.QUOTA))
+        assertEquals(listOf(443), order(PortOrder.PORT, PortFilter.INACTIVE))
+        assertEquals(listOf(31000), order(PortOrder.TOTAL, q = "31011"))
+        assertEquals(listOf(31000), order(PortOrder.UP, q = "SALAMANDER"))
+        assertTrue(order(PortOrder.PORT, q = "31016").isEmpty())
+    }
+
+    @Test
+    fun icmpKeepsLossSeparateFromUnsupportedDevices() {
+        val ping = SpeedTester.parseIcmp("64 bytes time=4.6 ms\n64 bytes time=8 ms\n4 packets transmitted, 2 received")
+        assertEquals(listOf(4.6, 8.0), ping.samples)
+        assertEquals(50.0, ping.lossPct, 0.001)
+        assertEquals(0, SpeedTester.parseIcmp("4 packets transmitted, 0 received, 100% packet loss").received)
+        assertTrue(runCatching { SpeedTester.parseIcmp("Operation not permitted") }.exceptionOrNull() is SpeedTestError)
+    }
+
+    @Test
+    fun portDetailsKeepUnknownAndInactiveListenersDistinct() {
+        val nodes = MonitorJson.parseNodes(JSONObject("""{"items":[
+            {"listen":"::","port":8443,"listening":true,"supported":true,"upload_bytes":230,"next_reset":1893456000},
+            {"listen":"0.0.0.0","port":443,"listening":false},
+            {"listen":"127.0.0.1","port":444,"core_type":"xray","supported":false}
+        ]}"""))
+        assertEquals("[::]:8443", nodes[0].address)
+        assertEquals("监听中", nodes[0].listenerState)
+        assertEquals(230L, nodes[0].uploadBytes)
+        assertEquals(1893456000L, nodes[0].nextReset)
+        assertEquals("未监听", nodes[1].listenerState)
+        assertEquals("未上报", nodes[2].listenerState)
+        assertEquals(false, nodes[2].supported)
+    }
+
+    @Test
     fun normalizesPanelAddresses() {
         assertEquals("http://1.2.3.4:2095/", PanelUrl.normalize("1.2.3.4:2095"))
         assertEquals("https://panel.example.com/app/", PanelUrl.normalize(" https://panel.example.com/app/#/agents?x=1 "))

@@ -49,6 +49,9 @@ func TestMonitorRoutesUseReadOnlyMonitorKey(t *testing.T) {
 		t.Fatalf("no key: status = %d, want 401", code)
 	}
 	settings := &service.SettingService{}
+	if code := get("/apiv2/monitor/timeline", "").Code; code != http.StatusUnauthorized {
+		t.Fatal("timeline missing authentication")
+	}
 	key, _, err := settings.RotateMonitorKey()
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +69,8 @@ func TestMonitorRoutesUseReadOnlyMonitorKey(t *testing.T) {
 	var overview struct {
 		Success bool
 		Obj     struct {
-			Servers []struct {
+			Features service.MonitorFeatures `json:"features"`
+			Servers  []struct {
 				Id    uint   `json:"id"`
 				Name  string `json:"name"`
 				Local bool   `json:"local"`
@@ -76,10 +80,10 @@ func TestMonitorRoutesUseReadOnlyMonitorKey(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &overview); err != nil || !overview.Success {
 		t.Fatalf("overview: %s %v", response.Body.String(), err)
 	}
-	if len(overview.Obj.Servers) != 2 || !overview.Obj.Servers[0].Local || overview.Obj.Servers[1].Name != "hk-1" {
+	if !overview.Obj.Features.Timeline || len(overview.Obj.Servers) != 2 || !overview.Obj.Servers[0].Local || overview.Obj.Servers[1].Name != "hk-1" {
 		t.Fatalf("unexpected servers: %+v", overview.Obj.Servers)
 	}
-	for _, path := range []string{"/apiv2/monitor/servers/0", "/apiv2/monitor/servers/1"} {
+	for _, path := range []string{"/apiv2/monitor/servers/0", "/apiv2/monitor/servers/1", "/apiv2/monitor/timeline"} {
 		var detail Msg
 		if err := json.Unmarshal(get(path, key).Body.Bytes(), &detail); err != nil || !detail.Success {
 			t.Fatalf("%s: %+v %v", path, detail, err)
@@ -139,8 +143,13 @@ func TestMonitorAppNodesProxiesAndSpeedtest(t *testing.T) {
 	}
 
 	_, body := call(http.MethodGet, "/apiv2/monitor/servers", "")
-	if !strings.Contains(body, `"features":{"nodes":true,"proxy_monitors":true,"manage_proxies":true,"speedtest":true,"speedtest_port":5201,"node_monitors":true,"relay_speedtest":true,"clients":true,"manage_clients":true}`) {
-		t.Fatalf("features: %s", body)
+	var overview struct{ Obj service.MonitorOverview }
+	if err := json.Unmarshal([]byte(body), &overview); err != nil {
+		t.Fatal(err)
+	}
+	want := service.MonitorFeatures{HostTuning: true, Nodes: true, ProxyMonitors: true, ManageProxies: true, Speedtest: true, SpeedtestPort: 5201, NodeMonitors: true, RelaySpeedtest: true, Clients: true, ManageClients: true}
+	if got := overview.Obj.Features; got != want {
+		t.Fatalf("features: %+v", got)
 	}
 
 	_, body = call(http.MethodGet, "/apiv2/monitor/servers/0/nodes", "")
@@ -219,5 +228,69 @@ func TestMonitorAppNodesProxiesAndSpeedtest(t *testing.T) {
 	conn.Close()
 	if received < 1<<16 {
 		t.Fatalf("speed test downloaded %d bytes", received)
+	}
+}
+
+// Only a browser administrator may mint a host-specific grant. Monitoring
+// and a grant are separate capabilities. No write is performed by this test.
+func TestDesktopTuningAccess(t *testing.T) {
+	logger.InitLogger(logging.CRITICAL)
+	dir := t.TempDir()
+	t.Setenv("SUI_DB_FOLDER", dir)
+	if err := database.InitDB(filepath.Join(dir, "tune.db")); err != nil {
+		t.Fatal(err)
+	}
+	var s service.SettingService
+	key, _, err := s.RotateMonitorKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := gin.New()
+	NewAPIv2Handler(engine.Group("/apiv2"))
+	engine.POST("/issue", (&ApiService{}).DesktopTuningAccess)
+	post := func(path, body, monitor, code string, secure bool) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		scheme := "https"
+		if !secure {
+			scheme = "http"
+		}
+		r := httptest.NewRequest("POST", scheme+"://panel.example.org/"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Monitor-Key", monitor)
+		r.Header.Set("X-Desktop-Tuning", code)
+		engine.ServeHTTP(w, r)
+		return w
+	}
+	const tune = "apiv2/monitor/tuning"
+	const read = `{"target":0,"action":"status","profile":"bbr"}`
+	const preview = `{"target":0,"action":"preview","mode":"once","profile":"bbr"}`
+	const issue = `{"action":"issue","target":0}`
+	ok := func(w *httptest.ResponseRecorder) bool {
+		var v Msg
+		return w.Code == 200 && json.Unmarshal(w.Body.Bytes(), &v) == nil && v.Success
+	}
+	if post(tune, read, "", "", true).Code != 401 || !ok(post(tune, read, key, "", true)) || post(tune, preview, key, "", true).Code != 403 {
+		t.Fatal("monitor must be read-only for tuning")
+	}
+	if ok(post("issue", issue, "", "", false)) {
+		t.Fatal("grant issued over plaintext")
+	}
+	var issued struct{ Obj service.TuningAccess }
+	w := post("issue", issue, "", "", true)
+	if json.Unmarshal(w.Body.Bytes(), &issued) != nil || issued.Obj.Code == "" || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("no protected grant")
+	}
+	code := issued.Obj.Code
+	if post(tune, preview, "", code, true).Code != 401 || post(tune, preview, key, code, false).Code != 403 || post(tune, strings.Replace(preview, "0", "1", 1), key, code, true).Code != 403 || post(tune, preview, key, code, true).Code != 200 {
+		t.Fatal("grant scope or transport")
+	}
+	for _, b := range []string{`{"action":"status"}`, `{"action":"status","target":0,"key":"arbitrary"}`, read + read} {
+		if ok(post(tune, b, key, code, true)) {
+			t.Fatal("malformed request accepted")
+		}
+	}
+	post("issue", `{"action":"revoke","target":0}`, "", "", true)
+	if post(tune, preview, key, code, true).Code != 403 {
+		t.Fatal("revoked code accepted")
 	}
 }

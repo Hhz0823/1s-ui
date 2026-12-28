@@ -214,7 +214,7 @@ func startQuickAddXrayServer(t *testing.T, control *LocalControlService, port in
 		t.Fatal(err)
 	}
 	patched := allowLoopbackTargets(t, *raw)
-	runtime := core.NewXrayRuntime()
+	runtime := core.NewXrayRuntime(corePtr)
 	if err = runtime.Start(patched); err != nil {
 		t.Fatalf("xray server: %v\n%s", err, patched)
 	}

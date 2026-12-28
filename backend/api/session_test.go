@@ -49,3 +49,25 @@ func TestCrossSiteSessionCookieIsExplicitlySecure(t *testing.T) {
 		t.Fatalf("cross-site cookie options = %#v", options)
 	}
 }
+
+func TestTsubasaPairingOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		peer, origin, forwarded string
+		allowed                 bool
+	}{
+		{"127.0.0.1:1234", "http://localhost:8080/", "", true},
+		{"[::1]:1234", "http://[::1]:8080/", "", true},
+		{"127.0.0.1:1234", "http://example.org/", "https", true},
+		{"127.0.0.1:1234", "http://example.org/", "", false},
+		{"192.0.2.1:1234", "http://localhost/", "https", false},
+		{"192.0.2.1:1234", "https://example.org/", "", true},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, tc.origin, nil)
+		c.Request.RemoteAddr = tc.peer
+		c.Request.Header.Set("X-Forwarded-Proto", tc.forwarded)
+		if canPairLocally(c) != tc.allowed {
+			t.Fatalf("pairing origin %s from %s", tc.origin, tc.peer)
+		}
+	}
+}

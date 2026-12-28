@@ -1,6 +1,6 @@
 <template>
   <EntryQr v-if="createdLinks.length" :items="createdLinks" @close="createdLinks=[]" />
-  <v-dialog v-model="quickAdd.visible" width="min(560px, calc(100vw - 24px))" scrollable>
+  <v-dialog v-model="quickAdd.visible" width="min(680px, calc(100vw - 24px))" scrollable>
     <v-card class="remote-quick-dialog">
       <v-card-title class="justify-center text-center">{{ $t('pages.quickAddNode') }}</v-card-title>
       <v-divider />
@@ -29,6 +29,9 @@
           </v-col>
           <v-col cols="12" sm="6">
             <v-select v-model="quickAdd.core_type" :label="$t('nodeCore.core')" :items="coreOptions" :disabled="coreOptions.length < 2" hide-details />
+          </v-col>
+          <v-col cols="12" class="py-0">
+            <div class="protocol-note"><v-icon icon="mdi-information-outline" size="17"/><span>{{ $t('networkCenter.protocols.'+quickAdd.protocol) }}</span></div>
           </v-col>
           <v-col v-if="unavailableDefault" cols="12"><v-alert type="warning" variant="tonal" density="compact">{{ $t('nodeCore.fallback') }}</v-alert></v-col>
           <v-col cols="12">
@@ -111,6 +114,7 @@
 
   <InboundVue
     v-model="modal.visible"
+    :xray-missing="xrayMissing"
     :visible="modal.visible"
     :open-settings="openSettings"
     :id="modal.id"
@@ -211,7 +215,7 @@ import { CoreTypes } from '@/types/inbounds'
 import { fetchBackendObject as api } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
 import Data from '@/store/modules/data'
-import { quickProtocols, preferredCore, compatibleCores, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
+import { protocolCores, quickProtocols, preferredCore, compatibleCores, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
 import { useInboundChecks } from '@/utils/inboundChecks'
 import { inboundSocks, regionName } from '@/utils/monitor'
 import type { Graph } from '@/utils/topology'
@@ -296,10 +300,12 @@ const officialHy = computed(() => capabilities.value.has('inbounds.hysteria2.off
 const availableCores = computed(() => [
   CoreTypes.SingBox, ...(xrayAvailable.value ? [CoreTypes.Xray] : []), ...(officialHy.value ? [CoreTypes.Hysteria] : []),
 ])
+const xrayMissing=computed(()=>quickProtocols.filter(p=>capabilities.value.has('inbounds.xray.missing.'+p.value)).map(p=>p.value))
+const usableCores=computed(()=>protocolCores(availableCores.value,xrayMissing.value,quickAdd.protocol))
 const protocolOptions = computed(() => quickProtocols.filter(item =>
   (item.value !== 'masque' || capabilities.value.has('inbounds.masque.v1')) && (item.value !== 'naive' || supportsNaiveQuickAdd.value) && item.cores.some(c => availableCores.value.includes(c.value))))
-const coreOptions = computed(() => compatibleCores(quickAdd.protocol, availableCores.value))
-const defaultCore = computed(() => preferredCore(quickAdd.protocol, Data().nodeCores, availableCores.value))
+const coreOptions = computed(() => compatibleCores(quickAdd.protocol, usableCores.value))
+const defaultCore = computed(() => preferredCore(quickAdd.protocol, Data().nodeCores, usableCores.value))
 const unavailableDefault = computed(() => Boolean(defaultCore.value) && preferredCore(quickAdd.protocol, Data().nodeCores) !== defaultCore.value)
 const shadowsocksMethods = [
   'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
@@ -336,7 +342,7 @@ watch(() => quickAdd.visible, (visible) => {
 })
 const toRemoteQrItems = (items: QuickAddCreatedItem[]) =>
   items.filter(item => item.link).map(item => ({ tag: item.tag, link: item.link! }))
-watch(availableCores, () => {
+watch([availableCores,xrayMissing], () => {
   if (!protocolOptions.value.some(item => item.value === quickAdd.protocol)) {
     quickAdd.protocol = protocolOptions.value[0]?.value || 'mixed'
   }
@@ -580,6 +586,10 @@ const deleteInbound = async () => {
 void loadAll()
 </script>
 
+<style scoped>
+.protocol-note { display:flex;gap:8px;align-items:flex-start;line-height:1.55;font-size:.84rem;color:var(--ui-secondary);padding:10px 12px;border-radius:9px;background:var(--ui-control)}
+.protocol-note .v-icon {color:var(--ui-link);margin-top:2px}
+</style>
 <style scoped>
 .remote-quick-dialog > :deep(.v-card-title) { justify-content: center; text-align: center; }
 .remote-header { display: grid; grid-template-columns: 44px minmax(208px, 1fr) minmax(0, auto); gap: 12px; align-items: center; margin-bottom: 18px; }

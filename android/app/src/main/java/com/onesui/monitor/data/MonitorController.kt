@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,7 +30,7 @@ enum class Screen { SERVERS, CLIENTS, PROXIES, DETAIL, CLIENT, PROXY_DETAIL, PRO
 /** The home tabs; Back on them leaves the app. */
 val HOME_SCREENS = setOf(Screen.SERVERS, Screen.CLIENTS, Screen.PROXIES)
 
-enum class DetailTab { OVERVIEW, NODES, SPEED }
+enum class DetailTab { OVERVIEW, NODES, PORTS, PING, SPEED, LIVE }
 
 /** What was last loaded from one panel. */
 data class PanelData(
@@ -83,7 +84,10 @@ data class SpeedState(
     val progress: SpeedProgress? = null,
     val host: String = "",
     val port: Int = 0,
+    val suite: SpeedSuite? = null,
+    val icmpPing: PingStats? = null,
     val tcpPing: PingStats? = null,
+    val reversePing: PingStats? = null,
     val udpPing: PingStats? = null,
     val tcpDown: ThroughputStats? = null,
     val tcpUp: ThroughputStats? = null,
@@ -102,7 +106,12 @@ enum class SpeedSuite(val label: String, val phases: List<SpeedPhase>) {
     LATENCY("延迟", listOf(SpeedPhase.TCP_PING, SpeedPhase.UDP_PING)),
     TCP("TCP 测速", listOf(SpeedPhase.TCP_PING, SpeedPhase.TCP_DOWNLOAD, SpeedPhase.TCP_UPLOAD)),
     UDP("UDP 测速", listOf(SpeedPhase.UDP_PING, SpeedPhase.UDP_DOWNLOAD, SpeedPhase.UDP_UPLOAD)),
-    ALL("全部", SpeedPhase.entries.toList()),
+    ALL("全部", SpeedPhase.entries.filterNot { it == SpeedPhase.REVERSE_PING }),
+    ICMP("ICMP Ping", emptyList()),
+    PHONE_PING("TCP Ping", listOf(SpeedPhase.TCP_PING)),
+    BOTH_PING("双向 Ping", listOf(SpeedPhase.TCP_PING, SpeedPhase.REVERSE_PING));
+
+    val phoneOnly get() = this == ICMP || this == PHONE_PING || this == BOTH_PING
 }
 
 data class ProxyEditState(
@@ -148,6 +157,10 @@ data class UiState(
     val nodePings: Map<Long, NodePing> = emptyMap(),
     val pingingNodes: Boolean = false,
     val speed: SpeedState = SpeedState(),
+    val ping: SpeedState = SpeedState(),
+    val pingHistory: List<PingRecord> = emptyList(),
+    val live: LiveState = LiveState(),
+    val previousLive: LiveState? = null,
     val proxyPanelId: String? = null,
     val proxyId: Long? = null,
     val proxyRange: Long = 86_400,
@@ -164,6 +177,7 @@ data class UiState(
     val clientExit: ClientExit? = null,
     val update: UpdateState = UpdateState(),
 ) {
+    val testing: Boolean get() = speed.running || ping.running || live.running
     val allPanels: Boolean get() = panelId == ALL_PANELS
     val panel: Panel? get() = panels.firstOrNull { it.id == panelId }
     val scopedPanels: List<Panel> get() = if (allPanels) panels else panels.filter { it.id == panelId }
@@ -233,6 +247,8 @@ class MonitorController(
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var poller: Job? = null
     private var speedJob: Job? = null
+    // A quick sequence of TCP pings must not consume all four server sessions.
+    private var pingSession: SpeedtestTarget? = null
     private var foreground = false
 
     init {
@@ -368,7 +384,8 @@ class MonitorController(
         runCatching { client.server(serverId) }
             .onSuccess { server -> _state.update { if (it.detailKey == key) it.copy(detail = server, detailError = null) else it } }
             .onFailure { e -> _state.update { if (it.detailKey == key) it.copy(detailError = message(e)) else it } }
-        if (current.detailTab == DetailTab.NODES) loadNodes(client, serverId, key)
+        if ((current.detailTab == DetailTab.NODES || current.detailTab == DetailTab.PORTS) &&
+            current.features(panel.id).nodes) loadNodes(client, serverId, key)
     }
 
     private suspend fun loadNodes(client: MonitorApi, serverId: Long, key: String) {
@@ -397,8 +414,12 @@ class MonitorController(
         maybeCheckUpdates()
     }
 
-    fun openServer(item: PanelServer) {
-        val key = "${item.panel.id}:${if (item.server.local) "local" else item.server.id}"
+    fun openServer(item: PanelServer, tab: DetailTab = DetailTab.OVERVIEW) {
+        val key = item.key
+        if (_state.value.speed.serverKey != key) {
+            pingSession = null
+            stopSpeedTest()
+        }
         _state.update {
             it.copy(
                 screen = Screen.DETAIL,
@@ -407,11 +428,16 @@ class MonitorController(
                 detailLocal = item.server.local,
                 detail = item.server,
                 detailError = null,
-                detailTab = DetailTab.OVERVIEW,
+                detailTab = tab,
                 nodes = null,
                 nodesError = null,
                 nodePings = emptyMap(),
+                pingingNodes = false,
                 speed = if (it.speed.serverKey == key) it.speed else SpeedState(serverKey = key),
+                ping = if (it.ping.serverKey == key) it.ping else SpeedState(serverKey = key),
+                pingHistory = if (it.detailKey == key) it.pingHistory else emptyList(),
+                live = if (it.detailKey == key) it.live else LiveState(),
+                previousLive = if (it.detailKey == key) it.previousLive else null,
             )
         }
         restartPolling()
@@ -419,7 +445,7 @@ class MonitorController(
 
     fun selectDetailTab(tab: DetailTab) {
         _state.update { it.copy(detailTab = tab) }
-        if (tab == DetailTab.NODES) restartPolling()
+        if (tab == DetailTab.NODES || tab == DetailTab.PORTS) restartPolling()
     }
 
     fun navigate(screen: Screen) {
@@ -430,6 +456,10 @@ class MonitorController(
     /** Back from any screen; returns false when the app should close. */
     fun back(): Boolean {
         val current = _state.value
+        if (current.screen == Screen.DETAIL) {
+            pingSession = null
+            stopSpeedTest()
+        }
         val target = when (current.screen) {
             in HOME_SCREENS -> return false
             Screen.BIND -> if (current.panels.isEmpty()) return false else current.home
@@ -524,6 +554,7 @@ class MonitorController(
     fun pingNodes() {
         val current = _state.value
         val nodes = current.nodes ?: return
+        if (current.testing || current.pingingNodes) return
         val host = serverAddress(current) ?: run {
             _state.update { it.copy(nodesError = "不知道这台服务器的公网地址，请在面板里给它填写公网地址") }
             return
@@ -554,7 +585,7 @@ class MonitorController(
 
     /** Tests from the phone ([relay] null) or from another server of the same panel. */
     fun setSpeedSource(relay: Server?) {
-        if (_state.value.speed.running) return
+        if (_state.value.testing) return
         _state.update { state ->
             state.copy(speed = SpeedState(serverKey = state.detailKey, relayId = relay?.let { if (it.local) 0L else it.id }, relayName = relay?.name.orEmpty()))
         }
@@ -566,18 +597,35 @@ class MonitorController(
         val serverId = if (current.detailLocal) 0L else current.detailId ?: return
         val key = current.detailKey
         val settings = current.settings
-        current.speed.relayId?.let { relayId ->
+        if (current.screen != Screen.DETAIL || !current.features(panel.id).speedtest || current.testing) return
+        if (!suite.phoneOnly) current.speed.relayId?.let { relayId ->
             startRelaySpeedTest(panel, serverId, relayId, suite)
             return
         }
         speedJob?.cancel()
         _state.update { state ->
-            val cleared = suite.phases.fold(state.speed) { speed, phase -> clearPhase(speed, phase) }
-            state.copy(speed = cleared.copy(serverKey = key, running = true, progress = null, error = null))
+            if (suite.phoneOnly) {
+                state.copy(ping = SpeedState(serverKey = key, suite = suite, running = true))
+            } else {
+                val cleared = suite.phases.fold(state.speed, ::clearPhase)
+                state.copy(speed = cleared.copy(serverKey = key, running = true, progress = null, error = null, host = "", port = 0))
+            }
         }
         speedJob = scope.launch {
             try {
-                val target = clientFor(panel).startSpeedtest(serverId)
+                if (suite == SpeedSuite.ICMP) {
+                    val host = serverAddress(current)?.takeIf { it.isNotBlank() }
+                        ?: throw SpeedTestError("请先在面板中填写这台服务器的公网地址")
+                    updateSpeed(key) { it.copy(host = host) }
+                    val result = SpeedTester.icmpPing(host)
+                    updateSpeed(key) { it.copy(icmpPing = result) }
+                    return@launch
+                }
+                val previous = pingSession
+                pingSession = null // Failed and cancelled tests must obtain a fresh session.
+                val now = System.currentTimeMillis() / 1000
+                val target = previous?.takeIf { suite.phoneOnly && it.expiresAt in (now + 20)..(now + 120) }
+                    ?: clientFor(panel).startSpeedtest(serverId)
                 val preferred = if (current.detailLocal) listOfNotNull(serverAddress(current)) else emptyList()
                 val tester = SpeedTester.connect(target, preferred)
                 updateSpeed(key) { it.copy(host = tester.host, port = tester.port) }
@@ -587,6 +635,10 @@ class MonitorController(
                     try {
                         when (phase) {
                             SpeedPhase.TCP_PING -> tester.tcpPing(10, progress).let { r -> updateSpeed(key) { it.copy(tcpPing = r) } }
+                            SpeedPhase.REVERSE_PING -> {
+                                if (target.reversePing == false) throw SpeedTestError("目标服务器不支持反向 Ping，请升级测速服务。")
+                                tester.reversePing(progress).let { r -> updateSpeed(key) { it.copy(reversePing = r) } }
+                            }
                             SpeedPhase.UDP_PING -> tester.udpPing(20, progress).let { r -> updateSpeed(key) { it.copy(udpPing = r) } }
                             SpeedPhase.TCP_DOWNLOAD -> tester.tcpDownload(settings.speedSeconds, settings.speedStreams, progress)
                                 .let { r -> updateSpeed(key) { it.copy(tcpDown = r) } }
@@ -600,15 +652,29 @@ class MonitorController(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        ensureActive()
                         // One blocked direction (often UDP) should not hide the others.
                         updateSpeed(key) { it.copy(errors = it.errors + (phase to message(e))) }
                     }
                 }
+                val result = _state.value
+                if (isActive && suite.phoneOnly && result.screen == Screen.DETAIL && result.detailKey == key && result.ping.tcpPing != null) {
+                    pingSession = target
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 updateSpeed(key) { it.copy(error = message(e)) }
             } finally {
+                if (suite.phoneOnly && isActive) {
+                    val now = System.currentTimeMillis() / 1000
+                    _state.update {
+                        val result = it.ping
+                        if (result.serverKey != key || result.icmpPing == null && result.tcpPing == null) it
+                        else it.copy(pingHistory = (listOf(PingRecord(now, suite, result.icmpPing ?: result.tcpPing!!, result.reversePing)) + it.pingHistory).take(10))
+                    }
+                }
                 updateSpeed(key) { it.copy(running = false, progress = null) }
             }
         }
@@ -624,7 +690,7 @@ class MonitorController(
         val port = _state.value.features(panel.id).speedtestPort
         speedJob?.cancel()
         _state.update { state ->
-            val cleared = suite.phases.fold(state.speed) { speed, phase -> clearPhase(speed, phase) }
+            val cleared = suite.phases.fold(state.speed, ::clearPhase)
             state.copy(speed = cleared.copy(serverKey = key, running = true, progress = null, error = null, host = "", port = port))
         }
         speedJob = scope.launch {
@@ -662,6 +728,7 @@ class MonitorController(
                 continue
             }
             next = when (phase) {
+                SpeedPhase.REVERSE_PING -> continue // Never a server-to-server job.
                 SpeedPhase.TCP_PING -> next.copy(tcpPing = result.ping)
                 SpeedPhase.UDP_PING -> next.copy(udpPing = result.ping)
                 SpeedPhase.TCP_DOWNLOAD -> next.copy(tcpDown = result.throughput)
@@ -674,12 +741,51 @@ class MonitorController(
         next
     }
 
+    fun startLiveUpload(plan: LivePlan) {
+        val current = _state.value
+        val panel = current.detailPanel ?: return
+        val id = if (current.detailLocal) 0L else current.detailId ?: return
+        if (current.screen != Screen.DETAIL || current.testing || current.pingingNodes || !current.features(panel.id).speedtest) return
+        val key = current.detailKey
+        val test = LiveState(plan, startedAt = System.currentTimeMillis() / 1000, running = true)
+        _state.update { it.copy(live = test, previousLive = if (it.live.complete) it.live else it.previousLive) }
+        fun record(change: (LiveState) -> LiveState) {
+            _state.update { if (it.detailKey == key && it.live.running) it.copy(live = change(it.live)) else it }
+        }
+        speedJob = scope.launch {
+            try {
+                val target = clientFor(panel).startSpeedtest(id)
+                if (!target.liveUpload) throw SpeedTestError("主控或目标服务未提供直播体检。请升级到 1.8.9 或更高版本，仍可使用普通测速。")
+                val hosts = if (current.detailLocal) listOfNotNull(serverAddress(current)) else emptyList()
+                val tester = SpeedTester.connect(target, hosts)
+                repeat(plan.rounds) { round ->
+                    if (round > 0) delay(1000)
+                    ensureActive()
+                    tester.liveUpload(plan) { mbps -> record { it.copy(samples = it.samples + mbps) } }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                record { it.copy(error = message(e).ifBlank { "测量中断，请检查网络后重试" }) }
+            } finally {
+                val cancelled = !isActive
+                record { it.copy(running = false, stopped = cancelled) }
+            }
+        }
+    }
+
+    fun clearPingHistory() {
+        _state.update { it.copy(pingHistory = emptyList()) }
+    }
+
     fun stopSpeedTest() {
         speedJob?.cancel()
     }
 
     private fun clearPhase(speed: SpeedState, phase: SpeedPhase): SpeedState = when (phase) {
         SpeedPhase.TCP_PING -> speed.copy(tcpPing = null)
+        SpeedPhase.REVERSE_PING -> speed.copy(reversePing = null)
         SpeedPhase.UDP_PING -> speed.copy(udpPing = null)
         SpeedPhase.TCP_DOWNLOAD -> speed.copy(tcpDown = null)
         SpeedPhase.TCP_UPLOAD -> speed.copy(tcpUp = null)
@@ -688,7 +794,14 @@ class MonitorController(
     }.let { it.copy(errors = it.errors - phase) }
 
     private fun updateSpeed(key: String, transform: (SpeedState) -> SpeedState) {
-        _state.update { if (it.speed.serverKey == key) it.copy(speed = transform(it.speed)) else it }
+        // Only one test runs at a time. Keep results and relay selection on their own tab.
+        _state.update {
+            when {
+                it.ping.running && it.ping.serverKey == key -> it.copy(ping = transform(it.ping))
+                it.speed.running && it.speed.serverKey == key -> it.copy(speed = transform(it.speed))
+                else -> it
+            }
+        }
     }
 
     // Proxy monitors
@@ -1005,6 +1118,7 @@ class MonitorController(
         fun message(e: Throwable): String = when (e) {
             is MonitorError -> e.message.orEmpty()
             is SpeedTestError -> e.message.orEmpty()
+            is java.io.EOFException -> "连接已提前关闭，请检查网络并重试"
             is java.net.UnknownHostException -> "找不到这个地址，请检查面板地址"
             is java.net.SocketTimeoutException -> "连接超时，请检查网络或端口"
             is java.net.ConnectException -> "连接被拒绝，请检查地址和端口"

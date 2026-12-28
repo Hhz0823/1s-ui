@@ -12,7 +12,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -56,6 +55,7 @@ var remoteQuickAddClientProtocols = map[string]bool{
 }
 
 type RemoteQuickAddRequest struct {
+	Cloudflare                 *CFOrigin         `json:"cloudflare,omitempty"`
 	IncludeLinks               bool              `json:"include_links,omitempty"`
 	CoreType                   string            `json:"core_type"`
 	Protocol                   string            `json:"protocol"`
@@ -151,15 +151,16 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 				request.FallbackCore()
 			}
 		case model.CoreTypeXray:
-			if config.IsXrayDisabled() {
-				request.FallbackCore()
-			} else if _, err := agent.XrayVersion(); err != nil {
+			if panelXrayVersion() == "" || slices.Contains(missingXrayProtocols(), strings.ToLower(strings.TrimSpace(request.Protocol))) {
 				request.FallbackCore()
 			}
 		}
 	}
 	if err := validateRemoteQuickAddRequest(&request); err != nil {
 		return nil, err
+	}
+	if request.Cloudflare != nil {
+		request.PublicHost = request.Cloudflare.Domain
 	}
 	publicHost, err := normalizeAgentPublicHost(request.PublicHost)
 	if err != nil {
@@ -193,8 +194,11 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 		if config.IsXrayDisabled() {
 			return nil, common.NewError("Xray-core is disabled on this server; use sing-box")
 		}
-		if _, err := agent.XrayVersion(); err != nil {
+		if panelXrayVersion() == "" {
 			return nil, common.NewError("Xray-core is not installed on this server; install it under Settings first")
+		}
+		if slices.Contains(missingXrayProtocols(), request.Protocol) {
+			return nil, common.NewErrorf("installed Xray-core cannot load %s; update Xray-core or select a compatible core", request.Protocol)
 		}
 	}
 
@@ -209,6 +213,20 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 	ports, tags, err := allocateRemoteQuickAdd(items, request.Port, request.Count, request.Tag, request.Protocol)
 	if err != nil {
 		return nil, err
+	}
+	if origin := request.Cloudflare; origin != nil {
+		if ports[0] != request.Port {
+			return nil, errors.New("the selected Cloudflare origin port is in use")
+		}
+		entries, err := CloudflareEntries()
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range entries {
+			if e.ListenPort == request.Port || (e.Port == origin.Port && strings.EqualFold(strings.TrimSuffix(e.Domain, "."), origin.Domain)) {
+				return nil, errors.New("Cloudflare public address or local port is already assigned")
+			}
+		}
 	}
 	if request.HopPorts > 0 {
 		used := quickAddUsedPorts(items)
@@ -241,7 +259,7 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 
 	revision := request.ExpectedRevision
 	tlsID := uint(0)
-	if remoteQuickAddTLSProtocols[request.Protocol] {
+	if request.Cloudflare == nil && remoteQuickAddTLSProtocols[request.Protocol] {
 		switch {
 		case request.Protocol == "naive" && request.NaiveTLSID > 0:
 			tlsID = request.NaiveTLSID
@@ -445,6 +463,12 @@ func validateRemoteQuickAddRequest(request *RemoteQuickAddRequest) error {
 			return err
 		}
 	}
+	if request.Cloudflare != nil {
+		if request.Count != 1 || len(request.Advanced) != 0 || request.VlessVariant != "" || request.CDNDomain != "" || request.CDNPort != 0 || request.RealityServer != "" {
+			return errors.New("a Cloudflare origin needs one dedicated listener without overlapping transport overrides")
+		}
+		return request.Cloudflare.normalize(request.Protocol, request.Port)
+	}
 	if request.Protocol == "vless" {
 		if err := normalizeQuickAddVlessVariant(request); err != nil {
 			return err
@@ -642,6 +666,10 @@ func buildRemoteQuickAddInbound(request RemoteQuickAddRequest, tag string, port 
 		"id": 0, "core_type": request.CoreType, "type": request.Protocol,
 		"tag": tag, "listen": quickAddListenAddress(publicHost), "listen_port": port, "tls_id": tlsID,
 		"addrs": []interface{}{}, "out_json": map[string]interface{}{},
+	}
+	if request.Cloudflare != nil {
+		request.Cloudflare.configure(inbound)
+		return inbound, nil
 	}
 	isXray := request.CoreType == model.CoreTypeXray
 	switch request.Protocol {

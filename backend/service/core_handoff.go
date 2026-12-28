@@ -29,11 +29,18 @@ type inboundHandoffPlan struct {
 	newSingBoxCfg []byte
 }
 
-func dbHasXrayInbounds(db *gorm.DB) (bool, error) {
+func dbNeedsXray(db *gorm.DB) (bool, error) {
 	var count int64
 	err := db.Model(model.Inbound{}).
 		Where("core_type = ?", model.CoreTypeXray).
 		Count(&count).Error
+	if err == nil && count == 0 {
+		err = db.Model(&model.Outbound{}).Where("type = ?", "xray").Count(&count).Error
+	}
+	if err == nil && count == 0 && sharedXrayExits() {
+		exits, err := clientXrayExits(db)
+		return len(exits) > 0, err
+	}
 	return count > 0, err
 }
 
@@ -177,7 +184,7 @@ func (s *ConfigService) executeInboundHandoff(tx *gorm.DB, plan *inboundHandoffP
 		if err = s.validateXrayConfig(tx); err != nil {
 			return nil, false, false, err
 		}
-		hasNewXray, countErr := dbHasXrayInbounds(tx)
+		hasNewXray, countErr := dbNeedsXray(tx)
 		if countErr != nil {
 			return nil, false, false, countErr
 		}
@@ -200,6 +207,25 @@ func (s *ConfigService) executeInboundHandoff(tx *gorm.DB, plan *inboundHandoffP
 					return nil, false, false, err
 				}
 			}
+		}
+	}
+
+	// An offline edit can be staged, but a live migration must not silently
+	// remove a working listener when its destination is intentionally stopped.
+	if oldCore == model.CoreTypeSingBox && singBoxRunning && newCore == model.CoreTypeXray && !applyXray {
+		return nil, false, false, errors.New("start Xray before migrating a live sing-box listener")
+	}
+	if oldCore == model.CoreTypeXray && xrayRunning && newCore == model.CoreTypeSingBox && !singBoxRunning {
+		return nil, false, false, errors.New("start sing-box before migrating a live Xray listener")
+	}
+
+	if plan.hadOld && oldCore != newCore && newCore == model.CoreTypeSingBox {
+		candidate, buildErr := s.GetConfigWithDB("", tx)
+		if buildErr != nil {
+			return nil, false, false, buildErr
+		}
+		if err = core.ValidateConfig(*candidate); err != nil {
+			return nil, false, false, err
 		}
 	}
 

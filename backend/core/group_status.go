@@ -18,12 +18,14 @@ type OutboundDelay struct {
 // OutboundGroupStatus describes a running selector/urltest group.
 type OutboundGroupStatus struct {
 	Now     string
+	TCP     string
+	UDP     string
 	Members []string
 	Delays  map[string]OutboundDelay
 }
 
 func (c *Core) runningGroup(tag string) (adapter.OutboundGroup, error) {
-	if c == nil || !c.isRunning || outbound_manager == nil {
+	if c == nil || !c.IsRunning() || outbound_manager == nil {
 		return nil, errors.New("sing-box is not running")
 	}
 	outbound, found := outbound_manager.Outbound(tag)
@@ -53,7 +55,17 @@ func (c *Core) GroupStatus(tag string) (*OutboundGroupStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	status := &OutboundGroupStatus{Now: selectedGroupTag(group), Members: group.All(), Delays: map[string]OutboundDelay{}}
+	status := &OutboundGroupStatus{Members: group.All(), Delays: map[string]OutboundDelay{}}
+	if tcp := group.Selected(N.NetworkTCP); tcp != nil {
+		status.TCP = tcp.Tag()
+	}
+	if udp := group.Selected(N.NetworkUDP); udp != nil {
+		status.UDP = udp.Tag()
+	}
+	status.Now = status.TCP
+	if status.Now == "" {
+		status.Now = status.UDP
+	}
 	for _, member := range status.Members {
 		if history := c.urlHistory.LoadURLTestHistory(member); history != nil {
 			status.Delays[member] = OutboundDelay{Delay: history.Delay, Time: history.Time}
@@ -141,7 +153,7 @@ func ValidateEndpointJSON(raw []byte) error {
 
 // HasInbound reports whether the running core serves an inbound with tag.
 func (c *Core) HasInbound(tag string) bool {
-	if c == nil || !c.isRunning || inbound_manager == nil {
+	if c == nil || !c.IsRunning() || inbound_manager == nil {
 		return false
 	}
 	_, found := inbound_manager.Get(tag)
@@ -151,7 +163,7 @@ func (c *Core) HasInbound(tag string) bool {
 // HasOutbound reports whether the running core has an outbound or endpoint
 // with tag, i.e. whether it can be measured.
 func (c *Core) HasOutbound(tag string) bool {
-	if c == nil || !c.isRunning {
+	if c == nil || !c.IsRunning() {
 		return false
 	}
 	_, err := checkDialer(tag)

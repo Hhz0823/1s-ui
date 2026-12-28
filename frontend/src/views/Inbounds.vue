@@ -65,7 +65,7 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
-  <v-dialog v-model="quickAdd.visible" transition="dialog-bottom-transition" width="min(560px, calc(100vw - 24px))" scrollable>
+  <v-dialog v-model="quickAdd.visible" transition="dialog-bottom-transition" width="min(680px, calc(100vw - 24px))" scrollable>
     <v-card class="rounded-lg">
       <v-card-title class="justify-center text-center">{{ $t('pages.quickAddNode') }}</v-card-title>
       <v-divider></v-divider>
@@ -94,6 +94,9 @@
           </v-col>
           <v-col cols="12" sm="6">
             <v-select v-model="quickAdd.core_type" :label="$t('nodeCore.core')" :items="coreOptions" :disabled="coreOptions.length < 2" hide-details />
+          </v-col>
+          <v-col cols="12" class="py-0">
+            <div class="protocol-note"><v-icon icon="mdi-information-outline" size="17"/><span>{{ $t('networkCenter.protocols.'+quickAdd.protocol) }}</span></div>
           </v-col>
           <v-col v-if="unavailableDefault" cols="12">
             <v-alert type="warning" variant="tonal" density="compact">{{ $t('nodeCore.fallback') }}</v-alert>
@@ -194,6 +197,9 @@
   </v-dialog>
   <InboundVue 
     v-model="modal.visible"
+    :initial-type="modal.initialType"
+    :legacy-masque="xrayMissing.includes('masque')"
+    :xray-missing="xrayMissing"
     :visible="modal.visible"
     :open-settings="openSettings"
     :id="modal.id"
@@ -218,22 +224,26 @@
   <AutoVless v-if="autoExit !== null && Data().controllerMode.can_control" :exit="autoExit" :batch="batchImport" @close="autoExit=null; batchImport=false" @saved="loadBindings" />
   <ListToolbar v-model="inboundQuery" class="resource-tools inbounds-tools" :search-label="$t('inboundList.search')">
     <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
-    <v-btn v-if="Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-playlist-plus" @click="batchImport=true; autoExit=0">{{ $t('topo.batchTitle') }}</v-btn>
+    <v-btn variant="outlined" prepend-icon="mdi-lightning-bolt" @click="openQuickAdd">{{ $t('flow.quick') }}</v-btn>
+    <v-btn v-if="Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-playlist-plus" @click="batchImport=true; autoExit=0">{{ $t('flow.batch') }}</v-btn>
     <v-menu>
       <template #activator="{ props }">
         <v-btn v-bind="props" variant="outlined" append-icon="mdi-chevron-down">{{ $t('ops.more') }}</v-btn>
       </template>
       <v-list density="compact">
         <v-list-item v-if="Data().controllerMode.can_control" prepend-icon="mdi-lan-connect" :title="$t('topo.autoVless')" @click="autoExit=0" />
-        <v-list-item prepend-icon="mdi-lightning-bolt" :title="$t('pages.quickAddNode')" @click="openQuickAdd" />
         <v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('pages.relay')" @click="relayModal.visible = true" />
+        <v-list-item prepend-icon="mdi-chip" :title="$t('networkCenter.cores')" to="/network-center?tab=cores"/>
+        <v-list-item prepend-icon="mdi-cloud-outline" :title="$t('networkCenter.cloudflare')" to="/network-center?tab=cloudflare&amp;entry=new" />
         <v-list-item v-if="!isOpenWrtLite" prepend-icon="mdi-stethoscope" :title="$t('xray.selfCheck')" @click="openXrayCheck" />
       </v-list>
     </v-menu>
   </ListToolbar>
+  <FlowFilters v-model="entryFilter" :items="entryFilters"/>
   <v-data-table
     class="list-table resource-table inbounds-table"
     :headers="inboundHeaders"
+    :hide-default-footer="!filteredInbounds.length"
     :items="filteredInbounds"
     item-value="tag"
     v-model:items-per-page="itemsPerPage"
@@ -244,9 +254,9 @@
     :no-data-text="inboundQuery ? $t('inboundList.noMatch') : $t('noData')"
     hover
   >
-    <template v-if="(inboundQuery || '').trim()" #no-data>
-      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
-      <v-btn variant="text" size="small" @click="inboundQuery = ''">{{ $t('panelUX.clear') }}</v-btn>
+    <template #no-data>
+      <ListEmpty kind="entry" icon="mdi-login" action="flow.quick" :filtered="!!(entryFilter || (inboundQuery || '').trim())"
+        @clear="inboundQuery = '';entryFilter=''" @create="openQuickAdd"/>
     </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
@@ -256,23 +266,29 @@
       </div>
     </template>
     <template #item.type="{ item }">
-      <v-chip size="small" label variant="tonal" :color="item.core_type === 'xray' ? 'info' : 'primary'" class="me-2">{{ item.core_type || 'sing-box' }}</v-chip>
+      <v-chip size="small" label variant="tonal" :color="item.core_type === 'xray' ? 'info' : 'primary'" class="me-2">{{ item.core_type==='xray'?'Xray':item.core_type || 'sing-box' }}</v-chip>
       <span>{{ item.type }}</span>
+      <span v-if="item.tls_id>0 || item.cloudflare" class="list-sub ms-1 text-success" :title="$t('flow.withTLS')">
+        <v-icon icon="mdi-lock-outline" size="14"/>{{item.cloudflare?'CF · TLS':'TLS'}}
+      </span>
+      <router-link v-if="item.cloudflare" class="list-sub d-block" :to="{path:'/network-center',query:{tab:'cloudflare',entry:String(item.id)}}"><v-icon icon="mdi-cloud-outline" size="15"/> {{item.cloudflare.domain}}</router-link>
       <v-chip v-if="item.cdn?.domain" size="small" label variant="tonal" color="warning" class="ms-2" prepend-icon="mdi-cloud-download-outline" :title="$t('quickAdd.cdnDownlink')">{{ item.cdn.domain }}:{{ item.cdn.port }}</v-chip>
     </template>
     <template #item.listen="{ item }">
       <bdi dir="ltr" class="list-mono listen-value">{{ listenAddress(item) }}</bdi>
     </template>
-    <template #item.tls_id="{ item }">
-      <v-chip size="small" label variant="tonal" :color="item.tls_id > 0 ? 'success' : undefined">{{ item.tls_id > 0 ? $t('enable') : $t('disable') }}</v-chip>
+    <template #item.flow="{ item }">
+      <FlowLinks :id="item.id" :tag="item.tag" entry
+        :sing="(item.core_type||'sing-box')==='sing-box'?entryLinks.get(item.tag)||[]:undefined"
+        :xray="item.core_type==='xray' && Data().routing && !Data().controllerMode.singbox_only?xrayLinks.get(item.tag)||[]:undefined"/>
     </template>
     <template #item.users="{ item }">
       <span :title="item.users?.length ? item.users.join('\n') : undefined">{{ item.users?.length ?? '-' }}</span>
     </template>
     <template #item.online="{ item }">
       <span class="list-status" :class="{ 'list-status--on': onlineTags.has(item.tag) }">{{ onlineTags.has(item.tag) ? $t('online') : $t('list.idle') }}</span>
+      <div class="list-sub"><router-link class="check-stamp" :to="checksLink(item.id)" :aria-label="$t('review.lastProbe') + ' · ' + item.tag"><v-icon icon="mdi-pulse" size="13"/> {{ lastCheck(item.id)==='—'?$t('flow.probeLink'):lastCheck(item.id) }}</router-link></div>
     </template>
-    <template #item.probe="{ item }"><router-link class="check-stamp" :to="checksLink(item.id)" :aria-label="$t('review.lastProbe') + ' · ' + item.tag">{{ lastCheck(item.id) }}</router-link></template>
     <template #item.actions="{ item }">
       <div class="list-ops">
         <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
@@ -293,6 +309,10 @@
 </template>
 
 <script lang="ts" setup>
+import FlowLinks from '@/components/routing/FlowLinks.vue'
+import FlowFilters from '@/components/routing/FlowFilters.vue'
+import {ruleLinks} from '@/utils/routing'
+import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import {onMounted} from 'vue'
@@ -307,7 +327,7 @@ import InboundVue from '@/layouts/modals/Inbound.vue'
 import Stats from '@/layouts/modals/Stats.vue'
 import { Config } from '@/types/config'
 import { computed, ref, watch } from 'vue'
-import { useStackedList } from '@/utils/listTable'
+import { useListFocus, useStackedList } from '@/utils/listTable'
 import { CoreTypes, createInbound, Inbound } from '@/types/inbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import { i18n } from '@/locales'
@@ -315,7 +335,7 @@ import { push } from 'notivue'
 import RelayPool from '@/layouts/modals/RelayPool.vue'
 import { fetchBackendObject } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
-import { quickProtocols, compatibleCores, preferredCore, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
+import { protocolCores, quickProtocols, manualProtocols, compatibleCores, preferredCore, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
 import { useInboundChecks } from '@/utils/inboundChecks'
 import Hy2Transport from '@/components/Hy2Transport.vue'
 import { hyDraft, hyPayload } from '@/utils/quickAddDraft'
@@ -350,6 +370,8 @@ const savedPageSize = Number(localStorage.getItem('inboundsPageSize'))
 const itemsPerPage = ref([...pageSizeOptions, -1].includes(savedPageSize) ? savedPageSize : 20)
 const currentPage = ref(1)
 const inboundQuery = ref('')
+const entryFilter=ref('')
+const focused = useListFocus(inboundQuery,()=>{entryFilter.value=''})
 const stackedList = useStackedList()
 const pageSizeItems = computed(() => [
   ...pageSizeOptions.map(value => ({ value, title: String(value) })),
@@ -360,39 +382,54 @@ const inboundHeaders = computed(() => [
   { title: i18n.global.t('objects.tag'), key: 'tag' },
   { title: i18n.global.t('list.protocol'), key: 'type' },
   { title: i18n.global.t('list.listen'), key: 'listen', sortable: false },
-  { title: 'TLS', key: 'tls_id' },
-  { title: i18n.global.t('pages.clients'), key: 'users', sortable: false },
+  { title: i18n.global.t('flow.users'), key: 'users', sortable: false },
   { title: i18n.global.t('list.status'), key: 'online', sortable: false },
-  { title: i18n.global.t('review.lastProbe'), key: 'probe', sortable: false },
+  { title: i18n.global.t('flow.rule'), key: 'flow', sortable: false },
   { title: i18n.global.t('list.actions'), key: 'actions', sortable: false },
 ])
 const listenAddress = (item: any) => {
   const host = String(item.listen || '')
   const port = item.listen_port ?? ''
-  return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
+  const range = item.hop_ports>1 ? '–'+(Number(port)+item.hop_ports-1) : ''
+  return (host.includes(':') ? '['+host+']' : host)+':'+port+range
 }
 
+const entryLinks=computed(()=>ruleLinks(Data().config.route?.rules||[],'inbound'))
+const xrayLinks=computed(()=>ruleLinks(Data().routing?.xray||[],'inbound'))
+const matchesEntry=(item:any,key:string)=>{
+  switch(key) {
+    case '':return true
+    case 'online':return onlineTags.value.has(item.tag)
+    case 'linked':return entryLinks.value.has(item.tag)||xrayLinks.value.has(item.tag)||!!bindings.value[item.id]
+    case 'tls':return item.tls_id>0 || !!item.cloudflare
+    default:return (item.core_type || 'sing-box')===key
+  }
+}
+const entryFilters=computed(()=>{
+  const t=i18n.global.t
+  const cores=[...new Set(inbounds.value.map(i=>i.core_type || 'sing-box'))]
+  return [['',t('flow.all')],...cores.map(c=>[c,c==='xray'?'Xray':c]),['online',t('flow.online')],['tls','TLS'],['linked',t('flow.linked')]]
+    .map(([key,title])=>({key,title,count:inbounds.value.filter(e=>matchesEntry(e,key)).length}))
+})
 const filteredInbounds = computed<any[]>(() => {
+  if (focused.value) return inbounds.value.filter(row=>row.id === focused.value)
   const query = (inboundQuery.value || '').trim().toLocaleLowerCase()
-  if (!query) return inbounds.value
-  return inbounds.value.filter((item: any) => [
-    item.tag,
-    item.core_type || 'sing-box',
-    item.type,
-    item.listen,
-    item.listen_port,
-  ].some((value) => String(value ?? '').toLocaleLowerCase().includes(query)))
+  const port=Number(query)
+  return inbounds.value.filter((item: any) => matchesEntry(item,entryFilter.value) && (!query ||
+    (item.hop_ports>1 && Number.isInteger(port) && port>=item.listen_port && port<Number(item.listen_port)+item.hop_ports) ||
+    [item.tag,item.core_type || 'sing-box',item.type,listenAddress(item),item.cloudflare?.domain,item.cdn?.domain,
+      bindings.value[item.id],...(item.users??[])].some(value=>String(value??'').toLocaleLowerCase().includes(query))))
 })
 
-watch(inboundQuery, () => {
-  currentPage.value = 1
-})
+watch(entryFilter,k=>{ if(k && focused.value) inboundQuery.value='' })
+watch([inboundQuery,entryFilter], () => {currentPage.value=1})
 watch(itemsPerPage, (value) => {
   localStorage.setItem('inboundsPageSize', String(value))
   currentPage.value = 1
 })
 
 const modal = ref({
+  initialType: '',
   visible: false,
   id: 0,
 })
@@ -407,10 +444,15 @@ const deleteDialog = ref({
 })
 
 const openSettings = ref(false)
-const showModal = async (id: number, settings=false) => {
+const showModal = async (id: number, settings=false, initialType='') => {
   if (!id && Data().revision === null) await Data().loadData()
   await loadLocalCores()
+  if (initialType && !manualProtocols.some(p=>p.value===initialType && availableCores.value.includes(p.core))) {
+    push.error({message:i18n.global.t('networkCenter.unavailable')})
+    return
+  }
   openSettings.value=settings
+  modal.value.initialType = initialType
   modal.value.id = id
   modal.value.visible = true
 }
@@ -463,6 +505,7 @@ const loadLocalCores = async () => {
   if (isOpenWrtLite) return
   try {
     const { xry, hy2 } = await fetchBackendObject<any>('api/status?r=xry')
+    xrayMissing.value=xry?.missing_protocols??[]
     availableCores.value = [
       CoreTypes.SingBox,
       ...(!xry?.disabled && xry?.binary_available ? [CoreTypes.Xray] : []),
@@ -473,12 +516,14 @@ const loadLocalCores = async () => {
     availableCores.value = [CoreTypes.SingBox]
   }
 }
-const protocolOptions = computed(() => quickProtocols.filter(item => item.cores.some(c => availableCores.value.includes(c.value))))
-const coreOptions = computed(() => compatibleCores(quickAdd.value.protocol, availableCores.value))
-const defaultCore = computed(() => preferredCore(quickAdd.value.protocol, Data().nodeCores, availableCores.value))
+const xrayMissing=ref<string[]>([])
+const usableCores=computed(()=>protocolCores(availableCores.value,xrayMissing.value,quickAdd.value.protocol))
+const protocolOptions = computed(() => quickProtocols.filter(item => item.cores.some(c => protocolCores(availableCores.value,xrayMissing.value,item.value).includes(c.value))))
+const coreOptions = computed(() => compatibleCores(quickAdd.value.protocol, usableCores.value))
+const defaultCore = computed(() => preferredCore(quickAdd.value.protocol, Data().nodeCores, usableCores.value))
 const unavailableDefault = computed(() => Boolean(defaultCore.value) && preferredCore(quickAdd.value.protocol, Data().nodeCores) !== defaultCore.value)
 const clearQuickDrafts = useQuickAddDraft(() => quickAdd.value)
-watch(availableCores, () => {
+watch([availableCores,xrayMissing], () => {
   if (!protocolOptions.value.some(item => item.value === quickAdd.value.protocol)) {
     quickAdd.value.protocol = protocolOptions.value[0]?.value || 'mixed'
   }
@@ -647,21 +692,25 @@ async function loadBindings() {
     bindings.value = wan.settings.enabled ? Object.fromEntries((wan.settings.landings ?? []).map(b => [b.inbound_id,names.get(b.outbound_id) || '—'])) : {}
   } catch { bindings.value = {} }
 }
-onMounted(()=>{
-  void loadBindings()
-  if (quickRoute.query.create==='hy2' && !isOpenWrtLite) {
-    quickAdd.value.protocol='hysteria2'
-    openQuickAdd()
-    const {create,...query}=quickRoute.query
-    void router.replace({query})
-  } else if (quickRoute.query.create==='quick') openQuickAdd()
-  if ((quickRoute.query.create==='auto' || quickRoute.query.create==='batch') && Data().controllerMode.can_control) {
-    batchImport.value = quickRoute.query.create==='batch'
+onMounted(loadBindings)
+watch(() => quickRoute.query.create, action => {
+  if (action==='manual' && typeof quickRoute.query.protocol==='string') {
+    void showModal(0,false,quickRoute.query.protocol)
+  } else if (action==='quick' || (action==='hy2' && !isOpenWrtLite)) {
+    const selected = String(quickRoute.query.protocol??'')
+    if (action==='hy2') quickAdd.value.protocol='hysteria2'
+    else if(quickProtocols.some(p=>p.value===selected))quickAdd.value.protocol=selected
+    const engine=String(quickRoute.query.engine??'')
+    void openQuickAdd().then(()=>{
+      if(selected===quickAdd.value.protocol && coreOptions.value.some(c=>c.value===engine)) quickAdd.value.core_type=engine
+    })
+  } else if ((action==='auto' || action==='batch') && Data().controllerMode.can_control) {
+    batchImport.value = action==='batch'
     autoExit.value = Number(quickRoute.query.exit) || 0
-    const {create,exit,...query} = quickRoute.query
-    void router.replace({query})
-  }
-})
+  } else return
+  const {create,exit,engine,protocol,...query} = quickRoute.query
+  void router.replace({query})
+}, {immediate:true})
 
 
 const normalizeQuickAddCount = (): number => {
@@ -805,6 +854,10 @@ const closeStats = () => {
 }
 </script>
 
+<style scoped>
+.protocol-note { display:flex;gap:8px;align-items:flex-start;line-height:1.55;font-size:.84rem;color:var(--ui-secondary);padding:10px 12px;border-radius:9px;background:var(--ui-control)}
+.protocol-note .v-icon {color:var(--ui-link);margin-top:2px}
+</style>
 <style scoped>
 .xray-capability-groups {
   display: grid;

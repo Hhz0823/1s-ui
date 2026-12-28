@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -329,5 +330,123 @@ func TestPortClosesWhenSessionsExpire(t *testing.T) {
 	}
 	if _, err := Start(-1); err == nil {
 		t.Fatal("accepted a negative port")
+	}
+}
+
+func TestReversePing(t *testing.T) {
+	port := freePort(t)
+	_, token := startSession(t, port)
+	wrong := append([]byte(nil), token...)
+	wrong[0] ^= 1
+	conn, status := dialTest(t, port, ModeReversePing, MaxDuration, wrong)
+	conn.Close()
+	if status != StatusBadToken {
+		t.Fatal("accepted invalid token", status)
+	}
+	// A peer that never echoes the first frame must not hold the session open.
+	conn, status = dialTest(t, port, ModeReversePing, 120*time.Millisecond, token)
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var challenge [8]byte
+	if _, err := conn.Write([]byte{StatusOK}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(conn, challenge[:]); err != nil || status != StatusOK {
+		t.Fatalf("challenge status %d: %v", status, err)
+	}
+	if _, err := conn.Read(challenge[:]); err != io.EOF {
+		t.Fatalf("stalled peer must be disconnected: %v", err)
+	}
+
+	for _, corrupt := range []bool{true, false} {
+		conn, status = dialTest(t, port, ModeReversePing, MaxDuration, token)
+		defer conn.Close()
+		if status != StatusOK {
+			t.Fatalf("reverse ping status %d", status)
+		}
+		var frame [8]byte
+		_ = conn.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
+		if _, err := conn.Read(frame[:]); !os.IsTimeout(err) {
+			t.Fatalf("probe arrived before client was ready: %v", err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		if _, err := conn.Write([]byte{StatusOK}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 10; i++ {
+			if _, err := io.ReadFull(conn, frame[:]); err != nil {
+				t.Fatal(err)
+			}
+			if corrupt {
+				frame[0] ^= 1
+			}
+			if i == 0 {
+				time.Sleep(12 * time.Millisecond)
+			}
+			if _, err := conn.Write(frame[:]); err != nil {
+				t.Fatal(err)
+			}
+			_, err := io.ReadFull(conn, frame[:])
+			if corrupt {
+				if err != io.EOF {
+					t.Fatalf("mismatched echo must close session: %v", err)
+				}
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 && binary.BigEndian.Uint64(frame[:]) < 10000 {
+				t.Fatal("timing did not include phone reply delay")
+			}
+		}
+		if _, err := conn.Read(frame[:]); err != io.EOF {
+			t.Fatalf("unexpected trailing response: %v", err)
+		}
+	}
+}
+
+func TestLiveUpload(t *testing.T) {
+	port := freePort(t)
+	session, token := startSession(t, port)
+	if !session.LiveUpload || !session.ReversePing || session.MaxSeconds != 15 {
+		t.Fatal("session capabilities and legacy cap")
+	}
+	for _, tc := range []struct {
+		duration time.Duration
+		token    []byte
+		status   byte
+	}{
+		{time.Minute, make([]byte, 16), StatusBadToken},
+		{time.Second, token, StatusBadRequest},
+		{time.Minute, token, StatusOK},
+		{time.Minute, token, StatusBusy},
+	} {
+		conn, status := dialTest(t, port, ModeLiveUpload, tc.duration, tc.token)
+		defer conn.Close()
+		if status != tc.status {
+			t.Fatalf("expected status %d got %d", tc.status, status)
+		}
+	}
+
+	// Shorten only the interval for this check. A stalled stream must yield zero,
+	// and the next interval must not repeat bytes from a previous report.
+	server, phone := net.Pipe()
+	defer phone.Close()
+	go func() { defer server.Close(); serveLiveUpload(server, 100*time.Millisecond, 3) }()
+	phone.SetDeadline(time.Now().Add(3 * time.Second))
+	for _, size := range []int{137, 0, 4099} {
+		if size > 0 {
+			if _, err := phone.Write(make([]byte, size)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var n uint64
+		if err := binary.Read(phone, binary.BigEndian, &n); err != nil || n != uint64(size) {
+			t.Fatalf("want %d, received %d (%v)", size, n, err)
+		}
+	}
+	if n, err := phone.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+		t.Fatalf("unexpected trailing report: %v", err)
 	}
 }

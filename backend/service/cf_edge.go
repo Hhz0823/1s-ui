@@ -6,26 +6,31 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 )
 
 type EdgeResult struct {
-	Target     string `json:"target"`
-	IP         string `json:"ip"`
-	Millis     int64  `json:"ms"`
-	At         int64  `json:"at"`
-	Candidates int    `json:"candidates"`
+	Target     string      `json:"target"`
+	IP         string      `json:"ip"`
+	Millis     int64       `json:"ms"`
+	At         int64       `json:"at"`
+	Candidates int         `json:"candidates"`
+	Reason     string      `json:"reason,omitempty"`
+	Probes     []EdgeProbe `json:"probes,omitempty"`
 }
 
 func edgeKey(domain string, port int) string {
@@ -50,6 +55,9 @@ func edgeLink(raw string, pick func(string) string) string {
 			return raw
 		}
 		port, _ := strconv.Atoi(fmt.Sprint(v["port"]))
+		if v["net"] == "grpc" && port != 443 {
+			return raw
+		}
 		if ip := pick(edgeKey(host, port)); ip != "" {
 			v["add"], v["sni"] = ip, host
 			if v["host"] == nil || v["host"] == "" {
@@ -99,6 +107,9 @@ func edgeLink(raw string, pick func(string) string) string {
 			return raw
 		}
 		port, _ := strconv.Atoi(u.Port())
+		if q.Get("type") == "grpc" && port != 443 {
+			return raw
+		}
 		ip := pick(edgeKey(host, port))
 		if ip == "" {
 			return raw
@@ -162,10 +173,10 @@ func CDNTargets() ([]string, error) {
 	return slices.Sorted(maps.Keys(found)), rows.Err()
 }
 
-func runCF(ctx context.Context, targets []string) {
-	testCF(ctx, targets)
+func runCF(ctx context.Context, options EdgeOptions) {
 	ticker := time.NewTicker(4 * time.Minute)
 	defer ticker.Stop()
+	testCF(ctx, options)
 	for {
 		select {
 		case <-ctx.Done():
@@ -178,13 +189,14 @@ func runCF(ctx context.Context, targets []string) {
 			}
 			edgeMu.Unlock()
 			if start {
-				testCF(ctx, targets)
+				testCF(ctx, options)
 			}
 		}
 	}
 }
 
-func testCF(ctx context.Context, targets []string) {
+func testCF(ctx context.Context, options EdgeOptions) {
+	targets := options.Targets
 	configured, err := CDNTargets()
 	results := make([]EdgeResult, 0, len(targets))
 	for _, target := range targets {
@@ -193,7 +205,9 @@ func testCF(ctx context.Context, targets []string) {
 		}
 		result := EdgeResult{Target: target, At: time.Now().Unix()}
 		if err == nil && slices.Contains(configured, target) {
-			result = measureEdge(ctx, target)
+			result = measureEdge(ctx, target, options)
+		} else {
+			result.Reason = "removed"
 		}
 		results = append(results, result)
 	}
@@ -220,52 +234,227 @@ func eligibleAddresses(ips []net.IP) []string {
 	return addresses
 }
 
-func measureEdge(ctx context.Context, target string) EdgeResult {
-	result := EdgeResult{Target: target, At: time.Now().Unix()}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	host, port, err := net.SplitHostPort(target)
-	if err != nil {
-		return result
+type EdgeProbeRequest struct {
+	Target string `json:"target"`
+}
+type EdgeSample struct {
+	IP     string `json:"ip"`
+	Millis int64  `json:"ms"`
+	Hits   int    `json:"hits"`
+	Colo   string `json:"colo,omitempty"`
+}
+type EdgeProbe struct {
+	ID      uint         `json:"id"`
+	State   string       `json:"state"`
+	Samples []EdgeSample `json:"samples,omitempty"`
+}
+
+func readyEdgeProbe(id uint) bool {
+	if (&SettingService{}).RequireControllerControl() != nil {
+		return false
+	}
+	n, err := (&AgentService{}).Get(id)
+	if err != nil || n == nil || !n.Online || !n.Managed || !slices.Contains(n.Report.Panel.Capabilities, agent.CapabilityEdgeProbe) {
+		return false
+	}
+	return n.WSSecure
+}
+
+func resolveEdge(ctx context.Context, target string) []string {
+	host, p, err := net.SplitHostPort(target)
+	port, _ := strconv.Atoi(p)
+	if err != nil || edgeKey(host, port) != target || host == "" {
+		return nil
 	}
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
-		return result
+		return nil
 	}
-	addresses := eligibleAddresses(ips)
-	result.Candidates = len(addresses)
-	samples := make([][]time.Duration, len(addresses))
+	return eligibleAddresses(ips)
+}
+
+// Only the hostname and port are sent over WSS. The probe resolves its own
+// DNS, pins the eligible CF socket, and never follows redirects.
+func ProbeCloudflare(ctx context.Context, req EdgeProbeRequest) (EdgeProbe, error) {
+	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	defer cancel()
+	candidates := resolveEdge(ctx, req.Target)
+	if len(candidates) == 0 {
+		return EdgeProbe{State: "dns"}, nil
+	}
+	return sampleEdge(ctx, req.Target, candidates, true), nil
+}
+
+var edgeColo = regexp.MustCompile(`^[A-Z]{3}$`)
+
+func edgeLocation(body []byte) (bool, string) {
+	cn, colo := false, ""
+	for line := range strings.SplitSeq(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "loc=CN" {
+			cn = true
+		}
+		if value, ok := strings.CutPrefix(line, "colo="); ok && edgeColo.MatchString(value) {
+			colo = value
+		}
+	}
+	return cn, colo
+}
+
+func sampleEdge(ctx context.Context, target string, addresses []string, mainland bool) EdgeProbe {
+	host, port, _ := net.SplitHostPort(target)
+	report := EdgeProbe{State: "failed", Samples: make([]EdgeSample, len(addresses))}
+	notCN := make([]bool, len(addresses))
 	var wg sync.WaitGroup
 	for i, ip := range addresses {
 		wg.Go(func() {
+			var samples []time.Duration
+			sample := EdgeSample{IP: ip}
 			d := net.Dialer{Timeout: 2 * time.Second}
 			tr := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
 				DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 					return d.DialContext(ctx, "tcp4", net.JoinHostPort(ip, port))
 				}}
 			defer tr.CloseIdleConnections()
-			// RoundTrip never follows a redirect, and TLS authenticates the configured name.
 			for range 3 {
-				req, e := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+target+"/cdn-cgi/trace", nil)
-				if e != nil {
-					return
+				if ctx.Err() != nil {
+					break
+				}
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+target+"/cdn-cgi/trace", nil)
+				if err != nil {
+					break
 				}
 				start := time.Now()
-				res, e := tr.RoundTrip(req)
-				if e != nil {
+				res, err := tr.RoundTrip(req)
+				if err != nil {
 					continue
 				}
 				elapsed := time.Since(start)
+				body, readErr := io.ReadAll(io.LimitReader(res.Body, 4096))
 				res.Body.Close()
-				if res.StatusCode == http.StatusOK && res.Header.Get("CF-Ray") != "" {
-					samples[i] = append(samples[i], elapsed)
+				if readErr != nil || res.StatusCode != http.StatusOK || res.Header.Get("CF-Ray") == "" {
+					continue
 				}
+				cn, colo := edgeLocation(body)
+				if mainland && !cn {
+					notCN[i] = true
+					continue
+				}
+				sample.Colo = colo
+				samples = append(samples, elapsed)
+			}
+			sample.Hits = len(samples)
+			_, sample.Millis = bestEdge([]string{ip}, [][]time.Duration{samples})
+			report.Samples[i] = sample
+		})
+	}
+	wg.Wait()
+	if slices.Contains(notCN, true) {
+		report.State = "not_cn"
+	}
+	for _, sample := range report.Samples {
+		if sample.Millis > 0 {
+			report.State = "ok"
+			break
+		}
+	}
+	return report
+}
+
+func measureEdge(ctx context.Context, target string, opts EdgeOptions) EdgeResult {
+	result := EdgeResult{Target: target, At: time.Now().Unix()}
+	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
+	defer cancel()
+	addresses := resolveEdge(ctx, target)
+	result.Candidates = len(addresses)
+	if len(addresses) == 0 {
+		result.Reason = "dns"
+		return result
+	}
+	ids := opts.Probes
+	if !opts.Mainland {
+		ids = []uint{0}
+	}
+	if len(ids) == 0 || len(ids) > 3 {
+		result.Reason = "offline"
+		return result
+	}
+	result.Probes = make([]EdgeProbe, len(ids))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Go(func() {
+			if id == 0 {
+				local, stop := context.WithTimeout(ctx, 9*time.Second)
+				defer stop()
+				result.Probes[i] = sampleEdge(local, target, addresses, opts.Mainland)
+				return
+			}
+			result.Probes[i] = EdgeProbe{ID: id, State: "offline"}
+			if !readyEdgeProbe(id) {
+				return
+			}
+			reply, err := (&AgentService{}).dispatchRPCContext(ctx, id, agent.RPCMethodEdgeProbe, EdgeProbeRequest{Target: target}, "network-center", false)
+			var p EdgeProbe
+			if err == nil && reply != nil && len(reply.Payload) <= 2048 && json.Unmarshal(reply.Payload, &p) == nil {
+				result.Probes[i] = validatedProbe(id, p)
 			}
 		})
 	}
 	wg.Wait()
-	result.IP, result.Millis = bestEdge(addresses, samples)
+	result.IP, result.Millis = rankEdges(addresses, result.Probes)
+	if result.IP == "" {
+		result.Reason = "quorum"
+		if len(result.Probes) == 1 && result.Probes[0].State != "ok" {
+			result.Reason = result.Probes[0].State
+		}
+	}
 	return result
+}
+
+func validatedProbe(id uint, p EdgeProbe) EdgeProbe {
+	bad := EdgeProbe{ID: id, State: "failed"}
+	if len(p.Samples) > 4 || !slices.Contains([]string{"ok", "dns", "failed", "not_cn"}, p.State) {
+		return bad
+	}
+	seen := map[string]bool{}
+	for _, s := range p.Samples {
+		ip := net.ParseIP(s.IP)
+		if ip.To4() == nil || !cfNetwork(ip) || ip.String() != s.IP || seen[s.IP] || s.Hits < 0 || s.Hits > 3 || s.Millis < 0 || s.Millis > 9000 || (s.Colo != "" && !edgeColo.MatchString(s.Colo)) {
+			return bad
+		}
+		seen[s.IP] = true
+	}
+	p.ID = id
+	return p
+}
+
+// Count one vote per location. Only the controller's own eligible DNS records
+// may be published. Prefer broader coverage, then the lower median TTFB.
+func rankEdges(addresses []string, probes []EdgeProbe) (string, int64) {
+	chosen, best, coverage := "", int64(0), 0
+	for _, addr := range addresses {
+		var times []int64
+		for _, p := range probes {
+			if p.State != "ok" {
+				continue
+			}
+			for _, s := range p.Samples {
+				if s.IP == addr && s.Hits >= 2 && s.Millis > 0 {
+					times = append(times, s.Millis)
+					break
+				}
+			}
+		}
+		if len(times) <= len(probes)/2 {
+			continue
+		}
+		slices.Sort(times)
+		ms := times[len(times)/2]
+		if len(times) > coverage || len(times) == coverage && (best == 0 || ms < best || ms == best && addr < chosen) {
+			chosen, best, coverage = addr, ms, len(times)
+		}
+	}
+	return chosen, best
 }
 
 func bestEdge(addresses []string, samples [][]time.Duration) (string, int64) {
@@ -294,7 +483,7 @@ func preferredEdge(target string) string {
 	edgeMu.RLock()
 	defer edgeMu.RUnlock()
 	for _, r := range edgeState.Results {
-		if r.Target == target && time.Now().Unix()-r.At < 300 {
+		if age := time.Now().Unix() - r.At; r.Target == target && age >= 0 && age < 300 {
 			return r.IP
 		}
 	}
@@ -352,6 +541,9 @@ func CFOutbound(out map[string]any) {
 		return
 	}
 	if sni, _ := tlsOpt["server_name"].(string); sni != "" && !strings.EqualFold(host, sni) {
+		return
+	}
+	if transport["type"] == "grpc" && port != 443 {
 		return
 	}
 	ip := preferredEdge(edgeKey(host, port))

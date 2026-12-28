@@ -5,6 +5,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/core"
@@ -88,7 +89,7 @@ func (s *ConfigService) CheckXray() XraySelfCheck {
 		return result
 	}
 	if xrayPtr == nil {
-		xrayPtr = core.NewXrayRuntime()
+		xrayPtr = core.NewXrayRuntime(corePtr)
 	}
 	if result.OnDemand {
 		result.Checks = append(result.Checks, "runtime: on-demand (sing-box remains default)")
@@ -106,6 +107,14 @@ func (s *ConfigService) CheckXray() XraySelfCheck {
 	}
 	result.BinaryAvailable = true
 	result.Version = version
+	missing := missingXrayProtocols()
+	for i, p := range result.Protocols {
+		if slices.Contains(missing, p.ID) {
+			result.Protocols[i].Supported = false
+			result.Protocols[i].Recommended = false
+			result.Protocols[i].Reason = "installed Xray-core rejected the protocol test"
+		}
+	}
 	result.Checks = append(result.Checks, "binary: ok ("+version+")")
 
 	rawConfig, err := s.GetXrayConfig()

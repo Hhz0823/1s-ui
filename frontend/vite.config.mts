@@ -61,6 +61,14 @@ export default defineConfig(({ mode }) => {
   return {
     base: './',
     plugins: [
+      mode==='desktop' && {
+        name:'desktop-entry',
+        transformIndexHtml:{order:'pre' as const,handler(html:string){
+          return html.replace(/<script vite-ignore[\s\S]*?<\/script>\s*<script>[\s\S]*?<\/script>/,
+            `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'">`)
+            .replace('/src/main.ts','/src/desktop/main.ts')
+        }},
+      },
       panelIcons(),
       vue({
         template: { transformAssetUrls },
@@ -73,7 +81,7 @@ export default defineConfig(({ mode }) => {
     ],
     build: {
       manifest: false,
-      outDir: 'dist',
+      outDir: mode==='desktop'?'../desktop/web':'dist',
       chunkSizeWarningLimit: 2000,
       rollupOptions: {
         output: {

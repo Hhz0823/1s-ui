@@ -13,6 +13,7 @@ import (
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/internal/ipecho"
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/proxyprobe"
 	"github.com/Hhz0823/1s-ui/util/common"
@@ -46,6 +47,10 @@ type ProxyProbeResponse struct {
 // RunProxyProbes checks proxies and nodes from this server, a few at a
 // time. Nodes share one throwaway sing-box instance per request.
 func RunProxyProbes(request ProxyProbeRequest) (*ProxyProbeResponse, error) {
+	return runProxyProbes(context.Background(), request)
+}
+
+func runProxyProbes(ctx context.Context, request ProxyProbeRequest) (*ProxyProbeResponse, error) {
 	if len(request.Probes) == 0 || len(request.Probes) > maxProxyProbes {
 		return nil, common.NewErrorf("a probe request carries 1-%d proxies", maxProxyProbes)
 	}
@@ -62,17 +67,20 @@ func RunProxyProbes(request ProxyProbeRequest) (*ProxyProbeResponse, error) {
 		slots <- struct{}{}
 		go func(i int, spec proxyprobe.Spec) {
 			defer func() { <-slots; wg.Done() }()
-			results[i] = proxyprobe.Run(context.Background(), spec)
+			results[i] = proxyprobe.Run(ctx, spec)
 		}(i, spec)
 	}
 	if len(nodes) > 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			runNodeProbes(request.Probes, nodes, results, slots)
+			runNodeProbes(ctx, request.Probes, nodes, results, slots)
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return &ProxyProbeResponse{Results: results}, nil
 }
 
@@ -683,6 +691,14 @@ func (s *ProxyMonitorService) probeServer(serverID uint, monitors []model.ProxyM
 			results[i] = proxyprobe.Result{Time: time.Now().Unix(), Stage: ProxyStageServer, Error: truncate(message, 200)}
 		}
 		return results
+	}
+	if serverID != 0 {
+		// Earlier agents can fetch JSON but only parsed Cloudflare trace.
+		for i, m := range monitors {
+			if response.Results[i].OK && response.Results[i].ExitIP == "" && ipecho.Preset(m.Target) && m.Target != ipecho.Default {
+				response.Results[i] = proxyprobe.Result{Time: time.Now().Unix(), Stage: ProxyStageServer, Error: "no exit IP reported; update the panel and agent on the checking server"}
+			}
+		}
 	}
 	return response.Results
 }

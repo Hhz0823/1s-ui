@@ -16,6 +16,7 @@ type AgentNode struct {
 	Report        json.RawMessage `json:"report" gorm:"serializer:json"`
 
 	// Display metadata set by the admin on the monitor page.
+	LandingNotes     string  `json:"-" gorm:"type:text;not null;default:''"`
 	Group            string  `json:"group" gorm:"size:40;not null;default:''"`
 	Tags             string  `json:"tags" gorm:"size:255;not null;default:''"`
 	Region           string  `json:"region" gorm:"size:8;not null;default:''"`

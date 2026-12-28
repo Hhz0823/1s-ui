@@ -44,10 +44,12 @@
             <span v-if="node">{{ $t('review.heartbeat') }} · {{ node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '—' }}</span>
             <router-link v-if="node" :to="{ path: '/proxy-monitors', query: { server: node.id } }">{{ $t('review.checks') }}</router-link>
             <router-link v-if="node" :to="{path:'/topology',query:{server:node.id}}">{{ $t('topo.link') }}</router-link>
+            <router-link v-if="node" :to="{path:'/agents',query:{billing:node.id}}">{{ $t('fleet.modify') }}</router-link>
             <PriceTags v-if="node" :node="node" />
           </div>
         </div>
         <div class="detail-actions">
+          <v-btn v-if="canControl&&node&&remoteTuner(node).available" variant="outlined" prepend-icon="mdi-tune-variant" :to="{path:'/settings',query:{tab:'t5',target:node.id}}">{{ $t('networkCenter.tune.quick') }}</v-btn>
           <v-btn v-if="canControl" color="primary" prepend-icon="mdi-tune-vertical" :disabled="!node?.managed" @click="manageInbounds">{{ $t('agent.manageInbounds') }}</v-btn>
           <v-btn v-if="canControl" variant="outlined" prepend-icon="mdi-console" :disabled="!node?.controllable" @click="openTerminal">{{ $t('agent.terminal') }}</v-btn>
           <v-btn v-else variant="outlined" prepend-icon="mdi-speedometer" :disabled="!node?.online" @click="speedtestOpen = true">{{ $t('relaySpeedtest.button') }}</v-btn>
@@ -213,6 +215,7 @@ import { push } from 'notivue'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import { useTheme } from 'vuetify'
 import { i18n } from '@/locales'
+import {remoteTuner} from '@/utils/tuning'
 import type { AgentMetricPoint, AgentNode } from '@/types/agents'
 import { fetchBackendObject as api, resolveBackendWebSocketUrl } from '@/utils/backend'
 import Data from '@/store/modules/data'
@@ -224,7 +227,7 @@ import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import { useSocksChecks } from '@/utils/inboundChecks'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  bytes, ewma, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  bytes, currentLatency, ewma, latencyClass as sampleColor, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 
@@ -239,7 +242,7 @@ const allNodes = ref<AgentNode[]>([])
 const loading = ref(false)
 const openingPanel = ref(false)
 const errorMessage = ref('')
-const tab = ref('load')
+const tab = ref(route.query.tab === 'ping' ? 'ping' : 'load')
 const speedtestOpen = ref(false)
 const control = reactive({ loading: false, shell: '', interval: 15, lastOutput: '' })
 const term = reactive({ visible: false, connected: false, buffer: '' })
@@ -575,13 +578,11 @@ const onTermPaste = (event: ClipboardEvent) => { event.preventDefault(); sendTer
 
 const limitTypeLabel = (value?: string) => t(`monitor.limit.${value || 'sum'}`)
 const connectionLabel = (value: AgentNode) => value.ws_connected || value.conn_mode === 'ws' || value.report.conn_mode === 'ws' ? i18n.global.t('agent.connWs') : value.online ? i18n.global.t('agent.connHttp') : '-'
-const latencyValue = computed(() => node.value?.online && node.value.latency?.last_ms != null ? `${node.value.latency.last_ms} ms` : '-')
-const latencyClass = computed(() => {
-  const value = node.value
-  if (!value?.online || value.latency?.last_ms == null) return 'text-medium-emphasis'
-  const loss = Number(value.latency.loss_pct || 0)
-  return loss >= 20 || value.latency.last_ms >= 250 ? 'text-error' : loss > 0 || value.latency.last_ms >= 100 ? 'text-warning' : 'text-success'
+const latencyValue = computed(() => {
+  const ms = node.value && currentLatency(node.value)?.last_ms
+  return ms != null ? ms + ' ms' : '—'
 })
+const latencyClass = computed(() => node.value ? sampleColor(node.value) : 'text-medium-emphasis')
 
 onMounted(() => {
   void loadNode(false)

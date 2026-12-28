@@ -330,6 +330,9 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 	if err != nil {
 		return err
 	}
+	if len(clients) == 0 {
+		return common.NewError("selected users no longer exist; reload before creating the listener")
+	}
 	var inbound model.Inbound
 	err = tx.Model(model.Inbound{}).Preload("Tls").Where("id = ?", inboundId).Find(&inbound).Error
 	if err != nil {

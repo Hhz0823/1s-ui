@@ -104,6 +104,16 @@ func (s *Server) startControlSocket() error {
 			if callErr == nil {
 				result, callErr = local.QuickAddInbounds(payload)
 			}
+		case agent.RPCMethodEdgeProbe:
+			var payload service.EdgeProbeRequest
+			if callErr = decodeLocalRPCPayload(request.Payload, &payload); callErr == nil {
+				result, callErr = service.ProbeCloudflare(r.Context(), payload)
+			}
+		case agent.RPCMethodHostTuning:
+			var payload service.HostTuneRequest
+			if callErr = decodeLocalRPCPayload(request.Payload, &payload); callErr == nil {
+				result, callErr = service.LocalTuning(payload)
+			}
 		case agent.RPCMethodNetworkGuard:
 			var payload service.GuardRequest
 			if callErr = decodeLocalRPCPayload(request.Payload, &payload); callErr == nil {

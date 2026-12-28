@@ -10,6 +10,8 @@ import (
 	monitoragent "github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/cmd/migration"
 	"github.com/Hhz0823/1s-ui/config"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
+	"github.com/Hhz0823/1s-ui/onecore"
 )
 
 func ParseCmd() {
@@ -65,6 +67,7 @@ func ParseCmd() {
 		fmt.Println("Commands:")
 		fmt.Println("    admin          set/reset/show first admin credentials")
 		fmt.Println("    agent          connect this host to a 1S-UI panel")
+		fmt.Println("    tune           inspect Linux network settings; tune --help for changes")
 		fmt.Println("    uri            Show panel URI")
 		fmt.Println("    migrate        migrate form older version")
 		fmt.Println("    setting        set/reset/show settings")
@@ -79,6 +82,9 @@ func ParseCmd() {
 	flag.Parse()
 	if showVersion {
 		fmt.Println("S-UI Panel\t", config.GetVersion())
+		if xengine.Enabled() {
+			fmt.Println("1S-Core\t", onecore.Version, "· Xray", xengine.Version())
+		}
 		info, ok := debug.ReadBuildInfo()
 		if ok {
 			for _, dep := range info.Deps {

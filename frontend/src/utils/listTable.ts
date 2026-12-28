@@ -1,8 +1,25 @@
 import { computed, ref, watch, type Ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useLayout } from 'vuetify'
 import { i18n } from '@/locales'
 
 const pageSizes = [20, 40, 80]
+
+// Quick search passes only a numeric ID. Keep names and user input out of URLs.
+export function useListFocus(search:Ref<string>, reset?:()=>void) {
+  const route = useRoute(), router = useRouter()
+  const focused = ref<number>()
+  watch(() => route.query.focus, id => {
+    if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return
+    reset?.()
+    focused.value = Number(id)
+    search.value = '#' + id
+    const {focus,...query} = route.query
+    void router.replace({query})
+  }, {immediate:true})
+  watch(search, q => { if (q !== '#' + focused.value) focused.value = undefined })
+  return focused
+}
 
 // Account for the optional side navigation when choosing the table layout.
 export function useStackedList() {

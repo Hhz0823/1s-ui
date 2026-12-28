@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "sing_box": {
+    "log": {"disabled": true},
+    "inbounds": [
+      {"type": "mixed", "tag": "local-mixed", "listen": "127.0.0.1", "listen_port": 31515}
+    ],
+    "outbounds": [
+      {"type": "xray", "tag": "via-xray", "outbound": "xr-native"},
+      {"type": "direct", "tag": "sb-native"}
+    ],
+    "route": {"final": "via-xray"}
+  },
+  "xray": {
+    "log": {"loglevel": "none"},
+    "inbounds": [
+      {"protocol": "socks", "listen": "127.0.0.1", "port": 31516, "settings": {"auth": "noauth"}}
+    ],
+    "outbounds": [
+      {"protocol": "sing-box", "tag": "via-sing", "settings": {"outbound": "sb-native"}},
+      {"protocol": "freedom", "tag": "xr-native"}
+    ]
+  }
+}

@@ -39,6 +39,7 @@ export function useInboundChecks(source: number) {
 }
 
 export function useSocksChecks() {
+  const checks = shallowRef<Monitor[]>([])
   const socks = shallowRef(new Map<number, Monitor[]>())
   let next = 0, busy = false
   const refreshSocks = async () => {
@@ -46,10 +47,12 @@ export function useSocksChecks() {
     busy = true
     next = Date.now() + 15000
     try {
-      socks.value = socksByServer(await fetchBackendObject<Monitor[]>('api/proxy-monitors') ?? [])
+      checks.value = await fetchBackendObject<Monitor[]>('api/proxy-monitors') ?? []
+      socks.value = socksByServer(checks.value)
     } catch {
-      socks.value = socksByServer([...socks.value.values()].flat(), Infinity)
+      checks.value = checks.value.map(m=>({...m,status:'stale'}))
+      socks.value = socksByServer(checks.value, Infinity)
     } finally { busy = false }
   }
-  return { socks, refreshSocks }
+  return { socks, checks, refreshSocks }
 }

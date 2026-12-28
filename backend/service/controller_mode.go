@@ -194,6 +194,10 @@ func (s *SettingService) setControllerProfile(profile, configured string) (*Cont
 	if err != nil {
 		return nil, err
 	}
+	if status.MonitorOnly {
+		StopTsubasa()
+		StopLinks()
+	}
 	if !status.CanControl {
 		domainDNS.change.Lock()
 		_ = domainDNS.configure(DNSConfig{}, false)

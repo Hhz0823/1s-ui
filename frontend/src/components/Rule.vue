@@ -10,14 +10,14 @@
   <v-card style="background-color: inherit;">
     <v-row>
       <v-col cols="12" v-if="optionInbound">
-        <v-combobox
+        <v-autocomplete
           v-model="rule.inbound"
           :items="inTags"
           :label="$t('pages.inbounds')"
           multiple
           chips
           hide-details
-        ></v-combobox>
+        ></v-autocomplete>
       </v-col>
       <v-col cols="12" v-if="optionClient">
         <v-combobox

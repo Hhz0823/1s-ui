@@ -21,6 +21,7 @@ type ConnectionInfo struct {
 	PacketConn network.PacketConn
 	Inbound    string
 	Outbound   string
+	Landing    string // actual selected member when a group owns the route
 	Type       string // "tcp" or "udp"
 }
 
@@ -66,6 +67,20 @@ func (c *ConnTracker) RouteCounts() map[RouteTags]int {
 	return counts
 }
 
+func (c *ConnTracker) LandingCounts() map[string]int {
+	c.access.Lock()
+	defer c.access.Unlock()
+	counts := map[string]int{}
+	for _, v := range c.connections {
+		tag := v.Outbound
+		if v.Landing != "" {
+			tag = v.Landing
+		}
+		counts[tag]++
+	}
+	return counts
+}
+
 func (c *ConnTracker) Reset() {
 	c.access.Lock()
 	defer c.access.Unlock()
@@ -100,6 +115,9 @@ func (c *ConnTracker) RoutedConnection(ctx context.Context, conn net.Conn, metad
 	if matchOutbound != nil {
 		connInfo.Outbound = matchOutbound.Tag()
 	}
+	if chain := metadata.OutboundChain; len(chain) > 0 && chain[len(chain)-1] != nil {
+		connInfo.Landing = chain[len(chain)-1].Tag()
+	}
 	c.trackConnection(connID, connInfo)
 
 	return c.createWrappedConn(conn, connID)
@@ -120,6 +138,9 @@ func (c *ConnTracker) RoutedPacketConnection(ctx context.Context, conn network.P
 
 	if matchOutbound != nil {
 		connInfo.Outbound = matchOutbound.Tag()
+	}
+	if chain := metadata.OutboundChain; len(chain) > 0 && chain[len(chain)-1] != nil {
+		connInfo.Landing = chain[len(chain)-1].Tag()
 	}
 	c.trackConnection(connID, connInfo)
 

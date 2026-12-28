@@ -12,7 +12,7 @@ async page => {
   const endpoint = '**/relay/create'
   await page.route(endpoint, reject)
   try {
-    await page.getByRole('button', { name: '高级导入', exact: true }).click()
+    await page.locator('.outbounds-tools').getByRole('button', { name: '更多', exact: true }).click()
     await page.getByText('旧版直连映射',{exact:true}).last().click()
     const field = page.getByPlaceholder('192.0.2.10:1080:user:password')
     const first = '192.0.2.10:1080:user:p:a:ss'

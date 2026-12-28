@@ -5,22 +5,25 @@
       <v-select v-model="meta.monthly_due_day" :items="days" :label="$t('topo.dueDay')" hide-details />
       <v-text-field v-model="meta.monthly_due_time" :disabled="!meta.monthly_due_day" type="time" :label="$t('topo.dueTime')" hide-details />
     </div>
-    <small>{{ $t('topo.dueHint') }}</small>
-    <v-text-field v-model.trim="meta.renewal_url" :label="$t('topo.renewSite')" type="url" maxlength="1024" placeholder="https://" dir="ltr" hide-details />
-    <div class="limits">
+    <small>{{ $t(local?'fleet.localTime':'topo.dueHint') }}</small>
+    <v-text-field v-model.trim="meta.renewal_url" :label="$t('topo.renewSite')" type="url" maxlength="1024" placeholder="https://" dir="ltr"
+      :error-messages="meta.renewal_url&&!renewalLink(meta.renewal_url)?t('topo.badSite'):''" autocomplete="off" hide-details="auto"/>
+    <small>{{ t('fleet.siteTip') }}</small>
+    <div v-if="!billingOnly" class="limits">
       <v-text-field v-model.number="limit" type="number" min="0" step="any" :label="$t('topo.monthLimit')" suffix="GiB" hide-details />
       <v-select v-model="meta.traffic_limit_type" :items="methods" :label="$t('monitor.limitType')" hide-details />
       <v-text-field v-model.number="meta.traffic_reset_day" type="number" min="1" max="31" :label="$t('monitor.resetDay')" hide-details />
     </div>
-    <small>{{ $t('topo.monthHint') }}</small>
+    <small v-if="!billingOnly">{{ $t('topo.monthHint') }}</small>
   </fieldset>
 </template>
 <script setup lang="ts">
 import {computed} from 'vue'
 import {useI18n} from 'vue-i18n'
 import type {AgentNodeMeta} from '@/types/agents'
-defineProps<{meta:AgentNodeMeta}>()
-const limit=defineModel<number>('limit',{required:true})
+import {renewalLink} from '@/utils/monitor'
+defineProps<{meta:Pick<AgentNodeMeta,'monthly_due_day'|'monthly_due_time'|'renewal_url'> & Partial<AgentNodeMeta>,billingOnly?:boolean,local?:boolean}>()
+const limit=defineModel<number>('limit')
 const {t}=useI18n()
 const days=computed(()=>[{title:t('topo.noDue'),value:0},...Array.from({length:31},(_,i)=>({title:String(i+1),value:i+1}))])
 const methods=computed(()=>['sum','max','min','up','down'].map(value=>({value,title:t('monitor.limit.'+value)})))

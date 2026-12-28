@@ -2,6 +2,7 @@ package com.onesui.monitor.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,7 +12,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 
 private class MemoryStore(private var list: List<Panel>) : AppStore {
     var selected: String? = null
@@ -97,7 +102,12 @@ private class FakeApi(val name: String) : MonitorApi {
     override suspend fun deleteProxy(id: Long) {
         proxyList.removeAll { it.id == id }
     }
-    override suspend fun startSpeedtest(id: Long): SpeedtestTarget = throw IOException("not in unit tests")
+    var speedTarget: SpeedtestTarget? = null
+    var sessionStarts = 0
+    override suspend fun startSpeedtest(id: Long): SpeedtestTarget {
+        sessionStarts++
+        return speedTarget ?: throw IOException("no speed test session")
+    }
     override suspend fun startRelaySpeedtest(id: Long, options: RelayOptions): RelayJob {
         relayOptions = options
         return MonitorJson.parseRelayJob(JSONObject("""{"id":"job1","relay_id":${options.relayId},"relay_name":"$name-nas","status":"running","current":"tcp_ping","results":[]}"""))
@@ -181,9 +191,153 @@ class ControllerTest {
         vm.openServer(vm.state.value.servers.first { it.server.local })
         assertEquals("1.1.1.1", vm.serverAddress())
         assertNull("nodes of another server are not shown", vm.state.value.nodes)
+        vm.selectDetailTab(DetailTab.PORTS)
+        vm.poll()
+        assertEquals(443, vm.state.value.nodes?.single()?.port)
         assertTrue(vm.back())
         assertEquals(Screen.SERVERS, vm.state.value.screen)
         assertFalse(vm.back())
+    }
+
+    @Test
+    fun liveTestsRespectCapabilityCancellationAndShortReads() = runBlocking {
+        val api = FakeApi("tokyo")
+        val vm = controller(MemoryStore(listOf(tokyo)), mapOf("a" to api))
+        vm.poll()
+        vm.openServer(vm.state.value.servers.first { it.server.id == 7L }, DetailTab.LIVE)
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 4000
+            val target = SpeedtestTarget("01".repeat(16), server.localPort, 0, 15, 0, listOf("127.0.0.1"))
+            api.speedTarget = target
+            vm.startLiveUpload(LivePlan())
+            waitFor("legacy capability") { !vm.state.value.testing }
+            assertTrue(vm.state.value.live.error.orEmpty().contains("升级"))
+            api.speedTarget = target.copy(liveUpload = true)
+            for (cancel in listOf(true, false)) {
+                vm.startLiveUpload(LivePlan())
+                vm.startSpeedTest(SpeedSuite.BOTH_PING)
+                assertTrue(!vm.state.value.ping.running)
+                server.accept().close()
+                server.accept().use { socket ->
+                    socket.soTimeout = 3000
+                    val input = DataInputStream(socket.getInputStream())
+                    val output = DataOutputStream(socket.getOutputStream())
+                    val header = ByteArray(24).also(input::readFully)
+                    assertEquals(5, header[5].toInt())
+                    assertEquals(60000, java.nio.ByteBuffer.wrap(header).getShort(6).toInt() and 65535)
+                    output.writeByte(0)
+                    input.readFully(ByteArray(100))
+                    output.writeLong(11_250_000L)
+                    waitFor("one window") { vm.state.value.live.samples.size == 1 }
+                    if (cancel) {
+                        vm.stopSpeedTest()
+                        val buf = ByteArray(64 * 1024)
+                        while (input.read(buf) >= 0) { /* drain buffered writes */ }
+                    } else {
+                        socket.shutdownOutput()
+                    }
+                    waitFor("interrupted test") { !vm.state.value.testing }
+                    val live = vm.state.value.live
+                    assertEquals(listOf(18.0), live.samples)
+                    assertEquals(cancel, live.stopped)
+                    assertEquals(!cancel, live.error != null)
+                    assertTrue(!live.complete)
+                }
+            }
+            vm.openServer(vm.state.value.servers.first { it.server.local })
+            assertEquals(LiveState(), vm.state.value.live)
+        }
+    }
+
+    @Test
+    fun phonePingTimesBothDirectionsAndKeepsForwardResultOnOlderServers() = runBlocking {
+        val api = FakeApi("tokyo")
+        val vm = controller(MemoryStore(listOf(tokyo)), mapOf("a" to api))
+        vm.poll()
+        vm.openServer(vm.state.value.servers.first { it.server.id == 7L }, DetailTab.PING)
+        assertEquals(DetailTab.PING, vm.state.value.detailTab)
+        vm.setSpeedSource(vm.state.value.servers.first { it.server.local }.server)
+        assertFalse(SpeedSuite.ALL.phases.contains(SpeedPhase.REVERSE_PING))
+
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5000
+            api.speedTarget = SpeedtestTarget("01".repeat(16), server.localPort, System.currentTimeMillis() / 1000 + 110, 15, 0, listOf("127.0.0.1"))
+            for (legacy in listOf(false, true)) {
+                val peer = async(Dispatchers.IO) {
+                    server.accept().close() // Address selection
+                    for (mode in listOf(3, 4)) server.accept().use { socket ->
+                        socket.soTimeout = 3000
+                        val input = DataInputStream(socket.getInputStream())
+                        val output = DataOutputStream(socket.getOutputStream())
+                        val header = ByteArray(24).also(input::readFully)
+                        assertEquals("1SST", String(header, 0, 4))
+                        assertEquals(mode, header[5].toInt())
+                        assertTrue(header.drop(8).all { it.toInt() == 1 })
+                        if (legacy && mode == 4) {
+                            output.writeByte(3) // StatusBadRequest
+                            return@use
+                        }
+                        output.writeByte(0)
+                        if (mode == 4) assertEquals(0, input.readUnsignedByte())
+                        repeat(10) { seq ->
+                            if (mode == 3) {
+                                output.writeLong(input.readLong())
+                            } else {
+                                val challenge = Long.MIN_VALUE + seq
+                                output.writeLong(challenge)
+                                assertEquals(challenge, input.readLong())
+                                output.writeLong(24680)
+                            }
+                        }
+                    }
+                }
+                vm.startSpeedTest(SpeedSuite.BOTH_PING)
+                peer.await()
+                waitFor("phone ping") { !vm.state.value.ping.running }
+                val speed = vm.state.value.ping
+                assertEquals(0L, vm.state.value.speed.relayId)
+                assertNull(speed.relayId)
+                assertNull(api.relayOptions)
+                assertEquals(10, speed.tcpPing?.samples?.size)
+                if (legacy) {
+                    assertNull(speed.reversePing)
+                    assertTrue(speed.errors[SpeedPhase.REVERSE_PING].orEmpty().contains("升级"))
+                } else {
+                    assertEquals(List(10) { 24.68 }, speed.reversePing?.samples)
+                    assertTrue(speed.errors.isEmpty())
+                }
+            }
+            assertEquals(1, api.sessionStarts)
+            val history = vm.state.value.pingHistory
+            assertEquals(2, history.size)
+            assertTrue(history.first().report().contains("服务器发起 · 未完成"))
+            assertTrue(!history.first().report().contains("127.0.0.1"))
+            assertNotNull(pingDelta(history))
+            assertNull(pingDelta(history.take(1)))
+            // Stopping a phone-only ping while waiting for its first echo closes the socket.
+            vm.startSpeedTest(SpeedSuite.PHONE_PING)
+            server.accept().close()
+            server.accept().use { socket ->
+                socket.soTimeout = 2000
+                val input = DataInputStream(socket.getInputStream())
+                input.readFully(ByteArray(24))
+                socket.getOutputStream().write(0)
+                input.readLong()
+                vm.stopSpeedTest()
+                assertEquals(-1, input.read())
+            }
+            waitFor("stop ping") { !vm.state.value.testing }
+            assertNull(vm.state.value.ping.error)
+            assertTrue(vm.state.value.ping.errors.isEmpty())
+            vm.openServer(vm.state.value.servers.first { it.server.local }, DetailTab.PING)
+            assertNull(vm.state.value.ping.tcpPing)
+            assertTrue(vm.state.value.ping.errors.isEmpty())
+            assertTrue(vm.state.value.pingHistory.isEmpty())
+            api.speedTarget = null
+            vm.startSpeedTest(SpeedSuite.PHONE_PING)
+            waitFor("new session on a different server") { !vm.state.value.testing }
+            assertEquals(2, api.sessionStarts)
+        }
     }
 
     @Test

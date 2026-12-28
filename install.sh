@@ -13,6 +13,7 @@ INSTALL_KIND=""              # client | full (minimal/managed remain aliases)
 INSTALL_PANEL=1
 SKIP_HY2=0
 INSTALL_XRAY=0
+BUNDLED_XRAY=0
 DISABLE_XRAY=0              # 1 = low-resource runtime cannot use Xray
 XRAY_ON_DEMAND=0            # 1 = Xray is installed but never auto-started
 INSTALL_PROXY=0
@@ -30,6 +31,7 @@ PROXY_EMAIL=""
 PROXY_READY=0                # 1 = reverse proxy was configured and is active
 FRONTEND_ROOT="/usr/local/s-ui/frontend"
 PANEL_UNIT="/etc/systemd/system/s-ui.service"
+PANEL_DB="/usr/local/s-ui/db/s-ui.db"
 PANEL_OPTIMIZE_CONF="/etc/systemd/system/s-ui.service.d/optimize.conf"
 PANEL_FRONTEND_CONF="/etc/systemd/system/s-ui.service.d/frontend.conf"
 LEGACY_FRONTEND_LINK="/etc/nginx/sites-enabled/s-ui-frontend.conf"
@@ -54,11 +56,16 @@ FORCE_XRAY=""                # "" | 1 | 0
 FORCE_PROXY=""               # "" | 1 | 0
 SKIP_CORE=0                  # 1 = SUI_SKIP_CORE (panel web only)
 START_SERVICE=1
+CHECK_ONLY=0
+OFFLINE=0
+TUNE_PROFILE="off"
+TUNE_MODE="once"
 REQUESTED_VERSION=""
 BUNDLE_DIR=""
 CONTROLLER_URL=""
 AGENT_TOKEN=""
 CONNECT_URL=""
+PROMPT_JOIN=0
 AGENT_INSECURE=0
 PANEL_URL=""                 # --panel URL --key KEY: bind to a controller with its enrollment key
 ENROLL_KEY=""
@@ -129,6 +136,7 @@ usage() {
   --client              安装独立客户端
   --manager             安装统一主控（原生 Web、SD-WAN、双内核）
   --join URL            安装子面板并绑定主控，URL 由主控生成
+  --join-prompt         隐藏输入一次性绑定地址，避免进入命令历史或进程参数
   --bundle DIR          从本地发布包安装面板，使用随包 SHA256SUMS 校验
   --with-xray           启用 sing-box + Xray-core 双内核（默认）
   --no-xray             跳过并禁用 Xray-core
@@ -147,6 +155,12 @@ usage() {
   --start-core          安装后自动启动代理内核
   --skip-core           仅面板 Web，不自动启内核（更安全）
   --no-start            只装文件，不 systemctl start
+  --offline             仅限本地包，安装时不联网下载或查询公网 IP，不新建绑定
+  --check               只读预检系统、资源、部署方案和 TCP 状态，不安装或联网
+  --tune PROFILE        健康检查通过后调优，可选 bbr、tcp、quic、balanced、adaptive
+  --bbr                 等同 --tune bbr，仅调整 BBR 和受支持的默认队列
+  --tune-auto           配合 --tune 或 --bbr 每 15 分钟维护，默认只应用一次
+  还原参数              s-ui tune restore --yes
   --force               兼容旧命令；不能绕过主控制端 标配 1 核 / 512 MiB 的最低要求
   -h, --help            显示帮助
 
@@ -157,6 +171,19 @@ parse_args() {
     local args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
+        --bundle|--domain|--email|--controller|--agent-token|--connect|--join|--panel|--key|--name|--mirror|--tune)
+            if [[ -z "${2:-}" || "$2" == -* ]]; then
+                echo "$1 缺少参数" >&2
+                return 1
+            fi ;;
+        esac
+        case "$1" in
+        --check) CHECK_ONLY=1; shift ;;
+        --offline) OFFLINE=1; shift ;;
+        --tune) TUNE_PROFILE="$2"; shift 2 ;;
+        --tune=*) TUNE_PROFILE="${1#--tune=}"; shift ;;
+        --bbr) TUNE_PROFILE=bbr; shift ;;
+        --tune-auto) TUNE_MODE=auto; shift ;;
         -y | --yes)
             AUTO_YES=1
             shift
@@ -225,6 +252,7 @@ parse_args() {
             CONFIGURE_AGENT=1
             shift 2
             ;;
+        --join-prompt) PROMPT_JOIN=1; CONFIGURE_AGENT=1; shift ;;
         --connect | --join)
             CONNECT_URL="${2:-}"
             CONFIGURE_AGENT=1
@@ -290,6 +318,25 @@ parse_args() {
             ;;
         esac
     done
+    if [[ "$OFFLINE" == 1 ]]; then
+        [[ -n "$BUNDLE_DIR" ]] || { echo "--offline 需要单文件安装器或 --bundle" >&2; return 1; }
+        if [[ "$CONFIGURE_AGENT" == 1 || "$FORCE_XRAY" == 1 || "$FORCE_PROXY" == 1 || -n "$PROXY_DOMAIN" ]]; then
+            echo "--offline 不支持新绑定或下载额外组件" >&2
+            return 1
+        fi
+        SKIP_HY2=1
+        FORCE_PROXY=0
+    fi
+    if [[ "$PROMPT_JOIN" == 1 && ( -n "$CONNECT_URL$PANEL_URL$CONTROLLER_URL$AGENT_TOKEN$ENROLL_KEY" || "$CHECK_ONLY" == 1 ) ]]; then
+        echo "预检请用 --check --client。--join-prompt 不能与其他绑定选项同时使用。" >&2
+        return 1
+    fi
+    case "$TUNE_PROFILE" in off|bbr|tcp|quic|balanced|adaptive) ;; *) echo "未知调优方案" >&2; return 1;; esac
+    if [[ "$TUNE_MODE" == auto && "$TUNE_PROFILE" == off ]]; then echo "--tune-auto 需要指定 --tune 或 --bbr" >&2; return 1; fi
+    if [[ "$TUNE_PROFILE" != off && "$START_SERVICE" != 1 ]]; then echo "--no-start 无法连接面板执行调优" >&2; return 1; fi
+    if [[ "${#args[@]}" -gt 1 || ( "${#args[@]}" -eq 1 && ! "${args[0]}" =~ ^v?[0-9][0-9A-Za-z._-]*$ ) ]]; then
+        echo "安装版本或参数无效" >&2; return 1
+    fi
     if [[ ${#args[@]} -gt 0 ]]; then
         REQUESTED_VERSION="${args[0]}"
     fi
@@ -560,6 +607,10 @@ apply_kind_defaults() {
     elif [[ "$FORCE_START_CORE" -eq 1 ]]; then
         SKIP_CORE=0
         core_reason="用户指定 --start-core"
+    elif [[ "$INSTALL_MODE" == upgrade ]] &&
+         { [[ -e /usr/local/s-ui/db/.skip_core ]] || grep -Fqx 'Environment=SUI_SKIP_CORE=true' "$PANEL_OPTIMIZE_CONF" 2>/dev/null; }; then
+        SKIP_CORE=1
+        core_reason="保留升级前的仅启动面板设置"
     fi
 
     # Explicit component overrides
@@ -609,12 +660,6 @@ apply_kind_defaults() {
         fi
     fi
 
-    # --start-core / --skip-core already applied via SKIP_CORE / FORCE_SKIP_CORE
-    if [[ "$FORCE_SKIP_CORE" -eq 0 ]]; then
-        # allow --start-core parsed as SKIP_CORE=0 before apply
-        :
-    fi
-
     echo -e "${blue}========== 安装方案 ==========${plain}"
     echo -e "系统：${green}${PRETTY_NAME:-$release}${plain} | 架构：$(arch) | 内核：$(uname -r)"
     echo -e "资源：${CPU_CORES} 核 / 内存 ${MEM_TOTAL_MB}MB（可用 ${MEM_AVAIL_MB}MB）/ Swap ${SWAP_MB}MB / 磁盘约 ${DISK_FREE_MB}MB"
@@ -631,6 +676,10 @@ apply_kind_defaults() {
     echo -e "  Xray：${xray_reason}"
     echo -e "  反代：${proxy_reason}"
     echo -e "  内核：${core_reason}"
+    if [[ "$OFFLINE" == 1 ]]; then echo "  离线安装，跳过在线组件和公网 IP 查询"; fi
+    if [[ "$TUNE_PROFILE" != off ]]; then
+        echo "  网络调优：$TUNE_PROFILE / $TUNE_MODE（面板健康检查通过后执行）"
+    fi
     echo -e "${blue}==============================${plain}"
 
     if [[ "$INSTALL_KIND" == "full" && -z "$PROXY_DOMAIN" && "$INSTALL_PROXY" -eq 1 ]]; then
@@ -642,6 +691,57 @@ analyze_vps() {
     detect_resources
     resolve_install_profile || return 1
     apply_kind_defaults || return 1
+}
+
+# A full checksum list can accompany a single downloaded archive.
+bundle_archive() {
+    local prefix="s-ui-linux-$1.tar"
+    if [[ -f "$BUNDLE_DIR/$prefix.xz" ]] && command -v xz >/dev/null; then
+        echo "$prefix.xz"
+    elif [[ -f "$BUNDLE_DIR/$prefix.gz" ]]; then
+        echo "$prefix.gz"
+    elif [[ -f "$BUNDLE_DIR/$prefix.xz" ]]; then
+        echo "缺少 xz，请安装 xz-utils 或使用 .tar.gz 包" >&2
+        return 1
+    else
+        echo "缺少 $prefix.xz 或 $prefix.gz" >&2
+        return 1
+    fi
+}
+
+# A preflight never loads modules, applies settings or redeems a pairing link.
+check_install_plan() {
+    local name current="未知" available="未知" queue="未知" base=/proc/sys/net
+    require_install_disk_budget 384 || return 1
+    command -v systemctl >/dev/null || { echo "缺少 systemctl，需要 Linux + systemd。" >&2; return 1; }
+    if [[ "$OFFLINE" == 1 ]] && ! curl --version >/dev/null 2>&1; then
+        echo "离线安装需要可运行的 curl 以检查本机服务" >&2
+        return 1
+    fi
+    if [[ -n "$BUNDLE_DIR" ]]; then
+        name=$(bundle_archive "$(arch)") || return 1
+        [[ -s "$BUNDLE_DIR/VERSION" && -s "$BUNDLE_DIR/SHA256SUMS" ]] || { echo "本地安装包缺少版本或校验清单" >&2; return 1; }
+        for name in "$name" s-ui-frontend.tar.gz; do
+            [[ -s "$BUNDLE_DIR/$name" ]] || { echo "缺少 $name" >&2; return 1; }
+            gh_verify_release_sha256 "$BUNDLE_DIR/$name" "$name" "" "$BUNDLE_DIR/SHA256SUMS" || return 1
+        done
+    fi
+    if [[ -r "$base/ipv4/tcp_congestion_control" ]]; then read -r current < "$base/ipv4/tcp_congestion_control"; fi
+    if [[ -r "$base/ipv4/tcp_available_congestion_control" ]]; then read -r available < "$base/ipv4/tcp_available_congestion_control"; fi
+    if [[ -r "$base/core/default_qdisc" ]]; then read -r queue < "$base/core/default_qdisc"; fi
+    printf 'TCP %s  ·  可用算法 %s  ·  默认队列 %s\n' "$current" "$available" "$queue"
+    echo "预检完成。未下载、未绑定、未修改系统。面板启动后可用 s-ui tune status 检查调优能力。"
+}
+
+apply_install_tuning() {
+    [[ "$TUNE_PROFILE" != off ]] || return 0
+    local panel="${1:-/usr/local/s-ui/sui}"
+    if "$panel" tune "$TUNE_MODE" "$TUNE_PROFILE" --yes; then
+        echo "可用 s-ui tune status 查看，s-ui tune restore --yes 还原已保存参数。"
+    else
+        echo "面板已安装，网络调优未完成。请检查服务权限和现有快照，再运行 s-ui tune status。" >&2
+        return 1
+    fi
 }
 
 apply_systemd_optimize() {
@@ -716,6 +816,7 @@ ${xray_line}
 ${xray_mode_line}
 ${go_mem_lines}
 EOF
+    chmod 0644 "$PANEL_OPTIMIZE_CONF" || return 1
 
     if [[ "$SKIP_CORE" -eq 1 ]]; then
         echo -e "${green}已启用安全模式：面板启动时不自动加载 sing-box/Xray（防 OOM 关机）${plain}"
@@ -738,14 +839,16 @@ install_base() {
     # Only install missing tools. Never full upgrade. Skip apt update when possible
     # (apt update alone can OOM tiny VPS during install).
     local bin required=(curl tar) packages=()
-    [[ "$INSTALL_XRAY" -eq 1 ]] && required+=(unzip)
+    [[ "$INSTALL_XRAY" -eq 1 && "$OFFLINE" == 0 ]] && required+=(unzip)
     for bin in "${required[@]}"; do
         command -v "$bin" >/dev/null 2>&1 || packages+=("$bin")
     done
     if [[ "${#packages[@]}" -eq 0 ]]; then
+        curl --version >/dev/null 2>&1 || { echo "curl 无法运行，请检查系统依赖" >&2; return 1; }
         echo -e "${green}基础工具已就绪，跳过包管理器安装（省内存）${plain}"
         return 0
     fi
+    if [[ "$OFFLINE" == 1 ]]; then echo "离线安装缺少工具 ${packages[*]}" >&2; return 1; fi
     echo -e "${yellow}缺少基础工具：${packages[*]}。正在用系统包管理器安装…${plain}"
     packages+=(ca-certificates)
     case "${release}" in
@@ -877,7 +980,7 @@ gh_verify_release_sha256() {
     expected=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' "$sums")
     [[ -n "${4:-}" ]] || rm -f "$sums"
     actual=$(sha256sum "$file" | awk '{ print $1 }')
-    if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${actual,,}" != "${expected,,}" ]]; then
+    if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "$actual" != "$(printf '%s' "$expected" | tr A-F a-f)" ]]; then
         echo -e "${red}${name} 校验失败：SHA256SUMS 中缺少有效条目或摘要不一致${plain}" >&2
         return 1
     fi
@@ -1002,7 +1105,7 @@ write_panel_frontend_override() {
         if ! grep -q '^Environment=SUI_FRONTEND_DIR=' "$PANEL_UNIT"; then
             printf 'Environment=SUI_API_LISTEN=%s\nEnvironment=SUI_API_PORT=%s\n' "${FRONTEND_LISTEN:-0.0.0.0}" "$FRONTEND_PORT"
         fi
-    } >"$PANEL_FRONTEND_CONF"
+    } >"$PANEL_FRONTEND_CONF" && chmod 0644 "$PANEL_FRONTEND_CONF"
 }
 
 write_panel_proxy_settings() {
@@ -1094,7 +1197,8 @@ detect_public_ip() {
         return 0
     fi
 
-    candidate=$(fetch_public_ipv4 || true)
+    candidate=""
+    if [[ "$OFFLINE" != 1 ]]; then candidate=$(fetch_public_ipv4 || true); fi
     if valid_ipv4 "$candidate"; then
         PUBLIC_IP="$candidate"
         PUBLIC_IP_SOURCE="external"
@@ -1145,7 +1249,9 @@ proxy_summary_label() {
 }
 
 xray_summary_label() {
-    if [[ "$INSTALL_XRAY" -eq 1 ]]; then
+    if [[ "$BUNDLED_XRAY" -eq 1 ]]; then
+        echo "是（1S-Core 内置）"
+    elif [[ "$INSTALL_XRAY" -eq 1 ]]; then
         [[ "$XRAY_ON_DEMAND" -eq 1 ]] && echo "是（按需）" || echo "是"
     elif [[ "$DISABLE_XRAY" -eq 1 ]]; then
         echo "否（仅 sing-box）"
@@ -1264,10 +1370,18 @@ install_hysteria() {
 
 install_xray() {
     [[ "$INSTALL_XRAY" -eq 1 ]] || return 0
+    # Probe the verified, installed binary. An explicit --with-xray still
+    # provisions the external fallback. Never delete an existing Xray.
+    if [[ "$FORCE_XRAY" != 1 ]] && /usr/local/s-ui/sui -v 2>/dev/null | grep -q '^1S-Core[[:space:]]'; then
+        BUNDLED_XRAY=1
+        echo -e "${green}1S-Core 已内置 Xray，跳过独立内核下载${plain}"
+        return 0
+    fi
     # Reuse the installed component on upgrades. Updates remain available in the panel.
     if [[ -x /usr/local/s-ui/bin/xray ]] && /usr/local/s-ui/bin/xray version >/dev/null 2>&1; then
         return 0
     fi
+    if [[ "$OFFLINE" == 1 ]]; then echo "离线包不含 1S-Core 且未找到本地 Xray，无法提供双内核" >&2; return 1; fi
     local asset
     asset="$(xray_asset)"
     if [[ -z "$asset" ]]; then
@@ -1304,7 +1418,7 @@ install_xray() {
     fi
     expected=$(awk 'sub(/^SHA2-256[[:space:]]*=[[:space:]]*/, "") { print $1; exit }' "$digest_file")
     actual=$(sha256sum "$zip_path" | awk '{ print $1 }')
-    if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "${actual,,}" != "${expected,,}" ]]; then
+    if [[ ! "$expected" =~ ^[[:xdigit:]]{64}$ || "$actual" != "$(printf '%s' "$expected" | tr A-F a-f)" ]]; then
         echo -e "${red}${asset} SHA-256 校验失败${plain}" >&2
         rm -rf "$tmp_dir" "$zip_path"
         return 1
@@ -1330,10 +1444,10 @@ install_xray() {
 }
 
 prepare_services() {
-    if [[ -f "/etc/systemd/system/sing-box.service" ]]; then
-        echo -e "${yellow}正在停止 sing-box 服务... ${plain}"
-        systemctl stop sing-box 2>/dev/null || true
-        rm -f /usr/local/s-ui/bin/sing-box /usr/local/s-ui/bin/runSingbox.sh /usr/local/s-ui/bin/signal
+    # Do not stop or delete an independent sing-box instance.
+    if [[ -f /etc/systemd/system/sing-box.service ]] &&
+       grep -Eq '^ExecStart=/usr/local/s-ui/bin/(runSingbox\.sh|sing-box)([[:space:]]|$)' /etc/systemd/system/sing-box.service; then
+        if systemctl is-active --quiet sing-box; then LEGACY_ACTIVE=1; systemctl stop sing-box || return 1; fi
     fi
     if [[ -e "/usr/local/s-ui/bin" ]]; then
         echo -e "###############################################################"
@@ -1369,7 +1483,7 @@ resolve_managed_connection() {
     local curl_args=(--fail --silent --show-error --max-time 20)
     [[ "$AGENT_INSECURE" -eq 1 ]] && curl_args+=(--insecure)
     echo -e "${yellow}正在连接主服务器...${plain}"
-    response=$(curl "${curl_args[@]}" -H 'Content-Type: application/json' --data "{\"code\":\"${code}\",\"name\":\"${node_name}\"}" "$endpoint") || {
+    response=$(printf '{"code":"%s","name":"%s"}' "$code" "$node_name" | curl "${curl_args[@]}" -H 'Content-Type: application/json' --data-binary @- "$endpoint") || {
         echo -e "${red}主服务器拒绝连接 API；请检查地址、密钥或重新生成。${plain}"
         return 1
     }
@@ -1389,34 +1503,35 @@ configure_managed_agent() {
         echo -e "${red}受管客户端缺少 Agent 二进制或 systemd 服务。${plain}"
         return 1
     fi
-    mkdir -p "$(dirname "$AGENT_ENV_FILE")"
-    umask 077
+    if [[ "$START_SERVICE" -eq 1 ]]; then
+        echo -e "${yellow}验证中心面板连接和本机 Web 面板控制通道...${plain}"
+        if [[ ! -S /run/s-ui/control.sock ]]; then
+            echo -e "${red}本机 1S-UI 控制通道不存在，请检查 s-ui 服务版本和日志。${plain}"
+            return 1
+        fi
+        if ! SUI_AGENT_PANEL="$CONTROLLER_URL" SUI_AGENT_TOKEN="$AGENT_TOKEN" SUI_AGENT_INSECURE="$([ "$AGENT_INSECURE" -eq 1 ] && echo true || echo false)" \
+             "$AGENT_BINARY" --local-socket /run/s-ui/control.sock --interval 15s --once; then
+            echo -e "${red}Agent 连接验证失败，原配置已保留。${plain}"
+            return 1
+        fi
+    fi
+    mkdir -p "$(dirname "$AGENT_ENV_FILE")" || return 1
+    local staged
+    staged=$(mktemp "$AGENT_ENV_FILE.XXXXXXXX") || return 1
     {
         printf 'SUI_AGENT_PANEL=%s\n' "$CONTROLLER_URL"
         printf 'SUI_AGENT_TOKEN=%s\n' "$AGENT_TOKEN"
         printf 'SUI_AGENT_INTERVAL=15s\n'
         printf 'SUI_AGENT_INSECURE=%s\n' "$([ "$AGENT_INSECURE" -eq 1 ] && echo true || echo false)"
         printf 'SUI_AGENT_LOCAL_SOCKET=/run/s-ui/control.sock\n'
-    } >"$AGENT_ENV_FILE"
-    chmod 0600 "$AGENT_ENV_FILE"
-    systemctl daemon-reload
+    } >"$staged" && chmod 0600 "$staged" && mv -f -- "$staged" "$AGENT_ENV_FILE" || { rm -f -- "$staged"; return 1; }
+    systemctl daemon-reload || return 1
     if [[ "$START_SERVICE" -ne 1 ]]; then
         AGENT_STATE="configured"
         echo -e "${yellow}Agent 已配置但未启动；稍后执行 systemctl enable --now s-ui-agent${plain}"
         return 0
     fi
-    local check=("$AGENT_BINARY" --panel "$CONTROLLER_URL" --token "$AGENT_TOKEN" --local-socket /run/s-ui/control.sock --interval 15s --once)
-    [[ "$AGENT_INSECURE" -eq 1 ]] && check+=(--insecure)
-    echo -e "${yellow}验证中心面板连接和本机 Web 面板控制通道...${plain}"
-    if [[ ! -S /run/s-ui/control.sock ]]; then
-        echo -e "${red}本机 1S-UI 控制通道不存在，请检查 s-ui 服务版本和日志。${plain}"
-        return 1
-    fi
-    if ! "${check[@]}"; then
-        echo -e "${red}Agent 无法连接中心面板，请检查 URL、Token、防火墙和证书。${plain}"
-        return 1
-    fi
-    systemctl enable --now s-ui-agent
+    systemctl enable --now s-ui-agent || return 1
     systemctl is-active --quiet s-ui-agent || return 1
     AGENT_STATE="connected"
     echo -e "${green}受管客户端已连接中心面板，本地 Web 面板保持可独立使用。${plain}"
@@ -1651,11 +1766,12 @@ download_release() {
     local arch_name
     arch_name="$(arch)"
     local name="s-ui-linux-${arch_name}.tar.gz" compact="s-ui-linux-${arch_name}.tar.xz" sums="$2/SHA256SUMS"
-    if [[ -n "$BUNDLE_DIR" ]]; then cp -- "$BUNDLE_DIR/SHA256SUMS" "$sums" || return 1
-    else gh_download "https://github.com/Hhz0823/1s-ui/releases/download/${version}/SHA256SUMS" "$sums" || return 1; fi
-    if command -v xz >/dev/null && awk -v n="$compact" '$2==n || $2=="*"n {found=1} END{exit !found}' "$sums"; then name=$compact; fi
-    if [[ -n "$BUNDLE_DIR" && ! -f "$BUNDLE_DIR/$name" && -f "$BUNDLE_DIR/$compact" ]]; then
-        echo "This bundle requires xz (Debian/Ubuntu: xz-utils)." >&2; return 1
+    if [[ -n "$BUNDLE_DIR" ]]; then
+        cp -- "$BUNDLE_DIR/SHA256SUMS" "$sums" || return 1
+        name=$(bundle_archive "$arch_name") || return 1
+    else
+        gh_download "https://github.com/Hhz0823/1s-ui/releases/download/${version}/SHA256SUMS" "$sums" || return 1
+        if command -v xz >/dev/null && awk -v n="$compact" '$2==n || $2=="*"n {found=1} END{exit !found}' "$sums"; then name=$compact; fi
     fi
     local out="$2/$name"
     DOWNLOAD_TARBALL=""
@@ -1665,7 +1781,6 @@ download_release() {
     sz=$(stat -c%s "$out" 2>/dev/null || stat -f%z "$out" 2>/dev/null || echo 0)
     if [[ "${sz:-0}" -lt 5000000 ]]; then
         echo -e "${red}下载文件过小（${sz} bytes），可能 404 或截断${plain}"
-        head -c 200 "$out" 2>/dev/null || true
         rm -f "$out"
         return 1
     fi
@@ -1744,7 +1859,8 @@ install_frontend_files() {
     local stage="${FRONTEND_ROOT}.new"
     local previous="${FRONTEND_ROOT}.previous"
     rm -rf "$stage" "$previous" && mkdir -p "$stage" || return 1
-    if ! tar xzf "$FRONTEND_TARBALL" -C "$stage" || [[ ! -f "$stage/index.html" ]]; then
+    if ! valid_release_archive "$FRONTEND_TARBALL" ||
+       ! tar xzf "$FRONTEND_TARBALL" -C "$stage" || [[ ! -s "$stage/index.html" || -L "$stage/index.html" ]]; then
         echo -e "${red}无法解压独立前端，或产物缺少 index.html${plain}"
         rm -rf "$stage"
         return 1
@@ -1794,15 +1910,49 @@ retire_legacy_frontend_gateway() {
     return 0
 }
 
+# SQLite must be quiescent. Only mark a complete backup as restorable.
+snapshot_panel_database() {
+    local backup="$1" suffix file
+    [[ -f "$PANEL_DB" ]] || return 0
+    mkdir -m 700 "$backup/db" || return 1
+    for suffix in '' -wal -shm -journal; do
+        file="$PANEL_DB$suffix"
+        [[ ! -L "$file" ]] || { echo "数据库文件是符号链接，无法安全切换" >&2; return 1; }
+        if [[ -e "$file" ]]; then
+            [[ -f "$file" ]] && cp -p -- "$file" "$backup/db/s-ui.db$suffix" || return 1
+        fi
+    done
+    touch "$backup/db/ready"
+}
+
+restore_panel_database() {
+    local backup="$1" suffix file tmp
+    [[ -f "$backup/db/ready" ]] || return 0
+    for suffix in -wal -shm -journal ''; do
+        file="$backup/db/s-ui.db$suffix"
+        if [[ -f "$file" ]]; then
+            tmp=$(mktemp "$PANEL_DB$suffix.XXXXXXXX") || return 1
+            cp -p -- "$file" "$tmp" && mv -f -- "$tmp" "$PANEL_DB$suffix" || { rm -f -- "$tmp"; return 1; }
+        else
+            rm -f -- "$PANEL_DB$suffix" || return 1
+        fi
+    done
+}
+
 rollback_panel_install() {
     local backup="$1" was_running="$2"
     shift 2
-    local file
-    systemctl stop s-ui s-ui-agent 2>/dev/null || true
+    local file failed=0
+    systemctl stop s-ui-agent 2>/dev/null || true
+    if ! systemctl stop s-ui 2>/dev/null && systemctl is-active --quiet s-ui; then
+        echo "面板未停止，保留备份，避免覆盖活动数据库" >&2
+        return 1
+    fi
+    restore_panel_database "$backup" || { echo "数据库还原失败，已保留备份" >&2; return 1; }
     for file in "$@"; do
         if [[ -e "$backup$file" || -L "$backup$file" ]]; then
             rm -f "$file"
-            cp -a "$backup$file" "$file" || echo -e "${red}无法恢复 $file${plain}" >&2
+            cp -a "$backup$file" "$file" || { echo "无法恢复 $file" >&2; failed=1; }
         else
             rm -f "$file"
         fi
@@ -1810,35 +1960,53 @@ rollback_panel_install() {
     if [[ "$FRONTEND_INSTALL_PENDING" -eq 1 ]]; then
         rm -rf "$FRONTEND_ROOT" "${FRONTEND_ROOT}.new"
         if [[ -d "${FRONTEND_ROOT}.previous" ]]; then
-            mv "${FRONTEND_ROOT}.previous" "$FRONTEND_ROOT"
+            mv "${FRONTEND_ROOT}.previous" "$FRONTEND_ROOT" || failed=1
         fi
     fi
     if [[ -e "$backup/legacy-frontend" || -L "$backup/legacy-frontend" ]]; then
-        mv "$backup/legacy-frontend" "$LEGACY_FRONTEND_LINK"
+        mv "$backup/legacy-frontend" "$LEGACY_FRONTEND_LINK" || failed=1
         if systemctl is-active --quiet nginx; then
             systemctl reload nginx || echo -e "${red}无法重新加载原前端入口${plain}" >&2
         fi
     fi
     systemctl daemon-reload
+    if [[ "$AGENT_WAS_ENABLED" == 1 ]]; then
+        systemctl enable s-ui-agent >/dev/null 2>&1 || true
+    else
+        systemctl disable s-ui-agent >/dev/null 2>&1 || true
+    fi
+    if [[ "${LEGACY_ACTIVE:-0}" == 1 ]]; then systemctl start sing-box || failed=1; fi
+    [[ "$failed" == 0 ]] || return 1
     if [[ "$was_running" -eq 1 ]]; then
-        systemctl start s-ui || echo -e "${red}无法重新启动旧面板${plain}" >&2
+        systemctl start s-ui || { echo "无法重新启动旧面板" >&2; failed=1; }
     fi
     if [[ "$AGENT_WAS_ACTIVE" -eq 1 ]]; then
-        systemctl start s-ui-agent || echo -e "${red}无法重新启动原 Agent${plain}" >&2
+        systemctl start s-ui-agent || { echo "无法重新启动原 Agent" >&2; failed=1; }
     fi
+    return "$failed"
 }
+
+# Release payloads contain only regular files and directories. Check both
+# current and legacy layouts before extracting any entry as root.
+valid_release_archive() (
+    set -o pipefail
+    LC_ALL=C tar tvf "$1" | awk '
+        substr($1,1,1) !~ /^[-d]$/ || $NF ~ /^\/|(^|\/)\.\.(\/|$)/ {bad=1}
+        END {exit !NR || bad}'
+)
 
 extract_panel_release() {
     local archive="$1" dest="$2" src
     local members=(s-ui/sui s-ui/s-ui.service s-ui/s-ui.sh s-ui/sui-agent s-ui/s-ui-agent.service)
     mkdir -p "$dest" || return 1
+    valid_release_archive "$archive" || return 1
     if ! tar xf "$archive" -C "$dest" "${members[@]}" 2>/dev/null; then
         # Older releases used another layout or omitted the optional Agent.
         rm -rf -- "$dest" && mkdir -p "$dest" && tar xf "$archive" -C "$dest" || return 1
     fi
     src="$dest/s-ui"
     [[ -d "$src" ]] || src="$dest"
-    [[ -f "$src/sui" && -s "$src/sui" && -f "$src/s-ui.service" && -s "$src/s-ui.service" ]]
+    [[ ! -L "$src" && ! -L "$src/sui" && ! -L "$src/s-ui.service" && -f "$src/sui" && -s "$src/sui" && -f "$src/s-ui.service" && -s "$src/s-ui.service" ]]
 }
 
 install_s-ui() {
@@ -1908,7 +2076,7 @@ install_s-ui() {
     local backup panel_was_running=0 file
     local runtime_files=(
         /usr/local/s-ui/sui "$PANEL_UNIT" "$PANEL_OPTIMIZE_CONF" "$PANEL_FRONTEND_CONF"
-        /usr/local/s-ui/s-ui.sh /usr/bin/s-ui "$AGENT_BINARY" "$AGENT_UNIT_FILE"
+        /usr/local/s-ui/s-ui.sh /usr/bin/s-ui "$AGENT_BINARY" "$AGENT_UNIT_FILE" "$AGENT_ENV_FILE"
         /etc/systemd/system/s-ui.service.d/99-xray-runtime.conf
         /usr/local/s-ui/db/.skip_core /usr/local/s-ui/db/.disable_xray
         /usr/local/s-ui/db/.xray_on_demand /usr/local/s-ui/db/.xray_enabled
@@ -1934,10 +2102,15 @@ install_s-ui() {
 
     capture_agent_service_state
     systemctl is-active --quiet s-ui && panel_was_running=1
-    trap 'rollback_panel_install "$backup" "$panel_was_running" "${runtime_files[@]}"; rm -rf -- "$workdir"' EXIT
+    local LEGACY_ACTIVE=0
+    trap 'if rollback_panel_install "$backup" "$panel_was_running" "${runtime_files[@]}"; then rm -rf -- "$workdir"; else echo "恢复未完成，已保留私有备份 $backup" >&2; fi' EXIT
     echo -e "${yellow}切换到 1S-UI 直接提供的网页入口...${plain}"
-    systemctl stop s-ui 2>/dev/null || true
-    systemctl stop s-ui-agent 2>/dev/null || true
+    if [[ "$AGENT_WAS_ACTIVE" == 1 ]]; then systemctl stop s-ui-agent || exit 1; fi
+    if [[ "$panel_was_running" == 1 ]]; then systemctl stop s-ui || exit 1; fi
+    if ! snapshot_panel_database "$backup"; then
+        echo "无法备份旧数据库，未执行迁移" >&2
+        exit 1
+    fi
     if ! install_frontend_files; then
         echo -e "${red}独立前端安装失败${plain}"
         rm -rf -- "$extract_dir"
@@ -1970,12 +2143,12 @@ install_s-ui() {
 
     # systemd: SUI_SKIP_CORE + GOMEMLIMIT before first start
     apply_systemd_optimize || exit 1
-    prepare_services
+    prepare_services || exit 1
     install_hysteria "$workdir" || { echo -e "${red}Hysteria 2 安装或校验失败，将恢复原安装。无需 HY2 时可加 --no-hy2。${plain}"; exit 1; }
     install_xray "$workdir" || { echo -e "${red}Xray-core 安装失败，正在恢复原安装${plain}"; exit 1; }
 
     local has_db=0
-    [[ -f /usr/local/s-ui/db/s-ui.db ]] && has_db=1
+    [[ -f "$PANEL_DB" ]] && has_db=1
 
     # ---- CLI policy (critical) ----
     # Fresh install: DO NOT run `sui migrate` or `sui admin`.
@@ -1984,11 +2157,10 @@ install_s-ui() {
     # Upgrade: run migrate ONCE only if DB already exists.
     if [[ "$has_db" -eq 1 ]]; then
         echo -e "${yellow}检测到已有数据库：升级路径，执行一次 migrate...${plain}"
-        if require_mem_budget 300; then
-            GOMEMLIMIT=200MiB GOGC=40 /usr/local/s-ui/sui migrate || \
-                echo -e "${yellow}migrate 非零退出，继续启动服务${plain}"
-        else
-            echo -e "${red}内存不足，跳过 migrate；请空闲时手动： /usr/local/s-ui/sui migrate${plain}"
+        require_mem_budget 300 || exit 1
+        if ! GOMEMLIMIT=200MiB GOGC=40 /usr/local/s-ui/sui migrate; then
+            echo -e "${red}数据库迁移失败，将恢复数据库与原服务。${plain}" >&2
+            exit 1
         fi
     else
         echo -e "${green}全新安装：跳过 migrate/admin CLI（避免无意义的 90MB 进程峰值）${plain}"
@@ -2029,6 +2201,9 @@ install_s-ui() {
         echo -e "${yellow}已按 --no-start 跳过启动。稍后：systemctl start s-ui${plain}"
     fi
 
+    # Keep the previous binary, service and credentials until the new
+    # agent can connect. A failed pairing must leave an old binding usable.
+    restore_agent_service_state || exit 1
     trap - EXIT
     rm -rf -- "$workdir" "${FRONTEND_ROOT}.previous"
     FRONTEND_INSTALL_PENDING=0
@@ -2040,13 +2215,10 @@ install_s-ui() {
             local proxy_result=0
             install_reverse_proxy || proxy_result=$?
             if [[ "$proxy_result" -eq 2 ]]; then
-                restore_agent_service_state || true
                 exit 1
             fi
         fi
     fi
-
-    restore_agent_service_state || exit 1
 
     echo -e "${green}s-ui ${last_version}${plain} 安装完成"
     local kind_label="统一客户端"
@@ -2066,7 +2238,8 @@ install_s-ui() {
         echo -e "${yellow}稍后可在「服务器监控 → 连接主服务器」粘贴连接 API 完成绑定。${plain}"
     fi
     echo -e ""
-    echo -e "${yellow}若仍关机： free -h; swapon --show; dmesg | grep -iE 'oom|kill' | tail -30; journalctl -u s-ui -n 80 --no-pager${plain}"
+    echo "检查：s-ui status    网络检测：s-ui tune status    日志：s-ui log"
+    apply_install_tuning || exit 2
 }
 
 # ---- main ----
@@ -2076,8 +2249,12 @@ fi
 
 parse_args "$@" || exit 1
 # root required for install (--help exits earlier in parse_args)
-[[ $EUID -ne 0 ]] && echo -e "${red}致命错误：${plain}请使用 root 权限运行此脚本 \n " && exit 1
+[[ $CHECK_ONLY -eq 0 && $EUID -ne 0 ]] && echo -e "${red}致命错误：${plain}请使用 root 权限运行此脚本 \n " && exit 1
 detect_os
+if [[ "$PROMPT_JOIN" == 1 ]]; then
+    IFS= read -r -s -p "请粘贴主控一次性绑定地址并回车：" CONNECT_URL </dev/tty || exit 1
+    echo
+fi
 echo -e "${green}1S-UI 安装程序${plain}"
 echo -e "当前系统发行版为：${release}"
 echo -e "架构：$(arch)"
@@ -2086,6 +2263,14 @@ if ! analyze_vps; then
     exit 1
 fi
 
+if [[ "$CHECK_ONLY" == 1 ]]; then
+    check_install_plan
+    exit $?
+fi
+if command -v flock >/dev/null; then
+    exec 9>>/run/1s-ui-install.lock || exit 1
+    flock -n 9 || { echo "已有 1S-UI 安装任务正在运行" >&2; exit 1; }
+fi
 # Single safety preparation; it is a no-op when memory or existing Swap is sufficient.
 if ! ensure_swap_if_needed; then
     echo -e "${red}低内存安全准备失败，已在下载/解压前停止。${plain}"

@@ -81,6 +81,52 @@ func TestAgentMetricsStoreTrafficAcrossReboots(t *testing.T) {
 	}
 }
 
+func TestAgentTimeline(t *testing.T) {
+	if err := database.InitDB(filepath.Join(t.TempDir(), "timeline.db")); err != nil {
+		t.Fatal(err)
+	}
+	db := database.GetDB()
+	if err := db.Create(&model.AgentNode{Id: 5, Name: "test", Report: []byte("{}")}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const end = 1800000000
+	rows := []model.AgentMetric{
+		{NodeId: 5, Time: end - 3600, Samples: 3, CPU: 40, NetRecvRate: 100, PingMs: 12},
+		{NodeId: 5, Time: end - 3600, Samples: 1, CPU: 80, NetRecvRate: 40},
+		{NodeId: 5, Time: end - 180, PingMs: 32},
+		{NodeId: 5, Time: end - 120, Samples: 1, PingLoss: 100},
+		{NodeId: 5, Time: end - 60, Samples: 1, Mem: 82.25, NetSentRate: 25},
+		{NodeId: 5, Time: end, Samples: 1},
+		{NodeId: 5, Time: end - 3660, Samples: 1},
+		{NodeId: 6, Time: end - 60, Samples: 1},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&AgentService{}).Timeline(time.Unix(end+59, 0))
+	if err != nil || got.End != end || len(got.Points) != 3 {
+		t.Fatalf("timeline = %+v, %v", got, err)
+	}
+	for _, p := range got.Points {
+		switch p.Time {
+		case end - 3600:
+			if p.ID != 5 || p.Down != 85 || p.CPU != 50 || p.Ping == nil || *p.Ping != 12 || p.Loss == nil || *p.Loss != 0 {
+				t.Errorf("merged reports = %+v", p)
+			}
+		case end - 120:
+			if p.Ping != nil || p.Loss == nil || *p.Loss != 100 {
+				t.Errorf("failed ping = %+v", p)
+			}
+		case end - 60:
+			if p.Up != 25 || p.Mem != 82.25 || p.Loss != nil || p.Ping != nil {
+				t.Errorf("report without ping = %+v", p)
+			}
+		default:
+			t.Errorf("unexpected minute = %+v", p)
+		}
+	}
+}
+
 func TestCompactAgentMetricsMergesOldMinutes(t *testing.T) {
 	if err := database.InitDB(filepath.Join(t.TempDir(), "agent-compact.db")); err != nil {
 		t.Fatal(err)

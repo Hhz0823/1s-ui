@@ -157,13 +157,18 @@ const stopDataInterval = () => {
   intervalId = undefined
 }
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
+  // Preserve only the numeric server selection through login. There is
+  // no arbitrary return URL or authorization data in the query string.
+  const target = to.path === '/settings' && to.query.tab === 't5' ? to.query.target : undefined
+  const login = typeof target === 'string' && /^\d{1,10}$/.test(target)
+    ? {path:'/login',query:{tune:target}} : '/login'
   let access: { required: boolean; authenticated: boolean }
   try {
     access = await fetchBackendObject('api/setup-status')
   } catch {
     stopDataInterval()
-    if (to.path !== '/login') return '/login'
+    if (to.path !== '/login') return login
     return
   }
 
@@ -174,9 +179,11 @@ router.beforeEach(async (to) => {
   }
   if (!access.authenticated) {
     stopDataInterval()
-    if (to.path !== '/login') return '/login'
+    if (to.path !== '/login') return login
     return
   }
+  const tune = to.path === '/login' ? to.query.tune : to.path === '/' && from.path === '/login' ? from.query.tune : undefined
+  if(typeof tune==='string' && /^\d{1,10}$/.test(tune))return {path:'/settings',query:{tab:'t5',target:tune}}
   if (to.path === '/login' || to.path === '/setup') return '/'
 
   const data = Data()

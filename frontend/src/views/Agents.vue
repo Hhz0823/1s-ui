@@ -19,8 +19,21 @@
           <v-alert type="warning" variant="tonal" density="compact" class="mb-3">
             {{ $t('agent.pairSingleUse') }} {{ pairExpiryText }}
           </v-alert>
-          <v-textarea :model-value="primaryCommand" :label="$t(monitorEnrollment ? 'workspace.agentCommand' : 'agent.managedCommand')" readonly dir="ltr" rows="2" auto-grow hide-details class="mb-2"/>
-          <div class="d-flex flex-wrap ga-2 mb-3"><v-btn color="primary" prepend-icon="mdi-content-copy" @click="copy(primaryCommand)">{{ $t('copyToClipboard') }}</v-btn>
+          <v-btn-toggle v-if="localPairing" v-model="localPackage" mandatory color="primary" density="compact" class="mb-3">
+            <v-btn :value="false">{{t('fleet.deploy.online')}}</v-btn>
+            <v-btn :value="true">{{t('fleet.deploy.local')}}</v-btn>
+          </v-btn-toggle>
+          <div v-if="localPairing&&localPackage" class="install-options">
+            <v-select v-model="installArch" :items="['amd64','arm64','armv7','armv6','armv5','386','s390x']" :label="t('fleet.deploy.cpu')" hide-details/>
+            <v-select v-model="installTune" :items="['off',...profiles].map(value=>({title:t('networkCenter.tune.'+value),value}))" :label="t('fleet.deploy.profile')" hide-details/>
+            <p>{{t('fleet.deploy.hint')}}</p>
+          </div>
+          <v-textarea v-if="localPairing&&localPackage" :model-value="installCommand" :label="t('fleet.deploy.command')" readonly dir="ltr" rows="2" auto-grow hide-details class="mb-2"/>
+          <v-textarea v-else :model-value="primaryCommand" :label="$t(monitorEnrollment ? 'workspace.agentCommand' : 'agent.managedCommand')" readonly dir="ltr" rows="2" auto-grow hide-details class="mb-2"/>
+          <div class="d-flex flex-wrap ga-2 mb-3">
+          <v-btn v-if="localPairing&&localPackage" variant="tonal" @click="copy(preflightCommand)">{{t('fleet.deploy.check')}}</v-btn>
+          <v-btn color="primary" prepend-icon="mdi-content-copy" @click="copy(localPairing&&localPackage?installCommand:primaryCommand)">{{ $t('copyToClipboard') }}</v-btn>
+          <v-btn v-if="localPairing&&localPackage" variant="tonal" color="primary" @click="copy(enroll.pairURL)">{{t('fleet.deploy.pair')}}</v-btn>
           <v-btn v-if="pairID && route.query.join==='relay'" variant="tonal" :to="{path:'/sdwan/relays',query:{node:pairID}}">{{ $t('installFlow.checkRelay') }}</v-btn></div>
           <v-alert v-if="monitorEnrollment && pairID" role="status" :type="pairedOnline ? 'success' : 'info'" variant="tonal" density="compact" class="mb-3">
             {{ $t(pairedOnline ? 'workspace.connected' : 'workspace.waiting') }}
@@ -164,16 +177,26 @@
     </v-card>
   </v-dialog>
 
+  <FleetPreferences v-if="preferencesOpen" v-model="prefs" :grid="viewMode==='grid'" @close="preferencesOpen=false"/>
+  <FleetRoutes v-if="mapFilter && controllerMode.enabled" :initial="mapFilter" :nodes="nodes" :paths="paths" :editable="canControl"
+    @close="mapFilter=undefined" @saved="saveAnnotation" @edit="node=>{mapFilter=undefined;openEdit(node)}"/>
+  <FleetReplay v-if="replay && controllerMode.enabled" v-bind="replay" @close="replay = undefined" />
+  <FleetWall v-if="wall && controllerMode.enabled" :paths="paths" :nodes="nodes" :issues="issues" :regions="regions" :timeline="timeline"
+    :updated="updated" :sparks="sparks" :stale="!!loadError" :history-error="historyError" @retry="loadTimeline(true)" @close="wall=false"/>
   <section class="monitor-page">
     <header class="page-heading monitor-heading">
       <div class="monitor-title">
         <h1>{{ $t(commerce ? 'workspace.commerce' : controllerMode.monitor_only ? 'workspace.fleet' : 'pages.agents') }}</h1>
-        <time v-if="controllerMode.enabled && statVisible.time !== false" :title="$t('monitor.currentTime')">
-          <v-icon icon="mdi-clock-outline" size="15" />{{ now.toLocaleTimeString() }}
+        <time v-if="controllerMode.enabled && statVisible.time !== false && updated" :class="{stale:loadError}" :title="$t('atlas.updated')">
+          <i />{{ $t(loadError?'atlas.stale':prefs.limits.refresh?'atlas.live':'fleet.manual') }} · {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}
         </time>
-        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? loadNodes() : loadLocalConnection()" />
+        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading && !loaded" :disabled="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? refreshAll() : loadLocalConnection()" />
       </div>
       <div class="heading-actions">
+        <v-btn v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" variant="outlined" prepend-icon="mdi-tune-variant" to="/settings?tab=t5">{{ t('networkCenter.tune.quick') }}</v-btn>
+        <v-btn v-if="controllerMode.enabled && nodes.length" class="wall-action" size="small" variant="outlined" icon="mdi-monitor-dashboard"
+          :title="t('atlas.wall')" :aria-label="t('atlas.wall')" @click="wall=true"/>
+        <v-btn v-if="controllerMode.enabled && nodes.length" variant="outlined" prepend-icon="mdi-chart-timeline-variant" @click="openReplay()">{{ t('atlas.compare') }}</v-btn>
         <v-chip v-if="localConnection.configured" color="success" prepend-icon="mdi-link-variant" size="small">
           {{ $t('agent.localConnected') }}
         </v-chip>
@@ -187,13 +210,16 @@
           :title="controllerMode.can_enable ? '' : serverRequirementText"
           @click="enableControllerMode"
         >{{ $t('setting.roleEnable') }}</v-btn>
-        <v-btn v-else :color="commerce ? undefined : 'primary'" :variant="commerce ? 'outlined' : 'flat'" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
+        <v-btn v-else-if="nodes.length || !loaded" :color="commerce ? undefined : 'primary'" :variant="commerce ? 'outlined' : 'flat'" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
         <v-btn v-if="commerce" color="primary" prepend-icon="mdi-playlist-plus" to="/inbounds?create=batch">{{ $t('desk.batch') }}</v-btn>
         <v-menu>
           <template #activator="{ props }">
             <v-btn v-bind="props" variant="outlined" icon="mdi-dots-horizontal" size="small" :aria-label="$t('ops.more')" />
           </template>
           <v-list density="compact">
+            <v-list-item v-if="controllerMode.enabled" prepend-icon="mdi-tune-variant" :title="t('fleet.prefs')" @click="preferencesOpen=true"/>
+            <v-list-item v-if="controllerMode.enabled && nodes.length" prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.book')" @click="renewals?.open()"/>
+            <v-list-item prepend-icon="mdi-monitor-cellphone" to="/settings?tab=monitor" :title="t('monitorApp.title')"/>
             <v-list-item to="/topology" prepend-icon="mdi-lan" :title="$t('topo.title')" />
             <template v-if="commerce">
               <v-list-item prepend-icon="mdi-routes" :title="$t('relay.mappings')" @click="relayTab='pools'" />
@@ -215,10 +241,20 @@
 
     <template v-if="controllerMode.enabled">
     <v-alert v-if="loadError" type="warning" variant="tonal" density="compact" role="status">
-      {{ loadError }}
+      {{ loaded ? t('topo.failedLoad') + ' · ' : '' }}{{ loadError }}
       <template #append><v-btn variant="text" :loading="loading" @click="loadNodes">{{ $t('actions.update') }}</v-btn></template>
     </v-alert>
-    <FleetSummary v-if="nodes.length" v-model:region="region" :attention="statusFilter === 'attention'" @attention="toggleAttention" :nodes="nodes" :regions="regions" :ready="loaded" :visible="statVisible" />
+    <FleetSummary v-if="nodes.length" :paths="paths" @routes="mapFilter=$event" v-model:region="region" :attention="statusFilter === 'attention'" @attention="toggleAttention"
+      :alerts="issues.size" :nodes="nodes" :regions="regions" :visible="statVisible" :timeline="timeline" :failed="historyError"
+      @inspect="openReplay" @retry="loadTimeline(true)" />
+
+    <RenewalBook ref="renewals" :show="statVisible.upkeep!==false" :nodes="nodes" :now="updated" :lead="prefs.limits.lead" :save="saveBilling"/>
+    <div v-if="statusFilter === 'attention'" class="issues" role="group" :aria-label="t('atlas.issues')">
+      <button type="button" :aria-pressed="!issueFilter" @click="issueFilter = ''">{{ t('monitor.all') }} · {{ issues.size }}</button>
+      <button v-for="kind in issueKinds" :key="kind" type="button" :aria-pressed="issueFilter === kind" :disabled="!issueCounts[kind] && issueFilter !== kind"
+        @click="issueFilter = issueFilter === kind ? '' : kind">{{ t('atlas.'+kind) }} · {{ issueCounts[kind] }}</button>
+      <button type="button" class="dismiss" :aria-label="t('actions.close')" @click="toggleAttention"><v-icon icon="mdi-close" size="18"/></button>
+    </div>
 
     <div v-if="nodes.length" class="control-bar">
       <div class="segments status-picker" role="group" :aria-label="$t('agent.status')">
@@ -275,19 +311,9 @@
           <button v-for="mode in views" :key="mode.key" type="button" :aria-label="$t(mode.title)" :title="$t(mode.title)"
             :aria-pressed="viewMode === mode.key" @click="setViewMode(mode.key)"><v-icon :icon="mode.icon" size="18"/></button>
         </div>
-        <v-menu :close-on-content-click="false" location="bottom end">
-          <template #activator="{ props }">
-            <button v-bind="props" type="button" class="tool" :title="$t('monitor.statusSettings')" :aria-label="$t('monitor.statusSettings')"><v-icon icon="mdi-tune-variant" size="19"/></button>
-          </template>
-          <v-card min-width="244" class="pa-4">
-            <v-select v-if="viewMode === 'grid'" :model-value="gridColumns" :items="gridOptions"
-              :label="$t('monitor.cardsPerRow')" density="compact" hide-details @update:model-value="setGridColumns" />
-            <div class="text-subtitle-2 my-2">{{ $t('monitor.statusSettings') }}</div>
-            <v-switch v-for="(title,key) in statDefs" :key="key" :model-value="statVisible[key] !== false"
-              :label="$t(title)" density="compact" hide-details color="primary" inset
-              @update:model-value="statVisible[key] = !!$event; saveStatVisible()" />
-          </v-card>
-        </v-menu>
+        <button type="button" class="tool" :title="t('fleet.prefs')" :aria-label="t('fleet.prefs')" @click="preferencesOpen=true">
+          <v-icon icon="mdi-tune-variant" size="19"/>
+        </button>
         <button v-if="canControl" type="button" class="tool" :title="$t('agent.selectOnline')" :aria-label="$t('agent.selectOnline')"
           :disabled="!filteredNodes.some(node => node.controllable)" @click="selectAllControllable">
           <v-icon icon="mdi-checkbox-multiple-marked-outline" size="18" />
@@ -310,11 +336,25 @@
     <template v-if="!loaded">
       <v-progress-linear v-if="loading" indeterminate />
     </template>
-    <div v-else-if="!filteredNodes.length" class="empty-state">
-      <v-icon :icon="nodes.length ? 'mdi-magnify' : 'mdi-server-outline'" size="30" />
-      <strong>{{ $t(nodes.length ? 'agent.noMatch' : 'agent.noNodes') }}</strong>
-      <button v-if="nodes.length" type="button" @click="clearFilters">{{ $t('topo.clear') }}</button>
-      <span v-else-if="loaded">{{ $t('ops.emptyHint') }}</span>
+    <template v-else-if="!nodes.length&&!loadError">
+    <div class="welcome-fleet">
+      <div>
+        <h2>{{ t('atlas.start') }}</h2>
+        <p>{{ t('atlas.startHint') }}</p>
+        <v-btn variant="flat" color="white" prepend-icon="mdi-plus" :disabled="!serverMonitoringAvailable" @click="openEnrollment">{{ t('agent.enroll') }}</v-btn>
+      </div>
+      <FleetGlobe decorative/>
+    </div>
+    <nav class="setup-actions" :aria-label="t('atlas.actions')">
+      <router-link to="/settings?tab=monitor"><v-icon icon="mdi-laptop"/><span><strong>{{t('networkCenter.tune.link')}}</strong>{{t('networkCenter.tune.monitorHint')}}</span><v-icon icon="mdi-chevron-right" size="19"/></router-link>
+      <router-link v-if="canControl" to="/settings?tab=t5"><v-icon icon="mdi-speedometer"/><span><strong>{{t('networkCenter.tune.quick')}}</strong>{{t('networkCenter.tune.networkHint')}}</span><v-icon icon="mdi-chevron-right" size="19"/></router-link>
+      <button type="button" @click="preferencesOpen=true"><v-icon icon="mdi-tune-variant"/><span><strong>{{t('fleet.prefs')}}</strong>{{t('fleet.display')}} · {{t('fleet.refresh')}} · {{t('fleet.thresholds')}}</span><v-icon icon="mdi-chevron-right" size="19"/></button>
+    </nav>
+    </template>
+    <div v-else-if="!filteredNodes.length&&nodes.length" class="empty-state">
+      <v-icon icon="mdi-magnify" size="30" />
+      <strong>{{ $t(statusFilter === 'attention' && !issues.size ? 'atlas.healthy' : 'agent.noMatch') }}</strong>
+      <button type="button" @click="clearFilters">{{ $t('topo.clear') }}</button>
     </div>
 
     <div
@@ -326,7 +366,7 @@
       <article v-for="node in filteredNodes" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online, 'node-card--selected': selected.includes(node.id) }" @click="openDetail(node)">
         <header class="node-card__head">
           <div class="node-card__identity">
-            <RegionFlag v-if="node.region" :region="node.region" decorative />
+            <RegionFlag v-if="regionCode(node)" :region="regionCode(node)" decorative />
             <v-icon v-else :icon="osIcon(node)" size="20" />
             <router-link :to="'/agents/' + node.id" :title="node.name" @click.stop>{{ node.name }}</router-link>
           </div>
@@ -334,10 +374,12 @@
             <v-checkbox-btn v-if="canControl && node.controllable" density="compact" :aria-label="node.name" :model-value="selected.includes(node.id)" @update:model-value="toggleSelect(node.id, $event)" />
             <span class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
             <v-menu location="bottom end">
-              <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :title="$t('actions.action')" /></template>
+              <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :aria-label="$t('actions.action') + ' · ' + node.name" :title="$t('actions.action')" /></template>
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-information-outline" :title="$t('agent.detail')" @click="openDetail(node)" />
                 <v-list-item prepend-icon="mdi-lan" :title="$t('topo.link')" :to="{path:'/topology',query:{server:node.id}}" @click.stop />
+                <v-list-item prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.modify')" @click="renewals?.open(node)"/>
+                  <v-list-item v-if="canControl&&remoteTuner(node).available" prepend-icon="mdi-tune-variant" :title="t('networkCenter.tuning')" :to="{path:'/settings',query:{tab:'t5',target:node.id}}"/>
                 <template v-if="canControl">
                   <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                   <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
@@ -348,7 +390,16 @@
             </v-menu>
           </div>
         </header>
-        <ServerLocation :node="node" hide-flag />
+        <ServerLocation :node="node" :hide-address="statVisible.address===false" hide-flag />
+        <button v-if="pathCount.has(node.id)" class="path-count" type="button" @click.stop="mapFilter={server:node.id}">
+          <v-icon icon="mdi-transit-connection-variant" size="15"/>
+          {{ t('routes.paths',{n:pathCount.get(node.id)}) }} <v-icon icon="mdi-chevron-right" size="14"/>
+        </button>
+        <div v-if="issues.has(node.id)" class="reasons">
+          <button v-for="reason in issues.get(node.id)" :key="reason.label" type="button" @click.stop="inspectReason(node,reason)">
+            <v-icon icon="mdi-alert-circle-outline" size="14"/>{{ t(reason.label) }} {{ reason.value }} <v-icon icon="mdi-chevron-right" size="13"/>
+          </button>
+        </div>
         <div class="node-card__body">
           <SocksChecks :checks="socks.get(node.id)" :online="node.online" />
           <div class="usage-stack">
@@ -357,24 +408,28 @@
             <UsageBar metric="disk" :label="$t('agent.disk')" :value="node.online ? usagePercent(node.report.disk) : undefined" :detail="usageText(node.report.disk)" />
           </div>
           <div class="node-runtime">
+            <button v-if="statVisible.speed !== false && timeline?.series.has(node.id)" class="spark" type="button"
+              :aria-label="t('atlas.replay') + ' · ' + node.name" :title="t('atlas.trend') + ' · ' + t('atlas.history')" @click.stop="openReplay(undefined, node.id)">
+              <Line spark :data="sparks.get(node.id)!" />
+            </button>
+            <div class="network-rates">
+              <bdi :title="$t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="15" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</bdi>
+              <bdi :title="$t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="15" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</bdi>
+              <bdi :class="latencyClass(node,updated)" :title="$t('monitor.pingHint')">Ping {{ latencyLabel(node) }}</bdi>
+            </div>
             <template v-if="node.traffic_limit">
               <UsageBar :label="$t('topo.monthUse')" :value="trafficPercent(node)" :text="bytes(trafficUsed(node))+' / '+bytes(node.traffic_limit)" />
-              <div class="info-row info-row--sub">
+              <div v-if="expanded.includes(node.id)" class="info-row info-row--sub">
                 <span dir="ltr">↑ {{ bytes(node.traffic?.sent) }} ↓ {{ bytes(node.traffic?.recv) }}</span>
                 <span dir="ltr">{{ limitTypeLabel(node.traffic_limit_type) }}({{ bytes(node.traffic_limit) }})</span>
               </div>
             </template>
-            <div class="network-rates">
-              <bdi :title="$t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="15" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</bdi>
-              <bdi :title="$t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="15" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</bdi>
-              <bdi :class="latencyClass(node)" :title="$t('monitor.pingHint')">Ping {{ latencyLabel(node) }}</bdi>
-            </div>
             <div class="info-row specs">
               <span><v-icon :icon="osIcon(node)" size="15" /> {{ osName(node) || '—' }} {{ node.report.arch }}</span>
               <span :title="$t('agent.uptime')">{{ node.online ? uptimeText(node.report.uptime, t) : '—' }}</span>
             </div>
             <div class="node-footer" @click.stop>
-              <PriceTags :node="node" />
+              <PriceTags :lead="prefs.limits.lead" v-if="statVisible.charges!==false" :node="node" />
               <button type="button" :aria-expanded="expanded.includes(node.id)" :aria-label="$t('ops.more') + ' · ' + node.name" @click="toggleExpand(node.id)">
                 <v-icon :icon="expanded.includes(node.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="18"/>
               </button>
@@ -391,7 +446,7 @@
               <div class="info-row">
                 <span>{{ $t('monitor.pingProxy') }}</span>
                 <strong class="core-badges">
-                  <span dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</span>
+                  <span dir="ltr" :class="latencyClass(node,updated)">{{ latencyLabel(node) }}</span>
                   <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.singbox_running }">sing-box</span>
                   <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.xray_running }">Xray</span>
                 </strong>
@@ -414,7 +469,7 @@
                 <v-icon v-if="sortKey === column.key" :icon="sortDesc ? 'mdi-chevron-down' : 'mdi-chevron-up'" size="14" />
               </button>
             </th>
-            <th v-if="canControl" class="col-menu" />
+            <th class="col-menu" />
           </tr>
         </thead>
         <tbody>
@@ -427,8 +482,17 @@
               </td>
               <td class="col-name">
                 <div class="table-name">
-                  <strong :title="node.name">{{ node.name }}</strong>
-                  <ServerLocation :node="node" />
+                  <router-link :to="'/agents/' + node.id" @click.stop :title="node.name">{{ node.name }}</router-link>
+                  <ServerLocation :node="node" :hide-address="statVisible.address===false" />
+        <button v-if="pathCount.has(node.id)" class="path-count" type="button" @click.stop="mapFilter={server:node.id}">
+          <v-icon icon="mdi-transit-connection-variant" size="15"/>
+          {{ t('routes.paths',{n:pathCount.get(node.id)}) }} <v-icon icon="mdi-chevron-right" size="14"/>
+        </button>
+                  <div v-if="issues.has(node.id)" class="reasons">
+                    <button v-for="reason in issues.get(node.id)" :key="reason.label" type="button" @click.stop="inspectReason(node,reason)">
+                      {{ t(reason.label) }} {{ reason.value }} <v-icon icon="mdi-chevron-right" size="13"/>
+                    </button>
+                  </div>
                   <SocksChecks :checks="socks.get(node.id)" :online="node.online" />
                   <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
                 </div>
@@ -438,7 +502,7 @@
               <td class="col-bar"><UsageBar compact :value="node.online ? node.report.cpu_percent : undefined" /></td>
               <td class="col-bar"><UsageBar compact metric="memory" :value="node.online ? usagePercent(node.report.memory) : undefined" /></td>
               <td class="col-bar"><UsageBar compact metric="disk" :value="node.online ? usagePercent(node.report.disk) : undefined" /></td>
-              <td class="col-tags"><PriceTags :node="node" /></td>
+              <td v-if="statVisible.charges!==false" class="col-tags"><PriceTags :lead="prefs.limits.lead" :node="node" /></td>
               <td class="traffic-pair" dir="ltr">
                 <span><v-icon icon="mdi-arrow-down" size="14" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</span>
                 <span><v-icon icon="mdi-arrow-up" size="14" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</span>
@@ -448,21 +512,25 @@
                 <span><v-icon icon="mdi-arrow-up" size="14" />{{ bytes(node.report.network?.sent) }}</span>
               </td>
               <td dir="ltr">{{ bytes(trafficUsed(node)) }}<template v-if="node.traffic_limit"> / {{ bytes(node.traffic_limit) }}</template></td>
-              <td dir="ltr" :class="latencyClass(node)">{{ latencyLabel(node) }}</td>
-              <td v-if="canControl" class="col-menu" @click.stop>
+              <td dir="ltr" :class="latencyClass(node,updated)">{{ latencyLabel(node) }}</td>
+              <td class="col-menu" @click.stop>
                 <v-menu location="bottom end">
                   <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :aria-label="$t('actions.action')" /></template>
                   <v-list density="compact">
+                    <v-list-item prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.modify')" @click="renewals?.open(node)"/>
+                  <v-list-item v-if="canControl&&remoteTuner(node).available" prepend-icon="mdi-tune-variant" :title="t('networkCenter.tuning')" :to="{path:'/settings',query:{tab:'t5',target:node.id}}"/>
+                    <template v-if="canControl">
                     <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                     <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
                     <v-list-item prepend-icon="mdi-key-change" :title="$t('agent.rotate')" @click="rotateNode(node)" />
                     <v-list-item prepend-icon="mdi-delete-outline" :title="$t('actions.del')" base-color="error" @click="askDelete(node)" />
+                    </template>
                   </v-list>
                 </v-menu>
               </td>
             </tr>
             <tr v-if="expanded.includes(node.id)" class="node-expand">
-              <td :colspan="tableColumns.length + (canControl ? 2 : 1)">
+              <td :colspan="tableColumns.length + 2">
                 <div class="expand-grid">
                   <div v-for="item in nodeFacts(node)" :key="item.label"><span>{{ item.label }}</span><strong dir="ltr">{{ item.value }}</strong></div>
                 </div>
@@ -482,36 +550,45 @@
 
 <script lang="ts" setup>
 import RegionFlag from '@/components/RegionFlag.vue'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, toRefs } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { hasOpenOverlay } from '@/layouts/default/menu'
 import { useI18n } from 'vue-i18n'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
 import Data from '@/store/modules/data'
+import {profiles,remoteTuner} from '@/utils/tuning'
 import type { AgentNode, AgentNodeMeta } from '@/types/agents'
 import { copyText } from '@/utils/clipboard'
 import { fetchBackendObject as api, resolveFrontendUrl, publicPanelUrl } from '@/utils/backend'
+import RenewalBook from '@/components/monitor/RenewalBook.vue'
+import FleetPreferences from '@/components/monitor/FleetPreferences.vue'
+import {useFleetPreferences} from '@/utils/fleetPreferences'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
+import FleetGlobe from '@/components/monitor/FleetGlobe.vue'
+import Line from '@/components/dashboard/SvgLineChart.vue'
+import { buildTimeline, sparkSeries, type FleetTimeline, type Timeline } from '@/utils/fleetTimeline'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import { fleetPaths, type MapFilter } from '@/utils/fleetRoutes'
 import { useSocksChecks } from '@/utils/inboundChecks'
 import MonthlyFields from '@/components/monitor/MonthlyFields.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, maxGridColumns, monitorAddresses, monitorGridColumns,
-  monitorRegions, nextBillingDate, osIcon, osName, publicHostForSave, serverNeedsAttention, renewalLink, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, monitorAddresses, type Billing, dateInput,
+  currentLatency, issueKinds, type IssueKind, type ServerIssue, serverIssues,
+  monitorRegions, nextBillingDate, osIcon, osName, publicHostForSave, renewalLink, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 const { t, locale } = useI18n()
-const { socks, refreshSocks } = useSocksChecks()
+const { socks, checks, refreshSocks } = useSocksChecks()
 const router = useRouter(), route=useRoute()
 const pairName=ref(''), pairBase=ref(''), pairID=ref(0)
 const reachableBase=computed(()=>{try{const u=new URL(pairBase.value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}})
 const localBase=computed(()=>{try{return ['localhost','[::1]','0.0.0.0'].includes(new URL(pairBase.value).hostname)||new URL(pairBase.value).hostname.startsWith('127.')}catch{return false}})
 const dataStore = Data()
-const nodes = ref<AgentNode[]>([])
+const nodes = shallowRef<AgentNode[]>([])
 const loading = ref(false)
 const sortKey = ref('default')
 const sortDesc = ref(false)
@@ -525,7 +602,18 @@ const views = [
   { key:'grid', title:'monitor.viewGrid', icon:'mdi-view-grid-outline' },
   { key:'table', title:'monitor.viewTable', icon:'mdi-view-list-outline' },
 ] as const
-const now = ref(new Date())
+const updated = ref(0)
+const sampledAt = ref(Date.now())
+const paths=computed(()=>fleetPaths(nodes.value,checks.value,sampledAt.value/1000))
+const pathCount=computed(()=>{
+  const counts=new Map<number,number>()
+  for(const p of paths.value)counts.set(p.server,(counts.get(p.server) || 0)+1)
+  return counts
+})
+const mapFilter=shallowRef<MapFilter>()
+function saveAnnotation(node:AgentNode){
+  nodes.value=nodes.value.map(n=>n.id===node.id?{...n,landing_notes:node.landing_notes}:n)
+}
 const hostRequirements = computed(() => dataStore.hostRequirements)
 const controllerModeLoading = ref(false)
 const controllerMode = computed(() => dataStore.controllerMode)
@@ -552,14 +640,15 @@ const writePref = (key: string, value: string) => {
   try { localStorage.setItem(key, value) } catch { /* private mode */ }
 }
 const viewMode = ref<'grid' | 'table'>(readPref('monitorViewMode', 'grid') === 'table' ? 'table' : 'grid')
-const gridColumns = ref(monitorGridColumns(Number(readPref('monitorGridColumns', '0'))))
-const gridOptions = computed(() => [
-  { title: t('monitor.autoGrid'), value: 0 },
-  ...Array.from({ length: maxGridColumns }, (_, i) => ({ title: String(i + 1), value: i + 1 })),
-])
-const setGridColumns = (value: number) => {
-  gridColumns.value = monitorGridColumns(value)
-  writePref('monitorGridColumns', String(gridColumns.value))
+const preferencesOpen=ref(false),prefs=useFleetPreferences()
+const gridColumns=computed(()=>prefs.value.columns)
+const statVisible=computed(()=>prefs.value.visible)
+const renewals=ref<InstanceType<typeof RenewalBook>>()
+async function saveBilling(id:number,before:Billing,billing:Billing){
+  const saved=await api<AgentNode>('api/agents/'+id+'/billing',{method:'PATCH',body:JSON.stringify({before,billing})})
+  if(!saved || saved.id!==id)throw Error(t('agent.updateFailed'))
+  nodes.value=nodes.value.map(n=>n.id===id?saved:n)
+  push.success({message:t('fleet.saved')})
 }
 type ServerStatus = 'all' | 'online' | 'offline' | 'attention'
 const filters = reactive({
@@ -621,7 +710,6 @@ const edit = reactive({ visible: false, loading: false, id: 0, name: '', publicH
 const removeDialog = reactive<{ visible: boolean, loading: boolean, node?: AgentNode }>({ visible: false, loading: false })
 const batch = reactive<{ loading: boolean, shell: string, results: any[], resultVisible: boolean }>({ loading: false, shell: '', results: [], resultVisible: false })
 let refreshTimer: number | undefined
-let clockTimer: number | undefined
 
 const pairExpiryText = computed(() => enroll.pairExpiresAt
   ? i18n.global.t('agent.pairExpires', { time: new Date(enroll.pairExpiresAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
@@ -630,20 +718,29 @@ const pairExpiryText = computed(() => enroll.pairExpiresAt
 const groups = computed(() => [...new Set(nodes.value.map(node => node.group || '').filter(Boolean))].sort((a, b) => a.localeCompare(b)))
 const onlineNodes = computed(() => nodes.value.filter(node => node.online))
 const regions = computed(() => monitorRegions(nodes.value))
+const issueFilter = ref<IssueKind | ''>('')
+const issues = computed(() => {
+  const result = new Map<number,ServerIssue[]>()
+  for (const node of nodes.value) {
+    const reasons = serverIssues(node, socks.value.get(node.id), updated.value, prefs.value.limits)
+    if (reasons.length) result.set(node.id, reasons)
+  }
+  return result
+})
+const issueCounts = computed(() => Object.fromEntries(issueKinds.map(kind =>
+  [kind, [...issues.value.values()].filter(list => list.some(issue => issue.kind === kind)).length])))
+function inspectReason(node:AgentNode, issue:ServerIssue) {
+  if (issue.label === 'atlas.failedChecks') return router.push({path:'/proxy-monitors', query:{server:node.id}})
+  if (issue.kind === 'network') return router.push({path:'/agents/'+node.id,query:{tab:'ping'}})
+  if (issue.kind === 'billing') return renewals.value?.open(node)
+  if (canControl.value && issue.kind === 'quota') return openEdit(node)
+  openDetail(node)
+}
 const statuses = computed(() => [
   { key:'all', title:'monitor.all', count:nodes.value.length },
   { key:'online', title:'online', count:onlineNodes.value.length },
   { key:'offline', title:'agent.offline', count:nodes.value.length - onlineNodes.value.length },
 ] as const)
-const statDefs = {
-  time:'monitor.currentTime', online:'monitor.currentOnline', regions:'monitor.regionOverview',
-  traffic:'monitor.trafficOverview', speed:'monitor.networkSpeed', period:'monitor.periodTraffic',
-  cores:'monitor.proxyCores', alerts:'monitor.attention',
-}
-const statVisible = reactive<Record<string, boolean>>((() => {
-  try { return JSON.parse(localStorage.getItem('monitorStatVisible') || '{}') ?? {} } catch { return {} }
-})())
-const saveStatVisible = () => writePref('monitorStatVisible', JSON.stringify(statVisible))
 function validateFilters() {
   if (region.value && !regions.value.some(r => r.code === region.value)) region.value = ''
   if (selectedGroup.value !== 'all' && !groups.value.includes(selectedGroup.value)) selectedGroup.value = 'all'
@@ -656,6 +753,7 @@ function toggleAttention() {
   Object.assign(filters, { query: '', region: '', selectedGroup: 'all', statusFilter: 'attention' })
 }
 function selectStatus(status: ServerStatus) {
+  issueFilter.value = ''
   if (beforeAttention) {
     Object.assign(filters, beforeAttention)
     beforeAttention = undefined
@@ -664,6 +762,7 @@ function selectStatus(status: ServerStatus) {
   statusFilter.value = status
 }
 function clearFilters() {
+  if (issueFilter.value) issueFilter.value = ''
   if (beforeAttention && !query.value && !region.value && selectedGroup.value === 'all') return toggleAttention()
   query.value = ''
   region.value = ''
@@ -696,7 +795,7 @@ const tableColumns = computed(() => [
   { key: 'cpu', title: 'CPU', class: 'col-bar' },
   { key: 'memory', title: t('monitor.ram'), class: 'col-bar' },
   { key: 'disk', title: t('agent.disk'), class: 'col-bar' },
-  { key: 'price', title: t('monitor.tags'), class: 'col-tags' },
+  ...(statVisible.value.charges===false?[]:[{ key: 'price', title: t('monitor.tags'), class: 'col-tags' }]),
   { key: 'download', title: t('monitor.networkSpeed'), class: '' },
   { key: 'totalDown', title: t('monitor.totalTraffic'), class: '' },
   { key: 'period', title: t('monitor.periodTraffic'), class: '' },
@@ -715,14 +814,15 @@ const filteredNodes = computed(() => {
   const status = ['online', '在线', '在線'].includes(needle) ? true : ['offline', '离线', '離線'].includes(needle) ? false : undefined
   const result = nodes.value.filter(node => {
     if (statusFilter.value === 'attention') {
-      if (!serverNeedsAttention(node)) return false
+      const reasons = issues.value.get(node.id)
+      if (!reasons || (issueFilter.value && !reasons.some(issue => issue.kind === issueFilter.value))) return false
     } else if (statusFilter.value !== 'all' && node.online !== (statusFilter.value === 'online')) return false
     if (region.value && regionCode(node) !== region.value) return false
     if (selectedGroup.value !== 'all' && (node.group || '') !== selectedGroup.value) return false
     if (!needle) return true
     if (status !== undefined) return node.online === status
     return [node.name, node.report.hostname, node.remote_ip, node.public_host, node.report.os, node.report.platform, node.report.arch,
-      node.region, regionName(node.region, locale.value), monitorAddresses(node).join(' '), flagEmoji(node.region), node.group, node.tags, node.remark, node.price ? String(node.price) : '']
+      regionCode(node), regionName(regionCode(node), locale.value), monitorAddresses(node).join(' '), flagEmoji(regionCode(node)), node.group, node.tags, node.remark, node.price ? String(node.price) : '']
       .some(value => String(value || '').toLowerCase().includes(needle))
   })
   const value = (node: AgentNode): number | string => {
@@ -733,7 +833,7 @@ const filteredNodes = computed(() => {
       case 'cpu': return Number(node.report.cpu_percent || 0)
       case 'memory': return Number(usagePercent(node.report.memory) || 0)
       case 'disk': return Number(usagePercent(node.report.disk) || 0)
-      case 'latency': return Number(node.latency?.last_ms ?? Number.MAX_SAFE_INTEGER)
+      case 'latency': return Number(currentLatency(node,updated.value)?.last_ms ?? Number.MAX_SAFE_INTEGER)
       case 'upload': return Number(node.report.net_rate?.sent || 0)
       case 'download': return Number(node.report.net_rate?.recv || 0)
       case 'totalUp': return Number(node.report.network?.sent || 0)
@@ -762,16 +862,64 @@ const summaryText = computed(() => {
 const cycleOptions = computed(() => billingCycles.map(days => ({ value: days, title: t(`monitor.cycle.${cycleKey(days)}`) })))
 const limitTypeLabel = (value?: string) => t(`monitor.limit.${value || 'sum'}`)
 
+const FleetRoutes = defineAsyncComponent(() => import('@/components/monitor/FleetRoutes.vue'))
+const FleetReplay = defineAsyncComponent(() => import('@/components/monitor/FleetReplay.vue'))
+const FleetWall = defineAsyncComponent(() => import('@/components/monitor/FleetWall.vue'))
+const wall = ref(false)
+const timeline = shallowRef<FleetTimeline>()
+const historyError = ref(false)
+const replay = shallowRef<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number}>()
+let pendingTimeline:Promise<void> | undefined
+let nextMinute = 0
+const cancel = new AbortController()
+function loadTimeline(force=false) {
+  if (pendingTimeline) return pendingTimeline
+  if (!nodes.value.length || !controllerMode.value.enabled || (!force && Date.now() < nextMinute)) return
+  pendingTimeline = api<Timeline>('api/agents/timeline', {signal:cancel.signal})
+    .then(result => {
+      if (!result?.end || !Array.isArray(result.points)) throw new Error()
+      timeline.value = buildTimeline(result)
+      historyError.value = false
+    })
+    .catch(() => { historyError.value = true; timeline.value = undefined })
+    .finally(() => { nextMinute = Date.now()+60000; pendingTimeline = undefined })
+  return pendingTimeline
+}
+const sparks = computed(() => new Map(Array.from(timeline.value?.series ?? [], ([id,row]) => [id,sparkSeries(row)])))
+async function openReplay(index?:number, server?:number) {
+  if (!timeline.value) await loadTimeline(true)
+  if (cancel.signal.aborted) return
+  if (!timeline.value?.series.size) return push.info({message:t(historyError.value ? 'atlas.historyError':'atlas.empty')})
+  // Freeze both the names and the time axis while the live page keeps refreshing.
+  replay.value = {nodes:nodes.value, timeline:timeline.value, index, server}
+}
+function refreshAll() {
+  nextMinute = 0
+  void loadNodes()
+}
 const loadNodes = async () => {
+  sampledAt.value=Date.now()
   if (!controllerMode.value.enabled || loading.value) return
   loading.value = true
   try {
     void refreshSocks()
-    nodes.value = await api('api/agents') || []
+    const list = await api<AgentNode[]>('api/agents', {signal:cancel.signal}) ?? []
+    if (!Array.isArray(list)) throw new Error(t('agent.loadFailed'))
+    const ids = new Set(list.map(n=>n.id))
+    if (nodes.value.length !== list.length || nodes.value.some(n=>!ids.has(n.id))) {
+      timeline.value = undefined
+      nextMinute = 0
+    }
+    nodes.value = list
+    updated.value = Date.now()
+    if (!document.hidden && (wall.value || statVisible.value.speed !== false)) void loadTimeline()
     loadError.value = ''
     loaded.value = true
     validateFilters()
-    selected.value = canControl.value ? selected.value.filter(id => nodes.value.some(node => node.id === id && node.controllable)) : []
+    if (selected.value.length) {
+      const allowed = new Set(list.filter(n=>n.controllable).map(n=>n.id))
+      selected.value = canControl.value ? selected.value.filter(id=>allowed.has(id)) : []
+    }
   } catch (error: any) {
     loadError.value = error?.message || t('agent.loadFailed')
   } finally { loading.value = false }
@@ -829,6 +977,13 @@ const revokeEnrollmentKey = async () => {
   finally { enrollKey.loading = false }
 }
 const monitorEnrollment = computed(() => controllerMode.value.monitor_only)
+const localPackage=ref(false),installArch=ref('amd64'),installTune=ref('off')
+const localPairing=computed(()=>!monitorEnrollment.value&&/\/agent\/v1\/(?:pair|enroll)#[\w-]{32,128}$/.test(enroll.pairURL))
+const packageName=computed(()=>'./1s-ui-linux-'+installArch.value+'.run')
+const tuneFlag=computed(()=>installTune.value==='off'?'':' --tune '+installTune.value)
+const preflightCommand=computed(()=>'bash '+packageName.value+' --check --client'+tuneFlag.value)
+const installCommand=computed(()=>'sudo bash '+packageName.value+' --client --join-prompt'+tuneFlag.value)
+watch(()=>enroll.visible,open=>{if(open){localPackage.value=false;installTune.value='off'}})
 const primaryCommand = computed(() => monitorEnrollment.value ? enroll.command : enroll.managedCommand)
 const pairedOnline = computed(() => nodes.value.some(node => node.id === pairID.value && node.online))
 const closeEnrollment = () => { enroll.visible = false; if (enroll.pairURL) void loadNodes() }
@@ -918,11 +1073,6 @@ const disconnectController = async () => {
     push.error({ message: error?.message || i18n.global.t('agent.connectFailed') })
   } finally { connect.loading = false }
 }
-const toDateInput = (unix?: number) => {
-  if (!unix) return ''
-  const date = new Date(unix * 1000)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
 const openEdit = (node: AgentNode) => {
   const meta = { ...defaultMeta() }
   for (const key of Object.keys(meta) as (keyof AgentNodeMeta)[]) {
@@ -933,7 +1083,7 @@ const openEdit = (node: AgentNode) => {
   Object.assign(edit, {
     visible: true, loading: false, id: node.id, name: node.name, originalHost: node.public_host || '',
     publicHost: maskedAddress(node.public_host) || node.public_host || '', meta,
-    expireDate: toDateInput(node.expire_at), trafficLimitGiB: node.traffic_limit ? node.traffic_limit / 1024 ** 3 : 0,
+    expireDate: dateInput(node.expire_at), trafficLimitGiB: node.traffic_limit ? node.traffic_limit / 1024 ** 3 : 0,
   })
 }
 const saveNode = async () => {
@@ -989,7 +1139,10 @@ const batchCmd = async (type: string, args?: Record<string, any>) => {
   finally { batch.loading = false }
 }
 
-const latencyLabel = (node: AgentNode) => node.online && node.latency?.last_ms != null ? `${node.latency.last_ms} ms` : '-'
+const latencyLabel = (node: AgentNode) => {
+  const sample = currentLatency(node,updated.value)
+  return sample?.last_ms != null ? sample.last_ms + ' ms' : '—'
+}
 const loadText = (node: AgentNode) => {
   const load = node.report.load?.load1
   const parts = [load == null ? '-' : load.toFixed(2)]
@@ -1005,7 +1158,7 @@ const nodeFacts = (node: AgentNode) => [
   { label: t('monitor.swap'), value: usageText(node.report.swap) },
   { label: t('agent.disk'), value: usageText(node.report.disk) },
   { label: t('monitor.loadConns'), value: loadText(node) },
-  { label: t('agent.addresses'), value: monitorAddresses(node).join(', ') },
+  ...(statVisible.value.address===false?[]:[{ label: t('agent.addresses'), value: monitorAddresses(node).join(', ') }]),
   { label: t('agent.lastSeen'), value: node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '-' },
 ]
 const copy = async (value: string) => {
@@ -1013,20 +1166,39 @@ const copy = async (value: string) => {
   catch { push.error({ message: i18n.global.t('failed') }) }
 }
 
+watch([wall, () => statVisible.value.speed], ([show, speed]) => {
+  if (show || speed !== false) void loadTimeline()
+})
+watch([() => route.query.inspect, loaded], ([action,ready]) => {
+  if (!ready || typeof action !== 'string' || !controllerMode.value.enabled) return
+  if (action === 'replay') void openReplay()
+  else if (action === 'wall') wall.value = nodes.value.length > 0
+  else if (action === 'attention') { if (nodes.value.length && !beforeAttention) toggleAttention() }
+  else if (action === 'enroll') openEnrollment()
+  else return
+  const {inspect,...query} = route.query
+  void router.replace({query})
+})
+
+function schedulePoll(){
+  if(refreshTimer)window.clearInterval(refreshTimer)
+  const seconds=prefs.value.limits.refresh
+  if(seconds)refreshTimer=window.setInterval(()=>{if(!document.hidden)void loadNodes()},seconds*1000)
+}
+watch(()=>prefs.value.limits.refresh,schedulePoll)
 onMounted(() => {
   void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{
     if((route.query.join==='relay' || route.query.join==='server') && controllerMode.value.enabled) openEnrollment()
     const node=nodes.value.find(n=>n.id===Number(route.query.billing))
-    if(node) openEdit(node)
+    if(node) renewals.value?.open(node)
   })
   document.addEventListener('visibilitychange', handleVisibilityChange)
   document.addEventListener('keydown', handleKey)
-  refreshTimer = window.setInterval(() => { if (!document.hidden) void loadNodes() }, 5000)
-  clockTimer = window.setInterval(() => { now.value = new Date() }, 1000)
+  schedulePoll()
 })
 onBeforeUnmount(() => {
+  cancel.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
-  if (clockTimer) window.clearInterval(clockTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   document.removeEventListener('keydown', handleKey)
 })
@@ -1034,6 +1206,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .monitor-page {
+  container:monitor / inline-size;
   --caption: rgba(var(--v-theme-on-surface),.66);
   --line: rgba(var(--v-theme-on-surface),.09);
   --control-height: 38px;
@@ -1045,10 +1218,28 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; gap: 8px;
 }
 .monitor-heading, .heading-actions, .batch-bar, .control-bar { flex-wrap: wrap; }
-.monitor-title { gap: 16px; }
-.monitor-title time { display: flex; align-items: center; gap: 5px; color: var(--caption); font-size: .84rem; }
+.monitor-title { gap: 12px; flex-wrap:wrap; }
+.monitor-title time { display:flex; align-items:center; gap:7px; color:var(--caption); font-size:.8rem; }
+.monitor-title time i { width:7px; height:7px; border-radius:50%; background:#10b981; box-shadow:0 0 0 4px #10b98118; }
+.monitor-title time.stale i { background:#e57935; box-shadow:none; }
+.monitor-title .v-btn { color:var(--caption); }
+.install-options{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));margin-bottom:14px}
+.install-options p{grid-column:1/-1;font-size:.84rem;color:var(--ui-secondary);line-height:1.6}
+.welcome-fleet { display:grid; grid-template-columns:1fr 47%; min-height:300px; background:linear-gradient(110deg,#101d3c,#0d2953); color:white; overflow:hidden; border-radius:var(--ops-radius); }
+.welcome-fleet > div:first-child { align-self:center; padding:clamp(20px,3.4vw,54px); }
+.welcome-fleet h2 { margin:0; font-size:clamp(1.4rem,2.2vw,2rem); }
+.welcome-fleet p { color:#c1d4ef; margin:10px 0 25px; max-width:29em; font-size:.92rem; }
+.issues,.reasons { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.issues { padding:8px 12px; background:var(--ops-surface); border:1px solid var(--ops-border); border-radius:var(--ops-radius); }
+.issues button, .reasons button { display:inline-flex; align-items:center; gap:4px; font-size:.81rem; min-height:34px; padding:4px 10px; border-radius:var(--ui-radius-control); }
+.issues .dismiss { margin-inline-start:auto; }
+.issues button:disabled { opacity:.5; }
+.issues button:is([aria-pressed=true],:enabled:hover) { background:rgba(var(--v-theme-primary),.1); color:var(--ui-link); }
+.reasons button { background:rgba(var(--v-theme-warning),.10); color:rgb(var(--v-theme-warning)); min-height:26px; padding:3px 6px; font-weight:500; font-size:.745rem; }
+.reasons button:hover { text-decoration:underline; }
 .heading-actions .v-btn--variant-outlined { background: var(--ops-surface) !important; border: 1px solid var(--line) !important; }
 .control-bar { gap: 10px; min-width: 0; margin-block: 5px 0; font-size: .84rem; }
+.view-actions { margin-inline-start:auto; }
 .segments { gap: 2px; padding: 3px; background: rgba(var(--v-theme-on-surface),.065); border-radius: 11px; }
 :where(.monitor-page) button:where(:not(.v-btn, .tool)), .search-field input { border: 0; background: transparent; font: inherit; padding: 0; }
 .control-bar button::before, .node-footer button::before, .node-table button::before { content: none; }
@@ -1069,7 +1260,7 @@ onBeforeUnmount(() => {
   height: var(--control-height); background: var(--ops-surface);
   border-radius: var(--ui-radius-control); border: 1px solid var(--line);
 }
-.search-field { margin-inline-start: auto; flex: 0 1 245px; padding-inline: 11px; color: var(--caption); }
+.search-field { margin-inline-start:auto; flex:1 1 140px; max-width:270px; padding-inline:11px; color:var(--caption); }
 .search-field input { flex: 1; min-width: 0; width: 100%; color: var(--ui-label); outline: none; }
 .search-field input::placeholder { color: var(--caption); opacity: 1; }
 .search-field kbd { padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); font: inherit; font-size: 12px; }
@@ -1103,12 +1294,14 @@ onBeforeUnmount(() => {
 }
 .node-card:hover, .node-card:focus-within { border-color: rgba(var(--v-theme-primary), .38); }
 .node-card--selected { border-color: var(--ui-accent); }
-.node-card--offline .node-card__body { opacity: .68; }
+.node-card--offline .node-card__body { opacity: .78; }
 .node-card__head, .node-card__identity, .node-card__status, .info-row, .network-rates, .node-footer {
   display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 6px;
 }
 .node-card__head { margin-inline-end: -6px; }
 .node-card__identity { justify-content: flex-start; gap: 9px; }
+.path-count { display:inline-flex;align-items:center;gap:5px;color:var(--ui-link);font-size:.76rem;line-height:1.6;min-height:25px;justify-self:start;align-self:flex-start;width:fit-content; }
+.path-count:hover { text-decoration:underline; }
 .node-card__identity :deep(.region-flag) { flex-shrink: 0; font-size: 1.13rem; border-radius: 3px; }
 .node-card__identity a {
   font-size: 1.03rem; font-weight: 600; letter-spacing: -.015em; line-height: 1.4;
@@ -1118,23 +1311,26 @@ onBeforeUnmount(() => {
 .node-card__status :deep(.v-selection-control) { flex: none; --v-selection-control-size: 26px; }
 .node-card__status :deep(.v-selection-control .v-icon) { font-size: 17px; opacity: .6; }
 .node-card__status :deep(.v-selection-control--dirty .v-icon) { opacity: 1; }
-.status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; white-space: nowrap; color: var(--caption); }
-.status-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: rgb(var(--v-theme-success)); }
-.status-badge--off::before { background: rgb(var(--v-theme-error)); }
+.status-badge { display:inline-flex; align-items:center; gap:5px; font-size:.73rem; font-weight:550; white-space:nowrap; color:rgb(var(--v-theme-success)); background:rgba(var(--v-theme-success),.08); border-radius:16px; padding:2px 8px; }
+.status-badge::before { content:''; width:6px; height:6px; border-radius:50%; background:#10bb87; }
+.status-badge--off { color:rgb(var(--v-theme-error)); background:rgba(var(--v-theme-error),.09); }
+.status-badge--off::before { background:currentColor; }
 .node-card :deep(.server-location) { flex-wrap: nowrap; color: var(--caption); font-size: .775rem; }
 .node-runtime { display: grid; gap: 10px; min-width: 0; align-content: start; }
 .node-card__body { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
-.usage-stack { display: grid; gap: 10px; margin-block: 7px 3px; }
-.usage-stack :deep(.usage-bar) { display: grid; grid-template-columns: auto 1fr auto; gap: 5px 8px; align-items: baseline; font-size: .8rem; }
-.usage-stack :deep(.usage-bar__head) { display: contents; }
-.usage-stack :deep(.usage-bar__head span) { color: var(--caption); }
-.usage-stack :deep(.usage-bar__head strong) { grid-column: 3; grid-row: 1; min-width: 3.45em; text-align: end; font-weight: 550; }
-.usage-stack :deep(.usage-bar__detail) { grid-area: 1/2; text-align: right; font-size: .74rem; color: var(--caption); }
-.usage-stack :deep(.usage-bar__track) { grid-column: 1 / -1; height: 5px; }
+.usage-stack { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:5px; }
+.usage-stack :deep(.usage-bar__head) { flex-wrap:wrap; gap:1px 3px; font-size:.775rem; }
+.usage-stack :deep(.usage-bar__head span), .usage-stack :deep(.usage-bar__detail) { color:var(--caption); }
+.usage-stack :deep(.usage-bar__head strong) { font-weight:600; }
+.usage-stack :deep(.usage-bar__detail) { font-size:.69rem; line-height:1.45; }
+.node-card :deep(.usage-bar__track) { height:5px; }
+.node-runtime .spark { min-width:0; height:40px; margin-block:-2px -5px; border-radius:5px; }
+.node-runtime .spark:hover { background:rgba(var(--v-theme-primary),.04); }
+.node-runtime :deep(.usage-bar__head) { font-size:.75rem; }
 .info-row, .network-rates { color: var(--caption); font-size: .765rem; flex-wrap: wrap; }
 .info-row strong { font-weight: 500; color: var(--ui-label); }
 .info-row--sub { margin-top: -5px; }
-.network-rates { padding-top: 12px; border-top: 1px solid var(--line); font-size: .81rem; font-weight: 500; color: var(--ui-label); }
+.network-rates { padding-bottom:10px; border-bottom:1px solid var(--line); font-size:.81rem; font-weight:550; color:var(--ui-label); }
 .network-rates bdi, .specs span { display: inline-flex; align-items: center; gap: 3px; }
 .network-rates bdi:first-child .v-icon { color: var(--ui-accent); }
 .network-rates bdi:nth-child(2) .v-icon { color: #13ae86; }
@@ -1143,8 +1339,13 @@ onBeforeUnmount(() => {
 .core-badge--on { color: rgb(var(--v-theme-success)); background: rgba(var(--v-theme-success), .12); }
 .node-footer { cursor: default; margin-block-start: -3px; }
 .node-footer button, .col-expand button { min-width: 28px; min-height: 28px; margin-inline-start: auto; }
-.node-footer button { margin-inline-end: -5px; }
 .node-card :deep(.price-tag) { white-space: normal; overflow-wrap: anywhere; }
+@container (max-width: 283px) {
+  .usage-stack { grid-template-columns:1fr; gap:7px; }
+  .usage-stack :deep(.usage-bar) { display:grid; grid-template-columns:1fr auto; align-items:center; }
+  .usage-stack :deep(.usage-bar__detail) { grid-area:1/2; }
+  .usage-stack :deep(.usage-bar__track) { grid-column:1/-1; }
+}
 @container (max-width: 250px) {
   .node-card__head { flex-direction: column; align-items: stretch; gap: 2px; }
   .node-card__identity { max-width: 100%; }
@@ -1175,7 +1376,7 @@ onBeforeUnmount(() => {
 .col-bar { width: 90px; min-width: 70px; }
 .col-tags { max-width: 220px; white-space: normal !important; }
 .table-name { max-width: 230px; min-width: 168px; display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; }
-.table-name strong { overflow: hidden; text-overflow: ellipsis; }
+.table-name a { overflow:hidden; text-overflow:ellipsis; font-weight:600; color:var(--ui-label); }
 .table-name :deep(.server-location) { flex-wrap: nowrap; font-size: .75rem; }
 .table-name small { color: rgba(var(--v-theme-on-surface), 0.58); font-size: 0.7rem; }
 .node-expand td { background: rgba(var(--v-theme-primary), 0.03); padding: 14px 16px; white-space: normal; }
@@ -1191,19 +1392,21 @@ onBeforeUnmount(() => {
 .currency-field { flex: 0 0 90px; }
 .flag-preview { min-width: 1.2em; font-size: 1.1rem; }
 
-@media(max-width: 1140px) {
-  .search-field { flex: 1 1 160px; }
+@container monitor (max-width: 1080px) {
   .control-bar { gap: 8px; }
   .filters, .view-actions { gap: 5px; }
   .status-picker button { padding-inline: 9px; }
 }
-@media(max-width: 980px) {
-  .view-actions { margin-inline-start: auto; }
+@container monitor (max-width: 940px) {
   .filters { order: 2; width: 100%; }
   .filter-toggle.tool { display:inline-flex; order:1; }
   .filters:not(.expanded) { display:none; }
 }
 @media(max-width: 740px) {
+  .welcome-fleet { grid-template-columns:1fr; }
+  .welcome-fleet .earth { min-height:175px; }
+  .issues { padding:7px; gap:4px; }
+  .issues button { font-size:.76rem; padding:4px 6px; }
   .monitor-page { gap: 12px; }
   .monitor-heading { gap: 10px; }
   .monitor-title { width: 100%; gap: 6px; }
@@ -1211,7 +1414,7 @@ onBeforeUnmount(() => {
   .heading-actions { gap: 6px; width: 100%; }
   .heading-actions .v-btn:not(.v-btn--icon) { flex-grow: 1; padding-inline: 9px !important; font-size: .8rem; }
   .status-picker button { gap: 4px; padding-inline: 8px; }
-  .search-field { order: 1; flex: 1 1 calc(100% - var(--control-height) - 12px); }
+  .search-field { order: 1; flex: 1 1 calc(100% - var(--control-height) - 12px); max-width:none; }
   .status-picker:has(button:nth-child(4)) { flex-wrap:wrap; }
   .picker { flex: 1; justify-content: space-between; gap: 3px; padding-inline: 8px; }
   .sort-field { flex: 1.55; }
@@ -1254,7 +1457,7 @@ onBeforeUnmount(() => {
 @container (min-width: 550px) {
   .node-card__body { grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 24px; align-items: start; border-top: 1px solid var(--line); padding-top: 14px; }
   .node-card :deep(.server-location) { justify-content:flex-start; gap:14px; }
-  .node-card__body .usage-stack { margin:0; gap:14px; }
+  .node-card__body .usage-stack { margin:0; gap:14px; grid-template-columns:1fr; }
   .node-runtime .network-rates { border:0; padding:0; }
   .node-card__body :deep(.downstream) { grid-column:2; grid-row:1 / span 2; padding:0 0 0 20px; border:0; border-inline-start: 1px solid var(--line); }
   .node-runtime { row-gap:12px; }

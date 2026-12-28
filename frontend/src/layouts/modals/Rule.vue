@@ -56,11 +56,11 @@
             <v-switch color="primary" v-model="ruleData.invert" :label="$t('rule.invert')" hide-details></v-switch>
           </v-col>
         </v-row>
-        <v-card subtitle="Route" v-if="ruleData.action == 'route'">
+        <v-card subtitle="Route" v-if="['route','bypass'].includes(ruleData.action)">
           <v-row>
             <v-col cols="12" sm="6" md="4">
               <v-select
-                v-model="ruleData.outbound"
+                v-model="ruleData.outbound" :clearable="ruleData.action==='bypass'"
                 :items="outTags"
                 :label="$t('objects.outbound')"
                 hide-details
@@ -159,9 +159,10 @@
           color="primary"
           variant="tonal"
           :loading="loading"
+          :disabled="ruleData.action==='route' && !outTags.includes(ruleData.outbound)"
           @click="saveChanges"
         >
-          {{ $t('actions.save') }}
+          {{ $t('flow.updateDraft') }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -219,7 +220,17 @@ export default {
     updateData() {
       if (this.$props.index != -1) {
         const newData = JSON.parse(this.$props.data)
-        if (newData.type) {
+        newData.action ||= 'route'
+        // sing-box accepts scalar shorthand for list fields. The form uses arrays.
+        for (const row of newData.type==='logical'?newData.rules:[newData]) {
+          for(const key of ['inbound','auth_user','network','protocol','domain','domain_suffix','domain_keyword','domain_regex',
+            'ip_cidr','port','port_range','source_ip_cidr','source_port','source_port_range','rule_set','process_name',
+            'process_path','process_path_regex','package_name','user','user_id','preferred_by']) {
+            if(row[key]!=null && !Array.isArray(row[key])) row[key]=[row[key]]
+          }
+        }
+        if(typeof newData.sniffer==='string') newData.sniffer=[newData.sniffer]
+        if (newData.type==='logical') {
           this.ruleData = newData
         } else {
           this.ruleData = {
@@ -227,6 +238,7 @@ export default {
             mode: 'and',
             rules: <rule[]>[{}],
           }
+          delete newData.type
           Object.keys(newData).forEach(key => {
             if (actionKeys.includes(key)) {
               this.ruleData[key] = newData[key]
@@ -260,10 +272,22 @@ export default {
         invert: this.ruleData.invert? this.ruleData.invert : undefined,
       }
 
+      if (this.$props.index!==-1) {
+        const prev=JSON.parse(this.$props.data)
+        if ((prev.action||'route')===newRule.action) {
+          for(const key of Object.keys(prev)) {
+            if(!['type','mode','rules'].includes(key) && !actionKeys.includes(key) && prev.type==='logical') newRule[key]=prev[key]
+          }
+          if (['route','bypass'].includes(newRule.action)) {
+            for(const key of actionKeys) if(!['invert','outbound','action'].includes(key) && key in prev) newRule[key]=prev[key]
+          }
+        }
+      }
       // Filter action data
       switch (newRule.action){
+        case 'bypass':
         case 'route':
-          newRule.outbound = this.ruleData.outbound
+          newRule.outbound = this.ruleData.outbound || undefined
           break
         case 'route-options':
           newRule.override_address = this.ruleData.override_address?.length > 0 ? this.ruleData.override_address : undefined

@@ -15,17 +15,20 @@
         <v-container style="padding: 0;" :hidden="loading">
           <v-row>
             <v-col cols="12" sm="6" md="4">
-              <v-select v-model="inbound.type" :label="$t('type')" :items="inboundTypeItems"
+              <v-select :model-value="inbound.type" :label="$t('type')" :items="inboundTypeItems"
                 hide-details @update:modelValue="chooseType" />
             </v-col>
             <v-col cols="12" sm="6" md="4">
-              <v-select v-model="inbound.core_type" :label="$t('nodeCore.core')" :items="coreItems"
-                :disabled="coreItems.length < 2" hide-details @update:modelValue="changeCore" />
+              <v-select :model-value="inbound.core_type" :label="$t('nodeCore.core')" :items="coreItems"
+                :disabled="coreItems.length < 2" hide-details @update:modelValue="switchEngine" />
             </v-col>
             <v-col cols="12" sm="6" md="4">
               <v-text-field v-model="inbound.tag" :label="$t('objects.tag')" hide-details></v-text-field>
             </v-col>
           </v-row>
+          <p v-if="!id && initialType" class="text-body-small text-medium-emphasis my-2">{{ $t('networkCenter.protocols.'+inbound.type) }}</p>
+          <v-alert v-if="coreBlock" type="warning" variant="tonal" density="compact" class="my-2" closable @click:close="coreBlock=''">{{ $t('networkCenter.blockSwitch') }} {{ coreBlock }}</v-alert>
+          <v-alert v-else-if="id && originalCore && originalCore!==inbound.core_type && originalType===inbound.type" class="my-2" type="info" variant="tonal" density="compact">{{ $t('networkCenter.switchHint') }}</v-alert>
           <v-alert v-if="coreFallback" type="warning" variant="tonal" density="compact" class="my-2">
             {{ $t('nodeCore.fallback') }}
           </v-alert>
@@ -177,6 +180,7 @@
           :disabled="loading"
           @update:model-value="acceptOptions"
         />
+        <span v-if="!loading && issue" class="text-warning text-body-small" role="status">{{ $t('networkCenter.'+issue) }}</span>
         <v-spacer></v-spacer>
         <v-btn
           color="primary"
@@ -189,6 +193,7 @@
           color="primary"
           variant="tonal"
           :loading="loading"
+          :disabled="!!issue"
           @click="saveChanges"
         >
           {{ $t('actions.save') }}
@@ -200,7 +205,7 @@
 
 <script lang="ts">
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
-import { CoreTypes, InTypes, createInbound, Addr, ShadowTLS } from '@/types/inbounds'
+import { CoreTypes, InTypes, createInbound, Addr, ShadowTLS, type Inbound } from '@/types/inbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import Dial from '@/components/Dial.vue'
 import Listen from '@/components/Listen.vue'
@@ -226,17 +231,20 @@ import XrayTransport from '@/components/XrayTransport.vue'
 import AddrVue from '@/components/Addr.vue'
 import OutJsonVue from '@/components/OutJson.vue'
 import Data from '@/store/modules/data'
-import { compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/quickAddDraft'
+import { protocolCores, switchInboundCore, compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/quickAddDraft'
 
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
-  props: ['legacyMasque','legacyHy', 'openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable', 'availableCores'],
+  props: ['initialType','xrayMissing','legacyMasque','legacyHy', 'openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable', 'availableCores'],
   emits: ['close'],
   data() {
     return {
+      drafts:new Map<string,string>(),
+      generatedTag:'',
       originalType: '',
       originalCore: '',
+      coreBlock:'',
       draftRevision: null as number | null,
       inbound: createInbound("direct",{ id:0, "tag": "" }),
       title: "add",
@@ -327,6 +335,9 @@ export default {
       }
     },
     updateData(id: number) {
+      this.coreBlock=""
+      this.drafts.clear()
+      this.generatedTag=''
       if (id > 0) {
         this.loadData(id)
         this.title = "edit"
@@ -334,12 +345,16 @@ export default {
       else {
         const port = RandomUtil.randomIntRange(10000, 60000)
         this.inbound = createInbound("direct",{ id: 0, core_type: CoreTypes.SingBox, tag: "direct-"+port ,listen: "::", listen_port: port }, this.effectiveHost)
+        this.generatedTag=this.inbound.tag
         if (this.HasInData.includes(this.inbound.type)){
           this.inbound.addrs = []
           this.inbound.out_json = {}
         } else {
           delete this.inbound.addrs
           delete this.inbound.out_json
+        }
+        if (this.initialType && this.inboundTypeItems.some(item=>item.value===this.initialType)) {
+          this.chooseType(this.initialType)
         }
         this.title = "add"
         this.loading = false
@@ -350,10 +365,35 @@ export default {
         values: [],
       }
     },
-    chooseType() {
-      const type = this.inbound.type
+    switchEngine(target:string) {
+      this.coreBlock=''
+      if(target===this.inbound.core_type) return
+      if(!this.id){
+        this.inbound.core_type=target
+        this.changeCore(target)
+        return
+      }
+      const {result,blocked}=switchInboundCore(this.inbound,target)
+      if(blocked.length){this.coreBlock=blocked.join(', ');return}
+      this.inbound=result as Inbound
+      this.side='s'
+    },
+    chooseType(type:string) {
+      this.coreBlock=''
+      if(!type || type===this.inbound.type) return
+      this.drafts.set(this.inbound.type,JSON.stringify(this.inbound))
+      const cached=this.drafts.get(type)
+      if(cached){
+        const prev=JSON.parse(cached)
+        const custom=this.id || this.inbound.tag!==this.generatedTag
+        prev.tag=custom?this.inbound.tag:(this.generatedTag=type+'-'+(prev.listen_port||'tun'))
+        this.inbound=prev
+        this.side='s'
+        if(this.coreItems.some(item=>item.value===prev.core_type)) return
+      }
+      this.inbound.type=type
       if (!this.id || !this.coreItems.some(item => item.value === this.inbound.core_type)) {
-        this.inbound.core_type = preferredCore(type, Data().nodeCores, this.targetCores) ?? this.coreItems[0].value
+        this.inbound.core_type = preferredCore(type, Data().nodeCores, this.usableCores) ?? this.coreItems[0].value
       }
       this.changeCore()
     },
@@ -366,7 +406,8 @@ export default {
       }
       if (!this.inbound.listen_port) this.inbound.listen_port = RandomUtil.randomIntRange(10000, 60000)
       // Tag change only in add inbound
-      const tag = this.$props.id > 0 ? this.inbound.tag : this.inbound.type + "-" + this.inbound.listen_port
+      const tag = this.$props.id > 0 || this.inbound.tag!==this.generatedTag ? this.inbound.tag
+        : (this.generatedTag=this.inbound.type + "-" + this.inbound.listen_port)
       // Use previous data
       const keepHy = !!selectedCore && this.inbound.type === InTypes.Hysteria2
       const addresses = keepHy ? this.inbound.addrs : undefined
@@ -385,7 +426,7 @@ export default {
         traffic_reset_day: this.inbound.traffic_reset_day || 1,
         ip_limit: this.inbound.ip_limit || 0,
       }
-      this.inbound = createInbound(this.inbound.type, this.inbound.type != this.inTypes.Tun ? prevConfig : { tag: tag }, this.effectiveHost)
+      this.inbound = createInbound(this.inbound.type, this.inbound.type != this.inTypes.Tun ? prevConfig : { id:this.inbound.id, core_type:this.inbound.core_type, tag }, this.effectiveHost)
       if (this.HasInData.includes(this.inbound.type)){
         this.inbound.addrs = addresses ?? []
         this.inbound.out_json = previousOut ?? {}
@@ -403,7 +444,7 @@ export default {
       this.$emit('close')
     },
     async saveChanges() {
-      if (!this.$props.visible) return
+      if (!this.$props.visible || this.issue) return
       if (this.isXray || this.isHy) {
         this.inbound.upload_limit = 0
         this.inbound.download_limit = 0
@@ -444,10 +485,13 @@ export default {
       if (Array.isArray(cores) && cores.length) return cores
       return isOpenWrtLite ? [CoreTypes.SingBox] : fullCores
     },
+    usableCores():string[] {
+      return protocolCores(this.targetCores,this.xrayMissing??[],this.inbound.type)
+    },
     coreItems(): {title:string, value:string}[] {
       // The full editor also handles protocols outside the quick-add catalog.
       const type = this.inbound.type
-      const cores = compatibleCores(type, this.targetCores)
+      const cores = compatibleCores(type, this.usableCores)
       let items: {title:string, value:string}[]
       if (cores.length) items = [...cores]
       else if (type === InTypes.MASQUE || type === InTypes.WireGuard || type === InTypes.DokodemoDoor) items = [{title:'Xray-core', value:CoreTypes.Xray}]
@@ -460,7 +504,7 @@ export default {
     coreFallback(): boolean {
       if (this.id > 0) return false
       const preferred = preferredCore(this.inbound.type, Data().nodeCores)
-      const selected = preferredCore(this.inbound.type, Data().nodeCores, this.targetCores)
+      const selected = preferredCore(this.inbound.type, Data().nodeCores, this.usableCores)
       return Boolean(preferred && selected && preferred !== selected)
     },
     // Downloads through a CDN, set by one-click creation (see xhttp_cdn.go).
@@ -506,12 +550,17 @@ export default {
         this.inbound.download_limit = Math.round(Math.max(0, Number(value) || 0) * 125_000)
       },
     },
-    validate() {
-      if (this.inbound == undefined) return false
-      if (this.inbound.tag == "") return false
-      if (this.inbound.listen_port > 65535 || this.inbound.listen_port < 1) return false
-      if (this.OnlyTLS.includes(this.inbound.type) && this.inbound.tls_id == 0) return false
-      return true
+    issue():string {
+      const node=this.inbound
+      const port=Number(node.listen_port)
+      if (!node.tag?.trim() || (node.type!==InTypes.Tun && (!Number.isInteger(port)||port<1||port>65535))) return 'invalidListen'
+      if (this.OnlyTLS.includes(node.type) && !Number(node.tls_id)) return 'requireTls'
+      if (!this.id && node.type===InTypes.ShadowTLS && (node as ShadowTLS).version===3) {
+        const {model,values}=this.initUsers
+        const selected=this.clients.some((c:any)=>c.enable!==false && (model==='all'||(model==='group'&&values.includes(c.group))||(model==='client'&&values.includes(c.id))))
+        if (!selected) return 'requireShadowUser'
+      }
+      return ''
     },
     isXray() {
       return this.inbound.core_type == CoreTypes.Xray
@@ -519,7 +568,7 @@ export default {
     isHy():boolean {return this.inbound.core_type===CoreTypes.Hysteria},
     inboundTypeItems() {
       return Object.entries(InTypes)
-        .filter(([,type]) => type !== InTypes.MASQUE || !this.legacyMasque)
+        .filter(([,type]) => type !== InTypes.MASQUE || !this.legacyMasque || (this.id > 0 && this.originalType===type))
         .filter(([,type]) => this.targetCores.includes(CoreTypes.Xray) ||
           (this.id > 0 && type === this.inbound.type) ||
           (type !== InTypes.MASQUE && type !== InTypes.DokodemoDoor && type !== InTypes.WireGuard))
@@ -551,12 +600,12 @@ export default {
       if (newValue) {
         this.draftRevision = Data().revision
         this.loading = true
-      }
+      } else this.drafts.clear()
     },
     targetCores() {
       if (!this.visible || this.id > 0) return
       if (!this.coreItems.some(item => item.value === this.inbound.core_type)) {
-        this.inbound.core_type = preferredCore(this.inbound.type, Data().nodeCores, this.targetCores) ?? this.coreItems[0].value
+        this.inbound.core_type = preferredCore(this.inbound.type, Data().nodeCores, this.usableCores) ?? this.coreItems[0].value
         this.changeCore()
       }
     },

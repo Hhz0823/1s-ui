@@ -14,6 +14,7 @@
   <v-data-table
     class="list-table"
     :headers="headers"
+    :hide-default-footer="!filteredConfigs.length"
     :items="filteredConfigs"
     item-value="id"
     v-model:items-per-page="itemsPerPage"
@@ -23,9 +24,9 @@
     :no-data-text="$t('noData')"
     hover
   >
-    <template v-if="(query || '').trim()" #no-data>
-      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
-      <v-btn variant="text" size="small" @click="query = ''">{{ $t('panelUX.clear') }}</v-btn>
+    <template #no-data>
+      <ListEmpty kind="tls" icon="mdi-shield-lock-outline" action="actions.add" :filtered="!!((query || '').trim())"
+        @clear="query = ''" @create="showModal(0)"/>
     </template>
     <template #item.name="{ item }">
       <span class="list-main">{{ item.name }}</span>
@@ -55,6 +56,7 @@
 </template>
 
 <script lang="ts" setup>
+import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import TlsVue from '@/layouts/modals/Tls.vue'
 import Data from '@/store/modules/data'

@@ -24,6 +24,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Hhz0823/1s-ui/internal/ipecho"
 )
 
 const (
@@ -35,15 +37,13 @@ const (
 	// MaxLinkLength bounds a node's share link.
 	MaxLinkLength = 8 << 10
 
-	// DefaultTarget answers with the exit IP and its country, so one request
-	// shows both that the proxy works and where its traffic leaves.
-	DefaultTarget = "https://www.cloudflare.com/cdn-cgi/trace"
-
 	// Timeout bounds one whole check.
 	Timeout = 15 * time.Second
 
 	maxBody = 8 << 10
 )
+
+var DefaultTarget = ipecho.Default
 
 // handshakeTimeout bounds the proxy's answer to the login and tunnel
 // request; a proxy of the other type usually just waits for more bytes.
@@ -361,12 +361,26 @@ func fetch(ctx context.Context, conn net.Conn, target *url.URL, options fetchOpt
 	if options.forward && response.StatusCode == http.StatusProxyAuthRequired {
 		return failed(result, StageAuth, errors.New("proxy rejected the username or password"))
 	}
-	body, _ := io.ReadAll(io.LimitReader(response.Body, maxBody))
 	if response.StatusCode >= 400 {
 		return failed(result, StageHTTP, fmt.Errorf("test URL answered HTTP %d", response.StatusCode))
 	}
-	if target.String() == DefaultTarget || strings.HasSuffix(target.Path, "/cdn-cgi/trace") {
-		result.ExitIP, result.Country = parseTrace(string(body))
+	if ipecho.IsJSON(target) {
+		if result.Status < 200 || result.Status >= 300 {
+			return failed(result, StageHTTP, fmt.Errorf("IP service answered HTTP %d", result.Status))
+		}
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, ipecho.MaxBody+1))
+		if readErr != nil {
+			return failed(result, StageHTTP, readErr)
+		}
+		result.ExitIP, result.Country, err = ipecho.ParseJSON(target, body)
+		if err != nil {
+			return failed(result, StageHTTP, err)
+		}
+	} else {
+		body, _ := io.ReadAll(io.LimitReader(response.Body, maxBody))
+		if target.String() == DefaultTarget || strings.HasSuffix(target.Path, "/cdn-cgi/trace") {
+			result.ExitIP, result.Country = parseTrace(string(body))
+		}
 	}
 	result.OK = true
 	return result

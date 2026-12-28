@@ -6,7 +6,9 @@ import "fmt"
 
 type XrayRuntime struct{}
 
-func NewXrayRuntime() *XrayRuntime {
+func (r *XrayRuntime) RouteCounts() map[string]int { return nil }
+
+func NewXrayRuntime(*Core) *XrayRuntime {
 	return &XrayRuntime{}
 }
 
@@ -29,6 +31,8 @@ func (r *XrayRuntime) Stop() error {
 func (r *XrayRuntime) Restart(rawConfig []byte) error {
 	return nil
 }
+
+func (r *XrayRuntime) HasInbound(string) bool { return false }
 
 func (r *XrayRuntime) IsRunning() bool {
 	return false

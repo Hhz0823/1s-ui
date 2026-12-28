@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/Hhz0823/1s-ui/core/manager"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/urltest"
@@ -28,8 +29,8 @@ var (
 )
 
 type Core struct {
-	activeTracker atomic.Pointer[ConnTracker]
-	isRunning     bool
+	xray          xengine.Slot
+	activeBox     atomic.Pointer[Box]
 	instance      *Box
 	runtimeCtx    context.Context
 	urlHistory    *urltest.HistoryStorage
@@ -41,7 +42,6 @@ type Core struct {
 // initialized lazily on first Start/GetCtx so safe-mode panel boots use less RAM.
 func NewCore() *Core {
 	return &Core{
-		isRunning:     false,
 		instance:      nil,
 		inboundLimits: make(map[string]InboundBandwidthLimit),
 	}
@@ -97,6 +97,7 @@ func (c *Core) applyInboundLimits() {
 func ensureGlobalCtx() {
 	globalCtxOnce.Do(func() {
 		globalCtx = newContext(context.Background())
+		xengine.Register(globalCtx)
 	})
 }
 
@@ -128,6 +129,7 @@ func (c *Core) Start(sbConfig []byte) error {
 
 	history := urltest.NewHistoryStorage()
 	ctx := service.ContextWithPtr(service.ExtendContext(globalCtx), history)
+	ctx = service.ContextWithPtr(ctx, &c.xray)
 	var err error
 	c.instance, err = newBox(ctx, sbConfig)
 	if err != nil {
@@ -151,8 +153,7 @@ func (c *Core) Start(sbConfig []byte) error {
 	router = c.instance.Router()
 	factory = c.instance.LogFactory()
 
-	c.activeTracker.Store(c.instance.ConnTracker())
-	c.isRunning = true
+	c.activeBox.Store(c.instance)
 	return nil
 }
 
@@ -160,12 +161,32 @@ func (c *Core) RouteCounts() map[RouteTags]int {
 	if c == nil {
 		return nil
 	}
-	return c.activeTracker.Load().RouteCounts()
+	if b := c.activeBox.Load(); b != nil {
+		return b.ConnTracker().RouteCounts()
+	}
+	return nil
+}
+
+func (c *Core) LandingCounts() map[string]int {
+	if c != nil {
+		if b := c.activeBox.Load(); b != nil {
+			return b.ConnTracker().LandingCounts()
+		}
+	}
+	return nil
+}
+
+func (c *Core) resolveExit(tag string) (adapter.Outbound, bool) {
+	if c != nil {
+		if b := c.activeBox.Load(); b != nil {
+			return b.Outbound().Outbound(tag)
+		}
+	}
+	return nil, false
 }
 
 func (c *Core) Stop() error {
-	c.activeTracker.Store(nil)
-	c.isRunning = false
+	c.activeBox.Store(nil)
 	c.runtimeCtx = nil
 	if c.instance == nil {
 		return nil
@@ -176,5 +197,5 @@ func (c *Core) Stop() error {
 }
 
 func (c *Core) IsRunning() bool {
-	return c.isRunning
+	return c != nil && c.activeBox.Load() != nil
 }

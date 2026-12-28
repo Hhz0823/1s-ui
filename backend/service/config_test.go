@@ -83,7 +83,7 @@ func TestSaveKeepsCoreStoppedInSafeMode(t *testing.T) {
 
 	oldCore, oldXray := corePtr, xrayPtr
 	corePtr = core.NewCore()
-	xrayPtr = core.NewXrayRuntime()
+	xrayPtr = core.NewXrayRuntime(corePtr)
 	t.Cleanup(func() {
 		corePtr = oldCore
 		xrayPtr = oldXray
@@ -103,7 +103,7 @@ func TestLowResourceProfileDisablesXrayRuntime(t *testing.T) {
 	t.Setenv("SUI_DISABLE_XRAY", "true")
 
 	oldXray := xrayPtr
-	xrayPtr = core.NewXrayRuntime()
+	xrayPtr = core.NewXrayRuntime(corePtr)
 	t.Cleanup(func() { xrayPtr = oldXray })
 
 	service := ConfigService{}
@@ -123,7 +123,7 @@ func TestOnDemandXraySkipsAutomaticStart(t *testing.T) {
 	t.Setenv("SUI_XRAY_ON_DEMAND", "true")
 
 	oldXray := xrayPtr
-	xrayPtr = core.NewXrayRuntime()
+	xrayPtr = core.NewXrayRuntime(corePtr)
 	t.Cleanup(func() { xrayPtr = oldXray })
 
 	service := ConfigService{}

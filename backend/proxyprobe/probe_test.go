@@ -3,6 +3,7 @@ package proxyprobe
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/util"
 
 	"github.com/op/go-logging"
 )
@@ -281,5 +283,50 @@ func TestSOCKS5GreetingMatchesOutbound(t *testing.T) {
 		if err != nil || hello != [3]byte{5, 1, tc.method} {
 			t.Fatalf("SOCKS5 method %d: got %x, err %v", tc.method, hello, err)
 		}
+	}
+}
+
+// Preserve the real host, path and TLS checks without contacting a provider.
+func TestIPCheckThroughNode(t *testing.T) {
+	for _, c := range []struct{ host, path, ip string }{
+		{"api.ip.sb", "/geoip", "203.0.113.10"},
+		{"api-ipv4.ip.sb", "/geoip", "203.0.113.11"},
+		{"api-ipv6.ip.sb", "/geoip", "2001:db8::12"},
+		{"api.ipapi.is", "/", "203.0.113.13"},
+		{"api.internetdata.io", "/myip", "203.0.113.14"},
+	} {
+		t.Run(c.host, func(t *testing.T) {
+			key, cert, err := util.GenerateSelfSignedTLS(c.host, time.Now(), time.Now().Add(time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pair, err := tls.X509KeyPair(cert, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Host != c.host || r.RequestURI != c.path || r.TLS.ServerName != c.host {
+					http.NotFound(w, r)
+					return
+				}
+				fmt.Fprintf(w, `{"ip":%q,"country_code":"JP"}`, c.ip)
+			}))
+			server.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+			server.StartTLS()
+			defer server.Close()
+			old := rootCAs
+			defer func() { rootCAs = old }()
+			rootCAs = x509.NewCertPool()
+			rootCAs.AddCert(server.Certificate())
+			result := RunDialer(t.Context(), "https://"+c.host+strings.TrimSuffix(c.path, "/"), "", func(ctx context.Context, host, port string) (net.Conn, error) {
+				if host != c.host || port != "443" {
+					t.Fatalf("unexpected destination %s:%s", host, port)
+				}
+				return (&net.Dialer{}).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			})
+			if !result.OK || result.ExitIP != c.ip || result.Country != "JP" {
+				t.Fatalf("exit check: %+v", result)
+			}
+		})
 	}
 }

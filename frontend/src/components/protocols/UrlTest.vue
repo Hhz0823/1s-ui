@@ -1,15 +1,16 @@
 <template>
   <v-card subtitle="URL Test">
     <v-row>
-      <v-col cols="12" sm="6">
-        <v-combobox
+      <v-col cols="12">
+        <v-autocomplete
           v-model="data.outbounds"
+          :no-data-text="$t('flow.noExit')"
           :items="tags"
           :label="$t('pages.outbounds')"
-          multiple
+          multiple closable-chips
           chips
           hide-details
-        ></v-combobox>
+        ></v-autocomplete>
       </v-col>
     </v-row>
     <v-row>

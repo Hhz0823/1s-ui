@@ -8,6 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/op/go-logging"
 )
 
 func TestXrayValidate(t *testing.T) {
@@ -41,7 +44,7 @@ exit 0
 	t.Setenv("SUI_XRAY_PATH", xrayPath)
 	t.Setenv("SUI_BIN_FOLDER", dir)
 
-	xray := NewXrayRuntime()
+	xray := NewXrayRuntime(nil)
 	version, err := xray.Version()
 	if err != nil || version != "Xray 26.3.27 test" {
 		t.Fatalf("Version() = %q, %v", version, err)
@@ -52,5 +55,30 @@ exit 0
 	err = xray.Validate([]byte(`{"invalid":true}`))
 	if err == nil || !strings.Contains(err.Error(), "invalid test config") {
 		t.Fatalf("Validate(invalid) error = %v", err)
+	}
+}
+
+func TestXrayDelayedStartupFailure(t *testing.T) {
+	logger.InitLogger(logging.CRITICAL)
+	if runtime.GOOS == "windows" {
+		t.Skip("test uses a POSIX shell helper")
+	}
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "xray")
+	script := `#!/bin/sh
+echo 'Xray version info'
+sleep 1
+echo 'failed to listen: bind conflict' >&2
+exit 1
+`
+	if err := os.WriteFile(binary, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SUI_XRAY_PATH", binary)
+	t.Setenv("SUI_XRAY_CONFIG", filepath.Join(dir, "test.json"))
+	xray := NewXrayRuntime(nil)
+	defer xray.Stop()
+	if err := xray.Start([]byte("{}")); err == nil || !strings.Contains(err.Error(), "bind conflict") || xray.IsRunning() {
+		t.Fatalf("expected a delayed listener failure, got %v", err)
 	}
 }

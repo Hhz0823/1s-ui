@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/netip"
@@ -15,6 +16,8 @@ import (
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/internal/ipecho"
+	"github.com/Hhz0823/1s-ui/internal/tsubasa"
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/util/common"
 
@@ -128,7 +131,25 @@ func loadProxyClientSettings(db *gorm.DB) ProxyClientSettings {
 	return settings
 }
 
+func tsubasaClientProblem(settings ProxyClientSettings, nodes []model.ProxyClientNode) string {
+	if len(nodes) != 1 || nodes[0].Protocol != tsubasa.Scheme {
+		return ""
+	}
+	if settings.Tun {
+		return "Tsubasa 使用本机混合代理，请先关闭透明代理 TUN"
+	}
+	if tsubasa.Binary(tsubasa.ClientBinary) == "" {
+		return "未找到 Yamabiko，请将官方客户端放入 1S-UI 的 bin 目录或程序旁边"
+	}
+	return ""
+}
+
 func saveProxyClientSettings(db *gorm.DB, settings ProxyClientSettings) error {
+	if settings.Enabled && !settings.Auto {
+		if problem := tsubasaClientProblem(settings, proxyClientSelectedNodes(db, settings)); problem != "" {
+			return common.NewError(problem)
+		}
+	}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return err
@@ -333,6 +354,7 @@ func proxyClientDNSServer(address, tag, detour string) (map[string]interface{}, 
 
 // ProxyClientPlatform describes what the device can run.
 type ProxyClientPlatform struct {
+	Yamabiko  bool   `json:"yamabiko"`
 	OS        string `json:"os"`
 	OpenWrt   bool   `json:"openwrt"`
 	Root      bool   `json:"root"`
@@ -345,7 +367,7 @@ type ProxyClientPlatform struct {
 var proxyClientPlatform = detectProxyClientPlatform
 
 func detectProxyClientPlatform() ProxyClientPlatform {
-	platform := ProxyClientPlatform{OS: runtime.GOOS, Root: os.Geteuid() == 0}
+	platform := ProxyClientPlatform{OS: runtime.GOOS, Root: os.Geteuid() == 0, Yamabiko: tsubasa.Binary(tsubasa.ClientBinary) != ""}
 	if _, err := os.Stat("/etc/openwrt_release"); err == nil {
 		platform.OpenWrt = true
 	}
@@ -394,6 +416,15 @@ type ProxyClientState struct {
 
 type ProxyClientService struct {
 	ConfigService
+	// Desktop calls can be cancelled while waiting for network I/O.
+	Lifetime context.Context
+}
+
+func (s *ProxyClientService) lifetime() context.Context {
+	if s.Lifetime != nil {
+		return s.Lifetime
+	}
+	return context.Background()
 }
 
 // proxyClientMu serializes changes so a subscription refresh cannot race a
@@ -444,7 +475,11 @@ func (s *ProxyClientService) State() (*ProxyClientState, error) {
 
 // proxyClientProblem explains why an enabled client cannot run as set.
 func proxyClientProblem(db *gorm.DB, settings ProxyClientSettings, platform ProxyClientPlatform) string {
-	if len(proxyClientSelectedNodes(db, settings)) == 0 {
+	nodes := proxyClientSelectedNodes(db, settings)
+	if problem := tsubasaClientProblem(settings, nodes); problem != "" {
+		return problem
+	}
+	if len(nodes) == 0 {
 		if settings.Auto {
 			return "no node matches the automatic selection"
 		}
@@ -481,6 +516,10 @@ func proxyClientSelectedNodes(db *gorm.DB, settings ProxyClientSettings) []model
 	query.Find(&candidates)
 	keywords := strings.FieldsFunc(strings.ToLower(settings.AutoFilter), func(r rune) bool { return r == '|' || r == ',' || r == ' ' })
 	for _, node := range candidates {
+		// Auto testing a remote subscription must not spawn one external program per node.
+		if node.Protocol == tsubasa.Scheme {
+			continue
+		}
 		if len(keywords) > 0 && !slices.ContainsFunc(keywords, func(keyword string) bool {
 			return strings.Contains(strings.ToLower(node.Name), keyword)
 		}) {
@@ -576,12 +615,16 @@ type ProxyClientExit struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// Exit fetches Cloudflare's trace page through the running client proxy.
-func (s *ProxyClientService) Exit() *ProxyClientExit {
+// Exit fetches one preset through the selected proxy. A controller must
+// not be able to send an arbitrary URL through the read-only exit action.
+func (s *ProxyClientService) Exit(target string) *ProxyClientExit {
+	if target != "" && !ipecho.Preset(target) {
+		return &ProxyClientExit{Error: "unknown IP check target"}
+	}
 	if corePtr == nil || !corePtr.HasOutbound(proxyClientProxyTag) {
 		return &ProxyClientExit{Error: "the proxy client is not running"}
 	}
-	result := core.CheckWarp(corePtr.GetCtx(), proxyClientProxyTag, "")
+	result := core.CheckWarp(corePtr.GetCtx(), proxyClientProxyTag, target)
 	return &ProxyClientExit{OK: result.OK, DelayMs: int(result.Delay), IP: result.IP, Country: result.Loc, Error: result.Error}
 }
 
@@ -609,7 +652,13 @@ func (s *ProxyClientService) Call(call ProxyClientCall) (interface{}, error) {
 	case "state":
 		return s.State()
 	case "exit":
-		return s.Exit(), nil
+		var query struct {
+			Target string `json:"target"`
+		}
+		if err := decode(&query); err != nil {
+			return nil, err
+		}
+		return s.Exit(query.Target), nil
 	case "settings":
 		var settings ProxyClientSettings
 		if err := decode(&settings); err != nil {

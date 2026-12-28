@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -60,15 +61,12 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		cores.XrayRunning = xrayPtr.IsRunning()
 	}
 	cores.XrayDisabled = config.IsXrayDisabled()
-	if !cores.XrayDisabled {
-		cores.XrayVersion, _ = agent.XrayVersion()
-	}
+	cores.XrayVersion = panelXrayVersion()
 	xrayAvailable := cores.XrayVersion != ""
 	cores.XrayAvailable = &xrayAvailable
 	capabilities := []string{
-		"inbounds.hy2.transport.v1",
+		"inbounds.hy2.transport.v1", "inbounds.cloudflare.v1",
 		"inbounds.quick_add.vless.h3",
-		"inbounds.masque.v1",
 		agent.CapabilityMetricsV1,
 		agent.CapabilityLatencyV1,
 		agent.CapabilityInboundReadV1,
@@ -79,12 +77,12 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		agent.CapabilityQuickAddVlessV2,
 		agent.CapabilityQuickAddVlessXHTTPVision,
 		agent.CapabilityQuickAddVlessCDN,
-		agent.CapabilityRelayV1, agent.CapabilityTopology, agent.CapabilityNetworkGuard,
+		agent.CapabilityRelayV1, agent.CapabilityTopology, agent.CapabilityNetworkGuard, agent.CapabilityEdgeProbe, agent.CapabilityHostTuning,
 		agent.CapabilityPortTrafficV1,
 		agent.CapabilityPanelAccessV1,
 		agent.CapabilitySdwanV2, agent.CapabilityDNSRelay, agent.CapabilityDNSProbe, agent.CapabilityDNSProbeURL,
 		agent.CapabilityProxyProbeV1,
-		agent.CapabilityProxyProbeNodeV1,
+		agent.CapabilityProxyProbeNodeV1, agent.CapabilityIPCheckV1,
 		agent.CapabilityNodeLinkV1, "inbounds.quick_add.links.v1",
 		"inbounds.cores.v1",
 		agent.CapabilitySpeedtestV1,
@@ -93,6 +91,13 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 	}
 	if xrayAvailable {
 		capabilities = append(capabilities, "inbounds.xray.v1")
+		missing := missingXrayProtocols()
+		if !slices.Contains(missing, "masque") {
+			capabilities = append(capabilities, "inbounds.masque.v1")
+		}
+		for _, proto := range missing {
+			capabilities = append(capabilities, "inbounds.xray.missing."+proto)
+		}
 	}
 	if hyInstalled() {
 		capabilities = append(capabilities, "inbounds.hysteria2.official.v1")
@@ -110,6 +115,7 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		Installed:        true,
 		Version:          config.GetVersion(),
 		ControlAvailable: true,
+		Landings:         landingReport(),
 		ProtocolVersion:  agent.ProtocolVersion,
 		Cores:            cores,
 		Capabilities:     capabilities,

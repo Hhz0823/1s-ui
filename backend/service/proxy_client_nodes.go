@@ -20,6 +20,8 @@ import (
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/internal/tsubasa"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/proxyprobe"
 	"github.com/Hhz0823/1s-ui/util"
@@ -146,6 +148,9 @@ func (s *ProxyClientService) UpdateSubscriptions(id uint) (*ProxyClientState, er
 	}
 	var failures []string
 	for _, subscription := range subscriptions {
+		if err := s.lifetime().Err(); err != nil {
+			return nil, err
+		}
 		if err := s.updateSubscription(subscription.Id); err != nil {
 			failures = append(failures, subscription.Name+": "+err.Error())
 		}
@@ -164,6 +169,9 @@ func (s *ProxyClientService) UpdateDueSubscriptions(now time.Time) {
 		return
 	}
 	for _, subscription := range subscriptions {
+		if s.lifetime().Err() != nil {
+			return
+		}
 		if now.Unix()-subscription.UpdatedAt < int64(subscription.AutoUpdate)*3600 {
 			continue
 		}
@@ -179,7 +187,10 @@ func (s *ProxyClientService) updateSubscription(id uint) error {
 	if err := db.Where("id = ?", id).First(&subscription).Error; err != nil {
 		return err
 	}
-	body, header, err := fetchProxyClientSubscription(subscription)
+	body, header, err := fetchProxyClientSubscription(s.lifetime(), subscription)
+	if canceled := s.lifetime().Err(); canceled != nil {
+		return canceled
+	}
 	var nodes []parsedClientNode
 	if err == nil {
 		nodes, err = parseProxyClientSubscription(body)
@@ -210,7 +221,7 @@ func (s *ProxyClientService) updateSubscription(id uint) error {
 
 // fetchProxyClientSubscription downloads a subscription, through the client
 // proxy when the subscription asks for it and the proxy is running.
-func fetchProxyClientSubscription(subscription model.ProxyClientSubscription) ([]byte, http.Header, error) {
+func fetchProxyClientSubscription(ctx context.Context, subscription model.ProxyClientSubscription) ([]byte, http.Header, error) {
 	transport := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		TLSHandshakeTimeout: 15 * time.Second,
@@ -227,7 +238,7 @@ func fetchProxyClientSubscription(subscription model.ProxyClientSubscription) ([
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 45 * time.Second}
-	request, err := http.NewRequest(http.MethodGet, subscription.URL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, subscription.URL, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -287,6 +298,76 @@ type parsedClientNode struct {
 	outbound string
 }
 
+// Only explicit, single-outbound imports accept native Xray settings. Remote
+// subscriptions cannot supply native runtime options, listeners or file paths.
+func parseClientJSON(text string) ([]parsedClientNode, error) {
+	var header struct {
+		Protocol string
+		Tag      string
+	}
+	if json.Unmarshal([]byte(text), &header) != nil {
+		return nil, errors.New("invalid node JSON")
+	}
+	if header.Protocol == "" {
+		return parseSingboxSubscription([]byte(text))
+	}
+	if !sharedXrayExits() {
+		return nil, errors.New("native Xray nodes require integrated 1S-Core")
+	}
+	opt := `{"config":` + text + "}"
+	spec, err := panelNativeExit(model.Outbound{Options: json.RawMessage(opt)})
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(map[string]any{"outbounds": []any{spec.config}})
+	if err != nil || xengine.Validate(data) != nil {
+		return nil, errors.New("invalid native Xray outbound settings")
+	}
+	server := spec.config["settings"].(map[string]any)
+	for _, key := range []string{"servers", "vnext"} {
+		if list, ok := server[key].([]any); ok && len(list) > 0 {
+			server, _ = list[0].(map[string]any)
+			break
+		}
+	}
+	host, _ := server["address"].(string)
+	port, _ := strconv.Atoi(fmt.Sprint(server["port"]))
+	if len(host) == 0 || len(host) > 255 || strings.ContainsAny(host, " \t\r\n/@") || port < 1 || port > 65535 {
+		return nil, errors.New("a proxy server address and port are required")
+	}
+	return []parsedClientNode{{name: truncate(strings.TrimSpace(header.Tag), 128), protocol: "xray-" + header.Protocol, host: host, port: port, outbound: opt}}, nil
+}
+
+func clientNativeExit(node model.ProxyClientNode) (xrayExitSpec, error) {
+	if !sharedXrayExits() {
+		return xrayExitSpec{}, errors.New("native Xray nodes require integrated 1S-Core")
+	}
+	spec, err := panelNativeExit(model.Outbound{Options: json.RawMessage(node.Outbound)})
+	if err == nil {
+		spec.config["tag"] = fmt.Sprintf("client-exit-%d", node.Id)
+	}
+	return spec, err
+}
+
+func clientXrayExits(db *gorm.DB) ([]map[string]any, error) {
+	settings := loadProxyClientSettings(db)
+	if !settings.Enabled {
+		return nil, nil
+	}
+	var exits []map[string]any
+	for _, node := range proxyClientSelectedNodes(db, settings) {
+		if !strings.HasPrefix(node.Protocol, "xray-") {
+			continue
+		}
+		spec, err := clientNativeExit(node)
+		if err != nil {
+			return nil, err
+		}
+		exits = append(exits, spec.config)
+	}
+	return exits, nil
+}
+
 // parseProxyClientSubscription reads share links (plain or base64) or a
 // sing-box JSON config.
 func parseProxyClientSubscription(body []byte) ([]parsedClientNode, error) {
@@ -308,6 +389,17 @@ func parseProxyClientSubscription(body []byte) ([]parsedClientNode, error) {
 	return nodes, nil
 }
 
+func tsubasaClientNode(link, tag string) (parsedClientNode, error) {
+	node, err := tsubasa.Parse(link)
+	if err != nil {
+		return parsedClientNode{}, err
+	}
+	if tag = strings.TrimSpace(tag); tag == "" {
+		tag = node.Name
+	}
+	return parsedClientNode{name: tag, protocol: tsubasa.Scheme, host: node.Host, port: int(node.Port), link: node.URI()}, nil
+}
+
 func parseClientLinks(text string) []parsedClientNode {
 	var nodes []parsedClientNode
 	for _, line := range strings.Split(text, "\n") {
@@ -317,6 +409,15 @@ func parseClientLinks(text string) []parsedClientNode {
 		}
 		scheme, _, _ := strings.Cut(line, "://")
 		switch strings.ToLower(scheme) {
+		case tsubasa.Scheme:
+			node, err := tsubasaClientNode(line, "")
+			if err == nil {
+				nodes = append(nodes, node)
+				if len(nodes) >= proxyClientMaxNodes {
+					return nodes
+				}
+			}
+			continue
 		case "socks", "socks5", "socks5h", "http":
 		default:
 			if !IsNodeLink(line) {
@@ -364,6 +465,17 @@ func parseSingboxSubscription(body []byte) ([]parsedClientNode, error) {
 	}
 	var nodes []parsedClientNode
 	for _, outbound := range config.Outbounds {
+		if len(nodes) >= proxyClientMaxNodes {
+			break
+		}
+		if outbound["type"] == tsubasa.Scheme {
+			link, _ := outbound["link"].(string)
+			tag, _ := outbound["tag"].(string)
+			if n, err := tsubasaClientNode(link, tag); err == nil && core.ValidateOutbound(outbound) == nil {
+				nodes = append(nodes, n)
+			}
+			continue
+		}
 		copied, info, err := nodeFromOutbound(outbound)
 		if err != nil || core.ValidateOutbound(copied) != nil {
 			continue
@@ -371,9 +483,6 @@ func parseSingboxSubscription(body []byte) ([]parsedClientNode, error) {
 		delete(copied, "detour")
 		raw, _ := json.Marshal(copied)
 		nodes = append(nodes, parsedClientNode{name: info.Name, protocol: info.Protocol, host: info.Host, port: info.Port, outbound: string(raw)})
-		if len(nodes) >= proxyClientMaxNodes {
-			break
-		}
 	}
 	if len(nodes) == 0 {
 		return nil, errors.New("no supported nodes in the subscription")
@@ -438,9 +547,24 @@ func replaceProxyClientNodes(subscriptionID uint, nodes []parsedClientNode) erro
 
 // AddNodes adds share links by hand (one per line).
 func (s *ProxyClientService) AddNodes(links string) (*ProxyClientState, error) {
-	nodes := parseClientLinks(util.StrOrBase64Encoded(strings.TrimSpace(links)))
+	var nodes []parsedClientNode
+	links = strings.TrimSpace(links)
+	if strings.HasPrefix(links, "{") {
+		var err error
+		if nodes, err = parseClientJSON(links); err != nil {
+			return nil, err
+		}
+	} else {
+		decoded := strings.TrimSpace(util.StrOrBase64Encoded(links))
+		if !strings.ContainsAny(decoded, "\r\n") && strings.HasPrefix(strings.ToLower(decoded), "tsubasa://") {
+			if _, err := tsubasa.Parse(decoded); err != nil {
+				return nil, err
+			}
+		}
+		nodes = parseClientLinks(decoded)
+	}
 	if len(nodes) == 0 {
-		return nil, common.NewError("no supported share links; paste vless://, vmess://, trojan://, ss://, hy2://, tuic://, anytls://, socks5:// or http:// links")
+		return nil, common.NewError("no supported share links; paste vless://, vmess://, trojan://, ss://, hy2://, tuic://, anytls://, tsubasa://, socks5:// or http:// links")
 	}
 	db := database.GetDB()
 	var count int64
@@ -455,7 +579,7 @@ func (s *ProxyClientService) AddNodes(links string) (*ProxyClientState, error) {
 			if name == "" {
 				name = fmt.Sprintf("%s %s:%d", parsed.protocol, parsed.host, parsed.port)
 			}
-			node := model.ProxyClientNode{Name: name, Protocol: parsed.protocol, Host: parsed.host, Port: parsed.port, Link: parsed.link, SortOrder: int(count)}
+			node := model.ProxyClientNode{Name: name, Protocol: parsed.protocol, Host: parsed.host, Port: parsed.port, Link: parsed.link, Outbound: parsed.outbound, SortOrder: int(count)}
 			if err := tx.Create(&node).Error; err != nil {
 				return err
 			}
@@ -552,13 +676,46 @@ func (s *ProxyClientService) TestNodes(ids []uint) (*ProxyClientState, error) {
 	}
 	defer proxyClientTests.Store(0)
 	settings := loadProxyClientSettings(db)
+	// A native exit must be probed through the running bridge, never through a
+	// separate sing-box instance without its Xray peer.
+	ordinary := nodes[:0]
+	for _, node := range nodes {
+		if err := s.lifetime().Err(); err != nil {
+			return nil, err
+		}
+		if node.Protocol != tsubasa.Scheme && !strings.HasPrefix(node.Protocol, "xray-") {
+			ordinary = append(ordinary, node)
+			continue
+		}
+		tag := fmt.Sprintf("%s%d", proxyClientNodePrefix, node.Id)
+		if !settings.Enabled || corePtr == nil || !corePtr.IsRunning() || !corePtr.HasOutbound(tag) {
+			if len(nodes) == 1 {
+				if node.Protocol == tsubasa.Scheme {
+					return nil, errors.New("请先选中并启动这个 Tsubasa 节点再测速")
+				}
+				return nil, errors.New("select and start this native Xray node before testing")
+			}
+			continue
+		}
+		result := s.CheckOutbound(tag, settings.TestURL)
+		delay := uint16(0)
+		if result.OK {
+			delay = max(1, result.Delay)
+		}
+		if err := db.Model(&model.ProxyClientNode{}).Where("id = ?", node.Id).Updates(map[string]any{
+			"delay_ms": delay, "tcp_ms": 0, "tested_at": time.Now().Unix(), "test_error": truncate(result.Error, 255),
+		}).Error; err != nil {
+			return nil, err
+		}
+	}
+	nodes = ordinary
 	for start := 0; start < len(nodes); start += maxProxyProbes {
 		batch := nodes[start:min(start+maxProxyProbes, len(nodes))]
 		request := ProxyProbeRequest{Probes: make([]proxyprobe.Spec, len(batch))}
 		for i, node := range batch {
 			request.Probes[i] = clientNodeSpec(node, settings.TestURL)
 		}
-		response, err := RunProxyProbes(request)
+		response, err := runProxyProbes(s.lifetime(), request)
 		if err != nil {
 			return nil, err
 		}
@@ -589,6 +746,23 @@ func clientNodeSpec(node model.ProxyClientNode, target string) proxyprobe.Spec {
 
 // clientNodeOutbound builds the sing-box outbound of a node.
 func clientNodeOutbound(node model.ProxyClientNode) (map[string]interface{}, error) {
+	if node.Protocol == tsubasa.Scheme {
+		if _, err := tsubasa.Parse(node.Link); err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": tsubasa.Scheme, "tag": fmt.Sprintf("%s%d", proxyClientNodePrefix, node.Id), "link": node.Link}, nil
+	}
+	if strings.HasPrefix(node.Protocol, "xray-") {
+		spec, err := clientNativeExit(node)
+		if err != nil {
+			return nil, err
+		}
+		ref := map[string]any{"type": "xray", "tag": fmt.Sprintf("%s%d", proxyClientNodePrefix, node.Id), "outbound": spec.config["tag"]}
+		if spec.network != "" {
+			ref["network"] = spec.network
+		}
+		return ref, nil
+	}
 	var outbound map[string]interface{}
 	if node.Outbound != "" {
 		if err := json.Unmarshal([]byte(node.Outbound), &outbound); err != nil {
@@ -656,6 +830,9 @@ func (s *ProxyClientService) SaveNodeOptions(id uint, expected *string, options 
 	var node model.ProxyClientNode
 	if err = db.First(&node, id).Error; err != nil {
 		return nil, err
+	}
+	if node.Protocol == tsubasa.Scheme {
+		return nil, errors.New("Tsubasa 节点由 Yamabiko 配置管理")
 	}
 	for k, v := range options {
 		if k != "connect_timeout" && k != "tcp_fast_open" && !slices.Contains(strings.Fields(clientOverrideFields[node.Protocol]), k) {

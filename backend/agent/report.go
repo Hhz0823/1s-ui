@@ -24,14 +24,35 @@ type CoreStatus struct {
 	XrayAvailable  *bool  `json:"xray_available,omitempty"`
 }
 
+// Landing contains only a local numeric reference and aggregate evidence.
+// Tags, addresses, user names and raw protocol options never cross this boundary.
+type Landing struct {
+	ID       uint   `json:"id"`
+	Protocol string `json:"protocol"`
+	Region   string `json:"region,omitempty"`
+	Engine   string `json:"engine"`
+	Bridge   bool   `json:"bridge,omitempty"`
+	Active   int    `json:"active,omitempty"`
+	Group    bool   `json:"group,omitempty"`
+}
+
+const MaxLandings = 256 // Fits the 64 KiB HTTP heartbeat alongside system metrics.
+
+type LandingReport struct {
+	At      int64     `json:"at"`
+	Exits   []Landing `json:"exits"`
+	Omitted int       `json:"omitted,omitempty"`
+}
+
 type PanelStatus struct {
-	Installed        bool        `json:"installed"`
-	Version          string      `json:"version,omitempty"`
-	PublicURL        string      `json:"public_url,omitempty"`
-	ControlAvailable bool        `json:"control_available"`
-	ProtocolVersion  int         `json:"protocol_version,omitempty"`
-	Capabilities     []string    `json:"capabilities,omitempty"`
-	Cores            *CoreStatus `json:"cores,omitempty"`
+	Landings         *LandingReport `json:"landings,omitempty"`
+	Installed        bool           `json:"installed"`
+	Version          string         `json:"version,omitempty"`
+	PublicURL        string         `json:"public_url,omitempty"`
+	ControlAvailable bool           `json:"control_available"`
+	ProtocolVersion  int            `json:"protocol_version,omitempty"`
+	Capabilities     []string       `json:"capabilities,omitempty"`
+	Cores            *CoreStatus    `json:"cores,omitempty"`
 }
 
 // Report is the telemetry and capability payload agents push to the panel.

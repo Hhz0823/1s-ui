@@ -5,6 +5,7 @@ package core
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -16,14 +17,19 @@ import (
 	"time"
 
 	"github.com/Hhz0823/1s-ui/config"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
 	"github.com/Hhz0823/1s-ui/logger"
 )
 
 type XrayRuntime struct {
 	mu         sync.Mutex
+	entries    map[string]bool
+	embedded   bool
+	native     *xengine.Runtime
+	sing       *Core
 	cmd        *exec.Cmd
 	cancel     context.CancelFunc
-	done       chan error
+	done       chan struct{}
 	startedAt  time.Time
 	xrayPath   string
 	configPath string
@@ -31,14 +37,28 @@ type XrayRuntime struct {
 	lastOutput string
 }
 
-func NewXrayRuntime() *XrayRuntime {
+func NewXrayRuntime(sing *Core) *XrayRuntime {
 	return &XrayRuntime{
+		sing:       sing,
+		embedded:   xengine.Enabled(),
 		xrayPath:   config.GetXrayPath(),
 		configPath: config.GetXrayConfigPath(),
 	}
 }
 
+func (r *XrayRuntime) RouteCounts() map[string]int {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.native.RouteCounts()
+}
+
 func (r *XrayRuntime) Validate(rawConfig []byte) error {
+	if r.embedded {
+		return xengine.Validate(rawConfig)
+	}
 	r.mu.Lock()
 	if err := r.validateBinaryLocked(); err != nil {
 		r.mu.Unlock()
@@ -86,6 +106,9 @@ func (r *XrayRuntime) Validate(rawConfig []byte) error {
 }
 
 func (r *XrayRuntime) Version() (string, error) {
+	if r.embedded {
+		return "Xray " + xengine.Version() + " (1S-Core)", nil
+	}
 	r.mu.Lock()
 	if err := r.validateBinaryLocked(); err != nil {
 		r.mu.Unlock()
@@ -122,6 +145,28 @@ func (r *XrayRuntime) Start(rawConfig []byte) error {
 
 	if r.isRunningLocked() {
 		r.mu.Unlock()
+		return nil
+	}
+	// Remember only the tags that belong to the running configuration.
+	var active struct{ Inbounds []struct{ Tag string } }
+	_ = json.Unmarshal(rawConfig, &active)
+	r.entries = make(map[string]bool, len(active.Inbounds))
+	for _, entry := range active.Inbounds {
+		r.entries[entry.Tag] = true
+	}
+	if r.embedded {
+		defer r.mu.Unlock()
+		instance, err := xengine.Start(rawConfig, r.sing.resolveExit)
+		if err != nil {
+			r.lastError = "1S-Core: Xray start failed"
+			return err
+		}
+		r.native = instance
+		if r.sing != nil {
+			r.sing.xray.Store(instance)
+		}
+		r.startedAt = time.Now()
+		r.lastError, r.lastOutput = "", ""
 		return nil
 	}
 
@@ -168,17 +213,23 @@ func (r *XrayRuntime) Start(rawConfig []byte) error {
 
 	r.cmd = cmd
 	r.cancel = cancel
-	r.done = make(chan error, 1)
+	r.done = make(chan struct{})
 	r.startedAt = time.Now()
 	r.lastError = ""
 	r.lastOutput = ""
 	done := r.done
 	r.mu.Unlock()
 
-	go r.logPipe("xray", stdout)
-	go r.logPipe("xray", stderr)
+	// Panel configs use the warning log level. Xray emits its startup notice
+	// after binding listeners. A slow failed bind can outlive a fixed delay.
+	ready := make(chan struct{}, 1)
+	var readers sync.WaitGroup
+	readers.Go(func() { r.logPipe(stdout, ready) })
+	readers.Go(func() { r.logPipe(stderr, ready) })
 	go func() {
+		readers.Wait()
 		err := cmd.Wait()
+		cancel()
 		r.mu.Lock()
 		if err != nil {
 			r.lastError = err.Error()
@@ -191,30 +242,43 @@ func (r *XrayRuntime) Start(rawConfig []byte) error {
 		}
 		r.cmd = nil
 		r.cancel = nil
-		r.done <- err
+		close(done)
 		r.mu.Unlock()
 	}()
 
-	logger.Info("xray started")
 	select {
-	case err := <-done:
+	case <-ready:
+		logger.Info("xray started")
+		return nil
+	case <-done:
 		r.mu.Lock()
 		lastError := r.lastError
 		r.mu.Unlock()
 		if lastError != "" {
 			return fmt.Errorf("xray exited immediately: %s", lastError)
 		}
-		if err != nil {
-			return fmt.Errorf("xray exited immediately: %w", err)
-		}
-		return fmt.Errorf("xray exited immediately")
-	case <-time.After(700 * time.Millisecond):
+		return fmt.Errorf("xray exited before startup")
+	case <-time.After(10 * time.Second):
+		cancel()
+		// A wrapper might have left an inherited pipe open.
+		stdout.Close()
+		stderr.Close()
+		<-done
+		return fmt.Errorf("xray did not confirm startup within 10 seconds")
 	}
-	return nil
 }
 
 func (r *XrayRuntime) Stop() error {
 	r.mu.Lock()
+	if r.native != nil {
+		defer r.mu.Unlock()
+		inst := r.native
+		if r.sing != nil {
+			r.sing.xray.CompareAndSwap(inst, nil)
+		}
+		r.native = nil
+		return inst.Close()
+	}
 	if !r.isRunningLocked() {
 		r.mu.Unlock()
 		return nil
@@ -246,6 +310,12 @@ func (r *XrayRuntime) Restart(rawConfig []byte) error {
 	return r.Start(rawConfig)
 }
 
+func (r *XrayRuntime) HasInbound(tag string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.isRunningLocked() && r.entries[tag]
+}
+
 func (r *XrayRuntime) IsRunning() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -260,10 +330,15 @@ func (r *XrayRuntime) Status() map[string]interface{} {
 	if r.isRunningLocked() {
 		uptime = uint32(time.Since(r.startedAt).Seconds())
 	}
+	path, configPath := r.xrayPath, r.configPath
+	if r.embedded {
+		path, configPath = "1S-Core", ""
+	}
 	return map[string]interface{}{
+		"integrated":  r.embedded,
 		"running":     r.isRunningLocked(),
-		"path":        r.xrayPath,
-		"config_path": r.configPath,
+		"path":        path,
+		"config_path": configPath,
 		"last_error":  r.lastError,
 		"last_output": r.lastOutput,
 		"stats": map[string]interface{}{
@@ -295,16 +370,25 @@ func (r *XrayRuntime) validateBinaryLocked() error {
 }
 
 func (r *XrayRuntime) isRunningLocked() bool {
-	return r.cmd != nil && r.cmd.Process != nil
+	return r.native != nil || (r.cmd != nil && r.cmd.Process != nil)
 }
 
-func (r *XrayRuntime) logPipe(prefix string, pipe io.Reader) {
+func (r *XrayRuntime) logPipe(pipe io.Reader, ready chan<- struct{}) {
 	scanner := bufio.NewScanner(pipe)
 	for scanner.Scan() {
 		line := scanner.Text()
 		r.mu.Lock()
 		r.lastOutput = line
 		r.mu.Unlock()
-		logger.Info(prefix, ": ", line)
+		if strings.Contains(line, "core: Xray ") && strings.HasSuffix(strings.TrimSpace(line), " started") {
+			select {
+			case ready <- struct{}{}:
+			default:
+			}
+		}
+		logger.Info("xray: ", line)
+	}
+	if scanner.Err() != nil {
+		_, _ = io.Copy(io.Discard, pipe)
 	}
 }

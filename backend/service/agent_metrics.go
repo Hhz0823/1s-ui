@@ -198,6 +198,42 @@ func (s *AgentService) CompactAgentMetrics() error {
 	})
 }
 
+// AgentTimeline covers the last 60 completed minutes on the controller clock.
+// Missing reports stay missing, even if ping samples exist for that minute.
+type AgentTimeline struct {
+	End    int64                `json:"end"`
+	Points []AgentTimelinePoint `json:"points"`
+}
+
+type AgentTimelinePoint struct {
+	ID   uint     `json:"id"`
+	Time int64    `json:"time"`
+	Down float64  `json:"down"`
+	Up   float64  `json:"up"`
+	CPU  float64  `json:"cpu"`
+	Mem  float64  `json:"mem"`
+	Ping *float64 `json:"ping"`
+	Loss *float64 `json:"loss"`
+}
+
+func (s *AgentService) Timeline(now time.Time) (AgentTimeline, error) {
+	end := now.Unix() / agentMetricMinute * agentMetricMinute
+	timeline := AgentTimeline{End: end, Points: []AgentTimelinePoint{}}
+	// Use the (node_id, time) index. A panel restart can produce two partial
+	// reports for one minute, so weight the rates by their sample counts.
+	err := database.GetDB().Raw(`SELECT node_id AS id, time,
+		ROUND(SUM(net_recv_rate * samples) / SUM(samples)) AS down,
+		ROUND(SUM(net_sent_rate * samples) / SUM(samples)) AS up,
+		ROUND(SUM(cpu * samples) / SUM(samples), 2) AS cpu,
+		ROUND(SUM(mem * samples) / SUM(samples), 2) AS mem,
+		ROUND(AVG(NULLIF(ping_ms, 0)), 1) AS ping,
+		ROUND(AVG(CASE WHEN ping_ms > 0 OR ping_loss > 0 THEN ping_loss END), 2) AS loss
+		FROM agent_metrics WHERE node_id IN (SELECT id FROM agent_nodes)
+		AND time >= ? AND time < ? AND resolution = ? AND samples > 0
+		GROUP BY node_id, time`, end-3600, end, agentMetricMinute).Scan(&timeline.Points).Error
+	return timeline, err
+}
+
 // Metrics returns up to agentMetricMaxPoints averaged points covering the
 // last rangeSeconds.
 func (s *AgentService) Metrics(id uint, rangeSeconds int64) ([]AgentMetricPoint, error) {

@@ -19,6 +19,7 @@ import (
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/internal/geoip"
 	"github.com/Hhz0823/1s-ui/util/common"
 	"gorm.io/gorm"
 )
@@ -33,26 +34,29 @@ const (
 )
 
 type AgentNodeView struct {
-	Id           uint                `json:"id"`
-	Name         string              `json:"name"`
-	CreatedAt    int64               `json:"created_at"`
-	LastSeen     int64               `json:"last_seen"`
-	RemoteIP     string              `json:"remote_ip"`
-	PublicHost   string              `json:"public_host"`
-	Version      string              `json:"version"`
-	Online       bool                `json:"online"`
-	ConnMode     string              `json:"conn_mode,omitempty"`
-	Report       agent.Report        `json:"report"`
-	History      []AgentMetricSample `json:"history,omitempty"`
-	WSConnected  bool                `json:"ws_connected,omitempty"`
-	Controllable bool                `json:"controllable"`
-	Commands     []agentCommandLog   `json:"commands,omitempty"`
-	Latency      AgentLatencyView    `json:"latency"`
-	Managed      bool                `json:"managed"`
-	LatencyLog   []AgentLatencyPoint `json:"latency_history,omitempty"`
-	Traffic      AgentTrafficView    `json:"traffic"`
-	NextDueAt    int64               `json:"next_due_at,omitempty"`
-	NextDue      string              `json:"next_due,omitempty"`
+	Id           uint                 `json:"id"`
+	Name         string               `json:"name"`
+	CreatedAt    int64                `json:"created_at"`
+	LastSeen     int64                `json:"last_seen"`
+	RemoteIP     string               `json:"remote_ip"`
+	PublicHost   string               `json:"public_host"`
+	Version      string               `json:"version"`
+	Online       bool                 `json:"online"`
+	ConnMode     string               `json:"conn_mode,omitempty"`
+	Report       agent.Report         `json:"report"`
+	History      []AgentMetricSample  `json:"history,omitempty"`
+	WSConnected  bool                 `json:"ws_connected,omitempty"`
+	WSSecure     bool                 `json:"ws_secure"`
+	Controllable bool                 `json:"controllable"`
+	Commands     []agentCommandLog    `json:"commands,omitempty"`
+	Latency      AgentLatencyView     `json:"latency"`
+	Managed      bool                 `json:"managed"`
+	LatencyLog   []AgentLatencyPoint  `json:"latency_history,omitempty"`
+	Traffic      AgentTrafficView     `json:"traffic"`
+	NextDueAt    int64                `json:"next_due_at,omitempty"`
+	NextDue      string               `json:"next_due,omitempty"`
+	GeoRegion    string               `json:"geo_region,omitempty"`
+	LandingNotes map[uint]LandingNote `json:"landing_notes,omitempty"`
 	AgentNodeMeta
 }
 
@@ -318,10 +322,39 @@ func (s *AgentService) ConsumePairingCode(code string) (*AgentEnrollment, error)
 	return &AgentEnrollment{Node: view, Token: token}, nil
 }
 
+var ErrBillingConflict = common.NewError("billing data changed; refresh before editing")
+
+// Billing is controller metadata only, including in the monitor-only profile.
+// Never permit an address, token, traffic limit or remote command through this path.
+func (s *AgentService) UpdateBilling(id uint, before, next AgentNodeMeta) (*AgentNodeView, error) {
+	if err := (&SettingService{}).RequireControllerMode(); err != nil {
+		return nil, err
+	}
+	normalized, err := normalizeAgentMeta(next)
+	if err != nil {
+		return nil, err
+	}
+	fields := func(m AgentNodeMeta) map[string]any {
+		return map[string]any{
+			"renewal_url": m.RenewalURL, "price": m.Price, "currency": m.Currency, "billing_cycle": m.BillingCycle,
+			"expire_at": m.ExpireAt, "monthly_due_day": m.MonthlyDueDay, "monthly_due_time": m.MonthlyDueTime,
+		}
+	}
+	result := database.GetDB().Model(&model.AgentNode{}).Where("id = ?", id).Where(fields(before)).Updates(fields(normalized))
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return nil, ErrBillingConflict
+	}
+	return s.Get(id)
+}
+
 // AgentUpdate is an edit to a server's name, address and display metadata.
 // Nil metadata leaves the stored values unchanged, so older clients that only
 // send a name and address keep working.
 type AgentUpdate struct {
+	Landing    *LandingNote   `json:"landing,omitempty"`
 	Name       string         `json:"name"`
 	PublicHost string         `json:"public_host"`
 	Meta       *AgentNodeMeta `json:"meta,omitempty"`
@@ -330,6 +363,9 @@ type AgentUpdate struct {
 func (s *AgentService) Update(id uint, request AgentUpdate) (*AgentNodeView, error) {
 	if err := (&SettingService{}).RequireControllerControl(); err != nil {
 		return nil, err
+	}
+	if request.Landing != nil {
+		return s.updateLanding(id, *request.Landing)
 	}
 	name, err := normalizeAgentName(request.Name)
 	if err != nil {
@@ -511,6 +547,7 @@ func (s *AgentService) applyReport(token, remoteIP string, report agent.Report) 
 	if report.ConnMode != "" && report.ConnMode != "http" && report.ConnMode != "ws" {
 		return 0, common.NewError("invalid agent conn_mode")
 	}
+	report.Panel.Landings = cleanLandings(report.Panel.Landings, time.Now().Unix(), true)
 	report.CPUModel = truncateRunes(report.CPUModel, 128)
 	report.Platform = truncateRunes(report.Platform, 128)
 	report.Kernel = truncateRunes(report.Kernel, 128)
@@ -621,8 +658,27 @@ func agentNodeView(node model.AgentNode, now time.Time, withHistory bool) AgentN
 		view.ConnMode = view.Report.ConnMode
 	}
 	view.Online = node.LastSeen > 0 && now.Sub(time.Unix(node.LastSeen, 0)) <= agentOnlineWindow
+	view.Report.Panel.Landings = cleanLandings(view.Report.Panel.Landings, now.Unix(), view.Online)
+	if node.Region == "" {
+		view.GeoRegion = geoip.Country(ManagedNodePublicHost(&view))
+	}
+	if node.LandingNotes != "" && view.Report.Panel.Landings != nil {
+		notes := map[uint]LandingNote{}
+		if json.Unmarshal([]byte(node.LandingNotes), &notes) == nil {
+			for _, exit := range view.Report.Panel.Landings.Exits {
+				if n, ok := notes[exit.ID]; ok && n.Protocol == exit.Protocol {
+					if view.LandingNotes == nil {
+						view.LandingNotes = map[uint]LandingNote{}
+					}
+					view.LandingNotes[exit.ID] = n
+				}
+			}
+		}
+	}
 	agentHubMu.RLock()
-	_, live := agentSessions[node.Id]
+	session := agentSessions[node.Id]
+	live := session != nil
+	view.WSSecure = live && session.secure
 	agentHubMu.RUnlock()
 	view.WSConnected = live
 	view.Controllable = live

@@ -43,6 +43,7 @@
           {{ $t('net.routingDesk') }}
         </v-btn>
       </header>
+      <FlowNav v-if="['/rules','/outbounds','/inbounds'].includes(route.path)" />
       <router-view :key="route.path" />
     </div>
   </v-main>
@@ -50,6 +51,7 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import FlowNav from '@/components/routing/FlowNav.vue'
 import { useNavigation } from './menu'
 import { useRoute } from 'vue-router'
 import Data from '@/store/modules/data'

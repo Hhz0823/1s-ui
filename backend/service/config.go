@@ -21,7 +21,7 @@ var (
 	LastUpdate  atomic.Int64
 	corePtr     *core.Core
 	xrayPtr     *core.XrayRuntime
-	startCoreMu sync.Mutex
+	startCoreMu sync.RWMutex
 
 	configSaveMu sync.Mutex
 
@@ -72,7 +72,7 @@ type SingBoxConfig struct {
 
 func NewConfigService(singCore *core.Core) *ConfigService {
 	corePtr = singCore
-	xrayPtr = core.NewXrayRuntime()
+	xrayPtr = core.NewXrayRuntime(corePtr)
 	service := &ConfigService{}
 	if err := service.SyncCoreBandwidthLimits(database.GetDB()); err != nil {
 		logger.Warning("load inbound bandwidth limits: ", err)
@@ -314,9 +314,9 @@ func (s *ConfigService) ensureXrayCore(restart bool, manual bool) error {
 		return nil
 	}
 	if xrayPtr == nil {
-		xrayPtr = core.NewXrayRuntime()
+		xrayPtr = core.NewXrayRuntime(corePtr)
 	}
-	hasXray, err := s.HasXrayInbounds()
+	hasXray, err := dbNeedsXray(database.GetDB())
 	if err != nil {
 		return err
 	}
@@ -588,6 +588,7 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	handoffXrayStopped := false
 	singBoxChanged := false
 	var inboundPlan *inboundHandoffPlan
+	var outboundPlan outboundEdit
 	var undoHandoff func() error
 	var undoHy func() error
 	var applyHy func() (func() error, error)
@@ -724,15 +725,12 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	case "inbounds":
 		inboundPlan, err = s.InboundService.prepareInboundSave(tx, act, data, initUsers, hostname)
 		objs = append(objs, "clients")
+	case "xrayRoutes":
+		err = saveXrayRoutes(tx, act, data)
+		restartXray = err == nil
 	case "outbounds":
-		runtimeMayHaveChanged = true
-		err = s.OutboundService.Save(tx, act, data)
-		if err == nil && act == "edit" {
-			var edit struct{ ID uint }
-			if err = json.Unmarshal(data, &edit); err == nil {
-				restartWithConfig, err = usesLanding(tx, edit.ID, false)
-			}
-		}
+		err = s.OutboundService.prepareSave(tx, act, data, &outboundPlan)
+		restartWithConfig, restartXray = outboundPlan.reload, outboundPlan.xray
 	case "services":
 		runtimeMayHaveChanged = true
 		err = s.ServicesService.Save(tx, act, data)
@@ -780,13 +778,19 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	}
 
+	history := data
+	if outboundPlan.native {
+		history = json.RawMessage(`{"type":"xray"}`)
+	} else if outboundPlan.tsubasa {
+		history = json.RawMessage(`{"type":"tsubasa"}`)
+	}
 	dt := time.Now().Unix()
 	err = tx.Create(&model.Changes{
 		DateTime: dt,
 		Actor:    loginUser,
 		Key:      obj,
 		Action:   act,
-		Obj:      data,
+		Obj:      history,
 	}).Error
 	if err != nil {
 		return nil, err
@@ -795,6 +799,13 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	if obj == "inbounds" {
 		undoHandoff, handoffXrayApplied, handoffXrayStopped, err = s.executeInboundHandoff(tx, inboundPlan)
 		if err != nil {
+			return nil, err
+		}
+	}
+
+	if obj == "outbounds" && !restartWithConfig && corePtr != nil && corePtr.IsRunning() {
+		runtimeMayHaveChanged = true
+		if err = outboundPlan.apply(); err != nil {
 			return nil, err
 		}
 	}
@@ -842,7 +853,7 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	// Xray -test checks syntax but never binds ports. Apply the candidate
 	// before committing so an external listener cannot leave a broken DB.
 	if obj != "inbounds" && restartXray {
-		hasNewXray, countErr := dbHasXrayInbounds(tx)
+		hasNewXray, countErr := dbNeedsXray(tx)
 		if countErr != nil {
 			return nil, countErr
 		}

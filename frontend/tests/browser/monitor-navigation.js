@@ -7,6 +7,13 @@ async page => {
   }
   const check = (ok, message) => { if (!ok) throw Error(message) }
   const endpoint = /\/api\/agents(?:\?.*)?$/
+  const timeline = /\/api\/agents\/timeline$/
+  const end = Math.floor(Date.now()/60000)*60
+  const point = {cpu:10,mem:12,down:0,up:300,ping:null,loss:null}
+  const history = route => route.fulfill({json:{success:true,msg:'',obj:{end,points:[
+    {...point,id:1,time:end-180,down:100}, {...point,id:1,time:end-60},
+    {...point,id:2,time:end-180,down:500},
+  ]}}})
   const mock = route => route.fulfill({json:{success:true, msg:'', obj:[
     {id:1, name:'Example A', group:'North', region:'JP', online:true, report:{}},
     {id:2, name:'Example B', group:'South', region:'FR', online:false, report:{}},
@@ -16,6 +23,7 @@ async page => {
   const popup = page.locator('.page-search input')
   const focused = loc => loc.evaluate(el => el.matches(':focus'))
   await page.route(endpoint, mock)
+  await page.route(timeline, history)
   try {
     await page.reload()
     const group = page.locator('#server-filters select').nth(1)
@@ -53,8 +61,32 @@ async page => {
     await page.waitForFunction(() => document.activeElement?.matches('.page-search input') && document.activeElement.value === '')
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => document.activeElement?.matches('.search-field input'))
+    await page.keyboard.press('Control+k')
+    await popup.fill('Example B')
+    await page.locator('.search-results a[href$="agents/2"]').waitFor()
+    await popup.fill('replay')
+    await page.keyboard.press('Enter')
+    const dialog = page.locator('.replay')
+    const slider = dialog.locator('input[type=range]')
+    await slider.waitFor()
+    check(await slider.inputValue() === '59', 'Newest sample not selected')
+    await dialog.locator('.scrub button').click()
+    check(await slider.inputValue() === '57', 'Peak time not located')
+    check(await dialog.locator('tbody tr').first().innerText().then(text=>text.includes('Example B')), 'Wrong peak ranking')
+    await dialog.locator('tbody input').first().check()
+    check(await dialog.locator('.legends').innerText().then(text=>text.includes('Example B')), 'Comparison ignored selection')
+    await page.keyboard.press('Escape')
+    await page.locator('.wall-action').click()
+    const wall=page.locator('.watch-room')
+    await wall.waitFor()
+    check(!(await wall.innerText()).includes('Example'), 'Wall exposed a server name')
+    await wall.locator('.alert-filter').click()
+    check(await wall.locator('article.offline').count()===1 && await wall.locator('article').count()===1, 'Wall attention filter failed')
+    await page.keyboard.press('Escape')
+    check(await group.inputValue() === 'North', 'Wall leaked its filters to the live page')
   } finally {
     await page.unroute(endpoint, mock)
+    await page.unroute(timeline, history)
     await page.evaluate(value => value == null ? localStorage.removeItem('monitorGroup') : localStorage.setItem('monitorGroup', value), original)
     await page.reload()
   }

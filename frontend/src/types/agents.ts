@@ -68,7 +68,22 @@ export type AgentCommand = {
   elapsed_ms?: number
 }
 
+export type Landing = {
+  id: number
+  protocol: string
+  region?: string
+  engine: 'sing-box'|'xray'|'both'
+  active?: number
+  group?: boolean
+  bridge?: boolean
+}
+
+export type LandingNote = Pick<Landing,'id'|'protocol'|'region'> & { name?:string }
+export type LandingReport = { at:number, exits:Landing[], omitted?:number }
+
 export type AgentNode = Partial<AgentNodeMeta> & {
+  geo_region?: string
+  landing_notes?: Record<number, LandingNote>
   next_due?: string
   next_due_at?: number
   id: number
@@ -81,6 +96,7 @@ export type AgentNode = Partial<AgentNodeMeta> & {
   online: boolean
   conn_mode?: string
   ws_connected?: boolean
+  ws_secure?: boolean
   controllable?: boolean
   managed?: boolean
   latency?: {
@@ -117,7 +133,7 @@ export type AgentNode = Partial<AgentNodeMeta> & {
     ipv4?: string[]
     ipv6?: string[]
     cores?: { singbox_running?: boolean, xray_running?: boolean, xray_version?: string }
-    panel?: { installed?: boolean, version?: string, public_url?: string, control_available?: boolean, protocol_version?: number, capabilities?: string[] }
+    panel?: { landings?: LandingReport, installed?: boolean, version?: string, public_url?: string, control_available?: boolean, protocol_version?: number, capabilities?: string[] }
     conn_mode?: string
   }
   history?: AgentMetricSample[]

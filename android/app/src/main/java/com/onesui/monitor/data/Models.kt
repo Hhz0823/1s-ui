@@ -135,9 +135,44 @@ data class NodeItem(
     val encryption: Boolean,
     val users: Int,
     val cdn: String,
+    val listening: Boolean? = null,
+    val supported: Boolean = true,
+    val nextReset: Long = 0,
+    val listenNetwork: String = "",
+    val hopPorts: Int = 0,
+    val hopInterval: Int = 0,
+    val obfsType: String = "",
 ) {
+    val coreName: String get() = when (coreType) {
+        "xray" -> "Xray-core"
+        "hysteria2" -> "官方 HY2"
+        "", "sing-box" -> "sing-box"
+        else -> coreType
+    }
+    val lastPort: Int get() = if (hopPorts in 2..1024 && port in 1..(65536-hopPorts)) port + hopPorts - 1 else port
+    val ports: String get() = if (lastPort > port) "$port–$lastPort" else port.toString()
+    val wireInfo: String get() = listOfNotNull(
+        listenNetwork.uppercase().replace(",", "/").ifEmpty { null },
+        obfsType.ifEmpty { null },
+        if (lastPort > port && hopInterval > 0) "每 $hopInterval 秒跳跃" else null,
+    ).joinToString(" · ")
+    val address: String get() = when {
+        listen.isBlank() -> "端口 $ports"
+        ':' in listen && !listen.startsWith("[") -> "[$listen]:$ports"
+        else -> "$listen:$ports"
+    }
+    val listenerState: String get() = when (listening) {
+        true -> if (online) "有流量" else "监听中"
+        false -> "未监听"
+        null -> if (online) "有流量" else "未上报"
+    }
+
     /** Protocols that carry their traffic over UDP, where a TCP ping says nothing. */
-    val udpOnly: Boolean get() = type in setOf("hysteria", "hysteria2", "tuic", "wireguard")
+    val udpOnly: Boolean get() = when (listenNetwork) {
+        "udp" -> true
+        "tcp", "tcp,udp" -> false
+        else -> type in setOf("hysteria", "hysteria2", "tuic", "wireguard", "masque") || transport in setOf("quic", "kcp", "mkcp")
+    }
 }
 
 /** One proxy check, from the panel host or the server chosen to run it. */
@@ -283,6 +318,8 @@ data class SpeedtestTarget(
     val maxSeconds: Int,
     val maxUdpMbps: Int,
     val hosts: List<String>,
+    val liveUpload: Boolean = false,
+    val reversePing: Boolean? = null,
 )
 
 object MonitorJson {
@@ -308,11 +345,12 @@ object MonitorJson {
     }
 
     fun parseNodes(obj: JSONObject): List<NodeItem> = obj.optJSONArray("items").objects().map { item ->
+        val coreType = item.optString("core_type")
         NodeItem(
             id = item.optLong("id"),
             tag = item.optString("tag"),
             type = item.optString("type"),
-            coreType = item.optString("core_type"),
+            coreType = coreType,
             listen = item.optString("listen"),
             port = item.optInt("port"),
             online = item.optBoolean("online"),
@@ -330,6 +368,13 @@ object MonitorJson {
             encryption = item.optBoolean("encryption"),
             users = item.optInt("users"),
             cdn = item.optString("cdn"),
+            listening = if (item.isNull("listening")) null else item.getBoolean("listening"),
+            supported = item.optBoolean("supported", coreType == "" || coreType == "sing-box"),
+            nextReset = item.optLong("next_reset"),
+            listenNetwork = item.optString("listen_network"),
+            obfsType = item.optString("obfs_type"),
+            hopPorts = item.optInt("hop_ports"),
+            hopInterval = item.optInt("hop_interval_seconds"),
         )
     }
 
@@ -451,6 +496,8 @@ object MonitorJson {
         maxSeconds = obj.optInt("max_seconds", 15),
         maxUdpMbps = obj.optInt("max_udp_mbps", 1000),
         hosts = obj.optJSONArray("hosts").strings(),
+        liveUpload = obj.optBoolean("live_upload"),
+        reversePing = if (obj.has("reverse_ping")) obj.optBoolean("reverse_ping") else null,
     )
 
     fun parseServer(obj: JSONObject): Server {

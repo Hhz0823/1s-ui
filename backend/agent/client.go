@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Hhz0823/1s-ui/config"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
 	"github.com/coder/websocket"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -285,6 +286,14 @@ func runWebSocket(ctx context.Context, cfg ClientConfig) error {
 					}
 				}
 			case MsgTypeRPCRequest:
+				if wsURL.Scheme != "wss" && NetworkRPCRequiresWSS(msg.Method) {
+					_ = write(map[string]interface{}{
+						"type": MsgTypeRPCResponse, "id": msg.ID, "ok": false,
+						"error": "network management requires WSS", "code": http.StatusForbidden,
+						"time": time.Now().Unix(),
+					})
+					continue
+				}
 				payload := msg.Payload
 				if wsURL.Scheme != "wss" && msg.Method == RPCMethodInboundQuickAdd {
 					payload = stripQuickAddLinks(payload)
@@ -693,6 +702,9 @@ func collectProcessStatus() (int, CoreStatus) {
 
 // XrayVersion caches the probe across status requests until the binary changes.
 func XrayVersion() (string, error) {
+	if xengine.Enabled() {
+		return "Xray " + xengine.Version() + " (1S-Core)", nil
+	}
 	path := config.GetXrayPath()
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {

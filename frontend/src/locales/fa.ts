@@ -290,6 +290,15 @@
     sortPeak: "بر اساس اوج پهنای باند",
     sortRecent: "بر اساس آخرین فعالیت",
   },
+  monitor: {
+    days:'{n} روز', hours:'{n} ساعت', minutes:'{n} دقیقه', free:'رایگان', expired:'منقضی', longTerm:'بلندمدت', expiresIn:'{n} روز مانده',
+    group:'گروه', all:'همه', region:'منطقه', tags:'برچسب‌ها', price:'هزینه', statusSettings:'تنظیمات نمای کلی',
+    currentOnline:'آنلاین', regionOverview:'مناطق', trafficOverview:'ترافیک', networkSpeed:'سرعت شبکه', periodTraffic:'این ماه',
+    proxyCores:'هسته‌های فعال', attention:'هشدارها', viewMode:'نما', viewGrid:'کارت', cardsPerRow:'کارت در هر ردیف', autoGrid:'خودکار', viewTable:'جدول',
+    searchResults:'{n} سرور پیدا شد', totalNodes:'{online} سرور از {total} آنلاین', os:'سیستم', ram:'رم', coresN:'{n} هسته',
+    totalTraffic:'کل ترافیک', upSpeed:'آپلود', downSpeed:'دانلود', totalUp:'کل آپلود', totalDown:'کل دانلود', serverList:'سرورها',
+    latency:'تأخیر', loss:'اتلاف', pingHint:'زمان رفت و برگشت بین کنترل‌کننده و عامل', network:'شبکه',
+  },
   agent: {
     enroll: "افزودن عامل سرور",
     name: "نام گره",

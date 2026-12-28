@@ -28,6 +28,7 @@
     <v-col cols="12" sm="6" md="4">
       <v-text-field
       label="Early Data Header Name"
+      placeholder="Sec-WebSocket-Protocol"
       hide-details
       v-model="transport.early_data_header_name">
       </v-text-field>
@@ -51,17 +52,22 @@ export default {
     },
     max_early_data: {
       get() { return this.WS.max_early_data ? this.WS.max_early_data : '' },
-      set(newValue:number) { this.$props.transport.max_early_data = newValue != 0 ? newValue : undefined }
+      set(newValue:number) {
+        this.$props.transport.max_early_data = newValue > 0 ? newValue : undefined
+        if(newValue>0)this.WS.early_data_header_name ??= 'Sec-WebSocket-Protocol'
+      }
     },
     host: {
       get() { return this.WS.headers?.Host ? this.WS.headers.Host : '' },
       set(newValue:string) {
-        this.$props.transport.headers = newValue != "" ? { Host: newValue } : undefined
+        const headers={...this.$props.transport.headers}
+        for(const key of Object.keys(headers))if(key.toLowerCase()==='host')delete headers[key]
+        if(newValue)headers.Host=newValue
+        this.$props.transport.headers=Object.keys(headers).length?headers:undefined
       }
     },
   },
   mounted() {
-    this.WS.early_data_header_name ??= 'Sec-WebSocket-Protocol'
     this.WS.path ??= '/'
   },
   components: { Headers }

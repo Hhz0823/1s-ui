@@ -85,15 +85,17 @@ install_script_url() {
     echo "$(gh_prefix)https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh"
 }
 
+run_installer() (
+    local script
+    script=$(mktemp) || exit 1
+    trap 'rm -f -- "$script"' EXIT
+    curl -fsSL --connect-timeout 12 --max-time 120 --retry 2 "$(install_script_url)" -o "$script" &&
+        [[ -s "$script" ]] && bash -n "$script" && bash "$script" "$@"
+)
+
 install() {
-    bash <(curl -Ls "$(install_script_url)")
-    if [[ $? == 0 ]]; then
-        if [[ $# == 0 ]]; then
-            start
-        else
-            start 0
-        fi
-    fi
+    run_installer || return $?
+    if [[ $# == 0 ]]; then start; else start 0; fi
 }
 
 update() {
@@ -105,11 +107,9 @@ update() {
         fi
         return 0
     fi
-    bash <(curl -Ls "$(install_script_url)")
-    if [[ $? == 0 ]]; then
-        LOGI "更新完成，面板已自动重启"
-        exit 0
-    fi
+    run_installer || return $?
+    LOGI "更新完成，面板已自动重启"
+    exit 0
 }
 
 custom_version() {
@@ -124,7 +124,7 @@ custom_version() {
     [[ "${panel_version}" != v* ]] && panel_version="v${panel_version}"
 
     echo "正在下载并安装面板版本 $panel_version..."
-    bash <(curl -Ls "$(install_script_url)") "$panel_version"
+    run_installer "$panel_version"
 }
 
 uninstall() {
@@ -316,15 +316,16 @@ show_log() {
 }
 
 update_shell() {
-    wget -O /usr/bin/s-ui -N --no-check-certificate "$(gh_prefix)https://raw.githubusercontent.com/Hhz0823/1s-ui/main/s-ui.sh"
-    if [[ $? != 0 ]]; then
-        echo ""
-        LOGE "下载脚本失败：GitHub 和加速线路都不可用，可设置 SUI_MIRROR=加速地址 后重试"
-        before_show_menu
-    else
-        chmod +x /usr/bin/s-ui
-        LOGI "脚本升级成功，请重新运行脚本" && exit 0
+    local tmp
+    tmp=$(mktemp /usr/bin/.s-ui.XXXXXXXX) || return 1
+    if curl -fsSL --connect-timeout 12 --max-time 120 --retry 2 "$(gh_prefix)https://raw.githubusercontent.com/Hhz0823/1s-ui/main/s-ui.sh" -o "$tmp" &&
+        [[ -s "$tmp" ]] && bash -n "$tmp" && chmod 0755 "$tmp" && mv -f -- "$tmp" /usr/bin/s-ui; then
+        LOGI "脚本升级成功，请重新运行脚本"
+        exit 0
     fi
+    rm -f -- "$tmp"
+    LOGE "下载或检查失败，已保留原脚本"
+    before_show_menu
 }
 
 check_status() {
@@ -421,70 +422,26 @@ show_s-ui_status() {
 }
 
 bbr_menu() {
-    echo -e "${green}\t1.${plain} 启用 BBR"
-    echo -e "${green}\t2.${plain} 禁用 BBR"
-    echo -e "${green}\t0.${plain} 返回主菜单"
-    read -p "请选择一个选项： " choice
+    local choice mode profile=""
+    local bin=/usr/local/s-ui/sui
+    "$bin" tune status || { LOGE "请先启动并更新 1S-UI 面板"; return 1; }
+    printf '%s\n' '1. BBR + 兼容队列' '2. 按监听自动推荐' '3. UDP / QUIC 缓冲' '4. 开启自动维护' '5. 暂停自动维护' '6. 恢复自动维护' '7. 还原调优前参数' '0. 返回'
+    read -r -p "请选择操作：" choice
+    mode=once
     case "$choice" in
-    0)
-        show_menu
-        ;;
-    1)
-        enable_bbr
-        ;;
-    2)
-        disable_bbr
-        ;;
-    *) echo "无效选择" ;;
+    1) profile=bbr ;;
+    2) profile=adaptive ;;
+    3) profile=quic ;;
+    4) mode=auto; profile=adaptive ;;
+    5) mode=pause ;;
+    6) mode=resume ;;
+    7) mode=restore ;;
+    0) return 0 ;;
+    *) LOGE "无效选择"; return 1 ;;
     esac
-}
-
-disable_bbr() {
-    if ! grep -q "net.core.default_qdisc=fq" /etc/sysctl.conf || ! grep -q "net.ipv4.tcp_congestion_control=bbr" /etc/sysctl.conf; then
-        echo -e "${yellow}当前未启用 BBR。${plain}"
-        exit 0
-    fi
-    sed -i 's/net.core.default_qdisc=fq/net.core.default_qdisc=pfifo_fast/' /etc/sysctl.conf
-    sed -i 's/net.ipv4.tcp_congestion_control=bbr/net.ipv4.tcp_congestion_control=cubic/' /etc/sysctl.conf
-    sysctl -p
-    if [[ $(sysctl net.ipv4.tcp_congestion_control | awk '{print $3}') == "cubic" ]]; then
-        echo -e "${green}已成功将 BBR 替换为 CUBIC。${plain}"
-    else
-        echo -e "${red}将 BBR 替换为 CUBIC 失败。请检查系统配置。${plain}"
-    fi
-}
-
-enable_bbr() {
-    if grep -q "net.core.default_qdisc=fq" /etc/sysctl.conf && grep -q "net.ipv4.tcp_congestion_control=bbr" /etc/sysctl.conf; then
-        echo -e "${green}BBR 已启用！${plain}"
-        exit 0
-    fi
-    case "${release}" in
-    ubuntu | debian | armbian)
-        apt-get update && apt-get install -yqq --no-install-recommends ca-certificates
-        ;;
-    centos | almalinux | rocky | oracle)
-        yum -y install ca-certificates
-        ;;
-    fedora)
-        dnf -y install ca-certificates
-        ;;
-    arch | manjaro | parch)
-        pacman -Sy --noconfirm ca-certificates
-        ;;
-    *)
-        echo -e "${red}不支持的操作系统。请检查脚本并手动安装必要的软件包。${plain}\n"
-        exit 1
-        ;;
-    esac
-    echo "net.core.default_qdisc=fq" | tee -a /etc/sysctl.conf
-    echo "net.ipv4.tcp_congestion_control=bbr" | tee -a /etc/sysctl.conf
-    sysctl -p
-    if [[ $(sysctl net.ipv4.tcp_congestion_control | awk '{print $3}') == "bbr" ]]; then
-        echo -e "${green}BBR 启用成功。${plain}"
-    else
-        echo -e "${red}启用 BBR 失败。请检查系统配置。${plain}"
-    fi
+    local args=(tune "$mode")
+    if [[ -n "$profile" ]]; then args+=("$profile"); fi
+    "$bin" "${args[@]}" --confirm
 }
 
 install_acme() {
@@ -807,6 +764,7 @@ show_usage() {
     echo -e "s-ui update       - 更新"
     echo -e "s-ui install      - 安装"
     echo -e "s-ui uninstall    - 卸载"
+    echo -e "s-ui tune status  - 检查网络与 BBR 支持，s-ui tune --help 查看调优命令"
     echo -e "s-ui help         - 控制菜单用法"
     echo -e "------------------------------------------"
 }
@@ -838,7 +796,7 @@ show_menu() {
   ${green}16.${plain} 启用 S-UI 开机自启
   ${green}17.${plain} 禁用 S-UI 开机自启
 ---------------------------------------------------------------
-  ${green}18.${plain} 启用或禁用 BBR
+  ${green}18.${plain} 服务器网络检测、BBR 调优与还原
   ${green}19.${plain} SSL 证书管理
   ${green}20.${plain} Cloudflare SSL 证书
 ---------------------------------------------------------------
@@ -903,6 +861,7 @@ show_menu() {
         ;;
     18)
         bbr_menu
+        before_show_menu
         ;;
     19)
         ssl_cert_issue_main
@@ -918,6 +877,7 @@ show_menu() {
 
 if [[ $# > 0 ]]; then
     case $1 in
+    "tune") shift; exec /usr/local/s-ui/sui tune "$@" ;;
     "login-link") shift; exec /usr/local/s-ui/sui login-link "$@" ;;
     "start")
         check_install 0 && start s-ui 0

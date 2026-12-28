@@ -79,6 +79,7 @@ var defaultValueMap = map[string]string{
 	"qdisc":                "",
 	"githubMirror":         "",
 	"downloadLine":         downloadLineAuto,
+	updateSourceKey:        "stable",
 	"config":               defaultConfig,
 	"version":              config.GetVersion(),
 	agentEnrollmentKey:     "",
@@ -202,6 +203,10 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 	delete(allSetting, dnsRoutesKey)
 	delete(allSetting, networkGuardKey)
 	delete(allSetting, networkEdgeKey)
+	delete(allSetting, hostTuneKey)
+	delete(allSetting, xrayRoutesKey)
+	delete(allSetting, linkKey)
+	delete(allSetting, tsubasaKey)
 	delete(allSetting, proxyClientSettingsKey)
 	delete(allSetting, monitorAppClientKey)
 	for key, value := range s.GetDeploymentStatus() {
@@ -606,7 +611,7 @@ func (s *SettingService) SaveConfig(tx *gorm.DB, config json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	return tx.Model(model.Setting{}).Where("key = ?", "config").Update("value", string(configs)).Error
+	return tx.Where(model.Setting{Key: "config"}).Assign(model.Setting{Value: string(configs)}).FirstOrCreate(&model.Setting{}).Error
 }
 
 func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
@@ -638,7 +643,7 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 		if strings.HasPrefix(key, "deployment") || strings.HasPrefix(key, "frontendApply") ||
 			key == "apiListen" || key == "frontendEntryManagedBy" || key == "frontendGatewayConfigPath" || key == "frontendRuntimeConfigPath" ||
 			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey || key == dnsRoutesKey || strings.HasPrefix(key, topologyKey) ||
-			key == networkGuardKey || key == networkEdgeKey ||
+			key == networkGuardKey || key == networkEdgeKey || key == hostTuneKey || key == xrayRoutesKey || key == linkKey || key == tsubasaKey ||
 			key == monitorAppProxiesKey || key == monitorAppSpeedtestKey || key == speedtestPortKey ||
 			key == proxyClientSettingsKey || key == monitorAppClientKey {
 			continue
@@ -670,6 +675,9 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 			if err != nil {
 				return err
 			}
+		}
+		if key == updateSourceKey && !validUpdateSource(obj) {
+			return common.NewError("invalid panel update source")
 		}
 		if key == "downloadLine" {
 			obj, err = normalizeDownloadLine(obj)

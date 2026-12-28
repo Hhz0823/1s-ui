@@ -2,9 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,5 +128,77 @@ func TestQuickAddLinksRequireSecureTransport(t *testing.T) {
 	raw := []byte(`{"include_links":true,"Include_Links":true,"count":2}`)
 	if string(stripQuickAddLinks(raw)) != `{"count":2}` {
 		t.Fatal("link flag survived on plain WS")
+	}
+}
+
+func TestNetworkRPCRequiresWSS(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a Unix control socket")
+	}
+	dir, err := os.MkdirTemp("", "rpc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "panel.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered atomic.Int32
+	local := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req RPCRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			t.Error("bad local request")
+			return
+		}
+		if NetworkRPCRequiresWSS(req.Method) {
+			delivered.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(RPCResponse{ID: req.ID, OK: true, Payload: []byte(`{}`), Code: http.StatusOK})
+	})}
+	go local.Serve(listener)
+	defer local.Close()
+	for _, secure := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		panel := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.CloseNow()
+			if _, _, err = conn.Read(ctx); err != nil {
+				t.Error(err)
+				return
+			}
+			for _, method := range []string{RPCMethodHostTuning, RPCMethodEdgeProbe} {
+				err = writeJSON(ctx, conn, map[string]any{"type": MsgTypeRPCRequest, "id": method, "method": method, "payload": map[string]any{"action": "status"}})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_, data, err := conn.Read(ctx)
+				var result struct {
+					ID   string
+					OK   bool
+					Code int
+				}
+				if err != nil || json.Unmarshal(data, &result) != nil || result.ID != method || result.OK != secure || !secure && result.Code != http.StatusForbidden {
+					t.Errorf("unexpected reply to %s on secure=%t", method, secure)
+				}
+			}
+		}))
+		if secure {
+			panel.StartTLS()
+		} else {
+			panel.Start()
+		}
+		_ = runWebSocket(ctx, ClientConfig{PanelURL: panel.URL, Insecure: secure, Token: "test", Interval: time.Minute, LocalSocket: path})
+		cancel()
+		panel.Close()
+		if delivered.Load() != 0 && !secure || secure && delivered.Load() != 2 {
+			t.Fatal("wrong number of requests forwarded to the panel")
+		}
 	}
 }

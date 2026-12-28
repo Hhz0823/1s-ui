@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 
+	"github.com/Hhz0823/1s-ui/internal/tsout"
+
 	sb "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter/certificate"
 	"github.com/sagernet/sing-box/adapter/endpoint"
@@ -83,6 +85,7 @@ func OutboundRegistry() *outbound.Registry {
 	outbound.Register[RelayBalanceOptions](registry, RelayBalanceType, newRelayBalance)
 
 	socks.RegisterOutbound(registry)
+	tsout.Register(registry)
 	http.RegisterOutbound(registry)
 	shadowsocks.RegisterOutbound(registry)
 	vmess.RegisterOutbound(registry)

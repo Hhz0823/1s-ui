@@ -1,25 +1,26 @@
 <template>
   <v-card subtitle="Selector">
     <v-row>
-      <v-col cols="12" sm="6">
-        <v-combobox
+      <v-col cols="12">
+        <v-autocomplete
           v-model="data.outbounds"
+          :no-data-text="$t('flow.noExit')"
           :items="tags"
           :label="$t('pages.outbounds')"
-          multiple
+          multiple closable-chips
           @update:model-value="updateDefault"
           chips
           hide-details
-        ></v-combobox>
+        ></v-autocomplete>
       </v-col>
       <v-col cols="12" sm="6" md="4">
-        <v-combobox
+        <v-autocomplete
           v-model="data.default"
           :items="data.outbounds"
           :label="$t('types.lb.defaultOut')"
           clearable
           hide-details
-        ></v-combobox>
+        ></v-autocomplete>
       </v-col>
       <v-col cols="12" sm="6">
         <v-switch v-model="data.interrupt_exist_connections" color="primary" :label="$t('types.lb.interruptConn')" hide-details></v-switch>

@@ -11,7 +11,7 @@
         </v-menu>
       </div>
       <div class="pm-actions">
-        <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
+        <v-btn icon="mdi-refresh" :aria-label="$t('actions.update')" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
         <v-btn color="primary" prepend-icon="mdi-plus" @click="openEditor()">{{ $t('proxyMonitor.add') }}</v-btn>
       </div>
     </header>
@@ -27,7 +27,15 @@
 
     <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact">{{ errorMessage }}</v-alert>
     <v-progress-linear v-if="loading" indeterminate />
-    <v-alert v-else-if="!items.length && !errorMessage" type="info" variant="tonal">{{ $t('proxyMonitor.empty') }}</v-alert>
+    <div v-else-if="!items.length && !errorMessage" class="pm-empty">
+      <p>{{ $t('proxyMonitor.empty') }}</p>
+      <div class="setup-actions" v-if="!inbound">
+        <button v-for="choice in startKinds" :key="choice.type" type="button" @click="openEditor(undefined,choice.type)">
+          <v-icon :icon="choice.icon"/><span><strong>{{ $t('proxyMonitor.kind.'+choice.type) }}</strong>{{choice.desc}}</span>
+          <v-icon icon="mdi-plus" size="18"/>
+        </button>
+      </div>
+    </div>
 
     <v-btn v-if="items.length && !filteredItems.length" variant="text" @click="statusFilter = 'all'">
       {{ $t('panelUX.noMatch') }} · {{ $t('panelUX.clear') }}
@@ -49,6 +57,7 @@
           <router-link v-if="item.server_id" @click.stop :to="'/agents/' + item.server_id">{{ checkedBy(item) }}</router-link>
           <span v-else>{{ checkedBy(item) }}</span>
         </div>
+        <div class="pm-meta">{{ $t('routes.ipPoint') }} · <bdi>{{ ipCheckHost(item.target) || $t('routes.custom') }}</bdi></div>
         <div class="pm-strip">
           <span v-for="(point, index) in strip(item)" :key="index" :class="point ? (point.stage === 'server' ? 'missed' : point.ok ? 'ok' : 'fail') : ''"
             :style="point && point.ok ? { height: barHeight(item, point.latency_ms) } : undefined" :title="pointTitle(point)" />
@@ -75,7 +84,7 @@
     <v-dialog v-model="editor.visible" max-width="600" scrollable>
       <v-card>
         <v-card-title>{{ editor.form.id ? $t('proxyMonitor.edit') : $t('proxyMonitor.add') }}</v-card-title>
-        <v-card-text>
+        <v-card-text class="pm-editor">
           <v-btn-toggle v-model="editor.kind" mandatory density="compact" color="primary" variant="outlined" class="mb-4 pm-kind">
             <v-btn value="proxy" prepend-icon="mdi-swap-horizontal">{{ $t('proxyMonitor.kind.proxy') }}</v-btn>
             <v-btn value="link" prepend-icon="mdi-link-variant">{{ $t('proxyMonitor.kind.link') }}</v-btn>
@@ -124,7 +133,7 @@
           <v-select v-model="editor.form.server_id" :items="serverOptions" item-title="title" item-value="value"
             :label="$t('proxyMonitor.checkedBy')" :hint="$t('proxyMonitor.checkedByHint')" persistent-hint class="mb-3" />
           <v-select v-model="editor.form.interval" :items="intervalOptions" item-title="title" item-value="value" :label="$t('proxyMonitor.interval')" />
-          <v-text-field v-model="editor.form.target" :label="$t('proxyMonitor.target')" :placeholder="$t('proxyMonitor.targetHint')" persistent-placeholder dir="ltr" />
+          <IpCheckTarget v-model="editor.form.target" custom :disabled="editor.testing || editor.saving" @update:model-value="editor.result=null;editor.error=''" />
           <v-switch v-model="editor.form.enabled" :label="$t('proxyMonitor.enabled')" color="primary" hide-details />
           <v-alert v-if="editor.error" type="error" variant="tonal" density="compact" class="mt-3">{{ editor.error }}</v-alert>
           <v-alert v-if="editor.result" :type="editor.result.ok ? 'success' : 'error'" variant="tonal" density="compact" class="mt-3">
@@ -149,6 +158,7 @@
         </v-card-title>
         <v-card-subtitle dir="auto">{{ detail.item.host }}:{{ detail.item.port }} · {{ checkedBy(detail.item) }}</v-card-subtitle>
         <v-card-text>
+          <div class="pm-meta">{{ $t('routes.ipPoint') }} · <bdi>{{ ipCheckHost(detail.item.target) || $t('routes.custom') }}</bdi></div>
           <v-chip-group v-model="detail.range" mandatory selected-class="text-primary" @update:model-value="loadDetail">
             <v-chip v-for="range in ranges" :key="range.value" :value="range.value" size="small" variant="outlined">{{ range.title }}</v-chip>
           </v-chip-group>
@@ -197,6 +207,7 @@
 </template>
 
 <script lang="ts" setup>
+import IpCheckTarget from '@/components/IpCheckTarget.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -204,7 +215,7 @@ import Data from '@/store/modules/data'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
 
-import { regionName, type Monitor, type Probe } from '@/utils/monitor'
+import { ipCheckHost, ipCheckTargets, regionName, type Monitor, type Probe } from '@/utils/monitor'
 
 type Detail = Monitor & {
   points: { time: number, checks: number, failures: number, latency_ms: number, max_ms: number }[]
@@ -231,7 +242,7 @@ let timer: number | undefined
 
 const emptyForm = () => ({
   id: 0, name: '', link: '', type: 'socks5', host: '', port: 1080, username: '',
-  target: '', server_id: 0, interval: 60, enabled: true, node_server_id: 0, node_inbound_id: null as number | null,
+  target: ipCheckTargets[0], server_id: 0, interval: 60, enabled: true, node_server_id: 0, node_inbound_id: null as number | null,
 })
 const editor = reactive({
   visible: false, kind: 'proxy' as 'proxy' | 'link' | 'inbound', form: emptyForm(), password: '', hadPassword: false,
@@ -335,14 +346,19 @@ const resultLine = (probe: Probe) => [
   probe.exit_ip ? `${t('proxyMonitor.exit')} ${probe.country||''} ${probe.exit_ip}` : '',
 ].filter(Boolean).join(' · ')
 
-const openEditor = (item?: Monitor) => {
+const startKinds = computed(()=>[
+  {type:'proxy',icon:'mdi-swap-horizontal',desc:'SOCKS5 · HTTP'},
+  {type:'link',icon:'mdi-link-variant',desc:'VLESS · VMess · Trojan · HY2'},
+  {type:'inbound',icon:'mdi-server-network',desc:t('proxyMonitor.nodeServer')+' · '+t('proxyMonitor.nodeInbound')},
+] as const)
+const openEditor = (item?: Monitor, kind:typeof editor.kind='proxy') => {
   cancelInbounds()
   editor.form = item
     ? { id: item.id, name: item.name, link: '', type: item.type, host: item.host, port: item.port, username: item.username,
-      target: item.target, server_id: item.server_id, interval: item.interval, enabled: item.enabled,
+      target: item.target || ipCheckTargets[0], server_id: item.server_id, interval: item.interval, enabled: item.enabled,
       node_server_id: item.node_server_id || 0, node_inbound_id: item.node_inbound_id || null }
     : emptyForm()
-  editor.kind = item?.type === 'node' ? (item.node_inbound_id ? 'inbound' : 'link') : 'proxy'
+  editor.kind = item?.type === 'node' ? (item.node_inbound_id ? 'inbound' : 'link') : kind
   if (!item && inbound.value > 0) {
     editor.kind = 'inbound'
     editor.form.node_server_id = source.value
@@ -549,6 +565,7 @@ onBeforeUnmount(() => {
 .pm-summary--detail { margin: 8px 0 12px; }
 .pm-summary--detail > div { padding: 8px 10px; }
 .pm-summary--detail strong { font-size: 1.05rem; }
+.pm-empty p{margin:0 0 14px;font-size:.91rem;color:var(--ui-secondary);line-height:1.6}
 .pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .pm-card { position:relative; display:flex; flex-direction:column; min-width:0; padding:16px 17px 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; }
 .pm-card:hover { border-color: rgba(var(--v-theme-primary), .5); }
@@ -585,7 +602,9 @@ onBeforeUnmount(() => {
 .proxy-monitors > .pm-summary > button+button { border-inline-start:1px solid var(--ui-separator); }
 .proxy-monitors > .pm-summary > button strong { font-size:1.42rem; font-weight:600; }
 .proxy-monitors > .pm-summary > button span { font-size:.86rem; }
-.pm-kind { flex-wrap: wrap; height: auto !important; }
+.pm-editor :deep(.v-messages__message) { line-height: 1.5; overflow-wrap: anywhere; }
+.pm-kind { display:flex; flex-wrap:wrap; height:auto !important; gap:4px; }
+.pm-kind .v-btn { min-height:36px; flex:1 1 auto; }
 .pm-chart { width: 100%; height: 120px; display: block; }
 .pm-chart__line { fill: none; stroke: rgb(var(--v-theme-primary)); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .pm-chart__area { fill: rgba(var(--v-theme-primary), .14); stroke: none; }

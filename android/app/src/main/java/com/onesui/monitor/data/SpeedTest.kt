@@ -1,10 +1,12 @@
 package com.onesui.monitor.data
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -14,12 +16,15 @@ import java.io.DataInputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.PortUnreachableException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
 import kotlin.math.abs
@@ -28,6 +33,7 @@ import kotlin.math.min
 
 enum class SpeedPhase(val label: String, val test: String) {
     TCP_PING("TCP 延迟", "tcp_ping"),
+    REVERSE_PING("服务器发起的 TCP Ping", "reverse_tcp_ping"),
     UDP_PING("UDP 延迟", "udp_ping"),
     TCP_DOWNLOAD("TCP 下载", "tcp_download"),
     TCP_UPLOAD("TCP 上传", "tcp_upload"),
@@ -38,7 +44,7 @@ enum class SpeedPhase(val label: String, val test: String) {
 /** Live state of the running phase: [fraction] of its time, current rate or round trip. */
 data class SpeedProgress(val phase: SpeedPhase, val fraction: Float, val bitsPerSecond: Double = 0.0, val latencyMs: Double? = null)
 
-data class PingStats(val sent: Int, val received: Int, val minMs: Double, val avgMs: Double, val maxMs: Double, val jitterMs: Double) {
+data class PingStats(val sent: Int, val received: Int, val minMs: Double, val avgMs: Double, val maxMs: Double, val jitterMs: Double, val samples: List<Double> = emptyList()) {
     val lossPct: Double get() = if (sent > 0) (sent - received) * 100.0 / sent else 0.0
 }
 
@@ -66,27 +72,48 @@ class SpeedTestError(message: String) : IOException(message)
  */
 class SpeedTester(val host: String, val port: Int, private val token: ByteArray) {
 
-    suspend fun tcpPing(count: Int = 10, onProgress: (SpeedProgress) -> Unit = {}): PingStats = withContext(Dispatchers.IO) {
-        val socket = openTcp(MODE_ECHO, count * 300 + 2_000)
+    suspend fun tcpPing(count: Int = 10, onProgress: (SpeedProgress) -> Unit = {}): PingStats =
+        measureTcpPing(SpeedPhase.TCP_PING, count, onProgress)
+
+    // The peer starts each challenge and times the echo on its own clock.
+    suspend fun reversePing(onProgress: (SpeedProgress) -> Unit = {}): PingStats =
+        measureTcpPing(SpeedPhase.REVERSE_PING, 10, onProgress)
+
+    private suspend fun measureTcpPing(
+        phase: SpeedPhase,
+        count: Int,
+        onProgress: (SpeedProgress) -> Unit,
+    ): PingStats = withContext(Dispatchers.IO) {
+        val reverse = phase == SpeedPhase.REVERSE_PING
+        val socket = openTcp(if (reverse) MODE_REVERSE_PING else MODE_ECHO, 15_000)
         socket.use {
-            val output = socket.getOutputStream()
-            val input = DataInputStream(socket.getInputStream())
-            val rtts = mutableListOf<Double>()
-            val buffer = ByteBuffer.allocate(8)
-            for (seq in 0 until count) {
-                val started = System.nanoTime()
-                buffer.clear()
-                buffer.putLong(seq.toLong())
-                output.write(buffer.array())
-                output.flush()
-                val reply = ByteArray(8)
-                input.readFully(reply)
-                val rtt = (System.nanoTime() - started) / 1e6
-                if (ByteBuffer.wrap(reply).long == seq.toLong()) rtts += rtt
-                onProgress(SpeedProgress(SpeedPhase.TCP_PING, (seq + 1f) / count, latencyMs = rtt))
-                delay(100)
+            withClosing(listOf(socket)) {
+                socket.soTimeout = 3000
+                val output = socket.getOutputStream()
+                val input = DataInputStream(socket.getInputStream())
+                val rtts = mutableListOf<Double>()
+                val frame = ByteBuffer.allocate(8)
+                if (reverse) output.write(STATUS_OK) // Ready for the first timed challenge.
+                repeat(count) { seq ->
+                    val rtt = if (reverse) {
+                        input.readFully(frame.array())
+                        output.write(frame.array())
+                        val micros = input.readLong()
+                        if (micros !in 0..15_000_000L) throw SpeedTestError("服务器返回的往返时间无效")
+                        micros / 1000.0
+                    } else {
+                        if (seq != 0) delay(100)
+                        frame.putLong(0, seq.toLong())
+                        val started = System.nanoTime()
+                        output.write(frame.array())
+                        if (input.readLong() != seq.toLong()) throw SpeedTestError("Ping 回包序号不一致")
+                        (System.nanoTime() - started) / 1e6
+                    }
+                    rtts += rtt
+                    onProgress(SpeedProgress(phase, (seq + 1f) / count, latencyMs = rtt))
+                }
+                pingStats(count, rtts)
             }
-            pingStats(count, rtts)
         }
     }
 
@@ -156,6 +183,45 @@ class SpeedTester(val host: String, val port: Int, private val token: ByteArray)
                 throughput(started, lastByte.get(), total.get(), sockets.size, sampler.warmup)
             }
         }
+
+    /** Pace at the chosen rate. If writes stall, discard the accumulated budget
+     * instead of flooding the next measurement window with a catch-up burst. */
+    suspend fun liveUpload(plan: LivePlan, onWindow: (Double) -> Unit) = withContext(Dispatchers.IO) {
+        val socket = openTcp(MODE_LIVE_UPLOAD, LivePlan.SECONDS * 1000)
+        socket.soTimeout = 12_000
+        withClosing(listOf(socket)) {
+            val input = DataInputStream(socket.getInputStream())
+            val output = socket.getOutputStream()
+            val writer = launch(Dispatchers.IO) {
+                val start = System.nanoTime()
+                val duration = LivePlan.SECONDS * 1_000_000_000L
+                val chunk = (plan.bytesPerSecond / 100).toInt()
+                var next = 0L
+                while (isActive && next < duration) {
+                    val elapsed = System.nanoTime() - start
+                    if (elapsed >= duration) break
+                    if (elapsed < next) {
+                        delay(((next - elapsed) / 1_000_000).coerceAtLeast(1))
+                        continue
+                    }
+                    output.write(PAYLOAD, 0, chunk)
+                    next = max(next + 10_000_000L, elapsed - 20_000_000L)
+                }
+            }
+            try {
+                var total = 0L
+                repeat(LivePlan.WINDOWS) {
+                    val bytes = input.readLong()
+                    if (bytes < 0 || bytes > plan.bytesPerSecond * LivePlan.SECONDS - total)
+                        throw SpeedTestError("服务端实收报告无效")
+                    total += bytes
+                    onWindow(bytes * 8.0 / (LivePlan.INTERVAL * 1_000_000))
+                }
+            } finally {
+                writer.cancel()
+            }
+        }
+    }
 
     suspend fun tcpUpload(seconds: Int, streams: Int, onProgress: (SpeedProgress) -> Unit = {}): ThroughputStats =
         withContext(Dispatchers.IO) {
@@ -336,14 +402,22 @@ class SpeedTester(val host: String, val port: Int, private val token: ByteArray)
         try {
             socket.tcpNoDelay = true
             socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT)
-            socket.soTimeout = durationMs + 10_000
+            socket.soTimeout = 5_000
             val header = ByteBuffer.allocate(HEADER_TCP)
             header.put(TCP_MAGIC).put(VERSION).put(mode).putShort(durationMs.toShort()).put(token)
             socket.getOutputStream().apply { write(header.array()); flush() }
             when (val status = socket.getInputStream().read()) {
-                STATUS_OK -> return socket
+                STATUS_OK -> {
+                    socket.soTimeout = durationMs + 10_000
+                    return socket
+                }
                 STATUS_BAD_TOKEN -> throw SpeedTestError("测速会话已过期，请重新开始")
                 STATUS_BUSY -> throw SpeedTestError("服务器测速连接已满，请稍后再试")
+                STATUS_BAD_REQUEST -> throw SpeedTestError(
+                    if (mode == MODE_REVERSE_PING) "目标服务器暂不支持反向 Ping。请升级目标服务器的 1S-UI 测速服务。"
+                    else if (mode == MODE_LIVE_UPLOAD) "目标服务器不支持直播体检，请升级测速服务。"
+                    else "测速服务不支持这项测试"
+                )
                 -1 -> throw SpeedTestError("测速端口没有响应，可能不是测速服务")
                 else -> throw SpeedTestError("测速服务拒绝了请求（$status）")
             }
@@ -423,6 +497,9 @@ class SpeedTester(val host: String, val port: Int, private val token: ByteArray)
         private const val MODE_DOWNLOAD: Byte = 1
         private const val MODE_UPLOAD: Byte = 2
         private const val MODE_ECHO: Byte = 3
+        private const val MODE_REVERSE_PING: Byte = 4
+        private const val MODE_LIVE_UPLOAD: Byte = 5
+        private const val STATUS_BAD_REQUEST = 3
         private const val STATUS_OK = 0
         private const val STATUS_BAD_TOKEN = 1
         private const val STATUS_BUSY = 2
@@ -455,6 +532,7 @@ class SpeedTester(val host: String, val port: Int, private val token: ByteArray)
             val hosts = (preferred + target.hosts).map { it.trim().trim('[', ']') }.filter { it.isNotEmpty() }.distinct()
             if (hosts.isEmpty()) throw SpeedTestError("不知道这台服务器的公网地址，请在面板里给它填写公网地址")
             for (host in hosts) {
+                ensureActive()
                 val reachable = runCatching {
                     Socket().use { it.connect(InetSocketAddress(host, target.port), 3_000) }
                 }.isSuccess
@@ -463,15 +541,49 @@ class SpeedTester(val host: String, val port: Int, private val token: ByteArray)
             throw SpeedTestError("连不上测速端口 ${target.port}（试过 ${hosts.joinToString("、")}）。请在防火墙和云服务商安全组放行 TCP 和 UDP ${target.port}")
         }
 
+        /** Use only the selected server's resolved IP, never a shell command or user-supplied arguments. */
+        suspend fun icmpPing(host: String): PingStats = withContext(Dispatchers.IO) {
+            val address = InetAddress.getByName(host)
+            val ip = address.hostAddress ?: throw SpeedTestError("服务器地址无效")
+            val binary = if (address is Inet6Address) "/system/bin/ping6" else "/system/bin/ping"
+            val process = try {
+                ProcessBuilder(binary, "-n", "-c", "4", "-W", "2", ip)
+                    .redirectErrorStream(true).apply { environment()["LC_ALL"] = "C" }.start()
+            } catch (_: IOException) {
+                throw SpeedTestError("此设备无法使用系统 Ping，请改用 TCP Ping")
+            }
+            try {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(9)
+                while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
+                    ensureActive()
+                    if (System.nanoTime() >= deadline) throw SpeedTestError("ICMP 请求超时，请尝试 TCP Ping")
+                }
+                val output = process.inputStream.bufferedReader().use { it.readText() }
+                parseIcmp(output)
+            } finally {
+                process.destroy()
+            }
+        }
+
+        internal fun parseIcmp(output: String): PingStats {
+            val times = Regex("""\btime[=<]\s*([\d.]+)\s*ms""").findAll(output)
+                .mapNotNull { it.groupValues[1].toDoubleOrNull() }.take(4).toList()
+            if (times.isEmpty() && !Regex("""\b4 packets transmitted,\s*0 (packets )?received""").containsMatchIn(output)) {
+                throw SpeedTestError("系统未返回有效的 ICMP 结果，请尝试 TCP Ping")
+            }
+            return pingStats(4, times)
+        }
+
         private fun pingStats(sent: Int, rtts: List<Double>): PingStats {
             if (rtts.isEmpty()) return PingStats(sent, 0, 0.0, 0.0, 0.0, 0.0)
             val jitter = if (rtts.size > 1) rtts.zipWithNext { a, b -> abs(b - a) }.average() else 0.0
-            return PingStats(sent, rtts.size, rtts.min(), rtts.average(), rtts.max(), jitter)
+            return PingStats(sent, rtts.size, rtts.min(), rtts.average(), rtts.max(), jitter, rtts.toList())
         }
 
         /** Closes the sockets when the test is cancelled, which unblocks reads. */
         private suspend fun <T> withClosing(sockets: List<Closeable>, block: suspend CoroutineScope.() -> T): T = coroutineScope {
-            val closer = launch {
+            // Install the cancellation handler before the very first blocking read.
+            val closer = launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     awaitCancellation()
                 } finally {

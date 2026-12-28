@@ -1,5 +1,6 @@
 import type { Graph } from './topology'
 import type { AgentNode, AgentUsage } from '@/types/agents'
+import targets from '../../../backend/internal/ipecho/targets.json' with { type: 'json' }
 
 // Formatting and display helpers shared by the server monitor pages.
 
@@ -34,7 +35,12 @@ export const bytes = (value?: number) => {
 
 export const rate = (value?: number) => value == null ? '-' : `${bytes(value)}/s`
 
-export const usageText = (value?: AgentUsage) => value?.total ? `${bytes(value.used)} / ${bytes(value.total)}` : '-'
+export function usageText(value?:AgentUsage) {
+  if (!value?.total) return '—'
+  const [used,unit] = bytes(value.used).split(' ')
+  const [total,totalUnit] = bytes(value.total).split(' ')
+  return (unit === totalUnit ? used : used + unit) + ' / ' + total + ' ' + totalUnit
+}
 
 // usageTone follows the monitor's thresholds: red from 80%, orange from 60%.
 export const usageTone = (value?: number) => {
@@ -90,11 +96,13 @@ export function ipFamilyLabel(family: 'V4' | 'V6', addresses?: string[]) {
   return count === 1 ? family : `${family} ×${count}`
 }
 
+const regionLabels = new Map<string, Intl.DisplayNames>()
 export const regionName = (code: string | undefined, locale: string) => {
   const region = code?.trim().toUpperCase()
   if (!region || !/^[A-Z]{2}$/.test(region)) return ''
   const language = locale.replace(/^zh(Hans|Hant)$/, 'zh-$1')
-  return new Intl.DisplayNames(language, { type: 'region' }).of(region) || region
+  if (!regionLabels.has(language)) regionLabels.set(language,new Intl.DisplayNames(language, { type: 'region' }))
+  return regionLabels.get(language)!.of(region) || region
 }
 
 const osIcons: [RegExp, string][] = [
@@ -186,7 +194,7 @@ export const ewma = (values: (number | null)[], alpha = 0.3) => {
   })
 }
 
-export const regionCode = (node: AgentNode) => node.region?.trim().toUpperCase() || ''
+export const regionCode = (node: AgentNode) => (node.region?.trim() || node.geo_region?.trim() || '').toUpperCase()
 
 export function monitorRegions(nodes: AgentNode[]) {
   const regions = new Map<string, { code: string, count: number, online: number }>()
@@ -202,10 +210,18 @@ export function monitorRegions(nodes: AgentNode[]) {
     .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
 }
 
-export const latencyClass = (node: AgentNode) => {
-  if (!node.online || node.latency?.last_ms == null) return 'text-medium-emphasis'
-  const loss = Number(node.latency.loss_pct || 0)
-  return loss >= 20 || node.latency.last_ms >= 250 ? 'text-error' : loss > 0 || node.latency.last_ms >= 100 ? 'text-warning' : 'text-success'
+export function currentLatency(node: AgentNode, now = Date.now()) {
+  const latency = node.latency
+  if (!node.online || !latency || latency.updated_at != null && now - latency.updated_at * 1000 > 45000) return
+  return latency
+}
+
+export const latencyClass = (node: AgentNode, now = Date.now()) => {
+  const sample = currentLatency(node, now)
+  const loss = sample?.loss_pct ?? 0
+  if (loss >= 20 || (sample?.last_ms ?? 0) >= 250) return 'text-error'
+  if (sample?.last_ms == null) return 'text-medium-emphasis'
+  return loss > 0 || sample.last_ms >= 100 ? 'text-warning' : 'text-success'
 }
 
 export interface InboundCheck {
@@ -232,10 +248,52 @@ export function latestInboundChecks(items: InboundCheck[], source: number) {
 export const nextBillingDate = (node:AgentNode) =>
   Math.min(node.expire_at || Number.MAX_SAFE_INTEGER, node.next_due_at || Number.MAX_SAFE_INTEGER)
 
-export const serverNeedsAttention = (node: AgentNode) => !node.online ||
-  [node.report.cpu_percent, usagePercent(node.report.memory), usagePercent(node.report.disk), trafficPercent(node)]
-    .some(value => (value ?? 0) >= 90) ||
-  nextBillingDate(node) * 1000 - Date.now() < 7 * 86400000
+export const issueKinds = ['offline','network','resources','quota','billing'] as const
+export type IssueKind = typeof issueKinds[number]
+export type ServerIssue = { kind: IssueKind, label: string, value?: string }
+
+export const optionsForFleet = {
+  refresh:[0,3,5,10,15,30,60],
+  cpu:[60,70,75,80,85,90,95,100],memory:[60,70,75,80,85,90,95,100],disk:[60,70,75,80,85,90,95,100],
+  quota:[50,60,70,75,80,85,90,95,100],loss:[1,3,5,10,15,20,30,50,100],
+  latency:[50,80,100,150,200,250,300,500,800,1000],lead:[1,3,5,7,10,14,21,30],
+}
+export type FleetOptions=Record<keyof typeof optionsForFleet,number>
+export const fleetDefaults:FleetOptions={refresh:5,cpu:90,memory:90,disk:90,quota:90,loss:20,latency:250,lead:7}
+
+export function fleetOptions(value?:Partial<FleetOptions>|null) {
+  const result={...fleetDefaults}
+  for(const key of Object.keys(result) as (keyof FleetOptions)[]){
+    const n=value?.[key]
+    if(n!==undefined && optionsForFleet[key].includes(n)) result[key]=n
+  }
+  return result
+}
+
+export function serverIssues(node: AgentNode, checks?: Monitor[], now = Date.now(), limits:FleetOptions=fleetDefaults) {
+  const issues: ServerIssue[] = []
+  if (!node.online) issues.push({kind:'offline', label:'agent.offline'})
+  else {
+    const sample = currentLatency(node, now)
+    if ((sample?.loss_pct ?? 0) >= limits.loss) issues.push({kind:'network', label:'monitor.loss', value:percent(sample?.loss_pct)})
+    if (sample?.last_ms != null && sample.last_ms >= limits.latency) issues.push({kind:'network', label:'agent.latency', value:sample.last_ms + ' ms'})
+    const down = checks?.filter(m => m.status === 'down' && m.last && now/1000 - m.last.time <= 2*m.interval+15).length
+    if (down) issues.push({kind:'network', label:'atlas.failedChecks', value:String(down)})
+    const {cpu_percent, memory, disk} = node.report
+    for (const [label, value,limit] of [['atlas.cpu', cpu_percent,limits.cpu], ['monitor.ram', usagePercent(memory),limits.memory], ['agent.disk', usagePercent(disk),limits.disk]] as const) {
+      if (value != null && value >= limit) issues.push({kind:'resources', label, value:percent(value)})
+    }
+  }
+  const quota = trafficPercent(node)
+  if (quota != null && quota >= limits.quota) issues.push({kind:'quota', label:'topo.monthUse', value:percent(quota)})
+  const due = nextBillingDate(node) * 1000
+  if (due - now <= limits.lead * 86400000) {
+    issues.push({kind:'billing', label:due <= now ? 'monitor.expired' : 'topo.nextDue', value:new Date(due).toLocaleDateString()})
+  }
+  return issues
+}
+
+export const serverNeedsAttention = (node: AgentNode) => serverIssues(node).length > 0
 
 export type Probe = {
   ok: boolean
@@ -250,6 +308,15 @@ export type Probe = {
   country?: string
   stage?: string
   error?: string
+}
+
+export const ipCheckTargets = targets
+
+// Never display a custom check URL or its query parameters on summary cards.
+export function ipCheckHost(target?: string) {
+  if (!target || target === targets[0]) return 'Cloudflare'
+  const preset = target.replace(/\/$/, '')
+  return targets.includes(preset) ? new URL(preset).hostname : ''
 }
 
 export type Monitor = {
@@ -314,4 +381,59 @@ export function renewalLink(value?:string) {
     const url=new URL(text)
     return url.username || url.password ? '' : url.href
   } catch { return '' }
+}
+
+export function renewalRows(nodes:AgentNode[],now:number,lead:number){
+  return nodes.map(node=>{
+    const due=nextBillingDate(node)
+    const url=renewalLink(node.renewal_url)
+    const days=due===Number.MAX_SAFE_INTEGER?null:Math.ceil((due*1000-now)/86400000)
+    const status=days==null?'none':days<=0?'late':days<=lead?'soon':'later'
+    return {node,due,days,status,url,host:url?new URL(url).hostname:''}
+  }).sort((a,b)=>a.due-b.due || a.node.id-b.node.id)
+}
+
+export function renewalTotals(rows:ReturnType<typeof renewalRows>){
+  const totals=new Map<string,number>()
+  for(const {status,node} of rows){
+    if(status!=='soon' || !(node.price && node.price>0) || node.billing_cycle===-1)continue
+    const code=node.currency?.trim().toUpperCase()||'￥'
+    totals.set(code,(totals.get(code)||0)+Math.round(node.price*100))
+  }
+  return Array.from(totals,([code,amount])=>code+' '+(amount/100).toFixed(2))
+}
+
+export function billingFields(n:AgentNode) {
+  return {price:n.price??0,currency:n.currency||'',billing_cycle:n.billing_cycle??30,expire_at:n.expire_at||0,
+    monthly_due_day:n.monthly_due_day||0,monthly_due_time:n.monthly_due_time||'',renewal_url:n.renewal_url||''}
+}
+export type Billing=ReturnType<typeof billingFields>
+export function dateInput(unix?:number){
+  if(!unix)return ''
+  const d=new Date(unix*1000)
+  return Number.isFinite(d.getTime())?[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-'):''
+}
+
+// The app reads "1sui-monitor:" + base64url(JSON) from the QR code or clipboard.
+export const encodeBindCode = (url: string, value: string) => {
+  const json = JSON.stringify({ v: 1, url, key: value })
+  const bytes = new TextEncoder().encode(json)
+  let binary = ''
+  bytes.forEach(b => { binary += String.fromCharCode(b) })
+  return '1sui-monitor:' + btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function decodeBindCode(code:string){
+  if(!code.startsWith('1sui-monitor:') || code.length>4096)return
+  try{
+    const binary=atob(code.slice('1sui-monitor:'.length).replace(/-/g,'+').replace(/_/g,'/'))
+    const item=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(binary,c=>c.charCodeAt(0))))
+    if(item.v!==1||typeof item.url!=='string'||typeof item.key!=='string'||!/^[^\s\x00-\x1F]{16,256}$/.test(item.key))return
+    if(!/^https?:\/\//i.test(item.url)||/[\s\\?#]/.test(item.url))return
+    const u=new URL(item.url)
+    if(u.username||u.password||!u.hostname)return
+    if(u.protocol!=='https:' && !['localhost','127.0.0.1','[::1]'].includes(u.hostname))return
+    u.pathname=u.pathname.replace(/\/+$/,'').replace(/\/app$/,'')+'/'
+    return {url:u.href,key:item.key as string}
+  }catch{return}
 }

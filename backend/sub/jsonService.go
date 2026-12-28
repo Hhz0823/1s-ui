@@ -194,6 +194,13 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 			outbound["password"] = strings.Join(userPass, ":")
 		} else { // Other protocols
 			config, _ := configs[protocol].(map[string]interface{})
+			if config == nil {
+				for _, key := range util.AccountKeys(protocol, inData.RuntimeCore()) {
+					if config, _ = configs[key].(map[string]interface{}); config != nil {
+						break
+					}
+				}
+			}
 			for key, value := range config {
 				if key == "name" || key == "alterId" || (key == "flow" && inData.TlsId == 0) {
 					continue

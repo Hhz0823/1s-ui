@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -58,10 +57,9 @@ func (s *ServerService) GetStatus(request string) *map[string]interface{} {
 			status["sub"] = s.GetSubInfo()
 		case "xry":
 			xray := s.GetXrayInfo()
-			available := false
-			if !config.IsXrayDisabled() {
-				version, _ := agent.XrayVersion()
-				available = version != ""
+			available := panelXrayVersion() != ""
+			if available {
+				xray["missing_protocols"] = missingXrayProtocols()
 			}
 			xray["binary_available"] = available
 			status["xry"] = xray

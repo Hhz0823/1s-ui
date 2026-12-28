@@ -40,6 +40,7 @@ const Data = defineStore('Data', {
     enableTraffic: false,
     onlines: {inbound: <string[]>[], outbound: <string[]>[], user: <string[]>[]},
     config: <any>{},
+    routing: null as {xray: Record<string,any>[], exits: number[], shared?: boolean, bridges?: number[], networks?: Record<number,string>} | null,
     inbounds: <any[]>[],
     outbounds: <any[]>[],
     services: <any[]>[],
@@ -163,6 +164,7 @@ const Data = defineStore('Data', {
         }
       }
       if (data.config) this.config = data.config
+      if (data.routing) this.routing = data.routing
       if (Object.hasOwn(data, 'clients')) this.clients = data.clients ?? []
       if (Object.hasOwn(data, 'inbounds')) this.inbounds = data.inbounds ?? []
       if (Object.hasOwn(data, 'outbounds')) this.outbounds = data.outbounds ?? []
@@ -210,7 +212,8 @@ const Data = defineStore('Data', {
           push.success({
             title: i18n.global.t('success'),
             duration: 5000,
-            message: i18n.global.t('actions.' + action) + " " + i18n.global.t(object === 'settings' ? 'pages.settings' : 'objects.' + objectName)
+            message: object === 'settings' ? i18n.global.t('review.settingsSaved')
+              : i18n.global.t('actions.' + action) + " " + i18n.global.t(object === 'xrayRoutes' ? 'pages.rules' : 'objects.' + objectName)
           })
         }
         if (!msg.obj?.refresh_error && this.revision === expected) this.setNewData(msg.obj)
@@ -262,7 +265,8 @@ const Data = defineStore('Data', {
           return false
       }
       const oldObject = id > 0 ? objects.findLast((i: any) => i.id == id) : null
-      if (tag != oldObject?.tag && objects.findIndex((i: any) => i.tag == tag) != -1) {
+      const shared = object === 'outbound' ? this.endpoints : object === 'endpoint' ? this.outbounds : []
+      if (tag != oldObject?.tag && (objects.some(i => i.tag === tag) || shared.some(i => i.tag === tag))) {
         push.error({
           message: i18n.global.t('error.dplData') + ": " + i18n.global.t('objects.tag')
         })

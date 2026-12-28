@@ -21,8 +21,10 @@ const lanGroup = "239.255.83.49:38659"
 const announcement = "1S-UI/1 "
 
 type EdgeOptions struct {
-	LAN     bool     `json:"lan"`
-	Targets []string `json:"targets"`
+	LAN      bool     `json:"lan"`
+	Mainland bool     `json:"mainland,omitempty"`
+	Probes   []uint   `json:"probes,omitempty"`
+	Targets  []string `json:"targets"`
 }
 type LANPeer struct {
 	Address string `json:"address"`
@@ -72,6 +74,21 @@ func SaveEdges(options EdgeOptions) error {
 	if len(options.Targets) > 8 {
 		return errors.New("select up to 8 CDN domain/port pairs")
 	}
+	if !options.Mainland || len(options.Targets) == 0 {
+		options.Probes = nil
+		options.Mainland = false
+	} else {
+		slices.Sort(options.Probes)
+		options.Probes = slices.Compact(options.Probes)
+		if len(options.Probes) < 1 || len(options.Probes) > 3 {
+			return errors.New("select one to three mainland probes")
+		}
+		for _, id := range options.Probes {
+			if id != 0 && !readyEdgeProbe(id) {
+				return errors.New("mainland measurement requires an online managed WSS panel with network.edge.v1")
+			}
+		}
+	}
 	sort.Strings(options.Targets)
 	options.Targets = slices.Compact(options.Targets)
 	if len(options.Targets) != 0 {
@@ -94,7 +111,7 @@ func SaveEdges(options EdgeOptions) error {
 	if edgeRoot == nil || edgeRoot.Err() != nil {
 		return errors.New("network service not running")
 	}
-	if options.LAN == edgeState.Options.LAN && slices.Equal(options.Targets, edgeState.Options.Targets) && edgeState.LANError == "" {
+	if options.LAN == edgeState.Options.LAN && options.Mainland == edgeState.Options.Mainland && slices.Equal(options.Probes, edgeState.Options.Probes) && slices.Equal(options.Targets, edgeState.Options.Targets) && edgeState.LANError == "" {
 		return nil
 	}
 	if err = (&SettingService{}).saveSetting(networkEdgeKey, string(data)); err != nil {
@@ -115,7 +132,7 @@ func restartEdge(options EdgeOptions) {
 	}
 	if len(options.Targets) > 0 {
 		edgeState.Testing = true
-		go runCF(edgeRun, options.Targets)
+		go runCF(edgeRun, options)
 	}
 }
 
@@ -134,7 +151,7 @@ func RetestEdges() error {
 		}
 	}
 	edgeState.Testing = true
-	go testCF(edgeRun, edgeState.Options.Targets)
+	go testCF(edgeRun, edgeState.Options)
 	return nil
 }
 

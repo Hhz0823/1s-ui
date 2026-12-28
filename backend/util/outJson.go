@@ -300,6 +300,10 @@ func vmessOut(out *map[string]interface{}, inbound map[string]interface{}) {
 	}
 }
 
+// Some sing-box clients map VMess auto to zero inside TLS. That setting
+// cannot be assumed at a different core or after TLS terminates at a proxy.
+const vmessTLSCipher = "aes-128-gcm"
+
 // NormalizeSingBoxOutbound removes panel-only or client-specific fields that
 // sing-box rejects with "unknown field", so imported links, stored outbounds
 // and JSON subscriptions stay loadable:
@@ -315,6 +319,11 @@ func NormalizeSingBoxOutbound(outbound map[string]interface{}) {
 	}
 	outboundType, _ := outbound["type"].(string)
 	if tlsConfig, ok := outbound["tls"].(map[string]interface{}); ok {
+		if outboundType == "vmess" && tlsConfig["enabled"] == true {
+			if security, _ := outbound["security"].(string); security == "" || security == "auto" {
+				outbound["security"] = vmessTLSCipher
+			}
+		}
 		pinned := false
 		for _, key := range []string{"pinned_peer_certificate_sha256", "pinSHA256", "pcs"} {
 			if value, exists := tlsConfig[key]; exists {

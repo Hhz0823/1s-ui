@@ -329,7 +329,8 @@ const defaultValues: Record<InType, Inbound> = {
 }
 
 export function createInbound<T extends Inbound>(type: InType,json?: Partial<T>, host = location.hostname): Inbound {
-  const defaultObject: Inbound = { ...defaultValues[type] ?? {}, ...(json ?? {}) }
+  // A new editor must never inherit another draft's peers, handshake or transport.
+  const defaultObject: Inbound = { ...structuredClone(defaultValues[type] ?? {}), ...(json ?? {}) }
   defaultObject.core_type = defaultObject.core_type || CoreTypes.SingBox
   defaultObject.upload_limit = Number(defaultObject.upload_limit || 0)
   defaultObject.download_limit = Number(defaultObject.download_limit || 0)

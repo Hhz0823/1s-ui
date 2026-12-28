@@ -127,12 +127,6 @@ warn_missing_cross_cc() {
 	fi
 }
 
-gnu_tar_args() {
-	if tar --version 2>/dev/null | grep -qi "gnu tar"; then
-		printf '%s\n' --format=gnu --owner=0 --group=0 --numeric-owner
-	fi
-}
-
 build_binary() {
 	local target="$1"
 	local bin_dir="$BUILD_DIR/bin/$target"
@@ -153,10 +147,9 @@ build_binary() {
 gzip_tar_dir() {
 	local src_dir="$1"
 	local out="$2"
-	shift 2
 	local tar_path="${out%.gz}"
 	rm -f "$tar_path" "$out"
-	(cd "$src_dir" && tar "$@" -cf "$tar_path" .)
+	sh "$ROOT_DIR/scripts/package-tar.sh" -C "$src_dir" -cf "$tar_path" .
 	if ! gzip -9n "$tar_path" 2>/dev/null; then
 		gzip -9 "$tar_path"
 	fi
@@ -206,10 +199,6 @@ make_ipk() {
 	local control_dir="$pkg_dir/control"
 	local archive_dir="$pkg_dir/archive"
 	local ipk="$OUT_DIR/s-ui-lite_${VERSION}-${PKG_RELEASE}_${OPENWRT_ARCH}.ipk"
-	local tar_args=()
-	while IFS= read -r arg; do
-		tar_args+=("$arg")
-	done < <(gnu_tar_args)
 
 	rm -rf "$pkg_dir"
 	mkdir -p "$rootfs/usr/bin" "$rootfs/etc/init.d" "$rootfs/etc/s-ui/db" "$rootfs/usr/lib/s-ui" "$control_dir" "$archive_dir" "$OUT_DIR"
@@ -222,8 +211,8 @@ make_ipk() {
 	write_control_files "$control_dir" "$installed_size"
 
 	printf '2.0\n' > "$archive_dir/debian-binary"
-	gzip_tar_dir "$control_dir" "$archive_dir/control.tar.gz" "${tar_args[@]}"
-	gzip_tar_dir "$rootfs" "$archive_dir/data.tar.gz" "${tar_args[@]}"
+	gzip_tar_dir "$control_dir" "$archive_dir/control.tar.gz"
+	gzip_tar_dir "$rootfs" "$archive_dir/data.tar.gz"
 	(
 		cd "$archive_dir"
 		rm -f "$ipk"
@@ -245,12 +234,8 @@ make_tarball() {
 	cp "$ROOT_DIR/packaging/openwrt-lite/files/s-ui-lite.init" "$stage/s-ui-lite.init"
 	chmod 0755 "$stage/sui" "$stage/s-ui-lite.init"
 	printf '%s\n' "$VERSION" > "$stage/VERSION"
-	local tar_args=()
-	while IFS= read -r arg; do
-		tar_args+=("$arg")
-	done < <(gnu_tar_args)
 	rm -f "$tarball"
-	(cd "$BUILD_DIR/tar/$OPENWRT_ARCH" && tar "${tar_args[@]}" -czf "$tarball" s-ui-lite)
+	sh "$ROOT_DIR/scripts/package-tar.sh" -C "$BUILD_DIR/tar/$OPENWRT_ARCH" -czf "$tarball" s-ui-lite
 	echo "==> Wrote $tarball"
 }
 

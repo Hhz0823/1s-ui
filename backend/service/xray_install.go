@@ -22,6 +22,7 @@ import (
 
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
 	"github.com/Hhz0823/1s-ui/logger"
 )
 
@@ -69,6 +70,7 @@ type XrayInstallProgress struct {
 }
 
 type XrayInstallStatus struct {
+	Integrated   bool                `json:"integrated,omitempty"`
 	Supported    bool                `json:"supported"`
 	CanInstall   bool                `json:"can_install"`
 	Installed    bool                `json:"installed"`
@@ -101,7 +103,12 @@ func (s *XrayInstallService) Status() XrayInstallStatus {
 	status.Disabled = config.IsXrayDisabled()
 	status.OnDemand = config.IsXrayOnDemand()
 	status.Path = config.GetXrayPath()
-	if info, err := os.Stat(status.Path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
+	if xengine.Enabled() {
+		status.Installed, status.Integrated = true, true
+		status.Version, status.Path = xengine.Version(), "1S-Core"
+		status.CanInstall, status.Supported = false, false
+		status.Capability = "Xray is bundled with 1S-Core"
+	} else if info, err := os.Stat(status.Path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
 		status.Installed = true
 		status.Version, _ = xrayBinaryVersion(status.Path)
 	}
@@ -186,6 +193,9 @@ func isSingboxOnlyRuntime() bool {
 	if config.IsXrayDisabled() {
 		return true
 	}
+	if xengine.Enabled() {
+		return false
+	}
 	info, err := os.Stat(config.GetXrayPath())
 	return err != nil || !info.Mode().IsRegular()
 }
@@ -201,6 +211,9 @@ func (s *XrayInstallService) Uninstall() (XrayInstallStatus, error) {
 	}
 	if hasInbounds {
 		return status, fmt.Errorf("Xray-core still has configured inbounds; delete or migrate them before uninstalling")
+	}
+	if status.Integrated {
+		return status, fmt.Errorf("cannot uninstall the integrated Xray engine separately")
 	}
 	if !status.Supported {
 		return status, fmt.Errorf("Xray-core removal unavailable: %s", status.Capability)

@@ -1,4 +1,7 @@
+import {deskEn,deskZh} from './desk'
+import {routesEn,routesZh,atlasZh,atlasEn,atlasTw,atlasRu,atlasVi,atlasFa} from './atlas'
 import {topologyZh,topologyEn} from './topology'
+import {flowZh,flowEn} from './routing'
 import {networkCenterZh,networkCenterEn} from './networkCenter'
 import { createI18n } from 'vue-i18n'
 import en from './en'
@@ -42,12 +45,12 @@ export const i18n = createI18n({
   locale: initialLocale,
   fallbackLocale: 'zhHans',
   messages: {
-    en: {...en, topo:topologyEn, networkCenter:networkCenterEn},
-    fa: {...fa, topo:topologyEn, networkCenter:networkCenterEn},
-    vi: {...vi, topo:topologyEn, networkCenter:networkCenterEn},
-    zhHans: {...zhcn, topo:topologyZh, networkCenter:networkCenterZh},
-    zhHant: {...zhtw, topo:topologyZh, networkCenter:networkCenterZh},
-    ru: {...ru, topo:topologyEn, networkCenter:networkCenterEn}
+    en: {...en, atlas:atlasEn, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn},
+    fa: {...fa, monitor:{...en.monitor,...fa.monitor}, atlas:atlasFa, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn},
+    vi: {...vi, monitor:{...en.monitor,...vi.monitor}, atlas:atlasVi, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn},
+    zhHans: {...zhcn, atlas:atlasZh, routes:routesZh, fleet:deskZh, topo:topologyZh, networkCenter:networkCenterZh, flow:flowZh},
+    zhHant: {...zhtw, atlas:atlasTw, routes:routesZh, fleet:deskZh, topo:topologyZh, networkCenter:networkCenterZh, flow:flowZh},
+    ru: {...ru, monitor:{...en.monitor,...ru.monitor}, atlas:atlasRu, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn}
   },
 })
 

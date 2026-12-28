@@ -6,6 +6,7 @@
     :id="modal.id"
     :data="modal.data"
     :tags="outboundTags"
+    :initial-type="modal.initialType"
     @close="closeModal"
   />
   <OutboundBulk
@@ -32,24 +33,66 @@
     @close="closeStats"
   />
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
-  <ListToolbar v-model="query" class="resource-tools outbounds-tools">
+  <v-dialog :model-value="!!group" max-width="580" scrollable @update:model-value="!$event && (group=null)">
+    <v-card v-if="group">
+      <v-card-title class="d-flex align-center justify-space-between">
+        <span class="text-truncate">{{group.tag}}</span>
+        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="group.busy" :aria-label="t('flow.refresh')" @click="readGroup(group)"/>
+      </v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">{{t('flow.groupHint')}}</p>
+        <v-alert v-if="group.error" type="warning" variant="tonal" density="compact">{{group.error}}</v-alert>
+        <template v-if="group.live">
+          <div v-for="member in group.live.Members" :key="member" class="live-member">
+            <div><strong>{{member}}</strong>
+              <div class="member-tags mt-1">
+                <v-chip v-if="member===group.selected" size="small">{{t('types.lb.defaultOut')}}</v-chip>
+                <v-chip v-if="member===group.live.TCP" size="small" color="primary">{{t('flow.current')}} TCP</v-chip>
+                <v-chip v-if="member===group.live.UDP" size="small" color="success">{{t('flow.current')}} UDP</v-chip>
+              </div>
+            </div>
+            <small v-if="group.live.Delays[member]?.Time" :title="new Date(group.live.Delays[member].Time).toLocaleString()">{{group.live.Delays[member].Delay}} ms</small>
+            <small v-else>{{t('flow.noRecord')}}</small>
+            <v-btn v-if="group.type==='selector' && member!==group.selected" color="primary" size="small" variant="text" @click="asDefault(member)">{{t('flow.setDefault')}}</v-btn>
+          </div>
+        </template>
+      </v-card-text>
+      <v-card-actions><v-spacer/><v-btn @click="group=null">{{t('flow.close')}}</v-btn></v-card-actions>
+    </v-card>
+  </v-dialog>
+  <ListToolbar v-model="query" class="resource-tools outbounds-tools" :search-label="t('flow.searchGroup')">
     <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
-    <v-btn v-if="Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-lan-connect" to="/inbounds?create=batch">{{ $t('topo.batchTitle') }}</v-btn>
+    <v-menu location="bottom start">
+      <template #activator="{props}"><v-btn v-bind="props" variant="outlined" prepend-icon="mdi-vector-link" append-icon="mdi-chevron-down">{{t('flow.newGroup')}}</v-btn></template>
+      <v-list density="compact" nav>
+        <v-list-item prepend-icon="mdi-tune" :title="t('flow.newManual')" @click="showModal(0,false,'selector')"/>
+        <v-list-item prepend-icon="mdi-speedometer" :title="t('flow.newAuto')" @click="showModal(0,false,'urltest')"/>
+      </v-list>
+    </v-menu>
+    <v-btn variant="outlined" prepend-icon="mdi-playlist-plus" @click="showBulkModal">{{t('list.import')}}</v-btn>
     <v-menu>
-      <template #activator="{props}"><v-btn v-bind="props" :loading="creatingWarp" variant="outlined" append-icon="mdi-chevron-down">{{ $t('net.legacyMenu') }}</v-btn></template>
+      <template #activator="{props}"><v-btn v-bind="props" :loading="creatingWarp" variant="outlined" append-icon="mdi-chevron-down">{{ t('ops.more') }}</v-btn></template>
       <v-list density="compact">
-        <v-list-item prepend-icon="mdi-playlist-plus" :title="$t('actions.addbulk')" @click="showBulkModal" />
+        <v-list-item v-if="Data().controllerMode.can_control" prepend-icon="mdi-lan-connect" :title="t('topo.batchTitle')" to="/inbounds?create=batch"/>
         <v-list-item prepend-icon="mdi-cloud-sync" :title="$t('actions.addWarp')" :subtitle="$t('out.warpSafeTip')" :disabled="creatingWarp" @click="createWarpOutbound" />
         <v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('relay.importVless')" @click="showSocksImport = true" />
       </v-list>
     </v-menu>
-    <v-btn variant="outlined" prepend-icon="mdi-speedometer" :loading="testingAll" :disabled="testingAll || checkableTags.length === 0" @click="checkAllOutbounds">
-      {{ $t('actions.testAll') }}
+    <v-btn v-if="testingAll" color="warning" variant="tonal" prepend-icon="mdi-stop" :disabled="stopping" @click="stopping=true">
+      {{t('flow.stop')}} · {{completed}}/{{total}}
+    </v-btn>
+    <v-btn v-else variant="outlined" prepend-icon="mdi-speedometer" :disabled="!filteredRows.length" @click="checkAllOutbounds">
+      {{query||exitFilter?t('actions.test')+' · '+filteredRows.length:t('actions.testAll')}}
     </v-btn>
   </ListToolbar>
+  <div class="exit-tools">
+    <FlowFilters v-model="exitFilter" :items="exitFilters" />
+    <IpCheckTarget v-model="ipTarget" compact latency :disabled="testingAll || checking" @update:model-value="clearChecks"/>
+  </div>
   <v-data-table
     class="list-table resource-table outbounds-table"
     :headers="headers"
+    :hide-default-footer="!filteredRows.length"
     :items="filteredRows"
     item-value="key"
     v-model:items-per-page="itemsPerPage"
@@ -59,24 +102,33 @@
     :no-data-text="$t('noData')"
     hover
   >
-    <template v-if="(query || '').trim()" #no-data>
-      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
-      <v-btn variant="text" size="small" @click="query = ''">{{ $t('panelUX.clear') }}</v-btn>
+    <template #no-data>
+      <ListEmpty kind="exit" icon="mdi-logout" action="list.import" :filtered="!!(exitFilter || (query || '').trim())"
+        @clear="query = '';exitFilter=''" @create="showBulkModal"/>
     </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
+      <span v-if="item.isDefault" class="list-sub d-block">{{t('flow.fallback')}}</span>
+      <span v-if="item.detour" class="list-sub d-block">{{t('flow.via')}} {{item.detour}}</span>
     </template>
     <template #item.type="{ item }">
-      <v-chip size="small" label variant="tonal" :color="item.kind === 'warp' ? 'info' : 'primary'">{{ item.kind === 'warp' ? 'WARP' : item.type }}</v-chip>
+      <v-chip size="small" label variant="tonal" :color="item.kind === 'warp' ? 'info' : 'primary'">{{ item.kind === 'warp' ? 'WARP' : item.type==='xray' ? 'Xray · '+item.native : item.type }}</v-chip>
+      <span v-if="item.tls==='on'" class="list-sub ms-1 text-success"><v-icon icon="mdi-lock-outline" size="14"/>TLS</span>
     </template>
     <template #item.address="{ item }">
-      <div class="list-mono">{{ item.address }}</div>
+      <div v-if="item.members" class="member-tags list-mono" :title="item.members.join(', ')">
+        <v-chip v-for="member in item.members.slice(0,3)" :key="member" size="small" label :color="member===item.selected?'primary':undefined"
+          :prepend-icon="member===item.selected?'mdi-star-outline':undefined">{{member}}</v-chip>
+        <small v-if="item.members.length>3">+{{item.members.length-3}}</small>
+        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-pulse" @click="readGroup(item)">{{t('flow.groupState')}}</v-btn>
+      </div>
+      <div v-else class="list-mono">{{ item.type==='direct'?t('flow.direct'):item.address }}</div>
       <div v-if="item.kind === 'warp'" class="list-sub">{{ $t('types.wg.localIp') }}: {{ item.local }}</div>
-      <div v-if="item.kind === 'warp' && formatWarpTrace(item.tag) !== '-'" class="list-sub">{{ $t('out.warpExit') }}: {{ formatWarpTrace(item.tag) }}</div>
+      <div v-if="formatWarpTrace(item.tag) !== '-'" class="list-sub">{{ $t(item.kind==='warp'?'out.warpExit':'proxyMonitor.exit') }}: {{ formatWarpTrace(item.tag) }}</div>
     </template>
-    <template #item.tls="{ item }">
-      <v-chip v-if="item.tls" size="small" label variant="tonal" :color="item.tls === 'on' ? 'success' : undefined">{{ item.tls === 'on' ? $t('enable') : $t('disable') }}</v-chip>
-      <span v-else>-</span>
+    <template #item.flow="{ item }">
+      <FlowLinks :id="item.id" :tag="item.tag" :endpoint="item.kind==='warp'" :sing="exitLinks.get(item.tag)||[]"
+        :xray="item.xray?xrayLinks.get(item.tag)||[]:undefined"/>
     </template>
     <template #item.online="{ item }">
       <span class="list-status" :class="{ 'list-status--on': item.online }">{{ item.online ? $t('online') : $t('list.idle') }}</span>
@@ -93,8 +145,8 @@
           variant="text"
           icon="mdi-speedometer"
           :title="item.kind === 'warp' ? $t('out.warpTrace') : $t('actions.test')"
-          :disabled="checkResults[item.tag]?.loading"
-          @click="item.kind === 'warp' ? checkWarpEndpoint(item.tag) : checkOutbound(item.tag)"
+          :disabled="testingAll||checkResults[item.tag]?.loading"
+          @click="checkExit(item)"
         />
       </div>
     </template>
@@ -104,17 +156,24 @@
           :to="{path:'/inbounds',query:{create:'auto',exit:item.id}}" :aria-label="$t('topo.autoVless')+' · '+item.tag">{{ $t('topo.autoVless') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="item.kind === 'warp' ? showEndpointModal(item.id,true) : showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="item.kind === 'warp' ? showEndpointModal(item.id) : showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
-        <v-btn v-if="Data().enableTraffic" size="small" variant="text" color="primary" @click="showStats(item.tag, item.kind === 'warp' ? 'endpoint' : 'outbound')">{{ $t('list.traffic') }}</v-btn>
-        <v-btn size="small" variant="text" color="error" @click="requestDelete(item)">{{ $t('actions.del') }}</v-btn>
+        <v-menu>
+          <template #activator="{props}"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" size="small" :aria-label="t('ops.more')+' · '+item.tag"/></template>
+          <v-list density="compact">
+            <v-list-item v-if="Data().enableTraffic" prepend-icon="mdi-chart-timeline-variant" :title="t('list.traffic')" @click="showStats(item.tag, item.kind==='warp'?'endpoint':'outbound')"/>
+            <v-list-item prepend-icon="mdi-delete-outline" base-color="error" :title="t('actions.del')" @click="requestDelete(item)"/>
+          </v-list>
+        </v-menu>
       </div>
     </template>
   </v-data-table>
 </template>
 
 <script lang="ts" setup>
+import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import Data from '@/store/modules/data'
+import IpCheckTarget from '@/components/IpCheckTarget.vue'
 import HttpUtils from '@/plugins/httputil'
 import RandomUtil from '@/plugins/randomUtil'
 import OutboundVue from '@/layouts/modals/Outbound.vue'
@@ -124,8 +183,13 @@ import EndpointVue from '@/layouts/modals/Endpoint.vue'
 import Stats from '@/layouts/modals/Stats.vue'
 import { Outbound } from '@/types/outbounds'
 import { Endpoint, EpTypes, createEndpoint } from '@/types/endpoints'
-import { computed, ref } from 'vue'
-import { useStackedList } from '@/utils/listTable'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import {useRoute,useRouter} from 'vue-router'
+import FlowLinks from '@/components/routing/FlowLinks.vue'
+import FlowFilters from '@/components/routing/FlowFilters.vue'
+import {fetchBackendObject} from '@/utils/backend'
+import {ruleLinks,values} from '@/utils/routing'
+import { hostPort, matchesQuery, useStackedList, useListTable, useListFocus } from '@/utils/listTable'
 import { i18n } from '@/locales'
 
 interface CheckResult {
@@ -136,51 +200,39 @@ interface CheckResult {
 }
 
 const showSocksImport = ref(false)
-const checkResults = ref<Record<string, CheckResult>>({})
-
-const checkOutbound = async (tag: string) => {
-  checkResults.value = { ...checkResults.value, [tag]: { loading: true, success: false } }
-  const msg = await HttpUtils.get('api/checkOutbound', { tag })
-  const success = msg.success && msg.obj?.OK
-  const errorMessage = success ? undefined : (msg.obj?.Error ?? msg.msg ?? '')
-  checkResults.value = {
-    ...checkResults.value,
-    [tag]: { loading: false, success, data: msg.obj ?? null, errorMessage }
-  }
-}
-
-const checkWarpEndpoint = async (tag: string) => {
-  checkResults.value = { ...checkResults.value, [tag]: { loading: true, success: false } }
-  const msg = await HttpUtils.get('api/checkWarp', { tag })
-  const success = msg.success && msg.obj?.OK
-  const errorMessage = success ? undefined : (msg.obj?.Error ?? msg.msg ?? '')
-  checkResults.value = {
-    ...checkResults.value,
-    [tag]: { loading: false, success, data: msg.obj ?? null, errorMessage }
-  }
-}
-
-const testingAll = ref(false)
-
-const checkableTags = computed(() => {
-  return [
-    ...outbounds.value.map((o) => o.tag),
-    ...warpEndpoints.value.map((e: any) => e.tag),
-  ].filter(Boolean)
-})
-
-const checkAllOutbounds = async () => {
-  const tags = checkableTags.value
-  if (tags.length === 0) return
-  testingAll.value = true
+const checkResults = ref<Record<string, CheckResult>>(Object.create(null))
+const ipTarget=ref('')
+const checking=computed(()=>Object.values(checkResults.value).some(r=>r.loading))
+const clearChecks=()=>{checkResults.value=Object.create(null)}
+const testingAll=ref(false), stopping=ref(false), completed=ref(0), total=ref(0)
+let disposed=false
+onBeforeUnmount(()=>{disposed=true;stopping.value=true})
+async function checkExit({tag,kind}:{tag:string,kind:string}){
+  if(checkResults.value[tag]?.loading) return
+  checkResults.value[tag]={loading:true,success:false}
   try {
-    await Promise.all([
-      ...outbounds.value.map((item) => checkOutbound(item.tag)),
-      ...warpEndpoints.value.map((item: any) => checkWarpEndpoint(item.tag)),
-    ])
-  } finally {
-    testingAll.value = false
+    const msg=await HttpUtils.get(kind==='warp' || ipTarget.value?'api/checkWarp':'api/checkOutbound',{tag,link:ipTarget.value || undefined})
+    if (!disposed) checkResults.value[tag]={success:!!(msg.success && msg.obj?.OK),data:msg.obj,errorMessage:msg.obj?.Error || msg.msg}
+  } catch (err) {
+    if (!disposed) checkResults.value[tag]={success:false,errorMessage:String(err)}
   }
+}
+async function checkAllOutbounds(){
+  if(testingAll.value) return
+  const queue=filteredRows.value.filter(o=>!checkResults.value[o.tag]?.loading)
+  total.value=queue.length
+  completed.value=0
+  stopping.value=false
+  testingAll.value=true
+  let next=0
+  async function worker(){
+    while(!stopping.value && next<queue.length){
+      await checkExit(queue[next++])
+      if(!disposed) completed.value++
+    }
+  }
+  try {await Promise.all(Array.from({length:Math.min(4,queue.length)},worker))}
+  finally {if(!disposed) testingAll.value=false}
 }
 
 const outbounds = computed((): Outbound[] => {
@@ -212,6 +264,7 @@ const endpointOnlines = computed(() => {
 })
 
 const modal = ref({
+  initialType:'',
   visible: false,
   id: 0,
   data: "",
@@ -220,27 +273,26 @@ const modal = ref({
 const t = i18n.global.t
 const stackedList = useStackedList()
 const query = ref('')
-const itemsPerPage = ref(20)
-const pageSizeItems = computed(() => [
-  ...[20, 40, 80].map(value => ({ value, title: String(value) })),
-  { value: -1, title: t('list.all') },
-])
+const {itemsPerPage,pageSizeItems}=useListTable('outboundsPageSize')
 const headers = computed(() => [
   { title: t('objects.tag'), key: 'tag' },
   { title: t('list.type'), key: 'type' },
   { title: t('list.server'), key: 'address', sortable: false },
-  { title: 'TLS', key: 'tls', sortable: false },
+  { title: t('flow.rule'), key: 'flow', sortable: false },
   { title: t('list.status'), key: 'online', sortable: false },
   { title: t('out.delay'), key: 'delay', sortable: false },
   { title: t('list.actions'), key: 'actions', sortable: false },
 ])
 
-const hostPort = (host: unknown, port: unknown) => {
-  if (!host) return '-'
-  const text = String(host)
-  return (text.includes(':') ? `[${text}]` : text) + (port ? `:${port}` : '')
-}
+const sharedExits=computed(()=>new Set(Data().controllerMode.singbox_only?[]:Data().routing?.exits||[]))
+const defaultExit=computed(()=>Data().config.route?.final||outbounds.value[0]?.tag)
+const exitLinks=computed(()=>ruleLinks(Data().config.route?.rules||[],'outbound'))
+const xrayLinks=computed(()=>ruleLinks(Data().routing?.xray||[],'outbound'))
 
+function nativeAddress(c?:Record<string,any>){
+  const peer=c?.settings?.vnext?.[0] || c?.settings?.servers?.[0] || c?.settings
+  return peer?.address ? hostPort(peer.address,peer.port) : '—'
+}
 // Outbounds and WARP endpoints share one table.
 const rows = computed(() => [
   ...outbounds.value.map((item: any) => ({
@@ -250,31 +302,68 @@ const rows = computed(() => [
     id: item.id,
     tag: item.tag,
     type: item.type,
-    address: hostPort(item.server, item.server_port),
+    native: item.config?.protocol,
+    address: item.type==='xray'? nativeAddress(item.config):hostPort(item.server, item.server_port),
+    members:['selector','urltest'].includes(item.type)?values(item.outbounds):undefined,
+    selected:item.type==='selector'?item.default || values(item.outbounds)[0]:undefined,
+    detour:item.detour,xray:sharedExits.value.has(item.id),isDefault:defaultExit.value===item.tag,
     local: '',
     tls: Object.hasOwn(item, 'tls') ? (item.tls?.enabled ? 'on' : 'off') : '',
     online: onlines.value.includes(item.tag),
   })),
   ...warpEndpoints.value.map((item: any) => ({
     key: 'warp-' + item.tag,
-    kind: 'warp',
+    kind: 'warp',native:'',
     version: '',
     id: item.id,
     tag: item.tag,
     type: 'warp',
     address: formatEndpointPeer(item),
+    members:undefined,selected:undefined,detour:(item as any).detour,xray:false,isDefault:defaultExit.value===item.tag,
     local: formatEndpointAddress(item),
     tls: '',
     online: endpointOnlines.value.includes(item.tag),
   })),
 ])
 
-const filteredRows = computed(() => {
-  const value = (query.value || '').trim().toLocaleLowerCase()
-  if (!value) return rows.value
-  return rows.value.filter(row => [row.tag, row.type, row.address]
-    .some(field => String(field ?? '').toLocaleLowerCase().includes(value)))
-})
+const exitFilter=ref('')
+const focus=useListFocus(query,()=>{exitFilter.value=''})
+const matchesExit=(item:typeof rows.value[number],key:string)=>{
+  switch(key){
+    case 'groups':return !!item.members
+    case 'xray':return item.xray
+    case 'online':return item.online
+    case 'tls':return item.tls==='on'
+    case 'linked':return exitLinks.value.has(item.tag)||xrayLinks.value.has(item.tag)
+    default:return true
+  }
+}
+const exitFilters=computed(()=>[['',t('flow.all')],['groups',t('flow.groups')],['online',t('flow.online')],['tls','TLS'],
+  ...(!Data().controllerMode.singbox_only && Data().routing?[['xray',t('flow.available')]]:[]),['linked',t('flow.linked')]]
+    .map(([key,title])=>({key,title,count:rows.value.filter(o=>matchesExit(o,key)).length})))
+const filteredRows=computed(()=>rows.value.filter(o=>matchesExit(o,exitFilter.value) &&
+  (focus.value?o.kind==='outbound' && o.id===focus.value:matchesQuery(query.value,o.tag,o.address,o.type,o.members,o.detour))))
+
+type GroupView={id:number,tag:string,type:string,selected?:string,busy:boolean,error?:string,
+  live?:{Members:string[],TCP:string,UDP:string,Delays:Record<string,{Delay:number,Time:string}>}}
+const group=ref<GroupView|null>(null)
+async function readGroup(item:Pick<GroupView,'id'|'tag'|'type'|'selected'>){
+  const {id,tag,type,selected}=item
+  group.value={id,tag,type,selected,busy:true}
+  const view=group.value
+  try {
+    const result=await fetchBackendObject<NonNullable<GroupView['live']>>('api/routing/groups/'+id)
+    if(view===group.value) view.live=result
+  } catch(e){view.error=e instanceof Error?e.message:String(e)}
+  finally{view.busy=false}
+}
+function asDefault(member:string){
+  const saved=outbounds.value.find(o=>o.id===group.value?.id && o.type==='selector')
+  if(!saved || !values(saved.outbounds).includes(member))return
+  group.value=null
+  showModal(saved.id)
+  modal.value.data=JSON.stringify({...saved,default:member})
+}
 
 const deleteDialog = ref({ visible: false, loading: false, kind: 'outbound', tag: '' })
 let deleteRevision: number | null = null
@@ -293,13 +382,21 @@ const confirmDelete = async () => {
 }
 
 const openSettings = ref(false)
-const showModal = (id: number, settings=false) => {
+const showModal = (id: number, settings=false, initialType='') => {
+  modal.value.initialType=initialType
   openSettings.value=settings
   modal.value.id = id
   modal.value.data = id == 0 ? '' : JSON.stringify(outbounds.value.findLast(o => o.id == id))
   modal.value.visible = true
 }
 
+const currentRoute=useRoute(),router=useRouter()
+watch([()=>currentRoute.query.create,()=>Data().revision],([create,revision])=>{
+  if(revision===null || !['xray','proxy'].includes(String(create)))return
+  void router.replace({path:'/outbounds',query:{}})
+  if(create==='xray' && !Data().routing?.shared)return
+  showModal(0,false,create==='xray'?'xray':'socks')
+},{immediate:true})
 const closeModal = () => {
   modal.value.visible = false
 }
@@ -390,3 +487,13 @@ const closeStats = () => {
   stats.value.visible = false
 }
 </script>
+<style scoped>
+.exit-tools {display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-bottom:14px}
+.exit-tools .flow-filters {flex:1 1 auto;margin:0}
+.exit-tools .ip-check-target {flex:0 1 228px;max-width:100%;margin-inline-start:auto}
+@media(max-width:600px){.exit-tools .ip-check-target {flex-basis:100%}}
+.live-member{display:flex;align-items:center;flex-wrap:wrap;gap:9px;padding-block:12px;border-bottom:1px solid var(--ui-separator)}
+.live-member>div{flex:1 1 120px;min-width:0;overflow-wrap:anywhere}.live-member small{color:var(--ui-secondary)}
+.member-tags{display:flex;align-items:center;flex-wrap:wrap;gap:4px;max-width:265px}
+.member-tags :deep(.v-chip__content){display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+</style>

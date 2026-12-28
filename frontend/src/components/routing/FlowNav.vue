@@ -1,0 +1,56 @@
+<template>
+  <nav class="flow-nav" :aria-label="t('flow.nav')">
+    <template v-for="(item,i) in stages" :key="item.key">
+      <svg v-if="i" viewBox="0 0 80 32" preserveAspectRatio="none" fill="none" aria-hidden="true">
+        <path d="M0 5H19C30 5 30 16 40 16S50 27 61 27H80M0 27H19C30 27 30 16 40 16S50 5 61 5H80"/>
+        <path class="flow-thread" d="M0 16H80m-10-5 5 5-5 5"/>
+      </svg>
+      <router-link :to="item.to" class="stage">
+        <span class="stage-icon"><v-icon :icon="item.icon" size="21"/></span>
+        <span class="stage-data">
+          <span class="stage-title">{{t('flow.'+item.key)}} <b>{{item.count}}</b></span>
+          <small>{{item.detail}}</small>
+        </span>
+      </router-link>
+    </template>
+  </nav>
+</template>
+
+<script setup lang="ts">
+import {computed} from 'vue'
+import {useI18n} from 'vue-i18n'
+import Data from '@/store/modules/data'
+const d=Data(),{t}=useI18n()
+const stages=computed(()=>{
+  const sing=d.config.route?.rules?.length || 0, xr=d.routing?.xray.length || 0
+  const online=new Set(d.onlines.inbound)
+  return [
+    {key:'entry', to:'/inbounds', icon:'mdi-login', count:d.inbounds.length,
+      detail:t('flow.entryCount',{n:d.inbounds.filter(e=>online.has(e.tag)).length,m:new Set(d.inbounds.map(e=>e.core_type||'sing-box')).size})},
+    {key:'rule', to:'/rules', icon:'mdi-transit-connection-variant', count:sing+xr, detail:t('flow.ruleCount',{n:sing,m:xr})},
+    {key:'exit', to:'/outbounds', icon:'mdi-logout', count:d.outbounds.length+d.endpoints.length,
+      detail:t('flow.exitCount',{n:d.outbounds.filter(o=>['selector','urltest'].includes(o.type)).length,m:d.endpoints.length})}
+  ]
+})
+</script>
+
+<style scoped>
+.flow-nav{ display:grid; grid-template-columns:1fr minmax(20px,8%) 1fr minmax(20px,8%) 1fr; align-items:center;
+  padding:6px; background:var(--ui-surface); border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card);
+  margin-bottom:var(--ops-gap,18px); box-shadow:var(--ui-shadow); container-type:inline-size; }
+.stage{display:flex;align-items:center;justify-content:center;gap:14px;padding:12px 8px;min-width:0;text-decoration:none;color:var(--ui-label);
+  border-radius:var(--ui-radius-control);transition:background-color var(--ui-duration); }
+.stage:hover{background:var(--ui-control)}
+.stage.router-link-exact-active{background:rgba(var(--v-theme-primary),.075);color:var(--ui-link)}
+.stage-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;color:var(--ui-secondary);background:var(--ui-control)}
+.router-link-exact-active .stage-icon{color:var(--ui-on-action);background:var(--ui-action)}
+.stage-data{display:grid;gap:2px;min-width:0}
+.stage-title{display:flex;align-items:baseline;gap:10px;font-weight:600;font-size:.95rem}
+.stage b{font-size:1.24rem;line-height:1.25;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.stage small{font-size:.76rem;color:var(--ui-secondary)}
+svg{width:100%;height:32px;stroke:var(--ui-separator);stroke-width:1.5}
+.flow-thread{stroke:var(--ui-accent);opacity:.65}
+:dir(rtl) svg{transform:scaleX(-1)}
+@container (max-width:780px){.stage-icon{display:none}.stage{gap:5px}.stage-data{justify-items:center}.stage-title{gap:6px}}
+@container (max-width:580px){.stage small{display:none}.stage-title{font-size:.825rem;flex-wrap:wrap;justify-content:center;gap:3px 6px}.stage b{font-size:1rem}.stage{padding:11px 3px}svg{height:22px}}
+</style>

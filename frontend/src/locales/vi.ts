@@ -290,6 +290,15 @@
     sortPeak: "Theo băng thông đỉnh",
     sortRecent: "Theo hoạt động gần nhất",
   },
+  monitor: {
+    days:'{n} ngày', hours:'{n} giờ', minutes:'{n} phút', free:'Miễn phí', expired:'Hết hạn', longTerm:'Dài hạn', expiresIn:'Còn {n} ngày',
+    group:'Nhóm', all:'Tất cả', region:'Khu vực', tags:'Thẻ', price:'Giá', statusSettings:'Cài đặt tổng quan',
+    currentOnline:'Trực tuyến', regionOverview:'Khu vực', trafficOverview:'Lưu lượng', networkSpeed:'Tốc độ mạng', periodTraffic:'Tháng này',
+    proxyCores:'Lõi đang chạy', attention:'Cảnh báo', viewMode:'Hiển thị', viewGrid:'Thẻ', cardsPerRow:'Thẻ mỗi hàng', autoGrid:'Tự động', viewTable:'Bảng',
+    searchResults:'Tìm thấy {n} máy chủ', totalNodes:'{online}/{total} máy trực tuyến', os:'Hệ điều hành', ram:'RAM', coresN:'{n} lõi',
+    totalTraffic:'Tổng lưu lượng', upSpeed:'Tải lên', downSpeed:'Tải xuống', totalUp:'Tổng tải lên', totalDown:'Tổng tải xuống', serverList:'Máy chủ',
+    latency:'Độ trễ', loss:'Mất gói', pingHint:'Thời gian khứ hồi giữa bộ điều khiển và tác nhân', network:'Mạng',
+  },
   agent: {
     enroll: "Thêm Agent máy chủ",
     name: "Tên nút",

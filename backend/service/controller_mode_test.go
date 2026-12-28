@@ -71,6 +71,19 @@ func TestMonitorProfileRejectsControlAtServiceLayer(t *testing.T) {
 	if err := database.GetDB().First(&saved, node.Id).Error; err != nil || saved.Name != "unchanged" {
 		t.Fatalf("monitor update changed the node: node=%#v err=%v", saved, err)
 	}
+	before := AgentNodeMeta{BillingCycle: node.BillingCycle}
+	change := AgentNodeMeta{RenewalURL: "https://billing.example.org/invoice", Price: 9.50, Currency: "USD", BillingCycle: 30, MonthlyDueDay: 31, Group: "unrelated", TrafficLimit: 400}
+	billed, err := agents.UpdateBilling(node.Id, before, change)
+	if err != nil || billed.RenewalURL != change.RenewalURL || billed.NextDueAt <= 0 || billed.TrafficLimit != 0 || billed.Group != "" {
+		t.Fatalf("billing-only change %v", err)
+	}
+	if _, err = agents.UpdateBilling(node.Id, before, change); err == nil {
+		t.Fatal("stale edit accepted")
+	}
+	change.RenewalURL = "https://name:credential@example.org/"
+	if _, err = agents.UpdateBilling(node.Id, billed.AgentNodeMeta, change); err == nil {
+		t.Fatal("embedded credentials accepted")
+	}
 	if _, err := agents.DispatchCommand(1, agent.CmdPing, nil, "test"); err == nil || !strings.Contains(err.Error(), "does not allow") {
 		t.Fatalf("monitor profile allowed command dispatch: %v", err)
 	}
@@ -84,6 +97,7 @@ func TestMonitorProfileRejectsControlAtServiceLayer(t *testing.T) {
 		agent.RPCMethodInboundList, agent.RPCMethodInboundEdit, agent.RPCMethodInboundSave,
 		agent.RPCMethodInboundQuickAdd, agent.RPCMethodRelayGet, agent.RPCMethodRelayCreate,
 		agent.RPCMethodRelayDelete, agent.RPCMethodRelayExport, agent.RPCMethodPanelAccess,
+		agent.RPCMethodEdgeProbe, agent.RPCMethodHostTuning,
 	} {
 		if _, err := agents.DispatchRPC(1, method, map[string]interface{}{}, "test"); err == nil || !strings.Contains(err.Error(), "only allows read-only metrics") {
 			t.Fatalf("monitor profile allowed RPC %s: %v", method, err)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/internal/ipecho"
+
 	"github.com/sagernet/sing-box/adapter"
 	urltest "github.com/sagernet/sing-box/common/urltest"
 	C "github.com/sagernet/sing-box/constant"
@@ -65,7 +67,7 @@ func CheckWarp(ctx context.Context, tag string, link string) (result CheckWarpRe
 		return
 	}
 	if link == "" {
-		link = "https://www.cloudflare.com/cdn-cgi/trace"
+		link = ipecho.Default
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
@@ -159,9 +161,20 @@ func fetchWarpTrace(ctx context.Context, link string, detour N.Dialer) (map[stri
 	defer resp.Body.Close()
 	delay := uint16(time.Since(start) / time.Millisecond)
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, delay, fmt.Errorf("warp trace request returned status %d", resp.StatusCode)
+		return nil, delay, fmt.Errorf("IP check returned HTTP %d", resp.StatusCode)
 	}
 
+	if ipecho.IsJSON(linkURL) {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, ipecho.MaxBody+1))
+		if err != nil {
+			return nil, delay, err
+		}
+		ip, loc, err := ipecho.ParseJSON(linkURL, body)
+		if err != nil {
+			return nil, delay, err
+		}
+		return map[string]string{"ip": ip, "loc": loc}, delay, nil
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if err != nil {
 		return nil, delay, err

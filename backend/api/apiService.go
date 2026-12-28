@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,12 +51,22 @@ type ApiService struct {
 }
 
 func (a *ApiService) GetVersion(c *gin.Context) {
+	switch c.Query("view") {
+	case "branches":
+		names, err := a.UpdateService.Branches()
+		jsonObj(c, names, err)
+		return
+	case "status":
+		info, err := a.UpdateService.Current()
+		jsonObj(c, info, err)
+		return
+	}
 	info, err := a.UpdateService.CheckVersion()
 	jsonObj(c, info, err)
 }
 
 func (a *ApiService) UpdatePanel(c *gin.Context) {
-	status, err := a.UpdateService.StartUpdate()
+	status, err := a.UpdateService.StartUpdate(c.PostForm("check_id"))
 	jsonObj(c, status, err)
 }
 
@@ -110,6 +118,15 @@ type controllerModeRequest struct {
 func (a *ApiService) GetAgents(c *gin.Context) {
 	nodes, err := a.AgentService.List()
 	jsonObj(c, nodes, err)
+}
+
+func (a *ApiService) GetAgentTimeline(c *gin.Context) {
+	if err := a.SettingService.RequireControllerMode(); err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	timeline, err := a.AgentService.Timeline(time.Now())
+	jsonObj(c, timeline, err)
 }
 
 func (a *ApiService) GetPortTraffic(c *gin.Context) {
@@ -257,6 +274,28 @@ func (a *ApiService) GetAgentMetrics(c *gin.Context) {
 	jsonObj(c, points, err)
 }
 
+func (a *ApiService) UpdateAgentBilling(c *gin.Context) {
+	id, err := parseAgentNodeID(c)
+	if err != nil {
+		jsonObj(c, nil, err)
+		return
+	}
+	var edit struct {
+		Before  *service.AgentNodeMeta `json:"before"`
+		Billing *service.AgentNodeMeta `json:"billing"`
+	}
+	if err = c.ShouldBindJSON(&edit); err != nil || edit.Before == nil || edit.Billing == nil {
+		jsonObj(c, nil, common.NewError("missing original or updated billing fields"))
+		return
+	}
+	node, err := a.AgentService.UpdateBilling(id, *edit.Before, *edit.Billing)
+	if err == service.ErrBillingConflict {
+		c.JSON(http.StatusConflict, Msg{Msg: err.Error(), Obj: gin.H{"conflict": true}})
+		return
+	}
+	jsonObj(c, node, err)
+}
+
 func (a *ApiService) UpdateAgent(c *gin.Context) {
 	if err := a.SettingService.RequireControllerControl(); err != nil {
 		jsonObj(c, nil, err)
@@ -375,12 +414,17 @@ func (a *ApiService) QuickAddAgentInbounds(c *gin.Context) {
 	}
 	request.Actor = GetLoginUser(c)
 	request.PublicHost = managedNodePublicHost(node)
+	if request.Cloudflare != nil && !slices.Contains(node.Report.Panel.Capabilities, "inbounds.cloudflare.v1") {
+		jsonObj(c, nil, errors.New("upgrade the target panel to support Cloudflare origins"))
+		return
+	}
 	explicitCore := strings.TrimSpace(request.CoreType) != ""
 	if err := a.SettingService.ApplyNodeCore(&request); err != nil {
 		jsonObj(c, nil, err)
 		return
 	}
-	if !explicitCore && !agentNodeSupportsCore(node, request.CoreType) {
+	missing := request.CoreType == model.CoreTypeXray && slices.Contains(node.Report.Panel.Capabilities, "inbounds.xray.missing."+strings.ToLower(strings.TrimSpace(request.Protocol)))
+	if !explicitCore && (missing || !agentNodeSupportsCore(node, request.CoreType)) {
 		request.FallbackCore()
 	}
 	request.IncludeLinks = slices.Contains(node.Report.Panel.Capabilities, "inbounds.quick_add.links.v1")
@@ -1004,6 +1048,10 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 		if err != nil {
 			return nil, err
 		}
+		data["routing"], err = service.ReadRoutingInfo()
+		if err != nil {
+			return nil, err
+		}
 		data["config"] = json.RawMessage(config)
 		data["clients"] = clients
 		data["tls"] = tlsConfigs
@@ -1046,6 +1094,10 @@ func (a *ApiService) loadPartialData(c *gin.Context, objs []string, data gin.H) 
 				return err
 			}
 			data[obj] = outbounds
+			data["routing"], err = service.ReadRoutingInfo()
+			if err != nil {
+				return err
+			}
 		case "endpoints":
 			endpoints, err := a.EndpointService.GetAll()
 			if err != nil {
@@ -1070,6 +1122,12 @@ func (a *ApiService) loadPartialData(c *gin.Context, objs []string, data gin.H) 
 				return err
 			}
 			data[obj] = clients
+		case "xrayRoutes":
+			routing, err := service.ReadRoutingInfo()
+			if err != nil {
+				return err
+			}
+			data["routing"] = routing
 		case "config":
 			config, err := a.SettingService.GetConfig()
 			if err != nil {
@@ -1586,119 +1644,15 @@ func (a *ApiService) PinnedSha256(c *gin.Context) {
 	jsonObj(c, []string{sha256Base64}, nil)
 }
 
-type SysctlRequest struct {
-	CongestionAlgo string `json:"congestionAlgo"`
-	Qdisc          string `json:"qdisc"`
-}
-
 func (a *ApiService) SetSysctl(c *gin.Context) {
-	if runtime.GOOS != "linux" {
-		jsonMsg(c, "setSysctl", common.NewError("sysctl is only supported on Linux"))
-		return
-	}
-
 	algo := strings.TrimSpace(c.PostForm("congestionAlgo"))
 	qdisc := strings.TrimSpace(c.PostForm("qdisc"))
-
-	validAlgos := map[string]bool{"bbr": true, "bbr2": true, "bbr3": true, "bbr2plus": true, "bbrplus": true, "cubic": true}
-	if algo != "" && !validAlgos[algo] {
-		jsonMsg(c, "setSysctl", common.NewError("unsupported algo: ", algo))
+	if algo != "" && !sysctlListHas("cubic bbr bbr2 bbr3 bbrplus bbr2plus", algo) || qdisc != "" && !sysctlListHas("fq cake", qdisc) {
+		jsonObj(c, nil, common.NewError("unsupported TCP algorithm or default queue"))
 		return
 	}
-
-	validQdisc := map[string]bool{"fq": true, "cake": true, "": true}
-	if !validQdisc[qdisc] {
-		jsonMsg(c, "setSysctl", common.NewError("unsupported qdisc: ", qdisc, ", supported: fq, cake"))
-		return
-	}
-
-	var results []string
-	var failures []string
-	algoApplied := false
-	qdiscApplied := qdisc == ""
-
-	if algo != "" {
-		tryLoadKernelModule("tcp_" + algo)
-
-		available, out, err := readSysctl("net.ipv4.tcp_available_congestion_control")
-		if err != nil {
-			msg := "当前系统不支持通过 sysctl 设置 TCP 拥塞控制: " + commandMessage(out, err)
-			logger.Warning(msg)
-			failures = append(failures, msg)
-			results = append(results, "失败: "+msg)
-		} else if !sysctlListHas(available, algo) {
-			msg := "当前内核不支持 " + algo + "，可用算法: " + available
-			failures = append(failures, msg)
-			results = append(results, "失败: "+msg)
-		} else if out, err := writeSysctl("net.ipv4.tcp_congestion_control", algo); err != nil {
-			msg := "设置 TCP 拥塞控制失败: " + commandMessage(out, err)
-			logger.Warning(msg)
-			failures = append(failures, msg)
-			results = append(results, "失败: "+msg)
-		} else {
-			algoApplied = true
-			results = append(results, strings.TrimSpace(string(out)))
-		}
-	}
-
-	if qdisc != "" {
-		if qdisc == "cake" {
-			tryLoadKernelModule("sch_cake")
-		}
-		out, err := writeSysctl("net.core.default_qdisc", qdisc)
-		if err != nil {
-			msg := "设置队列调度失败: " + commandMessage(out, err)
-			logger.Warning(msg)
-			failures = append(failures, msg)
-			results = append(results, "失败: "+msg)
-		} else {
-			qdiscApplied = true
-			results = append(results, strings.TrimSpace(string(out)))
-		}
-	}
-
-	db := database.GetDB()
-	if algoApplied {
-		db.Exec("DELETE FROM settings WHERE key = ?", "congestionAlgo")
-		db.Exec("INSERT INTO settings (key, value) VALUES (?, ?)", "congestionAlgo", algo)
-	}
-	if qdiscApplied {
-		db.Exec("DELETE FROM settings WHERE key = ?", "qdisc")
-		if qdisc != "" {
-			db.Exec("INSERT INTO settings (key, value) VALUES (?, ?)", "qdisc", qdisc)
-		}
-	}
-
-	if len(failures) > 0 {
-		c.JSON(http.StatusOK, Msg{
-			Success: false,
-			Msg:     strings.Join(failures, "\n"),
-			Obj:     results,
-		})
-		return
-	}
-
-	jsonObj(c, results, nil)
-}
-
-func readSysctl(key string) (string, []byte, error) {
-	out, err := exec.Command("sysctl", "-n", key).CombinedOutput()
-	return strings.TrimSpace(string(out)), out, err
-}
-
-func writeSysctl(key string, value string) ([]byte, error) {
-	return exec.Command("sysctl", "-w", key+"="+value).CombinedOutput()
-}
-
-func commandMessage(out []byte, err error) string {
-	msg := strings.TrimSpace(string(out))
-	if msg != "" {
-		return msg
-	}
-	if err != nil {
-		return err.Error()
-	}
-	return "unknown error"
+	result, err := service.SetManualCongestion(algo, qdisc)
+	jsonObj(c, result, err)
 }
 
 func sysctlListHas(list string, value string) bool {
@@ -1708,14 +1662,4 @@ func sysctlListHas(list string, value string) bool {
 		}
 	}
 	return false
-}
-
-func tryLoadKernelModule(module string) {
-	module = strings.TrimSpace(module)
-	if module == "" {
-		return
-	}
-	if err := exec.Command("modprobe", module).Run(); err != nil {
-		logger.Debug("modprobe ", module, " skipped: ", err)
-	}
 }

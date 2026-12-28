@@ -3,10 +3,10 @@
 :root {
   --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif;
   --ui-radius-card: 14px;
-  --ui-radius-control: 10px;
-  --ui-duration: 220ms;
+  --ui-radius-control: 9px;
+  --ui-duration: 155ms;
   --ui-ease: cubic-bezier(.2, .7, .2, 1);
-  --ui-gutter: clamp(14px, 2.6vw, 38px);
+  --ui-gutter: clamp(14px, 2.1vw, 32px);
   --ui-inset: clamp(16px, 1.55vw, 22px);
   --ui-stat-size: clamp(1.45rem, 1.1rem + .9vw, 2rem);
   --ui-stat-label: .75rem;
@@ -21,7 +21,7 @@
   --ui-accent: rgb(var(--v-theme-primary));
   --ui-control: rgb(var(--v-theme-control-fill, var(--v-theme-surface)));
   --ui-separator: rgba(var(--v-theme-on-surface), .12);
-  --ui-shadow: 0 1px 3px rgb(0 0 0 / .035);
+  --ui-shadow: 0 2px 4px rgb(18 39 82 / .026);
   --ui-segment-fill: var(--ui-surface);
   --ui-segment-shadow: 0 1px 3px rgb(0 0 0 / .10);
   --ui-link: var(--ui-accent);
@@ -30,15 +30,20 @@
   --ui-chrome: var(--ui-surface);
   --ui-blur: none;
 }
+/* The mobile drawer is an overlay. Clear the desktop rail immediately on rotation. */
+@media (max-width: 959px) {
+  .app-root .v-main.app-main { padding-inline:0 !important; transition-property:none !important; }
+}
 :root[data-panel-appearance="light"] {
-  --ui-link: color-mix(in srgb, var(--ui-accent) 78%, black);
-  --ui-separator: rgba(0, 0, 0, .06);
+  --ui-link: color-mix(in srgb, var(--ui-accent) 91%, black);
+  --ui-separator: #e1e6ef;
 }
 :root[data-panel-appearance="dark"] {
-  --ui-link: color-mix(in srgb, var(--ui-accent) 72%, white);
+  --ui-link: color-mix(in srgb, var(--ui-accent) 60%, white);
+  --ui-action: color-mix(in srgb, var(--ui-accent) 83%, black);
   --ui-separator: rgba(255, 255, 255, .08);
   --ui-shadow: none;
-  --ui-segment-fill: #48484a;
+  --ui-segment-fill: #34425a;
   --ui-segment-shadow: none;
 }
 :root[data-custom-accent] {
@@ -205,3 +210,15 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
     }
   }
 }
+
+.setup-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
+.app-root .setup-actions>a,.app-root .setup-actions>button{display:flex;align-items:center;gap:14px;text-align:start;color:var(--ui-label);border-radius:var(--ui-radius-card);background:var(--ui-surface);padding:18px;border:1px solid var(--ui-separator);transition:border-color var(--ui-duration);box-shadow:var(--ui-shadow)}
+.setup-actions>a:hover,.setup-actions>button:hover{border-color:var(--ui-link);text-decoration:none!important}
+.setup-actions span{display:grid;flex:1;gap:5px;font-size:.8rem;color:var(--ui-secondary);line-height:1.6}
+.setup-actions strong{font-weight:620;font-size:.96rem;color:var(--ui-label)}
+.setup-actions .v-icon:first-child{font-size:22px;color:var(--ui-link);width:42px;height:42px;border-radius:12px;background:var(--ui-control)}
+.setup-actions .v-icon:first-child svg{max-width:24px;max-height:24px}
+.setup-actions .v-icon:last-child{color:var(--ui-secondary)}
+.setup-actions>:focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
+.setup-actions>button:disabled{cursor:default;opacity:.58}
+@media(max-width:620px){.setup-actions{gap:9px}.app-root .setup-actions>a,.app-root .setup-actions>button{padding:14px;gap:12px}}

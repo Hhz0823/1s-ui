@@ -1,5 +1,7 @@
 # 1S-UI for OpenWrt
 
+For a local release, keep `install-openwrt.sh`, `VERSION`, `SHA256SUMS`, the matching router archive and `s-ui-frontend.tar.gz` together. Run `sh install-openwrt.sh --bundle . --check` on the router, then `sh install-openwrt.sh --bundle .`. Add `--no-web` to both commands to omit the web UI. Local bundles skip automatic kernel module downloads.
+
 The OpenWrt build is 1S-UI for routers and other low-memory devices. It
 runs as one process: the panel, sing-box, the controller agent and the web UI
 together use about 50 MB of memory, and Go's heap is capped at a quarter of

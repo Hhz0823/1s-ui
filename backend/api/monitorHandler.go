@@ -27,6 +27,8 @@ func registerMonitorRoutes(g *gin.RouterGroup) {
 		}
 		c.Next()
 	})
+	group.POST("/tuning", (&ApiService{}).MonitorTuning)
+	group.GET("/timeline", (&ApiService{}).GetAgentTimeline)
 	group.GET("/servers", func(c *gin.Context) {
 		result, err := monitor.Overview()
 		jsonObj(c, result, err)

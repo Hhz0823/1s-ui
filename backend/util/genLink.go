@@ -47,11 +47,17 @@ func joinRemark(clientRemark, inboundRemark string) string {
 	return inboundRemark
 }
 
-func firstUserConfig(userConfig map[string]map[string]interface{}, keys ...string) map[string]interface{} {
-	for _, key := range keys {
-		if cfg, ok := userConfig[key]; ok && cfg != nil {
-			return cfg
+// AccountKeys preserves the credential preferred by each existing server.
+// A mixed listener uses one credential for both HTTP and SOCKS.
+func AccountKeys(protocol, coreType string) []string {
+	switch protocol {
+	case "mixed":
+		if coreType == model.CoreTypeXray {
+			return []string{"socks", "mixed", "http"}
 		}
+		return []string{"mixed", "socks", "http"}
+	case "http", "socks":
+		return []string{protocol, "mixed"}
 	}
 	return nil
 }
@@ -111,17 +117,26 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 		}
 	}
 
+	if keys := AccountKeys(i.Type, i.RuntimeCore()); len(keys) > 0 {
+		for _, key := range keys {
+			cfg := userConfig[key]
+			if cfg == nil {
+				continue
+			}
+			switch i.Type {
+			case "socks":
+				return socksLink(cfg, Addrs)
+			case "http":
+				return httpLink(cfg, Addrs)
+			default:
+				return append(socksLink(cfg, Addrs), httpLink(cfg, Addrs)...)
+			}
+		}
+		return nil
+	}
+
 	if i.RuntimeCore() == model.CoreTypeXray {
 		switch i.Type {
-		case "socks":
-			return socksLink(firstUserConfig(userConfig, "socks", "mixed"), Addrs)
-		case "http":
-			return httpLink(firstUserConfig(userConfig, "http", "mixed"), Addrs)
-		case "mixed":
-			return append(
-				socksLink(firstUserConfig(userConfig, "socks", "mixed"), Addrs),
-				httpLink(firstUserConfig(userConfig, "http", "mixed"), Addrs)...,
-			)
 		case "shadowsocks":
 			return shadowsocksLink(userConfig, *inbound, Addrs)
 		case "vless":
@@ -139,15 +154,6 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 	}
 
 	switch i.Type {
-	case "socks":
-		return socksLink(userConfig["socks"], Addrs)
-	case "http":
-		return httpLink(userConfig["http"], Addrs)
-	case "mixed":
-		return append(
-			socksLink(userConfig["socks"], Addrs),
-			httpLink(userConfig["http"], Addrs)...,
-		)
 	case "shadowsocks":
 		return shadowsocksLink(userConfig, *inbound, Addrs)
 	case "naive":
@@ -1054,6 +1060,7 @@ func vmessLink(
 func populateVmessTlsParams(obj map[string]interface{}, tlsConfig interface{}) {
 	if tlsMap, ok := tlsConfig.(map[string]interface{}); ok && tlsEnabled(tlsMap) {
 		obj["tls"] = "tls"
+		obj["scy"] = vmessTLSCipher
 		var tlsParams []LinkParam
 		getTlsParams(&tlsParams, tlsMap, "allowInsecure")
 		populateVmessTLSObject(obj, tlsParams)
@@ -1065,6 +1072,7 @@ func populateVmessTlsParams(obj map[string]interface{}, tlsConfig interface{}) {
 func populateXrayVmessTlsParams(obj map[string]interface{}, tlsConfig interface{}) {
 	if tlsMap, ok := tlsConfig.(map[string]interface{}); ok && tlsEnabled(tlsMap) {
 		obj["tls"] = "tls"
+		obj["scy"] = vmessTLSCipher
 		var tlsParams []LinkParam
 		getXrayTlsParams(&tlsParams, tlsMap, "allowInsecure")
 		populateVmessTLSObject(obj, tlsParams)

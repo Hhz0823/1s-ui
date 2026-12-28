@@ -125,9 +125,14 @@ func (a *APP) Start() error {
 	if err := a.configService.RestoreRelayIPv6(); err != nil {
 		logger.Warning("restore relay IPv6 addresses failed: ", err)
 	}
+	if e := a.configService.RestoreTsubasa(); e != nil {
+		logger.Warning("Tsubasa: ", e)
+	}
 	err = a.configService.StartCore()
 	if err != nil {
 		logger.Error(err)
+	} else if err = service.RestoreLinks(); err != nil {
+		logger.Warning("1S-Link: ", err)
 	}
 
 	return nil
@@ -137,6 +142,8 @@ func (a *APP) Stop() {
 	if a.stopNetwork != nil {
 		a.stopNetwork()
 	}
+	service.StopTsubasa()
+	service.StopLinks()
 	service.StopDomainDNS()
 	service.StopEmbeddedAgent()
 	a.cronJob.Stop()

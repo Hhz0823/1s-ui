@@ -26,7 +26,7 @@ func setupQuickAddTest(t *testing.T) *LocalControlService {
 	}
 	oldCore, oldXray := corePtr, xrayPtr
 	corePtr = core.NewCore()
-	xrayPtr = core.NewXrayRuntime()
+	xrayPtr = core.NewXrayRuntime(corePtr)
 	t.Cleanup(func() { corePtr, xrayPtr = oldCore, oldXray })
 	return &LocalControlService{}
 }

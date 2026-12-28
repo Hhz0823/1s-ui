@@ -290,6 +290,15 @@
     sortPeak: "По пиковой скорости",
     sortRecent: "По последней активности",
   },
+  monitor: {
+    days:'{n} д', hours:'{n} ч', minutes:'{n} мин', free:'Бесплатно', expired:'Срок истёк', longTerm:'Бессрочно', expiresIn:'Осталось {n} дн.',
+    group:'Группа', all:'Все', region:'Регион', tags:'Метки', price:'Цена', statusSettings:'Параметры сводки',
+    currentOnline:'В сети', regionOverview:'Регионы', trafficOverview:'Трафик', networkSpeed:'Скорость сети', periodTraffic:'За месяц',
+    proxyCores:'Ядра запущены', attention:'Проблемы', viewMode:'Вид', viewGrid:'Карточки', cardsPerRow:'Карточек в ряду', autoGrid:'Авто', viewTable:'Таблица',
+    searchResults:'Найдено серверов: {n}', totalNodes:'Всего: {total}, в сети: {online}', os:'ОС', ram:'ОЗУ', coresN:'Ядер: {n}',
+    totalTraffic:'Весь трафик', upSpeed:'Отдача', downSpeed:'Приём', totalUp:'Отправлено', totalDown:'Получено', serverList:'Серверы',
+    latency:'Задержка', loss:'Потери', pingHint:'Время отклика агента для контроллера', network:'Сеть',
+  },
   agent: {
     enroll: "Добавить серверный агент",
     name: "Имя узла",

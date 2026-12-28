@@ -46,6 +46,10 @@ const (
 	CapabilityTopology         = "relay.topology.v1"
 	RPCMethodRelayTopology     = "relay.topology"
 	CapabilityNetworkGuard     = "network.guard.v1"
+	CapabilityEdgeProbe        = "network.edge.v1"
+	RPCMethodEdgeProbe         = "network.edge"
+	CapabilityHostTuning       = "network.tuning.v1"
+	RPCMethodHostTuning        = "network.tuning"
 	RPCMethodNetworkGuard      = "network.guard"
 	RPCMethodProxyInventory    = "network.proxy_inventory"
 	CapabilityRelayV1          = "relay.v1"
@@ -66,6 +70,7 @@ const (
 	CapabilityProxyProbeV1 = "probe.proxy.v1"
 	// probe.proxies also checks nodes from share links (type "node").
 	CapabilityProxyProbeNodeV1 = "probe.node.v1"
+	CapabilityIPCheckV1        = "probe.ip.v1"
 	// nodes.link: a share link of one inbound, for node monitors.
 	CapabilityNodeLinkV1 = "nodes.link.v1"
 	// Speed test sessions for the monitor app (speedtest.start).
@@ -128,6 +133,16 @@ type CommandResult struct {
 	Error   string `json:"error,omitempty"`
 	Code    int    `json:"code,omitempty"`
 	Elapsed int64  `json:"elapsed_ms"`
+}
+
+// Network management is gated on both peers, including when the controller
+// runs behind a local TLS terminator.
+func NetworkRPCRequiresWSS(method string) bool {
+	switch method {
+	case RPCMethodNetworkGuard, RPCMethodProxyInventory, RPCMethodEdgeProbe, RPCMethodHostTuning:
+		return true
+	}
+	return false
 }
 
 type RPCRequest struct {

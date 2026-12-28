@@ -1,10 +1,10 @@
 <template>
   <div class="server-location">
     <span v-if="place" class="place" :title="place">
-      <RegionFlag v-if="!hideFlag" :region="node.region" decorative />
+      <RegionFlag v-if="!hideFlag" :region="regionCode(node)" decorative />
       <span>{{ place }}</span>
     </span>
-    <bdi dir="ltr">{{ monitorAddresses(node)[0] }}</bdi>
+    <bdi v-if="!hideAddress" dir="ltr">{{ monitorAddresses(node)[0] }}</bdi>
   </div>
 </template>
 
@@ -13,21 +13,21 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import RegionFlag from '@/components/RegionFlag.vue'
 import type { AgentNode } from '@/types/agents'
-import { monitorAddresses, regionName } from '@/utils/monitor'
+import { monitorAddresses, regionName, regionCode } from '@/utils/monitor'
 
-const props = defineProps<{ node: AgentNode, hideFlag?: boolean }>()
+const props = defineProps<{ node: AgentNode, hideFlag?: boolean, hideAddress?:boolean }>()
 const { locale } = useI18n()
 const place = computed(() => {
-  const country = regionName(props.node.region, locale.value)
+  const country = regionName(regionCode(props.node), locale.value)
   const group = props.node.group?.trim()
   return country && group && country !== group ? country + ' · ' + group : country || group
 })
 </script>
 
 <style scoped>
-.server-location, .place { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.server-location, .place { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .server-location { flex-wrap: wrap; justify-content: space-between; font-size: .8rem; color: rgba(var(--v-theme-on-surface), .76); }
 .place :deep(.region-flag) { flex-shrink: 0; }
 .place span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.server-location bdi { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.server-location bdi { font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
 </style>

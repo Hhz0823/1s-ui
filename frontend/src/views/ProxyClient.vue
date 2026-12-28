@@ -1,6 +1,6 @@
 <template>
   <section class="proxy-client">
-    <header class="page-heading pc-header">
+    <header v-if="!desktop" class="page-heading pc-header">
       <div>
         <h1>{{ $t('proxyClient.title') }}</h1>
         <p>{{ $t('proxyClient.hint') }}</p>
@@ -8,7 +8,7 @@
       <div class="pc-actions">
         <v-select v-model="server" :items="deviceOptions" item-title="title" item-value="value" item-props="props"
           :label="$t('proxyClient.device')" density="compact" hide-details class="pc-device" @update:model-value="switchDevice" />
-        <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load()" />
+        <v-btn icon="mdi-refresh" :aria-label="$t('actions.update')" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load()" />
       </div>
     </header>
 
@@ -38,7 +38,7 @@
           </v-btn-toggle>
         </div>
         <div class="pc-status__exit">
-          <div class="pc-label">{{ $t('proxyClient.exit') }}</div>
+          <IpCheckTarget v-model="ipTarget" compact :disabled="!!busy" @update:model-value="exit=null" class="pc-target"/>
           <div class="pc-exit">
             <span v-if="exit" :class="exit.ok ? '' : 'text-error'" dir="auto">
               <RegionFlag v-if="exit.ok" :region="exit.country" /> {{ exit.ok ? `${exit.ip} · ${exit.delay_ms} ms` : exit.error }}
@@ -50,6 +50,7 @@
       </div>
       <v-alert v-if="state.settings.enabled && state.problem" type="warning" variant="tonal" density="compact">{{ problemText(state.problem) }}</v-alert>
 
+      <slot name="proxy-tools"/>
       <v-tabs v-model="tab" color="primary" density="compact">
         <v-tab value="nodes">{{ $t('proxyClient.tabs.nodes') }} ({{ state.nodes.length }})</v-tab>
         <v-tab value="subscriptions">{{ $t('proxyClient.tabs.subscriptions') }} ({{ state.subscriptions.length }})</v-tab>
@@ -58,19 +59,31 @@
 
       <v-window v-model="tab">
         <v-window-item value="nodes">
-          <div class="pc-toolbar">
+          <div v-if="state.nodes.length" class="pc-toolbar">
             <v-select v-model="nodeFilter" :items="filterOptions" item-title="title" item-value="value" density="compact" hide-details class="pc-filter" />
             <v-text-field v-model="search" :placeholder="$t('proxyClient.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="pc-search" />
             <v-spacer />
             <v-btn variant="tonal" prepend-icon="mdi-auto-fix" :color="state.settings.auto ? 'primary' : undefined" :disabled="!!busy" @click="select(0)">
               {{ $t('proxyClient.auto') }}
             </v-btn>
-            <v-btn variant="tonal" prepend-icon="mdi-timer-outline" :loading="busy === 'test'" :disabled="!!busy || !visibleNodes.length" @click="testNodes(visibleNodes.map(node => node.id))">
+            <v-btn variant="tonal" prepend-icon="mdi-timer-outline" :loading="busy === 'test'" :disabled="!!busy || !visibleNodes.some(canTest)" @click="testNodes(visibleNodes.filter(canTest).map(node => node.id))">
               {{ $t('proxyClient.testAll') }}
             </v-btn>
             <v-btn color="primary" prepend-icon="mdi-plus" :disabled="!!busy" @click="nodeDialog.visible = true">{{ $t('proxyClient.addNodes') }}</v-btn>
           </div>
-          <v-alert v-if="!state.nodes.length" type="info" variant="tonal" density="compact">{{ $t('proxyClient.noNodes') }}</v-alert>
+          <v-alert v-if="state.nodes.some(n=>n.protocol==='tsubasa')" :type="state.platform.yamabiko?'info':'warning'" variant="tonal" density="compact" class="mb-3">
+            {{ $t(state.platform.yamabiko?'fleet.tsubasaReady':'fleet.tsubasaMissing') }}
+            <a v-if="!state.platform.yamabiko" href="https://github.com/AFK-in-RL/yamabiko/releases" target="_blank" rel="noopener noreferrer">Yamabiko ↗</a>
+          </v-alert>
+          <div v-if="!state.nodes.length" class="setup-actions my-4">
+            <button type="button" :disabled="!!busy" @click="nodeDialog.visible=true">
+              <v-icon icon="mdi-link-variant"/><span><strong>{{ $t('proxyClient.addNodes') }}</strong>sing-box · Xray · Tsubasa</span><v-icon icon="mdi-plus" size="18"/>
+            </button>
+            <button type="button" :disabled="!!busy" @click="openSubscription()">
+              <v-icon icon="mdi-rss"/><span><strong>{{ $t('proxyClient.addSubscription') }}</strong>{{ $t('fleet.deploy.subscription') }}</span><v-icon icon="mdi-plus" size="18"/>
+            </button>
+          </div>
+          <v-btn v-else-if="!visibleNodes.length" variant="text" @click="nodeFilter=-1;search=''">{{ $t('panelUX.noMatch') }} · {{ $t('panelUX.clear') }}</v-btn>
           <div class="pc-nodes">
             <div v-for="node in visibleNodes" :key="node.id" class="pc-node" :class="{ 'pc-node--active': activeId === node.id }">
               <v-icon :icon="activeId === node.id ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank'" :color="activeId === node.id ? 'primary' : undefined" size="small" />
@@ -88,8 +101,8 @@
                 <strong v-else-if="node.tested_at" class="text-error">{{ /timed out|timeout/i.test(node.test_error) ? $t('proxyClient.timeout') : $t('proxyClient.failed') }}</strong>
               </div>
               <div class="pc-node__actions">
-                <v-btn v-if="typeof node.overrides==='string'" size="small" variant="text" icon="mdi-tune-variant" :title="$t('nodeOptions.forNode',{tag:node.name})" :aria-label="$t('nodeOptions.forNode',{tag:node.name})" :disabled="!!busy" @click="editNode(node)" />
-                <v-btn size="small" variant="text" icon="mdi-timer-outline" :title="$t('proxyClient.test')" :disabled="!!busy" @click="testNodes([node.id])" />
+                <v-btn v-if="typeof node.overrides==='string' && !externalNode(node)" size="small" variant="text" icon="mdi-tune-variant" :title="$t('nodeOptions.forNode',{tag:node.name})" :aria-label="$t('nodeOptions.forNode',{tag:node.name})" :disabled="!!busy" @click="editNode(node)" />
+                <v-btn size="small" variant="text" icon="mdi-timer-outline" :title="canTest(node)?$t('proxyClient.test'):$t('fleet.nativeTest')" :disabled="!!busy || !canTest(node)" @click="testNodes([node.id])" />
                 <v-btn size="small" :variant="activeId === node.id ? 'flat' : 'tonal'" color="primary" :disabled="!!busy || (!state.settings.auto && state.settings.node_id === node.id)" @click="select(node.id)">
                   {{ $t('proxyClient.use') }}
                 </v-btn>
@@ -134,6 +147,7 @@
           <div v-if="form" class="pc-settings">
             <section>
               <h3>{{ $t('proxyClient.access') }}</h3>
+              <template v-if="!desktop">
               <v-switch v-model="form.tun" color="primary" hide-details :label="$t('proxyClient.tun')" />
               <div class="pc-help">{{ $t('proxyClient.tunHint') }}</div>
               <v-alert v-if="form.tun && tunProblem" type="warning" variant="tonal" density="compact" class="mt-2">{{ tunProblem }}</v-alert>
@@ -142,9 +156,11 @@
                 <div class="pc-help">{{ $t('proxyClient.dnsHijackHint') }}</div>
               </template>
               <v-switch v-model="form.mixed" color="primary" hide-details :label="$t('proxyClient.mixed')" class="mt-2" />
+              </template>
+              <p v-else class="pc-help">{{ t('fleet.mixed') }}</p>
               <v-row v-if="form.mixed" dense class="mt-1">
                 <v-col cols="12" sm="5">
-                  <v-select v-model="form.mixed_listen" :items="listenOptions" item-title="title" item-value="value" :label="$t('proxyClient.mixedListen')" density="compact" />
+                  <v-select v-model="form.mixed_listen" :disabled="!!desktop" :items="listenOptions" item-title="title" item-value="value" :label="$t('proxyClient.mixedListen')" density="compact" />
                 </v-col>
                 <v-col cols="12" sm="3">
                   <v-text-field v-model.number="form.mixed_port" type="number" :label="$t('proxyClient.port')" density="compact" dir="ltr" />
@@ -174,7 +190,7 @@
                   <v-text-field v-model.number="form.auto_tolerance" type="number" suffix="ms" :label="$t('proxyClient.autoTolerance')" density="compact" />
                 </v-col>
                 <v-col cols="12">
-                  <v-text-field v-model="form.test_url" :label="$t('proxyClient.testUrl')" density="compact" dir="ltr" />
+                  <IpCheckTarget v-model="form.test_url" placeholder="https://www.gstatic.com/generate_204" :label="$t('proxyClient.testUrl')" custom compact/>
                 </v-col>
               </v-row>
             </section>
@@ -245,7 +261,8 @@
       <v-card>
         <v-card-title>{{ $t('proxyClient.addNodes') }}</v-card-title>
         <v-card-text>
-          <v-textarea v-model="nodeDialog.links" :label="$t('proxyClient.links')" :hint="$t('proxyClient.linksHint')" persistent-hint rows="6" dir="ltr" />
+          <v-alert v-if="errorMessage" class="mb-3" type="error" density="compact" variant="tonal">{{errorMessage}}</v-alert>
+          <v-textarea v-model="nodeDialog.links" spellcheck="false" autocomplete="off" :label="$t('proxyClient.links')" :hint="desktop?$t('fleet.nativeHint'):$t('proxyClient.linksHint')" persistent-hint rows="6" dir="ltr" />
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -283,6 +300,7 @@
 </template>
 
 <script lang="ts" setup>
+import IpCheckTarget from '@/components/IpCheckTarget.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import ProtocolFields from '@/components/ProtocolFields.vue'
@@ -308,13 +326,15 @@ type Subscription = {
 }
 type State = {
   settings: Settings
-  platform: { os: string, openwrt: boolean, root: boolean, tun_device: boolean, nftables: boolean, dnsmasq: boolean }
+  platform: { yamabiko?: boolean, os: string, openwrt: boolean, root: boolean, tun_device: boolean, nftables: boolean, dnsmasq: boolean }
   running: boolean, applied: boolean, problem?: string, current?: string, current_id?: number
   subscriptions: Subscription[], nodes: Node[], rule_sets: { tag: string, ready: boolean, size: number, updated_at: number }[]
   dns_hijacked: boolean, testing: boolean
 }
 type Exit = { ok: boolean, delay_ms: number, ip?: string, country?: string, error?: string }
 
+const props=defineProps<{desktop?:(action:string,raw:string)=>Promise<any>,ask?:(message:string)=>Promise<boolean>}>()
+const emit=defineEmits<{status:[active:boolean,port:number,auth:boolean,current:string]}>()
 const t = (key: string, values?: Record<string, unknown>) => i18n.global.t(key, values ?? {})
 const route = useRoute()
 
@@ -328,6 +348,7 @@ const refreshing = ref(false)
 const busy = ref('')
 const errorMessage = ref('')
 const exit = ref<Exit | null>(null)
+const ipTarget=ref('')
 const tab = ref('nodes')
 const nodeFilter = ref(-1)
 const search = ref('')
@@ -415,9 +436,9 @@ const problemText = (problem: string) => {
 
 const protocolNames: Record<string, string> = {
   vless: 'VLESS', vmess: 'VMess', trojan: 'Trojan', shadowsocks: 'SS', hysteria: 'Hysteria', hysteria2: 'Hysteria2',
-  tuic: 'TUIC', anytls: 'AnyTLS', naive: 'Naive', socks: 'SOCKS5', http: 'HTTP', shadowtls: 'ShadowTLS',
+  tsubasa: 'Tsubasa', tuic: 'TUIC', anytls: 'AnyTLS', naive: 'Naive', socks: 'SOCKS5', http: 'HTTP', shadowtls: 'ShadowTLS',
 }
-const protocolName = (type: string) => protocolNames[type] || type.toUpperCase()
+const protocolName = (type: string):string => type.startsWith('xray-')?'Xray · '+protocolName(type.slice(5)):protocolNames[type] || type.toUpperCase()
 const delayColor = (delay: number) => delay < 300 ? 'text-success' : delay < 800 ? 'text-warning' : 'text-error'
 const flag = (country?: string) => country && /^[A-Z]{2}$/.test(country)
   ? String.fromCodePoint(...[...country].map(c => 0x1F1E6 + c.charCodeAt(0) - 65))
@@ -452,6 +473,8 @@ const applyState = (next: State | null, resetSettings = false) => {
   if (!next) return
   const first = !state.value
   state.value = next
+  const cfg=next.settings
+  emit('status',next.applied && cfg.enabled,cfg.mixed_port,!!(cfg.mixed_username||cfg.mixed_password),next.nodes.find(n=>n.id===(next.current_id||cfg.node_id))?.name||'')
   if (first || resetSettings || !form.value) resetForm()
 }
 
@@ -459,10 +482,10 @@ const load = async (resetSettings = false) => {
   if (refreshing.value) return
   refreshing.value = true
   try {
-    applyState(await fetchBackendObject<State>(endpoint.value), resetSettings)
+    applyState(props.desktop?await props.desktop('state','{}'):await fetchBackendObject<State>(endpoint.value), resetSettings)
     errorMessage.value = ''
   } catch (error: any) {
-    errorMessage.value = error?.message || t('failed')
+    errorMessage.value = error?.message || (typeof error==='string'?error:t('failed'))
   } finally {
     loading.value = false
     refreshing.value = false
@@ -490,26 +513,29 @@ const switchDevice = () => {
 const call = async (name: string, action: string, data?: unknown, resetSettings = false) => {
   busy.value = name
   try {
-    const result = await fetchBackendObject<any>(endpoint.value, { method: 'POST', body: JSON.stringify({ action, data }) })
+    const result = props.desktop?await props.desktop(action,JSON.stringify(data??{})):await fetchBackendObject<any>(endpoint.value, { method: 'POST', body: JSON.stringify({ action, data }) })
     if (result && result.settings) applyState(result as State, resetSettings)
     errorMessage.value = ''
     return result
   } catch (error: any) {
-    errorMessage.value = error?.message || t('failed')
+    errorMessage.value = error?.message || (typeof error==='string'?error:t('failed'))
     return null
   } finally {
     busy.value = ''
   }
 }
 
+defineExpose({load})
 const setEnabled = (enabled: boolean) => call('mode', 'mode', { enabled })
 const setMode = (mode: string) => call('mode', 'mode', { mode })
 const select = (nodeId: number) => call('select', 'select', { node_id: nodeId })
+const externalNode = (node:Node) => node.protocol.startsWith('xray-') || node.protocol==='tsubasa'
+const canTest = (node:Node) => !externalNode(node) || (state.value?.applied && activeId.value===node.id)
 const testNodes = (ids: number[]) => call('test', 'test', { ids })
 const updateSubscription = (id: number) => call('update', 'subscription.update', { id })
 const updateRules = () => call('rules', 'rules.update')
 const checkExit = async () => {
-  const result = await call('exit', 'exit')
+  const result = await call('exit', 'exit', {target:ipTarget.value})
   if (result) exit.value = result as Exit
 }
 
@@ -521,8 +547,9 @@ const addNodes = async () => {
   }
 }
 
+const ask = (message:string) => props.ask ? props.ask(message) : confirm(message)
 const deleteNode = async (node: Node) => {
-  if (!confirm(t('proxyClient.deleteNodeConfirm', { name: node.name }))) return
+  if (!await ask(t('proxyClient.deleteNodeConfirm', { name: node.name }))) return
   await call('nodes', 'nodes.delete', { ids: [node.id] })
 }
 
@@ -539,7 +566,7 @@ const saveSubscription = async () => {
 }
 
 const deleteSubscription = async (item: Subscription) => {
-  if (!confirm(t('proxyClient.deleteSubscriptionConfirm', { name: item.name }))) return
+  if (!await ask(t('proxyClient.deleteSubscriptionConfirm', { name: item.name }))) return
   await call('update', 'subscription.delete', { id: item.id })
 }
 
@@ -561,7 +588,7 @@ const saveSettings = async () => {
 }
 
 onMounted(() => {
-  void loadDevices()
+  if(!props.desktop)void loadDevices()
   void load(true)
   timer = window.setInterval(() => { if (!document.hidden && !busy.value) void load() }, 10000)
 })
@@ -571,7 +598,11 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 <style scoped>
 .proxy-client { display: grid; gap: 14px; }
 .pc-header { align-items:flex-start; }
-.pc-header p { max-width: 780px; }
+.pc-header p { max-width: 700px; }
+.proxy-client{grid-template-columns:minmax(0,1fr)}
+.proxy-client .pc-status{border:1px solid var(--ui-separator);border-radius:var(--ui-radius-card);box-shadow:var(--ui-shadow);gap:20px;padding:18px 20px}
+.pc-status__mode{padding-inline:clamp(14px,1.6vw,28px);border-inline:1px solid var(--ui-separator)}
+@media(max-width:1120px){.proxy-client .pc-status{grid-template-columns:minmax(0,1fr)}.pc-status__mode{padding:12px 0;border-inline:0;border-block:1px solid var(--ui-separator)}}
 .pc-actions { display: flex; align-items: center; gap: 10px; }
 .pc-device { min-width: 240px; }
 .pc-status { display: grid; grid-template-columns: minmax(200px, 1fr) auto minmax(220px, 1fr); gap: 16px; align-items: center; padding: 14px 16px;
@@ -580,6 +611,7 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 .pc-status__switch :deep(.v-switch) { flex: none; }
 .pc-sub { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: rgba(var(--v-theme-on-surface), .66); overflow-wrap: anywhere; }
 .pc-label { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .6); margin-bottom: 4px; }
+.pc-target {width:228px;max-width:100%;margin-bottom:8px}
 .pc-exit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .88rem; }
 .pc-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: rgba(var(--v-theme-on-surface), .3); }
 .pc-dot--on { background: rgb(var(--v-theme-success)); }

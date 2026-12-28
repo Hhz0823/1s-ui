@@ -79,6 +79,7 @@ const reserved = computed(() => new Set([
 const docs = computed(() => {
   if (props.officialHy) return 'https://v2.hysteria.network/docs/advanced/Full-Server-Config/'
   if (props.xray) return 'https://xtls.github.io/en/config/inbound.html'
+  if (props.mode==='outbound' && props.protocol==='xray')return 'https://xtls.github.io/en/config/outbound.html'
   const section = props.mode === 'quick' ? 'inbound' : props.mode
   const protocol = props.protocol === 'warp' ? 'wireguard' : props.protocol
   return `https://sing-box.sagernet.org/configuration/${section}/${protocol}/`
@@ -177,6 +178,8 @@ function insertExample() {
     example = { streamSettings: { sockopt: { tcpKeepAliveIdle: 45 } } }
   } else if (props.mode === 'endpoint') {
     example = { udp_timeout: '5m' }
+  } else if (props.mode==='outbound' && props.protocol==='xray') {
+    example={network:'tcp'}
   } else if (props.mode === 'outbound') {
     example = ['selector', 'urltest'].includes(props.protocol)
       ? { interrupt_exist_connections: false } : { connect_timeout: '10s' }

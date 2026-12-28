@@ -1,75 +1,124 @@
 <template>
-  <section v-if="counts.length || transfers.length" class="fleet-summary" :aria-label="t('ops.fleet')">
-    <div class="metrics">
-      <h2 v-if="orbit && visible.online !== false" class="fleet-title" aria-live="polite" aria-atomic="true">
-        {{ t(online.length === nodes.length ? 'ops.allOnline' : 'ops.fleetStatus', { online:online.length, offline:nodes.length-online.length }) }}
-      </h2>
-      <div v-if="counts.length" class="counts">
+  <section class="fleet-summary" :aria-label="t('ops.fleet')" v-if="counts.length || transfers.length || visible.speed !== false">
+    <div class="atlas" :class="{'no-map':visible.regions === false,wall}">
+      <div class="counts" v-if="counts.length">
         <div v-for="stat in counts" :key="stat.key" :data-stat="stat.key">
           <button v-if="stat.key === 'alerts'" class="alert-filter" :aria-pressed="attention" type="button"
-            :aria-label="t(stat.title) + ' · ' + stat.value" @click="$emit('attention')" />
-          <template v-if="orbit && stat.key === 'online'">{{ t('ops.fleetSize', { total:nodes.length }) }}</template>
-          <template v-else-if="orbit && stat.key === 'regions'">{{ t('ops.regionCount', { count:regions.length }) }}</template>
-          <template v-else>
-            <span class="label"><v-icon v-if="!orbit" :icon="stat.icon" size="16" />{{ t(stat.title) }}</span>
-            <strong dir="ltr" :class="{ warning: stat.key === 'alerts' && stat.value }">
-              {{ ready ? stat.value : '—' }}
-              <small v-if="ready && stat.total != null">/ {{ stat.total }}</small>
-            </strong>
-          </template>
+            :aria-label="t(stat.title) + ' · ' + stat.value" :title="t('atlas.alertHint')" @click="$emit('attention')" />
+          <v-menu v-if="stat.key === 'regions' && regions.length" location="bottom start" :offset="6">
+            <template #activator="{ props }">
+              <button class="region-filter" v-bind="props" type="button" :aria-label="t(stat.title)+' · '+stat.value" />
+            </template>
+            <v-list nav min-width="220" density="compact" :aria-label="t('monitor.regionOverview')">
+              <v-list-item :active="!region" :title="t('atlas.allRegions')" @click="region = ''" />
+              <v-list-item v-for="r in regions" :key="r.code" :active="r.code === region" :title="regionName(r.code,locale) || r.code" @click="region = region === r.code ? '' : r.code">
+                <template #prepend><RegionFlag :region="r.code" decorative class="me-3"/></template>
+                <template #append><small>{{ t('online') }} {{ r.online }} / {{ r.count }}</small></template>
+              </v-list-item>
+            </v-list>
+          </v-menu>
+          <span class="label"><v-icon :icon="stat.icon" size="16" />{{ t(stat.title) }}<v-icon v-if="stat.key==='alerts' || stat.key==='regions' && regions.length" :icon="stat.key==='alerts'?'mdi-chevron-right':'mdi-chevron-down'" size="14"/></span>
+          <strong dir="ltr" :class="{ warning: stat.key === 'alerts' && stat.value }">
+            {{ stat.value }} <small v-if="stat.total != null">/ {{ stat.total }}</small>
+          </strong>
         </div>
       </div>
-      <div v-if="transfers.length" class="transfers">
+      <div v-if="visible.speed !== false" class="bandwidth">
+        <div class="flow">
+          <span dir="ltr" :title="t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="17" />{{ total('net_rate','recv') }}</span>
+          <span dir="ltr" :title="t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="17" />{{ total('net_rate','sent') }}</span>
+          <span v-if="wall && chart" class="inspect">{{ t('atlas.history') }}</span>
+          <button v-else-if="chart" type="button" class="inspect" :title="t('atlas.replayHint')" @click="$emit('inspect')">
+            <v-icon icon="mdi-history" size="16" />{{ t('atlas.history') }}<v-icon icon="mdi-chevron-right" size="15" />
+          </button>
+        </div>
+        <div class="graph" v-if="chart">
+          <Line :data="chart" :options="chartOptions" :inspectable="!wall" @inspect="$emit('inspect',$event)" />
+        </div>
+        <div v-else class="waiting" role="status">
+          <v-icon :icon="failed ? 'mdi-alert-circle-outline' : 'mdi-chart-timeline-variant'" size="18" />
+          {{ t(failed ? 'atlas.historyError' : timeline ? 'atlas.empty' : 'loading') }}
+          <button v-if="failed" type="button" @click="$emit('retry')">{{ t('topo.refresh') }}</button>
+        </div>
+      </div>
+      <div v-if="transfers.length" class="totals">
         <div v-for="item in transfers" :key="item.key">
-          <span class="label">{{ t(item.title) }}</span>
-          <span class="reading" dir="ltr" :title="t('dash.download')">
-            <v-icon icon="mdi-arrow-down" size="16" />{{ item.download }}
-          </span>
-          <span class="reading" dir="ltr" :title="t('dash.upload')">
-            <v-icon icon="mdi-arrow-up" size="16" />{{ item.upload }}
-          </span>
+          {{ t(item.title) }}
+          <bdi dir="ltr">↓ {{ item.download }}</bdi>
+          <bdi dir="ltr">↑ {{ item.upload }}</bdi>
         </div>
       </div>
+      <FleetGlobe v-if="visible.regions !== false" v-model:region="region" :regions="regions" :paths="shown" :wall="wall" class="map"
+        @routes="openMap" />
+      <button v-if="region && visible.regions !== false" type="button" class="region-chip" @click="region = ''">
+        {{ regionName(region,locale) || region }} <v-icon icon="mdi-close" size="15"/>
+      </button>
     </div>
-    <div v-if="visible.regions !== false" class="map" role="group" :aria-label="t('monitor.regionOverview')">
-      <button v-for="pin in pins" :key="pin.code" type="button"
-        :data-state="pin.state"
-        :style="{ left: pin.x + '%', top: pin.y + '%' }"
-        :aria-label="pin.title" :title="pin.title" :aria-pressed="region === pin.code"
-        @click="region = region === pin.code ? '' : pin.code" />
-    </div>
+    <footer v-if="!wall && !local && visible.regions!==false" class="route-summary">
+      <button type="button" class="route-link" @click="openMap({})">
+        <v-icon icon="mdi-transit-connection-variant" size="19"/>
+        <b>{{ t('routes.title') }}</b>
+        <span>{{ shown.length }}</span>
+        <v-icon icon="mdi-chevron-right" size="16"/>
+      </button>
+      <div v-if="shown.length" class="legend" :aria-label="t('routes.legend')">
+        <span><i class="running"/>{{t('routes.active')}} {{active}}</span>
+        <span><i/>{{t('routes.configured')}} {{configured}}</span>
+        <span v-if="offline"><i class="faded"/>{{t('routes.offline')}} {{offline}}</span>
+        <span v-if="stale"><i class="faded"/>{{t('routes.stale')}} {{stale}}</span>
+        <span v-if="checks"><i class="check"/>{{t('routes.probe')}} {{checks}}</span>
+        <button v-if="unknown" type="button" @click="openMap({unknown:true})">{{t('routes.unknown')}} {{unknown}}</button>
+      </div>
+      <span v-else class="no-exit">{{ t('routes.noData') }}</span>
+      <a href="https://db-ip.com" rel="noreferrer noopener" target="_blank">IP Geolocation by DB-IP</a>
+    </footer>
+    <a v-else-if="wall || nodes.some(n=>n.geo_region)" class="credit" href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useTheme } from 'vuetify'
 import { useI18n } from 'vue-i18n'
+import type { FleetPath, MapFilter } from '@/utils/fleetRoutes'
 import type { AgentNode } from '@/types/agents'
-import { bytes, rate, type monitorRegions, regionName, serverNeedsAttention } from '@/utils/monitor'
-import centers from '@/assets/region-centers.json'
+import { bytes, rate, type monitorRegions, regionName } from '@/utils/monitor'
+import type { FleetTimeline } from '@/utils/fleetTimeline'
+import Line from '@/components/dashboard/SvgLineChart.vue'
+import FleetGlobe from './FleetGlobe.vue'
+import RegionFlag from '@/components/RegionFlag.vue'
 
 const { t, locale } = useI18n()
-const theme = useTheme()
-const orbit = computed(() => theme.global.name.value === 'orbit')
-const props = withDefaults(defineProps<{
+const props = defineProps<{
+  paths: FleetPath[]
   nodes: AgentNode[]
   regions: ReturnType<typeof monitorRegions>
-  ready: boolean
+  alerts: number
   attention: boolean
-  visible?: Record<string, boolean>
-}>(), { visible: () => ({}) })
-defineEmits<{ attention: [] }>()
+  visible: Record<string, boolean>
+  timeline?:FleetTimeline
+  failed:boolean
+  wall?:boolean
+  local?:boolean
+}>()
+const emit=defineEmits<{attention:[], inspect:[index?:number], retry:[], routes:[filter:MapFilter]}>()
 const region = defineModel<string>('region', { required: true })
+const shown=computed(()=>props.paths.filter(p=>!region.value || region.value===p.from))
+const active=computed(()=>shown.value.filter(p=>p.active).length)
+const configured=computed(()=>shown.value.filter(p=>p.state==='configured').length)
+const offline=computed(()=>shown.value.filter(p=>!p.probe && p.state==='offline').length)
+const stale=computed(()=>shown.value.filter(p=>!p.probe && p.state==='stale').length)
+const checks=computed(()=>shown.value.filter(p=>p.probe).length)
+const unknown=computed(()=>shown.value.filter(p=>!p.to || !p.from).length)
+function openMap(filter:MapFilter){if(!props.wall)emit('routes',{from:region.value,...filter})}
 const online = computed(() => props.nodes.filter(n => n.online))
 const counts = computed(() => [
   {key:'online', title:'monitor.currentOnline', icon:'mdi-server-outline', value:online.value.length, total:props.nodes.length},
   {key:'regions', title:'monitor.regionOverview', icon:'mdi-earth', value:props.regions.length},
   {key:'cores', title:'agent.cores', icon:'mdi-chip', value:online.value.filter(n => n.report.cores?.singbox_running || n.report.cores?.xray_running).length, total:online.value.length},
-  {key:'alerts', title:'monitor.attention', icon:'mdi-alert-circle-outline', value:props.nodes.filter(serverNeedsAttention).length},
-].filter(item => props.visible[item.key] !== false))
+  {key:'alerts', title:'monitor.attention', icon:'mdi-alert-circle-outline', value:props.alerts},
+].filter(item => props.visible[item.key] !== false && !(props.local && item.key==='regions')))
 
-function total(field: 'net_rate'|'network'|'traffic', direction: 'recv'|'sent') {
+function total(field: 'net_rate'|'network'|'traffic', direction:'recv'|'sent') {
   const nodes = field === 'net_rate' ? online.value : props.nodes
   let sum: number | undefined
   for (const node of nodes) {
@@ -79,110 +128,166 @@ function total(field: 'net_rate'|'network'|'traffic', direction: 'recv'|'sent') 
   return sum == null ? '—' : field === 'net_rate' ? rate(sum) : bytes(sum)
 }
 const transfers = computed(() => ([
-  {key:'speed', title:'monitor.networkSpeed', field:'net_rate'},
-  {key:'traffic', title:'monitor.trafficOverview', field:'network'},
+  {key:'traffic', title:'monitor.totalTraffic', field:'network'},
   {key:'period', title:'monitor.periodTraffic', field:'traffic'},
-] as const).filter(item => props.visible[item.key] !== false)
+] as const).filter(item => props.visible[item.key] !== false && !(props.local && item.key==='period'))
   .map(item => ({...item, download:total(item.field,'recv'), upload:total(item.field,'sent')})))
 
-// Natural Earth 1:50m country label points projected onto world-dots.svg.
-// Only the configured region is used. No IP lookup or map tile requests.
-const pins = computed(() => props.regions.flatMap(({code, count, online}) => {
-  if (!Object.hasOwn(centers, code)) return []
-  const [x, y] = centers[code as keyof typeof centers]
-  const name = regionName(code, locale.value) || code
-  const title = name + ' · ' + t('monitor.totalNodes', { total: count, online })
-  const state = online === 0 ? 'offline' : online < count ? 'partial' : 'online'
-  return [{code, x:x/360*100, y:y/152*100, title, state}]
-}))
+const clock = new Intl.DateTimeFormat([], {hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const chart = computed(() => {
+  const timeline = props.timeline
+  if (!timeline?.series.size) return
+  return {
+    labels:timeline.times.map(at=>clock.format(at*1000)),
+    datasets:(['down','up'] as const).map(key=>({
+      label:t(key==='down'?'monitor.downSpeed':'monitor.upSpeed'),
+      data:timeline.totals.map(row=>row.count ? row[key] : null),
+      borderColor:key==='down'?'#61baff':'#4ce3be', fill:true, fade:true, tension:.28,
+    })),
+  }
+})
+const chartOptions = {
+  plugins:{legend:{display:false},tooltip:{callbacks:{
+    footer:(items:{dataIndex:number}[])=>t('atlas.reports',{count:props.timeline?.totals[items[0].dataIndex].count,total:props.nodes.length}),
+  }}},
+  scales:{y:{ticks:{callback:(n:number)=>rate(n).replace(' ','')}}, x:{ticks:{maxTicksLimit:6}}},
+}
 </script>
 
 <style scoped>
-[data-stat="alerts"] { position: relative; }
-.alert-filter { z-index: 1; position: absolute; inset: -4px; border-radius: var(--ui-radius-control); }
-.alert-filter:is(:hover,[aria-pressed=true]) { background: rgba(var(--v-theme-primary),.09); }
-.alert-filter[aria-pressed=true] { outline: 1px solid var(--ui-accent); }
-[data-stat="alerts"] .label::after { content: '›'; color: var(--ui-link); }
-
-.fleet-summary {
-  display: flex;
-  align-items: center;
-  gap: 4%;
-  padding: 22px clamp(20px, 2.3vw, 34px);
-  border: 1px solid var(--ops-border);
-  border-radius: var(--ops-radius);
-  box-shadow: var(--ops-card-shadow);
-  background: radial-gradient(ellipse 42% 140% at 85% 55%, rgba(var(--v-theme-primary),.055), transparent), var(--ops-surface);
-  font-variant-numeric: tabular-nums;
-  container-type: inline-size;
+.fleet-summary { container-type:inline-size; position:relative; }
+.route-summary,.route-link,.legend,.legend span { display:flex; align-items:center; }
+.route-summary { flex-wrap:wrap; gap:6px 22px; padding:9px 17px; color:rgba(var(--v-theme-on-surface),.76); font-size:.77rem; }
+.route-summary a,.credit { font-size:.64rem; color:inherit; margin-inline-start:auto; opacity:.84; text-decoration:none; }
+.credit { position:absolute; bottom:2px; inset-inline-end:14px; color:#bdd3ef; }
+.route-link { color:var(--ui-link); padding:4px 0; gap:7px; font-size:.86rem; }
+.route-link span { font-variant-numeric:tabular-nums; font-weight:650; }
+.route-link:hover b,.route-summary a:hover,.legend button:hover { text-decoration:underline; }
+.legend { gap:6px 17px; flex-wrap:wrap; }
+.legend span { gap:6px; }
+.legend i { width:18px; border-top:2px dashed #7791cd; }
+.legend i.running { border-top:2px solid #17b893; }
+.legend i.faded { border-color:currentColor; opacity:.55; }
+.legend i.check { border-top:2px dotted #3c98de; }
+.legend button { color:var(--ui-link); }
+@container(max-width:690px){.route-summary { padding:6px 2px 2px;gap:1px 10px; }.legend { order:3; width:100%; gap:4px 12px; }.route-summary a {font-size:.6rem} .no-exit {display:none;} }
+.atlas {
+  position:relative; display:grid; grid-template-columns:minmax(0,56fr) minmax(0,44fr);
+  grid-template-rows:auto auto auto; align-items:center; overflow:hidden;
+  border-radius:calc(var(--ops-radius) + 3px); color:#f7fbff;
+  background:radial-gradient(ellipse 45% 175% at 78% 103%,#153e85,transparent),linear-gradient(112deg,#0e1b37,#0c2148 62%,#071630);
+  box-shadow:inset 0 1px 0 #ffffff13,0 5px 18px #09246010;
+  font-variant-numeric:tabular-nums;
+  --inset:clamp(18px,2.25cqi,34px);
 }
-.metrics { min-width: 0; flex: 1; }
-.counts, .transfers { display: flex; gap: 12px; }
-.counts > div, .transfers > div { display: flex; flex-direction: column; justify-content: space-between; flex: 1; min-width: 0; }
-.label, .reading { display: flex; gap: 6px; align-items: center; }
-.label { font-size: .82rem; color: rgba(var(--v-theme-on-surface),.68); line-height: 1.45; }
-.label .v-icon { color: var(--ui-link); }
-.counts strong { display: block; width: fit-content; margin-top: 4px; font-weight: 550; font-size: 1.85rem; line-height: 1.25; letter-spacing: -.035em; }
-.counts small { font-size: .58em; font-weight: 450; color: var(--ops-muted); letter-spacing: 0; }
-.warning { color: rgb(var(--v-theme-warning)); }
-.counts + .transfers { border-top: 1px solid var(--ops-border); margin-top: 17px; padding-top: 15px; }
-.transfers .label { margin-bottom: 5px; }
-.reading { font-size: 1rem; line-height: 1.6; font-weight: 500; gap: 4px; width: fit-content; }
-.reading .v-icon { color: var(--ui-accent); }
-.reading + .reading .v-icon { color: #13ae86; }
-.map {
-  flex: 0 0 42%; max-width: 540px; margin-block: -15px;
-  position: relative; aspect-ratio: 360 / 152; direction: ltr;
+.atlas.no-map { grid-template-columns:100%; padding-inline-end:var(--inset); }
+.counts,.bandwidth,.totals { grid-column:1; margin-inline-start:var(--inset); min-width:0; }
+.map { position:absolute; inset-block:0; inset-inline-end:0; width:44%; }
+.atlas:has(.map) { min-height:202px; }
+.counts { display:flex; gap:12px; padding-block:21px 15px; }
+.counts > div { flex:1; position:relative; min-width:0; display:flex; flex-direction:column; justify-content:space-between; }
+.counts > div + div { border-inline-start:1px solid #bedcff24; padding-inline-start:clamp(12px,2cqi,34px); }
+.label,.flow,.flow span,.inspect,.totals,.totals div,.waiting,.region-chip { display:flex; align-items:center; }
+.label { font-weight:500; color:#c4d5f2; font-size:.805rem; gap:6px; line-height:1.35; }
+.label .v-icon { color:#8bb9ff; }
+[data-stat="alerts"] .label .v-icon { color:#ffc479; }
+.label .v-icon:last-child:not(:first-child) { margin-inline-start:-4px; }
+.counts strong { display:block; margin-top:5px; font-size:clamp(1.6rem,2.95cqi,2.25rem); line-height:1.1; font-weight:600; letter-spacing:-.035em; width:fit-content; }
+.counts small { color:#adbfdd; font-size:.52em; font-weight:500; letter-spacing:0; }
+.warning { color:#ffc16e; }
+.alert-filter,.region-filter { z-index:1; position:absolute; inset:-6px 0; inset-inline-start:5px; border-radius:var(--ui-radius-control); }
+.alert-filter:is(:hover,[aria-pressed=true]),.region-filter:hover { background:#c0dcff18; }
+.alert-filter[aria-pressed=true] { outline:1px solid #ffc16e; }
+.bandwidth { padding-block:11px 10px; }
+.counts + .bandwidth { border-top:1px solid #cce0ff24; }
+.bandwidth:first-child { padding-block-start:var(--inset); }
+.bandwidth:not(:has(+ .totals)) { padding-block-end:var(--inset); }
+.flow { gap:clamp(12px,2cqi,30px); flex-wrap:wrap; font-size:1.02rem; line-height:1.5; font-weight:550; }
+.flow span { gap:4px; }
+.flow span:first-child .v-icon { color:#61baff; }
+.flow span + span .v-icon { color:#4ce3be; }
+.inspect { font-size:.755rem; gap:4px; color:#d2e3ff; margin-inline-start:auto; min-height:28px; }
+button.inspect:hover { color:white; text-decoration:underline; }
+.graph { margin-top:4px; height:clamp(86px,8.4cqi,118px); direction:ltr; }
+.graph :deep(.svg-chart) { color:#bcd2f6; }
+.graph :deep(.svg-chart__tip) { top:0; color:var(--ui-label); z-index:2; }
+.graph :deep(.svg-chart__grid) { opacity:.18; stroke-dasharray:3 4; }
+.graph :deep(.svg-chart text) { opacity:.9; }
+.totals { column-gap:clamp(16px,2cqi,34px); row-gap:4px; padding-block:4px 18px; color:#b7cbea; flex-wrap:wrap; font-size:.76rem; }
+.totals:first-child { padding-top:var(--inset); }
+.totals div { gap:10px; flex-wrap:wrap; }
+.totals bdi { color:#e4eeff; font-weight:500; }
+.region-chip { position:absolute; bottom:12px; inset-inline-end:16px; font-size:.8rem; padding:5px 10px; gap:8px; background:#0e2852; border:1px solid #6eaffd; border-radius:8px; }
+.waiting { color:#c7ddff; justify-content:center; font-size:.84rem; gap:8px; min-height:80px; background:repeating-linear-gradient(transparent 0 25px,#aacdff17 25px 26px); }
+.waiting button { text-decoration:underline; }
+@container(max-width:930px) {
+  .atlas { grid-template-columns:minmax(0,61fr) minmax(0,39fr); }
+  .map { width:39%; }
+  .counts { gap:6px; }
+  .label { font-size:.76rem; }
+  .totals { column-gap:14px; }
+  .totals div { gap:6px; }
+  .flow { font-size:.91rem; }
 }
-.map::before {
-  content: ''; position: absolute; inset: 0;
-  -webkit-mask: url('@/assets/world-dots.svg') center / contain no-repeat;
-  mask: url('@/assets/world-dots.svg') center / contain no-repeat;
-  background: color-mix(in srgb, var(--ui-link) 31%, var(--ui-surface));
+@container(max-width:760px) {
+  .atlas { grid-template-columns:53% 47%; --inset:16px; }
+  .atlas:has(.map) { min-height:0; }
+  .atlas:not(.no-map) .counts { display:grid; grid-template-columns:1fr 1fr; gap:15px 6px; margin-inline-end:0; }
+  .counts > div + div { padding-inline-start:0; border:0; }
+  .counts strong { font-size:1.48rem; }
+  .map { grid-area:1/2; width:100%; position:relative; align-self:stretch; min-height:146px; }
+  .region-chip { top:114px; bottom:auto; }
+  .bandwidth,.totals { grid-column:1/-1; margin-inline-end:var(--inset); }
+  .no-map { padding-inline-end:0; }
+  .graph { height:86px; }
+  .totals { justify-content:space-between; font-size:.72rem; }
+  .totals div { gap:5px; }
+  .alert-filter,.region-filter { inset:-4px 0; }
 }
-.map button {
-  --pin:var(--ui-accent);
-  appearance: none; background: none; border: 0; padding: 0;
-  position: absolute; transform: translate(-50%,-50%); width: 22px; height: 22px;
-  display: grid; place-items: center; border-radius: 50%; cursor: pointer;
+@container(max-width:510px) {
+  .counts { padding-block:16px; }
+  .counts .label { gap:3px; font-size:.72rem; }
+  .label .v-icon:first-child { display:none; }
+  .counts strong { font-size:1.32rem; overflow-wrap:anywhere; }
+  .counts small { font-size:.6em; }
+  .totals { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding-bottom:12px; font-size:.69rem; }
+  .totals div { display:grid; grid-template-columns:1fr 1fr; gap:2px; }
+  .totals bdi { grid-row:2; white-space:nowrap; }
+  .flow { font-size:.79rem; gap:6px; }
+  .flow span { gap:1px; }
+  .inspect { font-size:.7rem; gap:2px; }
+  .inspect .v-icon:last-child { display:none; }
+  .bandwidth { padding-block:6px; }
+  .graph { height:77px; }
+  .atlas .flow .v-icon { font-size:14px!important; }
 }
-.map button[data-state=offline] { --pin:rgb(var(--v-theme-error)); }
-.map button[data-state=partial] { --pin:rgb(var(--v-theme-warning)); }
-.map button::before {
-  content: ''; position: static; width: 9px; height: 9px; border-radius: 50%; box-sizing: content-box;
-  background: var(--pin); border: 1.5px solid var(--ui-surface);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--pin) 17%, transparent);
-  transition: transform var(--ui-duration) var(--ui-ease);
+@container(max-width:340px) {
+  .atlas { --inset:10px; }
+  .counts .label { overflow-wrap:anywhere; }
+  .counts .label .v-icon { display:none; }
+  .totals { grid-template-columns:1fr; }
+  .totals div { display:flex; gap:12px; }
+  .flow { font-size:.75rem; }
+  .inspect .v-icon { display:none; }
 }
-.map button:is(:hover,:focus-visible,[aria-pressed=true]) { z-index: 1; }
-.map button:is(:hover,:focus-visible,[aria-pressed=true])::before { transform: scale(1.28); outline: 1px solid var(--pin); outline-offset:2px; }
-.map:has([aria-pressed=true]) button:not([aria-pressed=true]) { opacity:.45; }
-@container (max-width: 900px) {
-  .map { flex-basis: 35%; }
-  .counts strong { font-size: 1.55rem; }
-  .label { font-size: .76rem; }
-}
-@container (max-width: 745px) {
-  .map { display: none; }
-}
-@container (max-width: 460px) {
-  .label { font-size: .72rem; }
-  .counts { gap: 5px; }
-  .counts .v-icon { display: none; }
-  .counts .label { overflow-wrap: anywhere; }
-  .counts strong { max-width: 100%; overflow-wrap: anywhere; }
-  .counts strong { font-size: 1.32rem; }
-  .counts + .transfers { margin-top: 12px; padding-top: 10px; }
-  .transfers { gap: 5px; }
-  .reading { font-size: clamp(.68rem, 3.55cqi, .82rem); gap: 1px; }
-  .reading .v-icon { font-size: 12px !important; }
-}
-@container (max-width: 280px) {
-  .label { font-size: .67rem; }
-  .counts strong { font-size: 1.14rem; }
-  .reading { font-size: .66rem; }
-}
-@media(max-width:600px) {
-  .fleet-summary { padding: 15px 12px; }
+@media(min-width:1050px) {
+  .atlas.wall {
+    --inset:clamp(18px,5.5cqi,36px);
+    height:100%; grid-template-columns:100%; grid-template-rows:auto minmax(210px,1fr) auto auto;
+    background:linear-gradient(145deg,#112949,#0a172e); border:1px solid #a2c9ff21;
+  }
+  .atlas.wall .map { grid-area:2/1; position:relative; width:100%; align-self:stretch; }
+  .wall .region-chip { grid-area:2/1; top:auto; bottom:12px; }
+  .atlas.wall .counts { display:grid; grid-template-columns:1fr 1fr; gap:clamp(12px,2.6vh,32px) 8px; padding-block:var(--inset) 14px; }
+  .wall .counts > div + div { padding:0; border:0; }
+  .wall .label { font-size:.85rem; gap:6px; }
+  .wall .label .v-icon:first-child { display:inline-flex; }
+  .wall .counts strong { font-size:clamp(1.58rem,4vh,2.65rem); }
+  .wall .bandwidth,.wall .totals { margin-inline:var(--inset); }
+  .wall .bandwidth { padding-block:14px 10px; }
+  .wall .flow { font-size:clamp(.84rem,3.6cqi,1.1rem); gap:12px; }
+  .wall .graph { height:clamp(90px,16vh,200px); }
+  .wall .totals { display:grid; grid-template-columns:1fr; padding-block:6px var(--inset); gap:8px; font-size:.8rem; }
+  .wall .totals div { display:flex; justify-content:space-between; }
 }
 </style>

@@ -472,14 +472,24 @@ func waitGroupReady(t *testing.T, instance *core.Core) {
 	t.Fatal("the SD-WAN group never finished its first URL test")
 }
 
+// Catalog entries can bind TCP, UDP or both, even for a TCP payload.
 func freeLocalPort(t *testing.T) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 32 {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := listener.Addr().(*net.TCPAddr).Port
+		udp, err := net.ListenPacket("udp4", listener.Addr().String())
+		listener.Close()
+		if err == nil {
+			udp.Close()
+			return port
+		}
 	}
-	defer listener.Close()
-	return listener.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free TCP and UDP loopback port")
+	return 0
 }
 
 // TestSdwanFailsOverWhenExitBreaks proves traffic leaves a broken exit within

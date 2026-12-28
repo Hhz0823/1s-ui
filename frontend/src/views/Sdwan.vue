@@ -17,7 +17,12 @@
   <template v-if="section==='overview' && 'landing_entries' in state">
    <h2 v-if="showGateway" class="gateway-heading">{{ $t('dnsSteer.gateway') }}</h2>
    <NetworkOverview v-if="showGateway" :state="state"/>
-   <router-link v-else class="gateway-link" to="/sdwan/landings">{{ $t('dnsSteer.gateway') }} <v-icon icon="mdi-chevron-right" size="16"/></router-link>
+   <nav v-else class="setup-actions mb-3" :aria-label="$t('net.overview')">
+     <router-link to="/sdwan/relays"><v-icon icon="mdi-swap-horizontal"/><span><strong>{{ $t('net.relays') }}</strong>{{ $t('fleet.paths.relays') }}</span><v-icon icon="mdi-chevron-right" size="18"/></router-link>
+     <router-link to="/topology"><v-icon icon="mdi-lan"/><span><strong>{{ $t('topo.title') }}</strong>{{ $t('fleet.paths.topology') }}</span><v-icon icon="mdi-chevron-right" size="18"/></router-link>
+     <router-link to="/sdwan/diagnostics"><v-icon icon="mdi-speedometer"/><span><strong>{{ $t('net.diagnostics') }}</strong>{{ $t('fleet.paths.diagnostics') }}</span><v-icon icon="mdi-chevron-right" size="18"/></router-link>
+   </nav>
+   <router-link v-if="!showGateway" class="gateway-link" to="/sdwan/landings">{{ $t('dnsSteer.gateway') }} <v-icon icon="mdi-chevron-right" size="16"/></router-link>
   </template>
   <v-alert v-if="!('landing_entries' in state) && ['overview','landings'].includes(section)" type="info" variant="tonal">{{ $t('net.upgrade') }}</v-alert>
   <section v-if="section==='relays'" class="desk-panel">    <div class="section-tools"><h2>{{ $t('sdwan.members') }}</h2><v-btn v-if="state.can_control" to="/agents?join=relay" color="primary" variant="tonal" prepend-icon="mdi-server-plus">{{ $t('agent.enroll') }}</v-btn>

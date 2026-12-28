@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"os"
@@ -11,8 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/shirou/gopsutil/v4/mem"
+	"time"
 )
 
 // The SD-WAN network profile: BBR with the fq scheduler, TCP Fast Open, MTU
@@ -57,6 +57,7 @@ type sysctlBackend interface {
 	Available() (bool, string)
 	Read(key string) (string, error)
 	Write(key, value string) error
+	ModuleAvailable(name string) bool
 	LoadModule(name string)
 	Persist(settings []sysctlSetting) error
 	MemTotal() uint64
@@ -73,6 +74,13 @@ func (procSysctl) Available() (bool, string) {
 	}
 	if _, err := os.Stat("/proc/sys/net/ipv4"); err != nil {
 		return false, "no_procfs"
+	}
+	// In a container uid 0 may see a read-only procfs. Opening without
+	// O_TRUNC or a write checks access without changing a value.
+	if f, err := os.OpenFile(sysctlPath(sdwanCongestionKey), os.O_WRONLY, 0); err == nil {
+		_ = f.Close()
+	} else if !os.IsNotExist(err) {
+		return false, "read_only"
 	}
 	return true, ""
 }
@@ -93,8 +101,16 @@ func (procSysctl) Write(key, value string) error {
 	return os.WriteFile(sysctlPath(key), []byte(value), 0644)
 }
 
+func (procSysctl) ModuleAvailable(name string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "modprobe", "-n", "-q", name).Run() == nil
+}
+
 func (procSysctl) LoadModule(name string) {
-	_ = exec.Command("modprobe", name).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "modprobe", name).Run()
 }
 
 func (procSysctl) Persist(settings []sysctlSetting) error {
@@ -110,10 +126,8 @@ func (procSysctl) Persist(settings []sysctlSetting) error {
 }
 
 func (procSysctl) MemTotal() uint64 {
-	if memory, err := mem.VirtualMemory(); err == nil {
-		return memory.Total
-	}
-	return 0
+	_, memory := currentClusterCapacity()
+	return memory
 }
 
 var (
@@ -278,6 +292,10 @@ func ReadSdwanTuning() SdwanTuningStatus {
 func ApplySdwanTuning() SdwanTuningResult {
 	sdwanTuningMu.Lock()
 	defer sdwanTuningMu.Unlock()
+	if hostTuning.invalid || len(hostTuning.saved.Changes) > 0 {
+		current := readSdwanTuning(sdwanSysctl)
+		return SdwanTuningResult{Before: current, After: current, Failed: []SdwanTuningFailure{{Key: "network.tuning", Error: "restore the Network Center tuning snapshot first"}}}
+	}
 	return applySdwanTuning(sdwanSysctl)
 }
 

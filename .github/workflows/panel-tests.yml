@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      GOFLAGS: -tags=with_quic,with_grpc,with_utls,with_acme,with_gvisor,badlinkname,tfogo_checklinkname0,with_tailscale
+      GOFLAGS: -tags=with_onecore,with_quic,with_grpc,with_utls,with_gvisor,with_wireguard,badlinkname,tfogo_checklinkname0,with_openvpn,with_openconnect,with_tailscale,with_cloudflared,with_acme -ldflags=-checklinkname=0
     steps:
       - uses: actions/checkout@v6.0.2
       - uses: actions/setup-go@v6
@@ -23,4 +23,5 @@ jobs:
         working-directory: frontend
       - run: go test -count=1 ./... && go build -o "$RUNNER_TEMP/sui" .
         working-directory: backend
+      - run: bash scripts/test-install-safety.sh
       - run: python3 scripts/test-panel-integration.py "$RUNNER_TEMP/sui" frontend/dist

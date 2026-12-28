@@ -1,6 +1,6 @@
 // Native core option names. Omitting an override lets the core choose its default.
 export type Scope = 'inbound' | 'outbound' | 'endpoint' | 'quick' | 'client'
-type Kind = 'text' | 'integer' | 'switch' | 'choice' | 'list' | 'duration'
+type Kind = 'text' | 'password' | 'integer' | 'switch' | 'choice' | 'list' | 'duration'
 export interface Field { path: string; en: string; zh: string; kind: Kind; choices?: string[]; min?: number; max?: number; hint?: string }
 const text = (path:string,en:string,zh:string,hint?:string):Field=>({path,en,zh,hint,kind:'text'})
 const num = (path:string,en:string,zh:string,min=0,max=2147483647):Field=>({path,en,zh,min,max,kind:'integer'})
@@ -67,6 +67,8 @@ const xray:Record<string,Field[]>={
   wireguard:[mtu,num('workers','Worker threads','工作线程',1)],
 }
 const outbound:Record<string,Field[]>={
+  tsubasa:[{path:'link',kind:'password',en:'Tsubasa share link',zh:'Tsubasa 分享链接',hint:'tsubasa://…'}],
+  xray:[network,flag('config.mux.enabled','Multiplexing','多路复用'),num('config.streamSettings.sockopt.tcpKeepAliveIdle','TCP keep-alive idle (s)','TCP 空闲保活（秒）',0)],
   direct:[timeout,tfo], socks:[choice('version','SOCKS version','SOCKS 版本','4','4a','5'),network],
   http:[text('path','Request path','请求路径'),timeout],shadowsocks:[network,mux],
   vmess:[choice('security','Encryption','加密方式','auto','aes-128-gcm','chacha20-poly1305','none','zero'),flag('global_padding','Global padding','全局填充')],
@@ -85,6 +87,7 @@ const endpoint:Record<string,Field[]>={wireguard:wg,warp:wg,tailscale:[text('hos
 export function protocolFields(scope:Scope, protocol:string, isXray=false, officialHy=false):Field[] {
   if ((scope==='inbound' || scope==='quick') && !isXray && !officialHy && ['hysteria2','tuic'].includes(protocol)) return [...inbound[protocol],...singQuic]
   if(scope==='client'){
+    if(protocol==='tsubasa')return []
     const fields=(outbound[protocol]??[]).filter(f=>!['data_directory','default','interrupt_exist_connections','url','interval','tolerance'].includes(f.path))
     return [...fields, ...[timeout,tfo].filter(f=>!fields.some(i=>i.path===f.path))]
   }

@@ -25,9 +25,11 @@
     </div>
     <v-spacer/>
     <div class="bar-tools">
-      <button ref="findBtn" type="button" class="find-page" aria-keyshortcuts="Meta+K Control+K" :aria-label="$t('desk.find')" @click="openModal(findBtn)">
-        <v-icon icon="mdi-magnify" size="19"/><span>{{ $t('desk.find') }}</span><kbd>{{ shortcut }}</kbd>
+      <button ref="findBtn" type="button" class="find-page" aria-keyshortcuts="Meta+K Control+K" :aria-label="prompt" @click="openModal(findBtn)">
+        <v-icon icon="mdi-magnify" size="19"/><span>{{ prompt }}</span><kbd>{{ shortcut }}</kbd>
       </button>
+      <v-btn v-if="!isMobile" class="quick-actions" variant="text" size="small" icon="mdi-lightning-bolt-outline"
+        :aria-label="t('atlas.actions')" :title="t('atlas.actions')" @click="openModal($event.currentTarget,'atlas.actions')"/>
       <v-menu location="bottom end" :offset="8">
         <template #activator="{props}">
           <v-btn v-bind="props" icon="mdi-translate" variant="text" size="small" :aria-label="$t('ops.language')" :title="$t('ops.language')"/>
@@ -59,24 +61,34 @@
     </button>
   </v-footer>
 
-  <v-dialog v-model="searching" max-width="520" scrollable :aria-label="$t('desk.find')" @after-leave="onDialogLeft">
+  <v-dialog v-model="searching" max-width="620" scrollable :transition="{css:false}" :aria-label="prompt" @after-leave="onDialogLeft">
     <v-card class="page-search" @keydown.esc="onEscape">
-      <v-text-field ref="searchInput" v-model="query" :placeholder="$t('desk.find')" :aria-label="$t('desk.find')" hide-details clearable
+      <v-text-field ref="searchInput" v-model="query" :placeholder="prompt" :aria-label="prompt" autocomplete="off" hide-details clearable
         prepend-inner-icon="mdi-magnify" @compositionstart="composing=true" @compositionend="composing=false" @blur="composing=false" @keydown="onInputKeydown"/>
-      <v-list ref="searchList" nav density="compact" class="search-results">
-        <v-list-item v-for="(item, index) in results" :key="item.path"
-          :prepend-icon="item.icon" :title="$t(item.title)" :to="item.path" :active="item.path===nav.active"
+      <div class="scopes" role="group" :aria-label="t('atlas.filter')">
+        <button v-for="item in scopes" :key="item" type="button" :aria-pressed="scope===item" @click="scope=item; searchInput?.focus()">{{ t(item) }}</button>
+      </div>
+      <v-list ref="searchList" nav density="compact" class="search-results" aria-live="polite">
+        <v-list-item v-for="(item, index) in results.slice(0,limit)" :key="item.path"
+          :prepend-icon="item.icon" :title="item.title" :to="item.path" :active="false"
           @click="closeOnSelect" @keydown.up="onResultUp($event, index)">
-          <template #append><small>{{ $t(item.label) }}</small></template>
+          <template #append><small>{{ item.label }}</small><v-icon icon="mdi-arrow-top-right" size="16" /></template>
         </v-list-item>
-        <v-list-item v-if="!results.length" :title="$t('panelUX.noMatch')"/>
+        <v-list-item v-if="!results.length" :title="t(loading ? 'loading' : 'panelUX.noMatch')"/>
+        <v-list-item v-if="results.length>limit" :title="t('atlas.more')" @click="limit+=40" />
+        <v-list-item v-if="serverError && (scope==='monitor.all' || scope==='ops.mobileServers')" :title="t('atlas.noServerSearch')" />
       </v-list>
+      <footer class="search-help">
+        <span><kbd>↑</kbd><kbd>↓</kbd> {{ t('atlas.navigate') }}</span>
+        <span><kbd>↵</kbd> {{ t('atlas.open') }}</span>
+        <button type="button" @click="searching=false"><kbd>Esc</kbd> {{ t('actions.close') }}</button>
+      </footer>
     </v-card>
   </v-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useLocale } from 'vuetify'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -85,6 +97,11 @@ import { logout } from '@/plugins/httputil'
 import { hasOpenOverlay, useNavigation } from './menu'
 import ThemePicker from '@/components/ThemePicker.vue'
 import PanelBrand from '@/components/PanelBrand.vue'
+import Data from '@/store/modules/data'
+import { remoteTuner } from '@/utils/tuning'
+import type { AgentNode } from '@/types/agents'
+import { fetchBackendObject } from '@/utils/backend'
+import { regionName } from '@/utils/monitor'
 
 const props = defineProps<{ isMobile:boolean,menuPosition:string,drawerOpen:boolean,expanded:boolean }>()
 const emit = defineEmits<{toggleDrawer:[]}>()
@@ -113,24 +130,100 @@ const searchList = ref<{ focus(position: 'first'): void }>()
 let returnFocusEl: HTMLElement | null = null
 const shortcut = /Mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const query = ref('')
+const data = Data()
+const mode = computed(() => data.controllerMode)
+const prompt = computed(() => t(mode.value.enabled ? 'atlas.find' : 'atlas.findLocal'))
+const scope = ref('monitor.all')
+const limit = ref(40)
+const scopes = computed(() => [
+  'monitor.all','atlas.actions', ...(mode.value.enabled ? ['ops.mobileServers'] : []),
+  ...(mode.value.profile==='monitor' ? [] : ['desk.entries','flow.exit','pages.clients']), 'atlas.pages',
+])
+const servers = shallowRef<AgentNode[]>([])
+const serverError = ref(false), loading = ref(false)
+watch([searching, () => mode.value.enabled], ([open, enabled], _, cleanup) => {
+  servers.value = []
+  serverError.value = false
+  loading.value = open && enabled
+  if (!loading.value) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  fetchBackendObject<AgentNode[]>('api/agents',{signal:request.signal})
+    .then(list => { if (!request.signal.aborted) servers.value = list ?? [] })
+    .catch(() => { if (!request.signal.aborted) serverError.value = true })
+    .finally(() => { if (!request.signal.aborted) loading.value = false })
+})
+watch([query, scope], () => { limit.value = 40 })
 const results = computed(() => {
-  const needle = query.value?.trim().toLocaleLowerCase()
-  return nav.value.groups.flatMap(({ label, items }) => items.filter(item => {
-    if (!needle) return true
-    const names = [t(label), t(item.title), item.path]
-    if (item.path === '/inbounds') names.push(t('topo.batchTitle'), 'vless', 'socks5')
-    return names.some(name => name.toLocaleLowerCase().includes(needle))
-  }).map(item => ({ ...item, label })))
+  const items: {title:string, icon:string, path:string, label:string}[] = []
+  if (!searching.value) return items
+  const terms = query.value?.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean) ?? []
+  const all = scope.value === 'monitor.all'
+  const add = (title:string, icon:string, path:string, label:string, extra='') => {
+    const text = [title,path,label,extra].join(' ').toLocaleLowerCase()
+    if (terms.every(term => text.includes(term))) items.push({title,icon,path,label})
+  }
+  const action = (title:string, icon:string, path:string, extra='') => add(t(title)+(path.includes('engine=xray')?' · Xray':''),icon,path,t('atlas.actions'),extra)
+  if (all || scope.value==='atlas.actions') {
+    if (mode.value.enabled) {
+      action('atlas.compare','mdi-chart-timeline-variant','/agents?inspect=replay',t('atlas.replay'))
+      action('atlas.wall','mdi-monitor-dashboard','/agents?inspect=wall')
+      action('monitor.attention','mdi-alert-circle-outline','/agents?inspect=attention',t('topo.issues'))
+      if (mode.value.can_enable) action('agent.enroll','mdi-server-plus','/agents?inspect=enroll')
+    }
+    action('networkCenter.cores','mdi-chip','/network-center?tab=cores','Xray sing-box')
+    action('networkCenter.cloudflare','mdi-cloud-outline','/network-center?tab=cloudflare','Cloudflare nginx caddy tunnel')
+    action('networkCenter.edge','mdi-access-point-network','/network-center?tab=edge','Cloudflare CN 大陆')
+    action('networkCenter.tune.quick','mdi-tune-variant','/settings?tab=t5','BBR TCP UDP QUIC sysctl 服务器调优')
+    action('networkCenter.tune.link','mdi-monitor-cellphone','/settings?tab=monitor','桌面 授权 密钥 Android Windows macOS')
+    if(mode.value.can_control)action('networkCenter.tune.batch','mdi-server-network','/network-center?tab=tuning','BBR 批量')
+    if (mode.value.profile!=='monitor') {
+      action('pages.quickAddNode','mdi-lightning-bolt-outline','/inbounds?create=quick')
+      action('flow.newRule','mdi-transit-connection-variant','/rules?add=1','sing-box route')
+      if (data.routing) action('flow.preview','mdi-vector-polyline','/rules?preview=1','route 路由 测试')
+      if (data.routing && !mode.value.singbox_only) action('flow.newRule','mdi-source-branch','/rules?engine=xray&add=1','Xray route')
+    }
+    if (mode.value.can_control) action('topo.batchTitle','mdi-playlist-plus','/inbounds?create=batch',t('desk.batch')+' vless')
+  }
+  if (all || scope.value==='atlas.pages') {
+    for (const {label,items:pages} of nav.value.groups) {
+      for (const item of pages) add(t(item.title),item.icon,item.path,t(label),item.path==='/inbounds'?'vless socks5':'')
+    }
+  }
+  if (all && !terms.length) return items
+  if (mode.value.enabled && (all || scope.value==='ops.mobileServers')) {
+    for (const n of servers.value) {
+      const country = regionName(n.region, locale.value)
+      add(n.name, 'mdi-server-outline','/agents/'+n.id,[country,t(n.online?'online':'agent.offline')].filter(Boolean).join(' · '),
+        [n.region,n.group,n.tags,n.report.hostname,n.public_host,n.remote_ip].join(' '))
+      if(terms.length&&mode.value.can_control&&remoteTuner(n).available) {
+        add(n.name+' · '+t('networkCenter.tune.quick'),'mdi-tune-variant','/settings?tab=t5&target='+n.id,t('atlas.actions'),'BBR TCP UDP QUIC '+n.group)
+      }
+    }
+  }
+  if (mode.value.profile!=='monitor') {
+    if (all || scope.value==='desk.entries') for (const row of data.inbounds) {
+      add(row.tag, 'mdi-arrow-bottom-left','/inbounds?focus='+row.id,[t('desk.entries'),row.type,row.listen_port].join(' · '),row.core_type)
+    }
+    if (all || scope.value==='flow.exit') for (const row of data.outbounds) {
+      add(row.tag, 'mdi-arrow-top-right','/outbounds?focus='+row.id,[t('flow.exit'),row.type].join(' · '),row.outbounds?.join(' '))
+    }
+    if (all || scope.value==='pages.clients') for (const row of data.clients) {
+      add(row.name, 'mdi-account-outline','/clients?focus='+row.id,t('pages.clients'),row.group)
+    }
+  }
+  return items
 })
 function isIme(e: KeyboardEvent) {
   return composing.value || e.isComposing || e.key === 'Process' || e.keyCode === 229
 }
-async function openModal(trigger?: HTMLElement | null) {
+async function openModal(trigger?: HTMLElement | null, initialScope='monitor.all') {
   const active = document.activeElement
   // A quick reopen can interrupt the previous leave transition.
   returnFocusEl = trigger ?? returnFocusEl ?? (active instanceof HTMLElement && active !== document.body ? active : findBtn.value)
   composing.value = false
   query.value = ''
+  scope.value = initialScope
   searching.value = true
   await nextTick()
   if (searching.value) searchInput.value?.focus()
@@ -139,7 +232,8 @@ function closeOnSelect() {
   returnFocusEl = null
   searching.value = false
 }
-function onDialogLeft() {
+async function onDialogLeft() {
+  await nextTick()
   if (searching.value) return
   if (returnFocusEl) {
     const target = returnFocusEl.isConnected ? returnFocusEl : findBtn.value
@@ -203,14 +297,45 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 .trail a { color:inherit; text-decoration:none; }
 :dir(rtl) .trail .crumb { transform:scaleX(-1); }
 .bar-tools { gap:4px; }
-.find-page { color:var(--ops-muted); background:var(--ops-control-fill); padding:6px 9px; border-radius:10px; font-size:.84rem; min-height:35px; margin-inline-end:6px; }
-.find-page kbd { font:inherit; font-size:.72rem; padding:1px 4px; border-radius:5px; background:var(--ui-surface); margin-inline-start:32px; box-shadow:0 1px 2px rgba(0,0,0,.05); }
-.page-search { padding:12px; }
-.search-results { max-height:min(56dvh,450px); overflow-y:auto; }
-.search-results small { color:var(--ui-secondary); }
+.bar-tools .quick-actions{color:var(--ui-link);margin-inline:3px}
+.bar-tools :is(button,a):focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
+.find-page { color:var(--ops-muted); background:var(--ops-control-fill); padding:6px 9px; border-radius:var(--ui-radius-control); font-size:.825rem; min-height:36px; margin-inline-end:8px; border:1px solid transparent; }
+.find-page:hover { border-color:var(--ops-border); }
+.find-page span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:clamp(125px,16vw,250px); }
+.find-page kbd,.search-help kbd { font:inherit; font-size:.72rem; padding:2px 5px; border-radius:5px; background:var(--ui-surface); border:1px solid var(--ui-separator); box-shadow:0 1px 2px rgba(0,0,0,.04); }
+.find-page kbd { margin-inline-start:24px; white-space:nowrap; }
+.page-search { padding:14px; }
+.search-results { height:min(48dvh,380px); overflow-y:auto; padding:4px 0; }
+.search-results small,.search-help { color:rgba(var(--v-theme-on-surface),.67); }
+.search-results small { font-size:.77rem; margin-inline-end:10px; max-width:15em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.search-results :deep(.v-list-item) { min-height:43px; border-radius:var(--ui-radius-control); }
+.search-results :deep(.v-list-item-title) { font-weight:500; font-size:.9rem; }
+.search-results :deep(.v-list-item__spacer) { width:12px; }
+.search-results :deep(.v-list-item__prepend .v-icon) { font-size:19px; }
+.search-results:not(:focus-within) :deep(a:first-child),.search-results :deep(a:focus-visible) { background:rgba(var(--v-theme-primary),.085); color:var(--ui-link); }
+.scopes,.search-help { display:flex; align-items:center; flex-wrap:wrap; gap:5px; border-bottom:1px solid var(--ui-separator); padding-block:10px; }
+.scopes button { min-height:32px; font-size:.8rem; border-radius:7px; padding:3px 10px; color:rgba(var(--v-theme-on-surface),.75); }
+.scopes button:is(:hover,[aria-pressed=true]) { background:rgba(var(--v-theme-primary),.10); color:var(--ui-link); }
+.search-help { font-size:.76rem; gap:14px; border:none; border-top:1px solid var(--ui-separator); padding:12px 4px 0; }
+.search-help button { margin-inline-start:auto; }
+@media(max-width:600px){
+  .scopes { gap:3px; padding:7px 0; }
+  .scopes button { font-size:.74rem; padding-inline:6px; min-height:38px; }
+  .search-help span { display:none; }
+  .search-help button { min-height:36px; }
+  .search-results small { max-width:8em; font-size:.7rem; }
+}
 .workspace-dock { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:5px 8px calc(5px + env(safe-area-inset-bottom)); border-top:1px solid var(--ops-chrome-edge); }
 .workspace-dock a,.workspace-dock button { min-height:48px; min-width:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:2px; text-decoration:none; color:var(--ops-muted); border-radius:12px; font-size:.73rem; line-height:1.25; font-weight:500; overflow-wrap:anywhere; }
 .workspace-dock .selected { color:var(--ui-link); background:rgba(var(--v-theme-primary),.09); }
 @media(max-width:1150px){.find-page span,.find-page kbd{display:none}.find-page{background:transparent;width:42px;min-height:42px;justify-content:center;margin:0}.bar-tools{gap:0}.sections{gap:0}}
+@media(max-width:1330px){
+  .sections ~ .bar-tools .find-page :is(span,kbd) { display:none; }
+  .sections ~ .bar-tools .find-page { background:transparent; width:42px; min-height:42px; justify-content:center; margin:0; }
+}
+@media(max-width:1000px){
+  .sections :deep(.v-btn) { padding-inline:8px; font-size:.8rem; }
+  .workspace-bar :deep(.v-toolbar__content) { gap:6px; }
+}
 @media(max-width:600px){.bar-tools .v-btn,.find-page{min-width:44px;min-height:44px}.workspace-bar :deep(.v-toolbar__content){gap:2px}}
 </style>

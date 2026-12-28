@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { buildTimeline, timelineCsv } from '../src/utils/fleetTimeline.ts'
+import { encodeBindCode, decodeBindCode, currentLatency, ipCheckHost, ipCheckTargets, serverIssues, fleetOptions, renewalRows,renewalTotals } from '../src/utils/monitor.ts'
 import { inboundSocks, socksByServer, ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
 
 test('monitor badges count distinct addresses before masking and omit empty families', () => {
@@ -118,4 +120,138 @@ test('renewal sorting and attention use the closest billing date', async () => {
   assert.equal(nextBillingDate(n),n.next_due_at)
   assert.equal(serverNeedsAttention(n),true)
   assert.equal(nextBillingDate({...n,next_due_at:0}),n.expire_at)
+})
+
+test('attention groups actual issues, ignoring old resource and network readings', () => {
+  const now = 1800000000000
+  const node = {online:true,report:{cpu_percent:92,memory:{used:9,total:10}},traffic:{sent:70,recv:20},
+    traffic_limit:100,expire_at:now/1000+3600,latency:{last_ms:null,loss_pct:100,updated_at:now/1000}}
+  const down = {status:'down',interval:30,last:{time:now/1000}}
+  const kinds = (n, checks) => serverIssues(n,checks,now).map(issue=>issue.kind)
+  assert.deepEqual(kinds(node,[down]), ['network','network','resources','resources','quota','billing'])
+  assert.deepEqual(kinds({...node,online:false},[down]), ['offline','quota','billing'])
+  const stale = {...node,latency:{last_ms:250,loss_pct:20,updated_at:now/1000-46}}
+  assert.equal(currentLatency(stale,now),undefined)
+  assert.deepEqual(kinds(stale,[{...down,last:{time:now/1000-76}}]), ['resources','resources','quota','billing'])
+  assert.deepEqual(kinds({...node,report:{},latency:{last_ms:250},expire_at:0,traffic_limit_type:'max'}), ['network'])
+})
+
+test('timeline aligns samples to the controller minute and exports only numeric readings and aliases', () => {
+  const end = 1800000000
+  const point = {id:876543,time:end-3600,down:10,up:0,cpu:45,mem:55,ping:null,loss:100,name:'PrivateName'}
+  const data = buildTimeline({end,points:[point, {...point,id:42,down:20}, {...point,time:end-60,down:0},
+    {...point,time:end}, {...point,time:end-61}, {...point,time:end-3700}]})
+  assert.equal(data.times.length,60)
+  assert.deepEqual(data.totals[0],{down:30,up:0,count:2})
+  assert.equal(data.totals[58].count,0)
+  assert.equal(data.series.get(876543)[58],undefined)
+  assert.deepEqual(data.totals[59],{down:0,up:0,count:1})
+  const csv=timelineCsv(data,[876543])
+  assert.doesNotMatch(csv,/PrivateName|876543|S2|undefined|null/)
+  const rows=csv.split('\r\n')
+  assert.equal(rows.length,61)
+  assert.match(rows[1],/^S1,.*Z,10,0,45,55,,100$/)
+  assert.match(rows[2],/^S1,.*Z,,,,,,$/)
+  assert.deepEqual(buildTimeline({end,points:[]}).series.size,0)
+})
+
+import { arcShape, arcCenter, fleetPaths, groupPaths } from '../src/utils/fleetRoutes.ts'
+
+test('exit map separates observed dispatches, probe paths and missing geography',()=>{
+  const nodes=[{id:1,geo_region:'SG',region:'JP',online:true,landing_notes:{1:{region:'US',name:'A'}},report:{panel:{landings:{at:997,exits:[
+    {id:1,protocol:'socks5',region:'FR',engine:'both',active:3},
+    {id:2,protocol:'trojan',region:'US',engine:'xray',group:true},
+    {id:3,protocol:'vless',engine:'sing-box'},
+  ]}}}},{id:2,geo_region:'DE',online:false,report:{panel:{landings:{at:991,exits:[{id:2,region:'JP',active:88}]}}}}]
+  const check={id:9,server_id:1,enabled:true,type:'node',protocol:'tuic',host:'hidden',username:'hidden',status:'up',interval:20,last:{time:998,country:'gb',ok:true,latency_ms:35}}
+  const rows=fleetPaths(nodes,[check,{...check,enabled:false},{...check,server_id:3}],1000)
+  assert.equal(rows.length,5)
+  assert.equal(rows[0].from,'JP')
+  assert.equal(rows[0].to,'US')
+  assert.equal(rows.at(-1).ms,35)
+  assert.equal(rows.at(-1).state,'checked')
+  assert.equal(rows.at(-1).active,0)
+  assert.equal(rows.find(r=>r.server===2).state,'offline')
+  assert.equal(rows.find(r=>r.server===2).active,0)
+  assert.equal(JSON.stringify(rows).includes('hidden'),false)
+  const groups=groupPaths(rows)
+  assert.equal(groups.length,3)
+  assert.deepEqual(groups[0],{from:'JP',to:'US',count:2,state:'active',active:3})
+  assert.ok(fleetPaths(nodes,[check],1080).every(p=>!p.active && p.ms==null))
+  assert.deepEqual(fleetPaths([{id:4,report:{}}],[],1000),[])
+})
+test('flat routes break at the date line, skip a hidden hemisphere and keep a local loop',()=>{
+  const view={project:(lon,lat)=>({x:180+lon,y:90-lat,z:1}),mapWidth:360,cx:180,cy:90,r:75,w:360,h:180}
+  const pacific={from:'JP',to:'US'}
+  const line=arcShape(pacific,view,true).path
+  assert.equal(line.split('M').length,3)
+  assert.ok(!line.includes('NaN') && Math.abs(arcCenter('JP','US').lon)>150)
+  assert.ok(arcShape({from:'JP',to:'JP'},view,true).path.includes('c'))
+  assert.equal(arcShape(pacific,{...view,project:()=>({x:6,y:2,z:-1})},false),undefined)
+})
+
+test('monitor summaries expose only the selected IP service', () => {
+  assert.deepEqual(ipCheckTargets.map(ipCheckHost), ['Cloudflare','api.ip.sb','api-ipv4.ip.sb','api-ipv6.ip.sb','api.ipapi.is','api.internetdata.io'])
+  assert.equal(ipCheckHost(''), 'Cloudflare')
+  assert.equal(ipCheckHost('https://api.ipapi.is/'), 'api.ipapi.is')
+  assert.equal(ipCheckHost('https://api.ipapi.is/?token=private'), '')
+})
+
+test('view thresholds, earlier renewal dates and separate currency totals',()=>{
+  const now=1800000000000
+  const opts=fleetOptions({refresh:0,loss:-1,cpu:75,latency:150,lead:14})
+  assert.equal(opts.loss,20)
+  assert.equal(opts.refresh,0)
+  const n={online:true,report:{cpu_percent:76},latency:{last_ms:155},expire_at:now/1000+864000}
+  assert.equal(serverIssues(n,[],now).length,0)
+  assert.deepEqual(serverIssues(n,[],now,opts).map(i=>i.kind),['network','resources','billing'])
+  const rows=renewalRows([
+    {...n,id:1,price:10,currency:'USD',renewal_url:'https://shop.example.com/orders/1'},
+    {...n,id:2,next_due_at:now/1000-30,price:12,currency:'USD'},
+    {id:3,price:8,renewal_url:'javascript:void(0)'},
+    {...n,id:4,price:30,currency:'CNY'},
+    {...n,id:5,price:12,currency:'usd'},
+    {...n,id:6,price:25,billing_cycle:-1},
+  ],now,opts.lead)
+  assert.equal(rows[0].status,'late')
+  assert.equal(rows[1].host,'shop.example.com')
+  assert.equal(rows.at(-1).status,'none')
+  assert.equal(rows.at(-1).url,'')
+  assert.deepEqual(renewalTotals(rows),['USD 22.00','CNY 30.00'])
+})
+
+test('desktop accepts mobile bind codes without allowing credentials in the address',()=>{
+ const key='abc-_'.repeat(8)
+ const url='https://example.org/主控/app/'
+ assert.deepEqual(decodeBindCode(encodeBindCode(url,key)),{url:new URL('/主控/','https://example.org').href,key})
+ for(const value of ['http://example.org/','https://a:b@example.org/','https://example.org/?key=oops','file:///no'])
+   assert.equal(decodeBindCode(encodeBindCode(value,key)),undefined)
+ assert.equal(decodeBindCode('1sui-monitor:~wrong'),undefined)
+})
+import { acceptsTune, remoteTuner, bufferLimit, tuningPage } from '../src/utils/tuning.ts'
+test('only secure, online, managed peers qualify for tuning and restore needs readable values',()=>{
+  const node={id:7,online:true,managed:true,report:{panel:{capabilities:['network.tuning.v1']}}}
+  assert.equal(remoteTuner(node).available,false)
+  node.ws_secure=true
+  assert.equal(remoteTuner(node).available,true)
+  assert.equal(remoteTuner({...node,online:false}).available,false)
+  const p={mode:'off',supported:true,rows:[{status:'change'}]}
+  assert.ok(acceptsTune(p,'once'))
+  assert.ok(!acceptsTune(p,'restore'))
+  p.mode='auto'
+  assert.ok(!acceptsTune(p,'once'))
+  assert.ok(acceptsTune(p,'restore'))
+  p.rows[0].status='unavailable'
+  assert.ok(!acceptsTune(p,'restore'))
+  p.supported=false
+  assert.ok(acceptsTune(p,'pause'))
+  assert.equal(bufferLimit('net.ipv4.tcp_rmem','4096 131072 4194304'),'4 MiB')
+  assert.equal(bufferLimit('net.core.default_qdisc','fq'),'')
+})
+test('desktop links keep the selected panel origin, API prefix and server number',()=>{
+  const base='https://panel.example/child/'
+  assert.equal(tuningPage(base,'/my-app/',7),base+'my-app/settings?tab=t5&target=7')
+  assert.equal(tuningPage(base,'/',0),base+'settings?tab=t5&target=0')
+  for (const path of ['//outside.example/','/a/../','/a/?q=','/a/#key','/bad\\path/'])assert.equal(tuningPage(base,path,0),'')
+  assert.equal(tuningPage('http://untrusted.example/','/app/',0),'')
 })

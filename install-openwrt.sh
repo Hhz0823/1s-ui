@@ -5,6 +5,7 @@
 #   sh install-openwrt.sh [--panel URL --key KEY] [--name NAME]
 #                         [--version VERSION] [--mirror auto|github|cn|URL]
 #                         [--port 2095] [--no-web] [--insecure]
+#   sh install-openwrt.sh --bundle DIR [--check] [--no-web]
 #   sh install-openwrt.sh --uninstall [--purge]
 #
 # Runs on OpenWrt 21.02 and later (opkg or apk) with BusyBox ash.
@@ -21,6 +22,8 @@ panel=""
 key=""
 name=""
 version=""
+local_dir=""
+check=0
 line="${SUI_MIRROR:-auto}"
 port=""
 web=1
@@ -35,8 +38,11 @@ usage() {
 	cat <<'EOF'
 Usage: sh install-openwrt.sh [--panel URL --key KEY] [--name NAME] [--version VERSION]
                              [--mirror auto|github|cn|URL] [--port PORT] [--no-web] [--insecure]
+       sh install-openwrt.sh --bundle DIR [--check] [--no-web]
        sh install-openwrt.sh --uninstall [--purge]
 
+--bundle DIR          use VERSION, SHA256SUMS and local packages without fetching a release
+--check               check a local bundle for this architecture without installing it
 --panel URL --key KEY  bind this router to the 1S-UI controller at URL with the
                        enrollment key shown on the controller's server page
 --name NAME            the name the router gets on the controller (default: hostname)
@@ -52,6 +58,9 @@ while [ $# -gt 0 ]; do
 		--panel) panel="${2:-}"; shift 2 ;;
 		--key) key="${2:-}"; shift 2 ;;
 		--name) name="${2:-}"; shift 2 ;;
+		--check) check=1; shift ;;
+		--bundle) [ -d "${2:-}" ] || die "--bundle requires a directory"
+			local_dir=$(CDPATH= cd -- "$2" && pwd -P) || exit 1; shift 2 ;;
 		--version) version="${2:-}"; shift 2 ;;
 		--mirror) line="${2:-}"; shift 2 ;;
 		--mirror=*) line="${1#--mirror=}"; shift ;;
@@ -65,8 +74,20 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-[ "$(id -u)" = 0 ] || die "run this installer as root"
-[ -f /etc/openwrt_release ] || die "this installer is for OpenWrt; on Debian, Ubuntu or fnOS use install.sh"
+if [ "$check" = 1 ]; then
+	[ -n "$local_dir" ] || die "--check requires --bundle DIR"
+else
+	[ "$(id -u)" = 0 ] || die "run this installer as root"
+	[ -f /etc/openwrt_release ] || die "this installer is for OpenWrt; on Debian, Ubuntu or fnOS use install.sh"
+fi
+if [ -n "$local_dir" ]; then
+	[ "$uninstall" = 0 ] || die "--bundle cannot be used with --uninstall"
+	[ -z "$version" ] || die "--bundle reads VERSION from the directory"
+	[ -s "$local_dir/VERSION" ] || die "missing VERSION"
+	version=$(cat "$local_dir/VERSION")
+	[ -n "$version" ] || die "empty VERSION"
+	line=github
+fi
 
 if [ "$uninstall" = 1 ]; then
 	[ -x "$SERVICE" ] && { "$SERVICE" stop >/dev/null 2>&1 || true; "$SERVICE" disable >/dev/null 2>&1 || true; }
@@ -135,6 +156,10 @@ esac
 
 # release_get NAME FILE: downloads a release asset, trying each source.
 release_get() {
+	if [ -n "$local_dir" ]; then
+		[ -f "$local_dir/$1" ] && cp "$local_dir/$1" "$2"
+		return $?
+	fi
 	for source in $sources; do
 		[ "$source" = "-" ] && source=""
 		if fetch "${source}https://github.com/$REPO/releases/download/$version/$1" "$2"; then
@@ -182,20 +207,24 @@ case "$arch" in
 	arm_cortex-a15*) target=arm_cortex-a15_neon-vfpv4 ;;
 	arm_cortex-a*|armv7*) target=arm_cortex-a7_neon-vfpv4 ;;
 	mips_*|mips) target=mips_24kc ;;
+	mipsel_74kc) target=mipsel_74kc ;;
 	mipsel_*|mipsel) target=mipsel_24kc ;;
 	riscv64*) target=riscv64_generic ;;
 	*) die "no 1S-UI build for architecture $arch" ;;
 esac
-say "Installing 1S-UI $version for $arch ($target)…"
-
-memory=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
-[ "${memory:-0}" -lt 200 ] && say "Note: this router has ${memory} MB of RAM; 256 MB or more is recommended."
+if [ "$check" = 1 ]; then
+	say "Checking 1S-UI $version for $arch ($target)…"
+else
+	say "Installing 1S-UI $version for $arch ($target)…"
+	memory=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+	[ "${memory:-0}" -lt 200 ] && say "Note: this router has ${memory} MB of RAM; 256 MB or more is recommended."
+fi
 
 # --- install -------------------------------------------------------------
 
 have sha256sum || die "sha256sum is required"
 sums="$tmp/SHA256SUMS"
-release_get SHA256SUMS "$sums" || die "could not download SHA256SUMS"
+release_get SHA256SUMS "$sums" || die "could not read SHA256SUMS"
 verify() {
 	expected=$(awk -v n="$1" '$2 == n || $2 == "*" n { print tolower($1); exit }' "$sums")
 	[ -n "$expected" ] || die "checksum missing for $1"
@@ -212,21 +241,33 @@ if [ "$web" = 1 ]; then
 		[ -f "$tmp/web/index.html" ] || die "web package is missing index.html"
 		web_ready=1
 	else
+		[ -z "$local_dir" ] || die "missing s-ui-frontend.tar.gz; use --no-web for a controller-only installation"
 		say "Could not download the web UI; the router can still be managed from the controller."
 	fi
 fi
 
+checked() {
+	if [ "$check" = 1 ]; then
+		say "Verified $version for $target. No changes made."
+		exit 0
+	fi
+}
 ipk="s-ui-lite_${version#v}-1_${arch}.ipk"
 if have opkg && [ "$target" = "$arch" ] && release_get "$ipk" "$tmp/$ipk" 2>/dev/null; then
 	verify "$ipk" "$tmp/$ipk"
+	checked
 	[ -x "$SERVICE" ] && "$SERVICE" stop >/dev/null 2>&1 || true
 	opkg install --force-reinstall --force-downgrade "$tmp/$ipk" >/dev/null || die "opkg could not install $ipk"
 else
 	bundle="s-ui-openwrt-${target}.tar.gz"
-	release_get "$bundle" "$tmp/$bundle" || die "could not download $bundle; retry with --mirror URL"
+	release_get "$bundle" "$tmp/$bundle" || die "could not read $bundle"
 	verify "$bundle" "$tmp/$bundle"
 	tar -xzf "$tmp/$bundle" -C "$tmp"
 	[ -f "$tmp/s-ui-lite/sui" ] && [ -f "$tmp/s-ui-lite/s-ui-lite.init" ] || die "incomplete package"
+	if [ -n "$local_dir" ]; then
+		[ "$(cat "$tmp/s-ui-lite/VERSION")" = "${version#v}" ] || die "package version mismatch"
+	fi
+	checked
 	[ -x "$SERVICE" ] && "$SERVICE" stop >/dev/null 2>&1 || true
 	mkdir -p /usr/bin /etc/init.d "$DATA_DIR/db" /usr/lib/s-ui
 	cp "$tmp/s-ui-lite/sui" /usr/bin/sui.new && chmod 0755 /usr/bin/sui.new && mv -f /usr/bin/sui.new /usr/bin/sui
@@ -240,7 +281,7 @@ if [ "$web_ready" = 1 ]; then
 fi
 
 # Kernel modules for the transparent proxy; the panel reports what is missing.
-if [ ! -e /dev/net/tun ] || [ ! -d /sys/module/nft_queue ]; then
+if [ -z "$local_dir" ] && { [ ! -e /dev/net/tun ] || [ ! -d /sys/module/nft_queue ]; }; then
 	if have opkg; then
 		opkg update >/dev/null 2>&1 || true
 		opkg install kmod-tun kmod-nft-queue kmod-inet-diag kmod-netlink-diag >/dev/null 2>&1 || true

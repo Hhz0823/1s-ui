@@ -18,6 +18,7 @@ type fakeSysctl struct {
 	rejected  map[string]bool // "key=value" writes the kernel does not know
 	bbrModule bool
 	modules   []string
+	onLoad    func(string)
 	persisted []sysctlSetting
 	memTotal  uint64
 }
@@ -47,10 +48,17 @@ func (f *fakeSysctl) Write(key, value string) error {
 	return nil
 }
 
+func (f *fakeSysctl) ModuleAvailable(name string) bool {
+	return name == "tcp_bbr" && f.bbrModule || name == "sch_fq"
+}
+
 func (f *fakeSysctl) LoadModule(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.modules = append(f.modules, name)
+	if f.onLoad != nil {
+		f.onLoad(name)
+	}
 	if name == "tcp_bbr" && f.bbrModule {
 		f.values["net.ipv4.tcp_available_congestion_control"] = "reno cubic bbr"
 	}

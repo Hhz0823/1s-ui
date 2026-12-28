@@ -136,10 +136,13 @@ type nodeProbe struct {
 // runNodeProbes checks the node specs at indexes through one throwaway
 // sing-box instance; when sing-box rejects the set, each node gets its own
 // instance so one bad link cannot fail the others.
-func runNodeProbes(specs []proxyprobe.Spec, indexes []int, results []proxyprobe.Result, slots chan struct{}) {
+func runNodeProbes(ctx context.Context, specs []proxyprobe.Spec, indexes []int, results []proxyprobe.Result, slots chan struct{}) {
 	now := time.Now().Unix()
 	var probes []nodeProbe
 	for n, i := range indexes {
+		if ctx.Err() != nil {
+			return
+		}
 		spec := specs[i]
 		if err := proxyprobe.Normalize(&spec); err != nil {
 			results[i] = proxyprobe.Result{Time: now, Stage: proxyprobe.StageConfig, Error: err.Error()}
@@ -157,7 +160,7 @@ func runNodeProbes(specs []proxyprobe.Spec, indexes []int, results []proxyprobe.
 			err = core.ValidateOutbound(outbound)
 		}
 		if err == nil {
-			err = proxyprobe.CheckNodeHost(context.Background(), info.Host)
+			err = proxyprobe.CheckNodeHost(ctx, info.Host)
 		}
 		if err != nil {
 			results[i] = proxyprobe.Result{Time: now, Stage: proxyprobe.StageConfig, Error: truncate(err.Error(), 200)}
@@ -184,6 +187,9 @@ func runNodeProbes(specs []proxyprobe.Spec, indexes []int, results []proxyprobe.
 	}
 	var wg sync.WaitGroup
 	for _, probe := range probes {
+		if ctx.Err() != nil {
+			break
+		}
 		wg.Add(1)
 		slots <- struct{}{}
 		go func(probe nodeProbe) {
@@ -198,7 +204,7 @@ func runNodeProbes(specs []proxyprobe.Spec, indexes []int, results []proxyprobe.
 				defer own.Close()
 				box = own
 			}
-			results[probe.index] = proxyprobe.RunDialer(context.Background(), probe.target, probe.server, func(ctx context.Context, host, port string) (net.Conn, error) {
+			results[probe.index] = proxyprobe.RunDialer(ctx, probe.target, probe.server, func(ctx context.Context, host, port string) (net.Conn, error) {
 				return box.Dial(ctx, probe.tag, host, port)
 			})
 		}(probe)

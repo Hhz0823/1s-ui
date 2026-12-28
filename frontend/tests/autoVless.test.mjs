@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {autoBlock, availablePort, createEntries, entryLink, socksChoices} from '../src/utils/autoVless.ts'
+import {autoBlock, invalidNames, availablePort, createEntries, entryLink, socksChoices} from '../src/utils/autoVless.ts'
 
-import {previewSocks,parseSocks} from '../src/utils/socksBatch.ts'
+import {previewRows,previewSocks,parseSocks,numberSelected,uniqueExits,retryable} from '../src/utils/socksBatch.ts'
 
 test('create one main VLESS, bind only its selected SOCKS5 before issuing credentials, undo an incomplete save', async () => {
   const exit = {id: 11, type: 'socks', tag: 'X', server: '192.0.2.1', server_port: 1080}
@@ -89,8 +89,8 @@ test('batch uses observed exit country, stable order, skips existing, and binds 
     if(url==='api/load')return structuredClone(db)
     if(url==='api/sdwan')return structuredClone(wan)
     if(url==='api/proxy-monitors/test'){
-      const {host,server_id}=JSON.parse(init.body)
-      probes.push([host,server_id])
+      const {host,server_id,target}=JSON.parse(init.body)
+      probes.push([host,server_id,target])
       assert.ok(server_id>0)
       if(host.endsWith('.2'))await new Promise(r=>setTimeout(r,12))
       if(host.endsWith('.6') || (host.endsWith('.4') && server_id===1))return {ok:false}
@@ -119,11 +119,13 @@ test('batch uses observed exit country, stable order, skips existing, and binds 
     return {...structuredClone(db),saved:true}
   }
   const lines=['192.0.2.2:1080:user:pw:1','192.0.2.3:1080','192.0.2.4:1080','192.0.2.3:1080','bad','192.0.2.1:1080:a:b','192.0.2.6:1080','192.0.2.2:1080:user:other']
-  const res=await previewSocks(api,lines.join('\r\n'),'主控',10,new AbortController().signal)
+  const probePoint='https://api-ipv6.ip.sb/geoip'
+  const res=await previewSocks(api,lines.join('\r\n'),'主控',10,new AbortController().signal,[],undefined,{target:probePoint})
+  assert.ok(probes.length && probes.every(([, ,url])=>url===probePoint))
   assert.deepEqual(res.slice(3).map(x=>x.reason),['batchDup','batchInvalid','batchBound','batchOffline','batchConflict'])
   assert.equal(probes.filter(([h])=>h.endsWith('.4')).length,2)
   assert.deepEqual(actions,[])
-  const rows=res.flatMap(r=>r.row?[r.row]:[])
+  const rows=previewRows(res)
   assert.deepEqual(rows.map(x=>x.tag),['🇰🇷-韩国-009-主控','🇰🇷-韩国-010-主控','🇯🇵-日本-001-主控'])
   assert.deepEqual(rows.map(x=>x.port),[31001,31003,31004])
   wan.settings.landings=Array(30).fill(original[0])
@@ -136,7 +138,21 @@ test('batch uses observed exit country, stable order, skips existing, and binds 
   assert.equal(db.inbounds.length,1)
   refuse=false
   actions.length=0
-  const made=await createEntries(api,{...target,revision:db.revision},rows,()=>crypto.randomUUID())
+  res[0].remark='  首尔 #1 / A  '
+  res[1].remark='首尔 #1 / A'
+  assert.deepEqual([...invalidNames(previewRows(res),db.inbounds)],['首尔 #1 / A'])
+  await assert.rejects(createEntries(api,{...target,revision:db.revision},previewRows(res),()=>crypto.randomUUID()),/autoInvalid/)
+  assert.deepEqual(actions,[])
+  res[1].remark='   '
+  const edited=previewRows(res)
+  assert.deepEqual(edited.map(r=>r.tag),['首尔 #1 / A',rows[1].tag,rows[2].tag])
+  assert.equal(edited[0].exit.tag,other.tag)
+  assert.equal(rows[0].tag,'🇰🇷-韩国-009-主控')
+  for(const tag of [entries[0].tag,edited[1].exit.tag,'x\ny','测'.repeat(86)]) {
+    assert.ok(invalidNames([{...edited[0],tag},edited[1]],db.inbounds).has(tag))
+  }
+  const made=await createEntries(api,{...target,revision:db.revision},edited,()=>crypto.randomUUID())
+  assert.deepEqual(db.inbounds.slice(1).map(i=>i.tag),edited.map(r=>r.tag))
   assert.deepEqual(made.map(x=>x.id),[100,101,102])
   assert.equal(actions.filter(op=>op==='bind').length,1)
   assert.deepEqual(actions.slice(-2),['bind','clients:addbulk'])
@@ -175,4 +191,47 @@ test('reachable exit without GeoIP stays usable and probe errors keep distinct r
   probes.length=0
   await previewSocks(api, '192.0.2.1:1080\n192.0.2.2:1080\n192.0.2.3:1080','demo',7,new AbortController().signal,result,2)
   assert.deepEqual(probes,['192.0.2.2'])
+})
+
+test('selecting, numbering and retrying preserve names, skip managed port ranges and never write during preview', async () => {
+  const calls=[], progress=[]
+  let fail=true, relay=1
+  const api=async(path,init)=>{
+    if (path==='api/load') return {revision:9,inbounds:[{listen_port:32000,hop_ports:20,cdn:{port:32020}}]}
+    if (path==='api/sdwan') return {settings:{enabled:true},can_control:true,core_running:true,members:[{node_id:relay,managed:true,online:true,paths:[{}]}]}
+    assert.equal(path,'api/proxy-monitors/test')
+    const {host}=JSON.parse(init.body)
+    calls.push(host)
+    if(host.endsWith('.3') && fail)throw Error('timed out')
+    return {ok:true, country:'KR', latency_ms:host.endsWith('.1')?50:12, exit_ip:host.endsWith('.3')?'198.51.100.7':'198.51.100.8'}
+  }
+  const input='# list\n192.0.2.1:1080\n192.0.2.2:1080\n192.0.2.3:1080\ninvalid'
+  const signal=new AbortController().signal
+  const options={startPort:32000,progress:(n,total)=>progress.push([n,total])}
+  const first=await previewSocks(api,input,'demo',9,signal,[],undefined,options)
+  assert.deepEqual(progress.at(-1),[3,3])
+  assert.equal(first.filter(retryable).length,1)
+  assert.deepEqual([...uniqueExits(first)],[3])
+  assert.deepEqual(previewRows(first).map(r=>r.port),[32021,32022])
+  first[0].selected=false
+  numberSelected(first,'video',7)
+  assert.deepEqual(previewRows(first).map(r=>r.tag),['video-007'])
+  fail=false
+  calls.length=0
+  const second=await previewSocks(api,input,'demo',9,signal,first,'failed',options)
+  assert.deepEqual(calls,['192.0.2.3'])
+  assert.deepEqual([...uniqueExits(second)],[3,4])
+  assert.equal(second[0].selected,false)
+  assert.equal(second[1].remark,'video-007')
+  assert.equal(previewRows(second).length,2)
+  // A replaced relay invalidates prior successes even on a failed-only retry.
+  relay=2
+  calls.length=0
+  const refreshed=await previewSocks(api,input,'demo',9,signal,first,'failed',options)
+  assert.equal(calls.length,3)
+  assert.equal(refreshed[1].remark,'video-007')
+  assert.ok(refreshed.filter(p=>p.row).every(p=>p.relay===2))
+  assert.equal(availablePort([{listen_port:65535}],65535),null)
+  await assert.rejects(previewSocks(api,'x'.repeat(65537),'demo',9,signal),/batchSize/)
+  await assert.rejects(previewSocks(api,input,'demo',9,AbortSignal.abort()),{name:'AbortError'})
 })

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Hhz0823/1s-ui/internal/tsubasa"
 	"github.com/Hhz0823/1s-ui/util/common"
 	"golang.org/x/net/http/httpguts"
 )
@@ -28,6 +29,12 @@ func GetOutbound(uri string, i int) (*map[string]interface{}, string, error) {
 		err      error
 	)
 	switch strings.ToLower(scheme) {
+	case tsubasa.Scheme:
+		n, e := tsubasa.Parse(uri)
+		if e != nil {
+			return nil, "", e
+		}
+		return &map[string]any{"type": tsubasa.Scheme, "link": n.URI(), "tag": n.Name}, n.Name, nil
 	case "vmess":
 		outbound, tag, err = vmessFromLink(uri, i)
 	case "ss", "shadowsocks":

@@ -50,6 +50,11 @@ func runApp() {
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "tune":
+			if err := tune(os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "agent":
 			os.Args = append(os.Args[:1], os.Args[2:]...)
 			agentcli.Run()

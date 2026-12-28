@@ -593,3 +593,13 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
   .clients-table .v-data-table__tr--mobile > td:nth-child(8) { grid-column:1/-1; }
   .resource-table .v-data-table__tr--mobile .list-ops { gap:0; }
 }
+
+.resource-table .v-data-table__tr--mobile > td:has(.flow-links) { grid-column:1/-1; }
+.resource-table .v-data-table__tr--mobile .flow-links { justify-content:flex-end; }
+.resource-table .v-data-table__tr--mobile .flow-links a { min-height:34px; }
+.resource-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td { padding-block:8px; }
+.inbounds-table .check-stamp { text-decoration:none; }
+.inbounds-table .v-chip + span { white-space:nowrap; }
+@media(max-width:740px) {
+  .inbounds-tools .list-toolbar__actions:has(> .v-btn:nth-child(4)) > .v-btn { flex-basis:40%; }
+}

@@ -83,21 +83,28 @@ fun DetailScreen(state: UiState, vm: MonitorController) {
                     Tab(
                         selected = state.detailTab == tab,
                         onClick = { vm.selectDetailTab(tab) },
-                        text = {
+                    ) {
                             Text(
                                 when (tab) {
                                     DetailTab.OVERVIEW -> "概览"
                                     DetailTab.NODES -> "节点"
+                                    DetailTab.PORTS -> "端口"
+                                    DetailTab.PING -> "Ping"
                                     DetailTab.SPEED -> "测速"
-                                }
+                                    DetailTab.LIVE -> "直播"
+                                },
+                                maxLines = 1, modifier = Modifier.padding(vertical = 14.dp),
+                                style = MaterialTheme.typography.labelLarge,
                             )
-                        },
-                    )
+                    }
                 }
             }
             when (state.detailTab) {
                 DetailTab.OVERVIEW -> OverviewTab(state, vm, server)
                 DetailTab.NODES -> if (features.nodes) NodesTab(state, vm) else OutdatedPanel("查看节点")
+                DetailTab.PORTS -> if (features.nodes) PortsTab(state) else OutdatedPanel("查看端口流量")
+                DetailTab.PING -> if (features.speedtest) PingTab(state, vm) else OutdatedPanel("测速", features.proxyMonitors)
+                DetailTab.LIVE -> if (features.speedtest) LiveTab(state, vm) else OutdatedPanel("直播体检", features.proxyMonitors)
                 DetailTab.SPEED -> if (features.speedtest) SpeedTab(state, vm) else OutdatedPanel("测速", features.proxyMonitors)
             }
         }
@@ -129,7 +136,7 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
         state.detailError?.let {
             Text("连接中断：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        Section("实时状态") {
+        Section(if (server.online) "实时状态" else "离线 · 最后一次上报") {
             UsageBar("CPU", server.cpuPercent, if (server.cpuCores > 0) "${server.cpuCores} 核" else "")
             Spacer(Modifier.height(8.dp))
             UsageBar("内存", server.memory.percent, "${Format.bytes(server.memory.used)} / ${Format.bytes(server.memory.total)}")
@@ -152,13 +159,15 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
                 LabelValue("负载", "%.2f / %.2f / %.2f".format(server.load1, server.load5, server.load15), Modifier.weight(1f))
                 LabelValue("进程", if (server.processCount > 0) server.processCount.toString() else "-", Modifier.weight(1f))
             }
-            if (server.tcpConns > 0 || server.udpConns > 0) {
+            if (server.online || server.tcpConns > 0 || server.udpConns > 0) {
                 Row {
                     LabelValue("TCP 连接", server.tcpConns.toString(), Modifier.weight(1f))
                     LabelValue("UDP 连接", server.udpConns.toString(), Modifier.weight(1f))
                 }
             }
         }
+
+        Section("系统配置") { SystemInfo(server, versionText(server.version, state.update)) }
 
         state.detailClient?.let { device ->
             Section("客户端代理") {
@@ -229,8 +238,6 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
                 }
             }
         }
-
-        Section("系统信息") { SystemInfo(server, versionText(server.version, state.update)) }
     }
 }
 
@@ -248,7 +255,10 @@ private fun SystemInfo(server: Server, version: String) {
                     LabelValue("虚拟化", server.virtualization, Modifier.weight(1f))
                 }
             }
-            if (server.kernel.isNotBlank()) LabelValue("内核", server.kernel)
+            Row {
+                LabelValue("架构", server.arch, Modifier.weight(1f))
+                LabelValue("系统内核", server.kernel, Modifier.weight(1f))
+            }
             Row {
                 LabelValue("运行时间", Format.uptime(server.uptime), Modifier.weight(1f))
                 LabelValue("最后上报", if (server.local) "实时" else Format.ago(server.lastSeen), Modifier.weight(1f))
@@ -266,7 +276,10 @@ private fun SystemInfo(server: Server, version: String) {
                 LabelValue("连接方式", if (server.local) "主控本机" else server.connMode.uppercase(), Modifier.weight(1f))
             }
             val ips = (listOf(server.publicHost, server.remoteIp) + server.ipv4 + server.ipv6).filter { it.isNotBlank() }.distinct()
-            if (ips.isNotEmpty()) LabelValue("IP 地址", ips.joinToString("\n"))
+            if (ips.isNotEmpty()) {
+                Text("IP 地址", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(ips.joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
+            }
             if (server.group.isNotBlank() || server.remark.isNotBlank()) {
                 Row {
                     LabelValue("分组", server.group, Modifier.weight(1f))

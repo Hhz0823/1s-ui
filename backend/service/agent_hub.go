@@ -482,6 +482,9 @@ func (s *AgentService) DispatchRPC(nodeID uint, method string, payload interface
 	return s.dispatchRPC(nodeID, method, payload, actor, false)
 }
 func (s *AgentService) dispatchRPC(nodeID uint, method string, payload interface{}, actor string, requireSecure bool) (*agent.RPCResponse, error) {
+	return s.dispatchRPCContext(context.Background(), nodeID, method, payload, actor, requireSecure)
+}
+func (s *AgentService) dispatchRPCContext(parent context.Context, nodeID uint, method string, payload interface{}, actor string, requireSecure bool) (*agent.RPCResponse, error) {
 	if !validAgentRPCMethod(method) {
 		return nil, common.NewError("unsupported managed-node RPC method")
 	}
@@ -504,7 +507,7 @@ func (s *AgentService) dispatchRPC(nodeID uint, method string, payload interface
 	if requireSecure && !session.secure {
 		return nil, common.NewError("upgrade the managed server for topology support or use WSS")
 	}
-	if (method == agent.RPCMethodNetworkGuard || method == agent.RPCMethodProxyInventory) && !session.secure {
+	if agent.NetworkRPCRequiresWSS(method) && !session.secure {
 		return nil, common.NewError("network management requires WSS")
 	}
 	if (method == agent.RPCMethodDNSRelayLease || method == agent.RPCMethodDNSRelayLoad) && !session.secure {
@@ -530,7 +533,7 @@ func (s *AgentService) dispatchRPC(nodeID uint, method string, payload interface
 		"type": agent.MsgTypeRPCRequest, "id": id, "method": method,
 		"payload": json.RawMessage(raw), "time": time.Now().Unix(),
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	err = session.WriteJSON(ctx, request)
 	cancel()
 	if err != nil {
@@ -558,6 +561,11 @@ func (s *AgentService) dispatchRPC(nodeID uint, method string, payload interface
 			return &response, common.NewError(response.Error)
 		}
 		return &response, nil
+	case <-parent.Done():
+		session.rpcPendingMu.Lock()
+		delete(session.rpcPending, id)
+		session.rpcPendingMu.Unlock()
+		return nil, parent.Err()
 	case <-timer.C:
 		session.rpcPendingMu.Lock()
 		delete(session.rpcPending, id)
@@ -579,7 +587,7 @@ func validAgentRPCMethod(method string) bool {
 		agent.RPCMethodInboundSave,
 		agent.RPCMethodInboundQuickAdd,
 		agent.RPCMethodRelayGet, agent.RPCMethodRelayTopology,
-		agent.RPCMethodNetworkGuard, agent.RPCMethodProxyInventory,
+		agent.RPCMethodNetworkGuard, agent.RPCMethodProxyInventory, agent.RPCMethodEdgeProbe, agent.RPCMethodHostTuning,
 		agent.RPCMethodRelayCreate,
 		agent.RPCMethodRelayDelete,
 		agent.RPCMethodRelayExport,
@@ -634,7 +642,7 @@ func agentRPCTimeout(method string) time.Duration {
 
 func agentRPCMutatesConfig(method string) bool {
 	switch method {
-	case agent.RPCMethodNetworkGuard:
+	case agent.RPCMethodNetworkGuard, agent.RPCMethodHostTuning:
 		return true
 	case agent.RPCMethodInboundSave, agent.RPCMethodInboundQuickAdd, agent.RPCMethodRelayCreate, agent.RPCMethodRelayDelete,
 		agent.RPCMethodSdwanProvision, agent.RPCMethodSdwanRemove, agent.RPCMethodSdwanTune, agent.RPCMethodClientCall:

@@ -278,6 +278,7 @@ func StartNetworkCenter(ctx context.Context) {
 	}
 	guardMu.Unlock()
 	startEdgeServices(ctx)
+	startHostTuning()
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
@@ -286,6 +287,11 @@ func StartNetworkCenter(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
+				sdwanTuningMu.Lock()
+				if ctx.Err() == nil {
+					checkHostTuningLocked(now)
+				}
+				sdwanTuningMu.Unlock()
 				if g := webGuard.Load(); g != nil {
 					g.mu.Lock()
 					for ip, lim := range g.clients {

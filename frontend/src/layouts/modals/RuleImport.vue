@@ -4,7 +4,7 @@
       <v-card-title>
         <v-row>
           <v-col>
-            {{ $t('rule.import.rulesTitle') }}
+            {{ $t('rule.import.rulesTitle') }} · {{engine==='xray'?'Xray':'sing-box'}}
           </v-col>
           <v-col cols="auto">
             <v-chip v-if="parsed" size="small" color="primary" variant="tonal">
@@ -23,9 +23,9 @@
 
         <v-window v-model="tab">
           <v-window-item value="json">
-            <v-alert variant="text" type="info">{{ $t('rule.import.jsonHint') }}</v-alert>
+            <v-alert variant="text" type="info">{{ $t(engine==='xray'?'flow.xrImport':'rule.import.jsonHint') }}</v-alert>
             <v-textarea
-              v-model="rawJson"
+              v-model="rawJson" @update:model-value="parsed=null"
               label="JSON"
               variant="outlined"
               rows="12"
@@ -51,7 +51,7 @@
           <v-window-item value="url">
             <v-alert variant="text" type="info">{{ $t('rule.import.urlHint') }}</v-alert>
             <v-text-field
-              v-model="fetchUrl"
+              v-model="fetchUrl" @update:model-value="parsed=null"
               label="URL"
               variant="outlined"
               hide-details
@@ -144,8 +144,9 @@
 </template>
 
 <script lang="ts">
+import {ruleBlock} from '@/utils/routing'
 export default {
-  props: ["visible", "existingRulesCount", "existingRulesetsCount", "existingRulesetTags"],
+  props: ["engine", "visible", "existingRulesCount", "existingRulesetsCount", "existingRulesetTags"],
   emits: ['save', 'close'],
   data() {
     return {
@@ -179,9 +180,7 @@ export default {
       this.applyFinal = false
     },
     extractRouteBlock(obj: any): any {
-      if (obj?.route && (obj.route.rules || obj.route.rule_set)) return obj.route
-      if (obj?.rules || obj?.rule_set) return obj
-      return null
+      return ruleBlock(obj, this.engine || 'sing-box')
     },
     setParsed(block: any) {
       this.parsed = block
@@ -198,7 +197,7 @@ export default {
       try {
         const block = this.extractRouteBlock(JSON.parse(this.rawJson))
         if (!block) {
-          this.error = this.$t('rule.import.errNoArrays')
+          this.error = this.$t('flow.invalidBlock')
           return
         }
         this.setParsed(block)
@@ -214,7 +213,7 @@ export default {
         const resp = await fetch(this.fetchUrl)
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
         const block = this.extractRouteBlock(await resp.json())
-        if (!block) this.error = this.$t('rule.import.errNoArraysFetched')
+        if (!block) this.error = this.$t('flow.invalidBlock')
         else this.setParsed(block)
       } catch (e: any) {
         this.error = this.$t('rule.import.errFetch', { message: e.message })
@@ -233,7 +232,7 @@ export default {
       try {
         const block = this.extractRouteBlock(JSON.parse(await file.text()))
         if (!block) {
-          this.error = this.$t('rule.import.errNoArraysInFile')
+          this.error = this.$t('flow.invalidBlock')
           return
         }
         this.setParsed(block)

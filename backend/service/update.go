@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,7 +21,9 @@ import (
 	"time"
 
 	"github.com/Hhz0823/1s-ui/config"
+	"github.com/Hhz0823/1s-ui/internal/xengine"
 	"github.com/Hhz0823/1s-ui/logger"
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -52,6 +55,9 @@ type UpdateStatus struct {
 }
 
 type VersionInfo struct {
+	Source          string       `json:"source"`
+	Prerelease      bool         `json:"prerelease"`
+	CheckID         string       `json:"check_id,omitempty"`
 	Current         string       `json:"current"`
 	Latest          string       `json:"latest"`
 	UpdateAvailable bool         `json:"update_available"`
@@ -81,19 +87,30 @@ type releaseAsset struct {
 }
 
 func (s *UpdateService) CheckVersion() (VersionInfo, error) {
-	release, err := fetchLatestPanelRelease()
+	current, err := s.Current()
 	if err != nil {
-		return VersionInfo{Current: config.GetVersion(), Update: snapshotUpdateStatus()}, err
+		return current, err
 	}
-	return buildVersionInfo(release), nil
+	info, _, err := checkPanelSource(current.Source)
+	return info, err
 }
 
-func (s *UpdateService) StartUpdate() (UpdateStatus, error) {
-	release, err := fetchLatestPanelRelease()
+func (s *UpdateService) StartUpdate(checkID string) (UpdateStatus, error) {
+	source, err := panelUpdateSource()
 	if err != nil {
 		return snapshotUpdateStatus(), err
 	}
-	info := buildVersionInfo(release)
+	info, release, err := checkPanelSource(source)
+	if err != nil {
+		return snapshotUpdateStatus(), err
+	}
+	saved, err := panelUpdateSource()
+	if err != nil {
+		return snapshotUpdateStatus(), err
+	}
+	if saved != source || (checkID != info.CheckID && (checkID != "" || source != "stable")) {
+		return snapshotUpdateStatus(), fmt.Errorf("update source or release changed, check again before installing")
+	}
 	if !info.UpdateAvailable {
 		return snapshotUpdateStatus(), fmt.Errorf("panel is already up to date")
 	}
@@ -312,7 +329,7 @@ func runPanelUpdate(release githubRelease, asset releaseAsset) {
 		finishPanelUpdate("failed", err.Error())
 		return
 	}
-	if err := installPanelFiles(extractDir); err != nil {
+	if err := installPanelFiles(extractDir, releaseVersion(release.TagName)); err != nil {
 		finishPanelUpdate("failed", err.Error())
 		return
 	}
@@ -424,13 +441,13 @@ func extractReleaseArchive(archivePath, destination string) error {
 	return nil
 }
 
-func installPanelFiles(sourceDir string) error {
+func installPanelFiles(sourceDir, version string) error {
 	targetExecutable, err := installedPanelExecutable()
 	if err != nil {
 		return err
 	}
 	newExecutable := filepath.Join(sourceDir, "sui")
-	if err := validatePanelBinary(newExecutable); err != nil {
+	if err := validatePanelBinary(newExecutable, version); err != nil {
 		return err
 	}
 	if err := replaceFileAtomic(newExecutable, targetExecutable, 0755); err != nil {
@@ -470,13 +487,28 @@ func installPanelFiles(sourceDir string) error {
 	return nil
 }
 
-func validatePanelBinary(binaryPath string) error {
+func validatePanelBinary(binaryPath, version string) error {
 	info, err := os.Stat(binaryPath)
 	if err != nil {
 		return err
 	}
 	if info.Size() < 1<<20 {
 		return fmt.Errorf("panel binary is unexpectedly small")
+	}
+	if xengine.Enabled() {
+		build, err := buildinfo.ReadFile(binaryPath)
+		if err != nil {
+			return fmt.Errorf("cannot verify 1S-Core build: %w", err)
+		}
+		embedded := false
+		for _, opt := range build.Settings {
+			if opt.Key == "-tags" && strings.Contains(","+opt.Value+",", ",with_onecore,") {
+				embedded = true
+			}
+		}
+		if !embedded {
+			return fmt.Errorf("update requires a panel built with 1S-Core")
+		}
 	}
 	if err := os.Chmod(binaryPath, 0755); err != nil {
 		return err
@@ -485,13 +517,19 @@ func validatePanelBinary(binaryPath string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binaryPath, "-v")
 	cmd.Env = append(os.Environ(), "SUI_SKIP_CORE=true", "SUI_DISABLE_XRAY=true")
-	if output, err := cmd.CombinedOutput(); err != nil {
+	output, err := cmd.CombinedOutput()
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("panel binary validation failed: %v: %s", err, strings.TrimSpace(string(output)))
 	}
-	return nil
+	for _, line := range strings.Split(string(output), "\n") {
+		if v, ok := strings.CutPrefix(line, "S-UI Panel"); ok && releaseVersion(v) == version {
+			return nil
+		}
+	}
+	return fmt.Errorf("panel binary does not match release %s", version)
 }
 
 func replaceFileAtomic(source, destination string, mode os.FileMode) error {
@@ -596,6 +634,17 @@ func compareVersions(left, right string) int {
 		if leftParts[i] > rightParts[i] {
 			return 1
 		}
+	}
+	// Preserve the ordering of Q revisions and historical -boost builds.
+	normalize := func(value string) string {
+		v := "v" + strings.TrimSuffix(releaseVersion(value), "-boost")
+		if !semver.IsValid(v) {
+			return ""
+		}
+		return v
+	}
+	if a, b := normalize(left), normalize(right); a != "" && b != "" {
+		return semver.Compare(a, b)
 	}
 	return 0
 }

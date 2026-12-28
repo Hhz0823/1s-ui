@@ -19,7 +19,7 @@ func TestXrayGeneratedTransportConfigsWithRealBinary(t *testing.T) {
 	}
 	t.Setenv("SUI_XRAY_PATH", binary)
 	t.Setenv("SUI_XRAY_CONFIG", filepath.Join(t.TempDir(), "xray.json"))
-	runtime := core.NewXrayRuntime()
+	runtime := core.NewXrayRuntime(corePtr)
 
 	tests := []struct {
 		name      string
@@ -66,7 +66,7 @@ func TestXrayAdditionalInboundConfigsWithRealBinary(t *testing.T) {
 	}
 	t.Setenv("SUI_XRAY_PATH", binary)
 	t.Setenv("SUI_XRAY_CONFIG", filepath.Join(t.TempDir(), "xray.json"))
-	runtime := core.NewXrayRuntime()
+	runtime := core.NewXrayRuntime(corePtr)
 	inbounds := []map[string]interface{}{
 		{"tag": "mixed", "listen": "127.0.0.1", "port": 32100, "protocol": "mixed", "settings": map[string]interface{}{"auth": "noauth", "udp": true}},
 		{"tag": "transparent", "listen": "127.0.0.1", "port": 32101, "protocol": "dokodemo-door", "settings": map[string]interface{}{"network": "tcp,udp", "address": "127.0.0.1", "port": 80, "followRedirect": true}},

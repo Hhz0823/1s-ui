@@ -81,6 +81,7 @@
   <v-data-table
     class="list-table resource-table clients-table"
     :headers="headers"
+    :hide-default-footer="!filteredClients.length"
     :items="filteredClients"
     item-value="id"
     v-model:items-per-page="itemsPerPage"
@@ -90,9 +91,9 @@
     :no-data-text="$t('noData')"
     hover
   >
-    <template v-if="(query || '').trim() || stateFilter || groupFilter !== '-'" #no-data>
-      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
-      <v-btn variant="text" size="small" @click="() => { query = ''; stateFilter = ''; groupFilter = '-' }">{{ $t('panelUX.clear') }}</v-btn>
+    <template #no-data>
+      <ListEmpty kind="client" icon="mdi-account-multiple-outline" action="actions.add" :filtered="!!((query || '').trim() || stateFilter || groupFilter !== '-')"
+        @clear="() => { query = ''; stateFilter = ''; groupFilter = '-' }" @create="showModal(0)"/>
     </template>
     <template v-slot:item.name="{ item }">
       <div class="list-main" :class="{ 'text-disabled': !item.enable }">{{ item.name }}</div>
@@ -146,6 +147,7 @@
   </v-data-table>
 </template>
 <script lang="ts" setup>
+import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import ClientModal from '@/layouts/modals/Client.vue'
@@ -159,7 +161,7 @@ import { HumanReadable } from '@/plugins/utils'
 import { i18n, locale } from '@/locales'
 import HttpUtils from '@/plugins/httputil'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
-import { matchesQuery, useListTable, useStackedList } from '@/utils/listTable'
+import { matchesQuery, useListFocus, useListTable, useStackedList } from '@/utils/listTable'
 
 const stackedList = useStackedList()
 const { itemsPerPage, pageSizeItems } = useListTable('items-per-page')
@@ -193,6 +195,7 @@ const groups = computed((): string[] => {
 const query = ref('')
 const stateFilter = ref('')
 const groupFilter = ref('-')
+const focused = useListFocus(query, () => { stateFilter.value = ''; groupFilter.value = '-' })
 const groupItems = computed(() => [
   { title: i18n.global.t('all'), value: '-' },
   ...groups.value.map(g => ({ title: g?.length > 0 ? g : i18n.global.t('none'), value: g })),
@@ -200,7 +203,7 @@ const groupItems = computed(() => [
 
 const filteredClients = computed(() => clients.value.filter(c => {
   if (groupFilter.value != '-' && c.group != groupFilter.value) return false
-  if (!matchesQuery(query.value, c.name, c.desc, c.group)) return false
+  if (focused.value ? c.id !== focused.value : !matchesQuery(query.value, c.name, c.desc, c.group)) return false
   switch (stateFilter.value) {
     case 'disable': return c.enable == false
     case 'expired': return c.expiry > 0 && c.expiry < Date.now() / 1000

@@ -81,6 +81,7 @@
   <v-data-table
     class="list-table"
     :headers="serverHeaders"
+    :hide-default-footer="!serverRows.length"
     :items="serverRows"
     item-value="index"
     v-model:items-per-page="itemsPerPage"
@@ -90,6 +91,10 @@
     :no-data-text="$t('noData')"
     hover
   >
+    <template #no-data>
+      <ListEmpty kind="dns" icon="mdi-dns-outline" action="dns.add" :filtered="!!((query || '').trim())"
+        @clear="query = ''" @create="showDnsModal(-1)"/>
+    </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.server.tag }}</span>
       <v-chip v-if="item.server.tag && item.server.tag == dns.final" size="x-small" label variant="tonal" color="primary" class="ms-2">{{ $t('dns.final') }}</v-chip>
@@ -129,6 +134,10 @@
     hide-default-footer
     hover
   >
+    <template #no-data>
+      <ListEmpty kind="dnsRule" icon="mdi-source-branch" action="dns.rule.add" :filtered="!!((query || '').trim())"
+        @clear="query = ''" @create="showDnsRuleModal(-1)"/>
+    </template>
     <template #item.order="{ item }">
       <div class="list-order">
         <v-icon v-if="!smAndDown" class="list-order__handle" icon="mdi-drag-vertical" size="18" />
@@ -163,6 +172,7 @@
 </template>
 
 <script lang="ts" setup>
+import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import { computed, ref } from 'vue'

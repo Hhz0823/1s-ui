@@ -3,16 +3,17 @@ export type SuiRuntimeConfig = {
   basePath?: string
 }
 
+const originURL=window.location.origin==='null'?'https://desktop.invalid':window.location.origin
 const runtime = window.__SUI_CONFIG__ ?? {}
 
 const normalizeBasePath = (value: string | undefined) => {
-  const pathname = new URL(value?.trim() || '/', window.location.origin).pathname
+  const pathname = new URL(value?.trim() || '/', originURL).pathname
   return pathname === '/' ? '/' : `/${pathname.replace(/^\/+|\/+$/g, '')}/`
 }
 
 const normalizeBackendBase = (value: string | undefined) => {
-  if (!value?.trim()) return new URL('/', window.location.origin)
-  const base = new URL(value.trim(), window.location.origin)
+  if (!value?.trim()) return new URL('/', originURL)
+  const base = new URL(value.trim(), originURL)
   base.search = ''
   base.hash = ''
   if (!base.pathname.endsWith('/')) base.pathname += '/'
@@ -38,7 +39,7 @@ export const resolveBackendWebSocketUrl = (path: string) => {
 }
 
 export const resolveFrontendUrl = (path = '') =>
-  new URL(path.replace(/^\/+/, ''), new URL(runtimeConfig.basePath, window.location.origin)).toString()
+  new URL(path.replace(/^\/+/, ''), new URL(runtimeConfig.basePath, originURL)).toString()
 
 // An SSH tunnel's loopback origin cannot open this panel from the controller.
 export const publicPanelUrl = (url = resolveFrontendUrl()) => {
@@ -84,10 +85,14 @@ export const downloadBackendFile = async (path: string, fallbackName: string) =>
   const response = await backendFetch(path)
   if (!response.ok) throw new Error((await response.text()).trim() || response.statusText)
 
-  const url = URL.createObjectURL(await response.blob())
+  downloadBlob(await response.blob(), responseFilename(response.headers.get('Content-Disposition')) || fallbackName)
+}
+
+export function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = responseFilename(response.headers.get('Content-Disposition')) || fallbackName
+  link.download = name
   document.body.appendChild(link)
   link.click()
   link.remove()

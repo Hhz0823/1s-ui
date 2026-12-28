@@ -17,6 +17,7 @@
   <v-data-table
     class="list-table"
     :headers="headers"
+    :hide-default-footer="!filteredServices.length"
     :items="filteredServices"
     item-value="tag"
     v-model:items-per-page="itemsPerPage"
@@ -26,9 +27,9 @@
     :no-data-text="$t('noData')"
     hover
   >
-    <template v-if="(query || '').trim()" #no-data>
-      <span class="me-2">{{ $t('panelUX.noMatch') }}</span>
-      <v-btn variant="text" size="small" @click="query = ''">{{ $t('panelUX.clear') }}</v-btn>
+    <template #no-data>
+      <ListEmpty kind="service" icon="mdi-cube-outline" action="actions.add" :filtered="!!((query || '').trim())"
+        @clear="query = ''" @create="showModal(0)"/>
     </template>
     <template #item.tag="{ item }">
       <span class="list-main">{{ item.tag }}</span>
@@ -52,6 +53,7 @@
 </template>
 
 <script lang="ts" setup>
+import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import { Srv } from '@/types/services'

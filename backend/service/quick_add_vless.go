@@ -126,6 +126,9 @@ func vlessVariantXHTTP(variant string) bool {
 // under REALITY, TLS or VLESS Encryption, and on XHTTP only in the variant
 // that puts VLESS Encryption underneath it.
 func quickAddVlessFlow(request RemoteQuickAddRequest) string {
+	if request.Cloudflare != nil {
+		return ""
+	}
 	switch effectiveVlessVariant(request) {
 	case VlessVariantRealityVision, VlessVariantEncVision, VlessVariantRealityXHTTPVision:
 		return vlessVisionFlow

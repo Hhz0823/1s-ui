@@ -7,7 +7,11 @@
 // duration in ms, token) and gets one status byte back. Download mode then
 // streams data until the duration ends; upload mode counts what the client
 // sends and answers with the byte count and the time it took; echo mode
-// returns every byte for round-trip timing.
+// returns every byte for round-trip timing. In reverse ping mode the client
+// echoes the OK byte when ready, then the server sends ten 8-byte challenges.
+// The server returns its RTT (uint64 BE, µs) after each valid echo.
+// Live upload uses one TCP stream and returns the bytes actually read in
+// each successive five-second interval as a big-endian uint64, including zeros.
 //
 // UDP: every packet starts with a 34-byte header (magic "1SSU", version,
 // type, token, sequence number, sender timestamp in microseconds). Echo
@@ -35,8 +39,10 @@ import (
 const (
 	DefaultPort = 5201
 
-	// MaxDuration caps one test.
+	// MaxDuration caps the original throughput and echo modes.
 	MaxDuration = 15 * time.Second
+	liveWindow  = 5 * time.Second
+	liveWindows = 12
 	// MaxUDPRateKbps caps the UDP download rate (1 Gbit/s).
 	MaxUDPRateKbps = 1_000_000
 
@@ -61,9 +67,11 @@ const (
 
 // TCP modes and status bytes.
 const (
-	ModeDownload byte = 1
-	ModeUpload   byte = 2
-	ModeEcho     byte = 3
+	ModeDownload    byte = 1
+	ModeUpload      byte = 2
+	ModeEcho        byte = 3
+	ModeReversePing byte = 4
+	ModeLiveUpload  byte = 5
 
 	StatusOK         byte = 0
 	StatusBadToken   byte = 1
@@ -99,17 +107,20 @@ var (
 
 // Session is what a client needs to run tests.
 type Session struct {
-	Token      string `json:"token"`
-	Port       int    `json:"port"`
-	ExpiresAt  int64  `json:"expires_at"`
-	MaxSeconds int    `json:"max_seconds"`
-	MaxUDPMbps int    `json:"max_udp_mbps"`
+	Token       string `json:"token"`
+	Port        int    `json:"port"`
+	ExpiresAt   int64  `json:"expires_at"`
+	MaxSeconds  int    `json:"max_seconds"`
+	MaxUDPMbps  int    `json:"max_udp_mbps"`
+	LiveUpload  bool   `json:"live_upload,omitempty"`
+	ReversePing bool   `json:"reverse_ping,omitempty"`
 }
 
 type session struct {
 	token   [16]byte
 	expires time.Time
 	conns   int
+	live    bool
 	uploads map[netip.AddrPort]*udpUpload
 	sending map[netip.AddrPort]*udpDownload
 }
@@ -200,6 +211,7 @@ func (s *server) start(port int, now time.Time) (*Session, error) {
 	return &Session{
 		Token: hex.EncodeToString(token[:]), Port: port, ExpiresAt: expires.Unix(),
 		MaxSeconds: int(MaxDuration / time.Second), MaxUDPMbps: MaxUDPRateKbps / 1000,
+		ReversePing: true, LiveUpload: true,
 	}, nil
 }
 
@@ -299,7 +311,8 @@ func (s *server) serveTCP(conn net.Conn) {
 	}
 	mode := header[5]
 	duration := time.Duration(binary.BigEndian.Uint16(header[6:8])) * time.Millisecond
-	if duration <= 0 || duration > MaxDuration {
+	live := mode == ModeLiveUpload
+	if !live && (duration <= 0 || duration > MaxDuration) {
 		duration = MaxDuration
 	}
 	s.mu.Lock()
@@ -308,36 +321,120 @@ func (s *server) serveTCP(conn net.Conn) {
 	switch {
 	case sess == nil:
 		status = StatusBadToken
-	case sess.conns >= maxConnsPerSession:
+	case live && duration != liveWindow*liveWindows:
+		status = StatusBadRequest
+	case sess.conns >= maxConnsPerSession || (live && sess.live):
 		status = StatusBusy
-	case mode != ModeDownload && mode != ModeUpload && mode != ModeEcho:
+	case !live && mode != ModeDownload && mode != ModeUpload && mode != ModeEcho && mode != ModeReversePing:
 		status = StatusBadRequest
 	default:
+		if live {
+			sess.live = true
+		}
 		sess.conns++
 		s.active++
 	}
 	s.mu.Unlock()
 	if _, err := conn.Write([]byte{status}); err != nil || status != StatusOK {
 		if status == StatusOK {
-			s.release(sess)
+			s.release(sess, live)
 		}
 		return
 	}
-	defer s.release(sess)
+	defer s.release(sess, live)
 
 	switch mode {
 	case ModeDownload:
 		serveDownload(conn, duration)
 	case ModeUpload:
 		serveUpload(conn, duration)
+	case ModeLiveUpload:
+		serveLiveUpload(conn, liveWindow, liveWindows)
+	case ModeReversePing:
+		serveReversePing(conn, duration)
 	case ModeEcho:
 		_ = conn.SetDeadline(time.Now().Add(duration + 2*time.Second))
 		_, _ = io.CopyN(conn, conn, maxEchoBytes)
 	}
 }
 
-func (s *server) release(sess *session) {
+// The server never dials a supplied address. Both peers time their own
+// round trips, so mobile NAT and unsynchronised clocks are harmless.
+func serveReversePing(conn net.Conn, duration time.Duration) {
+	if err := conn.SetDeadline(time.Now().Add(duration)); err != nil {
+		return
+	}
+	var challenge, reply [8]byte
+	// Exclude the status exchange and client setup from the first timed RTT.
+	if _, err := io.ReadFull(conn, reply[:1]); err != nil || reply[0] != StatusOK {
+		return
+	}
+	for i := 0; i < 10; i++ {
+		if i != 0 {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if _, err := rand.Read(challenge[:]); err != nil {
+			return
+		}
+		started := time.Now()
+		if _, err := conn.Write(challenge[:]); err != nil {
+			return
+		}
+		if _, err := io.ReadFull(conn, reply[:]); err != nil || reply != challenge {
+			return
+		}
+		binary.BigEndian.PutUint64(reply[:], uint64(time.Since(started).Microseconds()))
+		if _, err := conn.Write(reply[:]); err != nil {
+			return
+		}
+	}
+}
+
+// Count receipts from the first payload byte on this host. Never replace a
+// missing interval with a faster one or report an interrupted test as complete.
+func serveLiveUpload(conn net.Conn, window time.Duration, windows int) {
+	buf := make([]byte, 64<<10)
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return
+	}
+	n, err := conn.Read(buf)
+	if err != nil || n == 0 {
+		return
+	}
+	start := time.Now()
+	total := uint64(n)
+	var report [8]byte
+	for i := 1; i <= windows; i++ {
+		until := start.Add(time.Duration(i) * window)
+		if err := conn.SetReadDeadline(until); err != nil {
+			return
+		}
+		for time.Now().Before(until) {
+			n, err = conn.Read(buf)
+			total += uint64(n)
+			if err != nil {
+				if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+					break
+				}
+				return
+			}
+		}
+		binary.BigEndian.PutUint64(report[:], total)
+		if err := conn.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			return
+		}
+		if _, err = conn.Write(report[:]); err != nil {
+			return
+		}
+		total = 0
+	}
+}
+
+func (s *server) release(sess *session, live bool) {
 	s.mu.Lock()
+	if live {
+		sess.live = false
+	}
 	sess.conns--
 	s.active--
 	s.mu.Unlock()

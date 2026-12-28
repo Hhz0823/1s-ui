@@ -1,26 +1,35 @@
 <template>
-  <v-card :loading="loading">
-    <v-tabs v-model="category" class="settings-nav" color="primary" grow show-arrows>
-      <v-tab value="t0">{{ $t('setting.serverPanel') }}</v-tab>
-      <v-tab value="t1">{{ $t('setting.interface') }}</v-tab>
-      <v-tab value="t2">{{ $t('setting.sub') }}</v-tab>
-      <v-tab value="t5">{{ $t('setting.network') }}</v-tab>
-      <v-tab v-if="canChooseCore" value="t6">{{ $t('nodeCore.title') }}</v-tab>
-    </v-tabs>
-    <v-card-text>
-      <div v-if="category !== 't1' || hasUnsaved" class="settings-actions">
+  <div class="settings-grid">
+    <aside class="settings-rail">
+      <label class="setting-filter">
+        <v-icon icon="mdi-magnify" size="18"/>
+        <input v-model="find" type="search" :placeholder="$t('networkCenter.tune.find')" :aria-label="$t('networkCenter.tune.find')" @keydown.esc="find=''"/>
+      </label>
+      <nav :aria-label="$t('pages.settings')">
+        <button v-for="item in visibleCategories" :key="item.value" type="button" :aria-current="category===item.value?'page':undefined" @click="choose(item.value)">
+          <v-icon :icon="item.icon" size="19"/><span>{{item.title}}</span>
+        </button>
+        <p v-if="!visibleCategories.length" role="status">{{ $t('networkCenter.tune.none') }}</p>
+      </nav>
+      <div class="setting-role"><v-icon icon="mdi-server-outline" size="17"/>{{controllerProfileLabel}}</div>
+    </aside>
+    <div class="settings-body">
+      <v-select class="settings-mobile" :aria-label="$t('pages.settings')" :items="categories" :model-value="category"
+        :prepend-inner-icon="activeCategory?.icon" hide-details @update:model-value="choose"/>
+      <v-progress-linear v-if="loading" indeterminate color="primary"/>
+      <div class="settings-actions" :class="{dirty:hasUnsaved}">
+        <h2 v-if="category!=='t2'">{{ activeCategory?.title }}</h2>
         <v-tabs v-if="category === 't2'" v-model="tab" density="compact" color="primary" show-arrows>
           <v-tab value="t2">{{ $t('setting.sub') }}</v-tab>
           <v-tab value="t3">{{ $t('setting.jsonSub') }}</v-tab>
           <v-tab value="t4">{{ $t('setting.clashSub') }}</v-tab>
         </v-tabs>
-        <h2 v-if="category === 't6'" class="text-subtitle-1 font-weight-medium ma-0">{{ $t('nodeCore.heading') }}</h2>
         <v-spacer />
         <span v-if="stateChange" class="text-caption text-warning">{{ $t('net.unsaved') }}</span>
         <v-btn v-if="category === 't0'" variant="text" color="warning" @click="restartApp" :loading="loading" :disabled="hasUnsaved">
           {{ $t('actions.restartApp') }}
         </v-btn>
-        <v-btn color="primary" @click="save" :loading="loading" :disabled="!canSave">
+        <v-btn v-if="hasUnsaved" color="primary" prepend-icon="mdi-check" @click="save" :loading="loading" :disabled="!canSave">
           {{ $t('actions.save') }}
         </v-btn>
       </div>
@@ -49,7 +58,7 @@
           </v-btn>
         </div>
       </v-alert>
-    <v-window v-model="tab">
+    <v-window v-model="tab" :touch="false" class="settings-pages" :class="{bare:category==='t5'}">
       <v-window-item value="t0">
         <section class="role-section">
           <div class="role-header">
@@ -104,12 +113,73 @@
           </div>
         </section>
 
-        <v-divider class="my-5" opacity="40"></v-divider>
+        <section class="panel-endpoints">
+        <div class="text-subtitle-2 font-weight-bold mb-3">{{ $t('setting.panelBuiltinServer') }}</div>
+        <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+          {{ $t('setting.frontendAccessHint') }}
+        </v-alert>
+        <v-row>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field :model-value="frontendAddress" :label="$t('setting.frontendAddress')" readonly hide-details></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field :model-value="frontendPort" :label="$t('setting.frontendPort')" readonly hide-details></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field :model-value="frontendPath" :label="$t('setting.frontendPath')" readonly hide-details></v-text-field>
+          </v-col>
+          <v-col cols="12">
+            <v-text-field :model-value="backendApiURL" :label="$t('setting.backendApiUrl')" readonly hide-details></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field
+              type="number"
+              v-model.number="sessionMaxAge"
+              min="0"
+              :label="$t('setting.sessionAge')"
+              :suffix="$t('date.m')"
+              hide-details
+              ></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field
+              type="number"
+              v-model.number="trafficAge"
+              min="0"
+              :label="$t('setting.trafficAge')"
+              :suffix="$t('date.d')"
+              hide-details
+              ></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field
+              type="number"
+              v-model.number="statsBucketSeconds"
+              min="1"
+              :label="$t('setting.statsBucketSeconds')"
+              :suffix="$t('date.s')"
+              v-tooltip:top="$t('setting.statsBucketSecondsHint')"
+              hide-details
+              ></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field v-model="settings.timeLocation" :label="$t('setting.timeLoc')" hide-details></v-text-field>
+          </v-col>
+          <v-col cols="12" sm="6" md="4">
+            <v-text-field
+              v-model="settings.globalReset"
+              :label="$t('setting.globalReset')"
+              v-tooltip:top="$t('setting.globalResetHint')"
+              hide-details
+              placeholder="0 0 1 * *"></v-text-field>
+          </v-col>
+        </v-row>
+        </section>
         <section class="xray-install-section">
           <div class="xray-install-header">
             <div>
-              <div class="text-subtitle-1 font-weight-bold">{{ $t('setting.xrayInstallTitle') }}</div>
-              <div class="text-body-2 text-medium-emphasis">{{ $t('setting.xrayInstallHint') }}</div>
+              <div class="text-subtitle-1 font-weight-bold">{{ $t(xrayInstall.integrated?'networkCenter.integrated':'setting.xrayInstallTitle') }}</div>
+              <div class="text-body-2 text-medium-emphasis">{{ $t(xrayInstall.integrated?'networkCenter.integratedHint':'setting.xrayInstallHint') }}</div>
             </div>
             <div class="xray-install-status">
               <v-chip
@@ -135,7 +205,7 @@
             </div>
           </div>
           <v-alert
-            v-if="!xrayInstall.supported"
+            v-if="!xrayInstall.supported && !xrayInstall.integrated"
             type="warning"
             variant="tonal"
             density="compact"
@@ -184,7 +254,7 @@
               {{ $t(xrayInstall.running ? 'setting.xrayIdleHint' : 'setting.xrayNoInboundsHint') }}
             </v-alert>
             <v-alert
-              v-else-if="xrayInstall.installed && xrayInstall.has_inbounds"
+              v-else-if="xrayInstall.installed && xrayInstall.has_inbounds && !xrayInstall.integrated"
               type="info"
               variant="tonal"
               density="compact"
@@ -205,7 +275,7 @@
               {{ $t('setting.githubUnreachableHint') }}
             </v-alert>
             <div class="xray-install-actions">
-              <v-btn
+              <v-btn v-if="!xrayInstall.integrated"
                 color="primary"
                 prepend-icon="mdi-download"
                 :loading="xrayInstallLoading || xrayInstallRunning"
@@ -245,7 +315,7 @@
                 >
                   {{ $t('setting.xrayAddInbound') }}
                 </v-btn>
-                <v-btn
+                <v-btn v-if="!xrayInstall.integrated"
                   color="error"
                   variant="text"
                   prepend-icon="mdi-delete-outline"
@@ -257,123 +327,12 @@
                 </v-btn>
               </template>
             </div>
-            <div class="text-caption text-medium-emphasis mt-2">{{ $t('setting.xrayInstallSafetyHint') }}</div>
+            <div v-if="!xrayInstall.integrated" class="text-caption text-medium-emphasis mt-2">{{ $t('setting.xrayInstallSafetyHint') }}</div>
           </template>
         </section>
 
-        <v-divider class="my-5" opacity="40"></v-divider>
-        <section class="version-section">
-          <div class="version-header">
-            <div>
-              <div class="text-subtitle-1 font-weight-bold">{{ $t('setting.versionCheckTitle') }}</div>
-              <div class="text-body-2 text-medium-emphasis">{{ $t('setting.versionCheckHint') }}</div>
-            </div>
-            <v-btn
-              prepend-icon="mdi-refresh"
-              variant="tonal"
-              :loading="versionLoading"
-              @click="loadVersion"
-            >
-              {{ $t('setting.versionCheckNow') }}
-            </v-btn>
-          </div>
-          <v-row class="mt-3">
-            <v-col cols="12" sm="6" md="3">
-              <v-text-field
-                :model-value="versionInfo.current || '-'"
-                :label="$t('setting.versionCurrent')"
-                readonly
-                hide-details
-              ></v-text-field>
-            </v-col>
-            <v-col cols="12" sm="6" md="3">
-              <v-text-field
-                :model-value="versionInfo.latest || '-'"
-                :label="$t('setting.versionLatest')"
-                readonly
-                hide-details
-              ></v-text-field>
-            </v-col>
-            <v-col cols="12" sm="6" md="6" class="d-flex align-center">
-              <v-alert
-                v-if="versionInfo.update_available"
-                type="info"
-                variant="tonal"
-                density="compact"
-                class="version-alert"
-              >
-                {{ $t('setting.versionAvailable') }}
-              </v-alert>
-              <v-alert
-                v-else-if="versionInfo.latest"
-                type="success"
-                variant="tonal"
-                density="compact"
-                class="version-alert"
-              >
-                {{ $t('setting.versionUpToDate') }}
-              </v-alert>
-            </v-col>
-          </v-row>
-          <v-alert
-            v-if="versionInfo.update.state !== 'idle'"
-            :type="versionInfo.update.state === 'failed' ? 'error' : 'info'"
-            variant="tonal"
-            density="compact"
-            class="mt-3"
-          >
-            {{ versionStateText }}
-          </v-alert>
-          <v-alert
-            v-if="versionInfo.update_available && !versionInfo.can_update"
-            type="warning"
-            variant="tonal"
-            density="compact"
-            class="mt-3"
-          >
-            {{ versionInfo.capability || $t('setting.versionUpdateUnavailable') }}
-          </v-alert>
-          <div class="version-actions">
-            <v-btn
-              color="primary"
-              prepend-icon="mdi-download"
-              :loading="versionUpdating"
-              :disabled="!versionInfo.update_available || !versionInfo.can_update || versionLoading"
-              @click="requestUpdate"
-            >
-              {{ $t('setting.versionUpdateNow') }}
-            </v-btn>
-            <span class="text-caption text-medium-emphasis">{{ $t('setting.versionUpdateHint') }}</span>
-          </div>
-          <v-alert v-if="versionGitHubFailed" type="info" variant="tonal" density="compact" class="mt-3" icon="mdi-cloud-alert-outline">
-            {{ $t('setting.githubUnreachableHint') }}
-          </v-alert>
-          <v-row class="mt-3">
-            <v-col cols="12" lg="10">
-              <v-select
-                v-model="settings.downloadLine"
-                :items="downloadLineOptions"
-                :label="$t('setting.downloadLine')"
-                :hint="$t('setting.downloadLineHint')"
-                persistent-hint
-                prepend-inner-icon="mdi-map-marker-path"
-              ></v-select>
-            </v-col>
-            <v-col cols="12" lg="10">
-              <v-text-field
-                v-model="settings.githubMirror"
-                :label="$t('setting.githubMirror')"
-                placeholder="https://ghfast.top/"
-                :hint="$t('setting.githubMirrorHint')"
-                persistent-hint
-                clearable
-                prepend-inner-icon="mdi-cloud-sync-outline"
-              ></v-text-field>
-            </v-col>
-          </v-row>
-        </section>
-
-        <v-divider class="my-5" opacity="40"></v-divider>
+      </v-window-item>
+      <v-window-item value="t7">
         <section class="reverse-proxy-section">
           <div class="reverse-proxy-header">
             <div>
@@ -488,68 +447,129 @@
           </div>
         </section>
 
-        <v-divider class="my-5" opacity="40"></v-divider>
-        <div class="text-subtitle-2 font-weight-bold mb-3">{{ $t('setting.panelBuiltinServer') }}</div>
-        <v-alert type="info" variant="tonal" density="compact" class="mb-3">
-          {{ $t('setting.frontendAccessHint') }}
-        </v-alert>
-        <v-row>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field :model-value="frontendAddress" :label="$t('setting.frontendAddress')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field :model-value="frontendPort" :label="$t('setting.frontendPort')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field :model-value="frontendPath" :label="$t('setting.frontendPath')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12">
-            <v-text-field :model-value="backendApiURL" :label="$t('setting.backendApiUrl')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field
-              type="number"
-              v-model.number="sessionMaxAge"
-              min="0"
-              :label="$t('setting.sessionAge')"
-              :suffix="$t('date.m')"
-              hide-details
+      </v-window-item>
+
+      <v-window-item value="updates" eager>
+        <section class="version-section">
+          <div class="version-header">
+            <div>
+              <div class="text-subtitle-1 font-weight-bold">{{ $t('setting.versionCheckTitle') }}</div>
+              <div class="text-body-2 text-medium-emphasis">{{ $t('fleet.hint') }}</div>
+            </div>
+            <v-btn
+              prepend-icon="mdi-refresh"
+              variant="tonal"
+              :loading="versionLoading"
+              :disabled="sourceDirty || versionUpdating" @click="loadVersion()"
+            >
+              {{ $t('setting.versionCheckNow') }}
+            </v-btn>
+          </div>
+          <ReleaseTrack ref="releaseTrack" v-model="settings.updateSource" :fetch-branches="fetchBranches" :disabled="versionUpdating"/>
+          <p v-if="sourceDirty" class="mt-2 text-primary text-body-small" role="status">{{ $t('fleet.saveCheck') }}</p>
+          <p v-else-if="sourceStale" class="mt-2 text-warning text-body-small" role="status">{{ $t('fleet.stale') }}</p>
+          <v-row class="mt-3">
+            <v-col cols="12" sm="6" md="3">
+              <v-text-field
+                :model-value="versionInfo.current || '-'"
+                :label="$t('setting.versionCurrent')"
+                readonly
+                hide-details
               ></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field
-              type="number"
-              v-model.number="trafficAge"
-              min="0"
-              :label="$t('setting.trafficAge')"
-              :suffix="$t('date.d')"
-              hide-details
+            </v-col>
+            <v-col cols="12" sm="6" md="3">
+              <v-text-field
+                :model-value="sourceDirty || sourceStale ? '-' : versionInfo.latest || '-'"
+                :label="$t('setting.versionLatest')"
+                readonly
+                hide-details
               ></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field
-              type="number"
-              v-model.number="statsBucketSeconds"
-              min="1"
-              :label="$t('setting.statsBucketSeconds')"
-              :suffix="$t('date.s')"
-              v-tooltip:top="$t('setting.statsBucketSecondsHint')"
-              hide-details
+            </v-col>
+            <v-col v-if="!sourceDirty && !sourceStale" cols="12" sm="6" md="6" class="d-flex align-center">
+              <v-alert
+                v-if="versionInfo.update_available"
+                type="info"
+                variant="tonal"
+                density="compact"
+                class="version-alert"
+              >
+                {{ $t('setting.versionAvailable') }}
+              </v-alert>
+              <v-alert
+                v-else-if="versionInfo.latest"
+                type="success"
+                variant="tonal"
+                density="compact"
+                class="version-alert"
+              >
+                {{ $t('setting.versionUpToDate') }}
+              </v-alert>
+            </v-col>
+          </v-row>
+          <v-alert
+            v-if="versionInfo.update.state !== 'idle'"
+            :type="versionInfo.update.state === 'failed' ? 'error' : 'info'"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+          >
+            {{ versionStateText }}
+          </v-alert>
+          <v-alert
+            v-if="!sourceDirty && !sourceStale && versionInfo.update_available && !versionInfo.can_update"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+          >
+            {{ versionInfo.capability || $t('setting.versionUpdateUnavailable') }}
+          </v-alert>
+          <div class="version-actions">
+            <v-btn
+              color="primary"
+              prepend-icon="mdi-download"
+              :loading="versionUpdating"
+              :disabled="!versionInfo.update_available || !versionInfo.can_update || versionLoading || hasUnsaved || sourceStale || !versionInfo.check_id"
+              @click="requestUpdate"
+            >
+              {{ $t('setting.versionUpdateNow') }}
+            </v-btn>
+            <a v-if="releasePage && !sourceDirty && !sourceStale" :href="releasePage" target="_blank" rel="noopener noreferrer">{{ $t('fleet.published') }} ↗</a>
+            <span class="text-caption text-medium-emphasis">{{ $t('setting.versionUpdateHint') }}</span>
+          </div>
+          <v-alert v-if="!sourceDirty && noRelease" type="warning" variant="tonal" class="mt-3">{{ $t('fleet.noRelease') }}</v-alert>
+          <v-alert v-else-if="!sourceDirty && versionGitHubFailed" type="info" variant="tonal" density="compact" class="mt-3" icon="mdi-cloud-alert-outline">
+            {{ $t('setting.githubUnreachableHint') }}
+          </v-alert>
+          <v-row class="mt-3">
+            <v-col cols="12" lg="10">
+              <v-select
+                v-model="settings.downloadLine"
+                :items="downloadLineOptions"
+                :label="$t('setting.downloadLine')"
+                :hint="$t('setting.downloadLineHint')"
+                persistent-hint
+                prepend-inner-icon="mdi-map-marker-path"
+              ></v-select>
+            </v-col>
+            <v-col cols="12" lg="10">
+              <v-text-field
+                v-model="settings.githubMirror"
+                :label="$t('setting.githubMirror')"
+                placeholder="https://ghfast.top/"
+                :hint="$t('setting.githubMirrorHint')"
+                persistent-hint
+                clearable
+                prepend-inner-icon="mdi-cloud-sync-outline"
               ></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="settings.timeLocation" :label="$t('setting.timeLoc')" hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field
-              v-model="settings.globalReset"
-              :label="$t('setting.globalReset')"
-              v-tooltip:top="$t('setting.globalResetHint')"
-              hide-details
-              placeholder="0 0 1 * *"></v-text-field>
-          </v-col>
-        </v-row>
-        <MonitorAppKey />
+            </v-col>
+          </v-row>
+        </section>
+      </v-window-item>
+      <v-window-item value="monitor">
+        <p class="text-body-2 text-medium-emphasis">{{ $t('networkCenter.tune.monitorHint') }}</p>
+        <MonitorAppKey v-if="tab==='monitor'"/>
+        <v-btn variant="tonal" class="mt-4" prepend-icon="mdi-tune-variant" color="primary" @click="choose('t5')">{{ $t('networkCenter.tune.desktop') }}</v-btn>
       </v-window-item>
 
       <v-window-item value="t1">
@@ -723,61 +743,11 @@
       </v-window-item>
 
       <v-window-item value="t5">
-        <v-card variant="tonal" class="mb-4">
-          <v-card-title>{{ $t('setting.congestion') }}</v-card-title>
-          <v-card-text>
-            <v-row>
-              <v-col cols="12" sm="6" md="4">
-                <v-select
-                  v-model="bbrVersion"
-                  :label="$t('setting.bbrVersion')"
-                  :items="bbrOptions"
-                  item-title="title"
-                  item-value="value"
-                  hide-details
-                ></v-select>
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-select
-                  v-model="qdisc"
-                  :label="$t('setting.qdisc')"
-                  :items="qdiscOptions"
-                  item-title="title"
-                  item-value="value"
-                  hide-details
-                ></v-select>
-              </v-col>
-            </v-row>
-            <v-row>
-              <v-col cols="12">
-                <v-btn
-                  color="primary"
-                  variant="tonal"
-                  :loading="sysctlLoading"
-                  @click="applyCongestion"
-                >
-                  <v-icon start icon="mdi-cog"></v-icon>
-                  {{ $t('setting.applySysctl') }}
-                </v-btn>
-                <v-chip v-if="sysctlResult" :color="sysctlError ? 'error' : 'success'" class="ml-2" size="small">
-                  {{ sysctlResult }}
-                </v-chip>
-              </v-col>
-            </v-row>
-            <v-row v-if="sysctlMessages.length > 0">
-              <v-col cols="12">
-                <v-card variant="outlined" density="compact">
-                  <v-card-text>
-                    <div v-for="msg in sysctlMessages" :key="msg" class="text-caption">{{ msg }}</div>
-                  </v-card-text>
-                </v-card>
-              </v-col>
-            </v-row>
-          </v-card-text>
-        </v-card>
+        <TuningSettings v-if="tab==='t5'&&!loading" :control="controllerMode.can_control" :writable="controllerMode.profile!=='monitor'" @bind="choose('monitor')"/>
       </v-window-item>
       <v-window-item v-if="canChooseCore" value="t6">
         <section class="core-preferences">
+          <h3 class="text-subtitle-1 font-weight-bold">{{ $t('nodeCore.heading') }}</h3>
           <p class="text-body-2 text-medium-emphasis mb-4">{{ $t('nodeCore.hint') }}</p>
           <label v-for="protocol in configurableProtocols" :key="protocol.value">
             {{ protocol.title }}
@@ -798,12 +768,13 @@
         </section>
       </v-window-item>
     </v-window>
-  </v-card-text>
-</v-card>
+    </div>
+  </div>
 </template>
 
 <script lang="ts" setup>
 import ChoiceField from '@/components/ChoiceField.vue'
+import ReleaseTrack from '@/components/ReleaseTrack.vue'
 import { readUiPrefs, normalizeUiChoice, uiPrefChoices, uiPrefValue, notifyUiPrefs, type UiPrefs } from '@/utils/uiPreferences'
 import { i18n } from '@/locales'
 import { Ref, computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -813,6 +784,7 @@ import HttpUtils from '@/plugins/httputil'
 import { FindDiff } from '@/plugins/utils'
 import SubJsonExtVue from '@/components/SubJsonExt.vue'
 import SubClashExtVue from '@/components/SubClashExt.vue'
+import TuningSettings from '@/components/network/TuningSettings.vue'
 import MonitorAppKey from '@/components/MonitorAppKey.vue'
 import { push } from 'notivue'
 import bgAsset from '@/assets/panel-backdrop.svg'
@@ -840,6 +812,9 @@ type ReverseProxyStatus = {
 }
 
 type VersionInfo = {
+  source?: string
+  check_id?: string
+  prerelease?: boolean
   current: string
   latest: string
   update_available: boolean
@@ -858,6 +833,7 @@ type VersionInfo = {
 }
 
 type XrayInstallStatus = {
+  integrated?: boolean
   supported: boolean
   can_install: boolean
   installed: boolean
@@ -934,16 +910,30 @@ const emptyReverseProxyStatus = (): ReverseProxyStatus => ({
 
 const route = useRoute()
 const canChooseCore = import.meta.env.VITE_OPENWRT_LITE !== 'true'
-const tabs = ['t0', 't1', 't2', 't3', 't4', 't5']
+const tabs = ['t0', 't1', 'updates', 'monitor', 't2', 't3', 't4', 't5', 't7']
 if (canChooseCore) tabs.push('t6')
 const queryTab = () => (tabs.includes(String(route.query.tab)) ? String(route.query.tab) : '')
 // ?tab=t1 opens a tab directly, e.g. from the theme menu in the header.
 const tab = ref(queryTab() || 't0')
-const category = computed({
-  get: () => ['t3','t4'].includes(tab.value) ? 't2' : tab.value,
-  set: (value: string) => { tab.value = value },
-})
-watch(() => route.query.tab, () => { if (queryTab()) tab.value = queryTab() })
+const category = computed(() => ['t3','t4'].includes(tab.value) ? 't2' : tab.value)
+const find=ref('')
+const categories=computed(()=>[
+  ['t0','setting.serverPanel','mdi-server-outline','CPU web api 面板 端口 主控 Xray'],
+  ['t5','networkCenter.tune.quick','mdi-tune-variant','BBR TCP UDP QUIC sysctl fq 自动 线路 desktop 授权'],
+  ['monitor','networkCenter.tune.link','mdi-monitor-eye','mac windows desktop Android 密钥 连接 测速'],
+  ['t7','setting.reverseProxyTitle','mdi-cloud-outline','HTTPS TLS nginx caddy domain 域名'],
+  ['t6','nodeCore.title','mdi-chip','sing-box Xray 1S-Core 协议'],
+  ['t2','setting.sub','mdi-rss','订阅 JSON Clash'],
+  ['t1','setting.interface','mdi-palette-outline','theme appearance 外观 主题 颜色'],
+  ['updates','setting.versionCheckTitle','mdi-update','GitHub release branch 版本 分支 渠道'],
+].filter(([id])=>tabs.includes(id)).map(([value,key,icon,tags])=>({value,title:i18n.global.t(key),icon,tags})))
+const visibleCategories=computed(()=>categories.value.filter(c=>(c.title+' '+c.tags).toLowerCase().includes(find.value.trim().toLowerCase())))
+const activeCategory=computed(()=>categories.value.find(c=>c.value===category.value))
+function choose(value:string) {
+  find.value=''
+  tab.value=value
+}
+watch(() => route.query.tab, () => { tab.value=queryTab()||'t0' })
 
 const versionInfo = ref<VersionInfo>(emptyVersionInfo())
 const versionLoading = ref(false)
@@ -1126,9 +1116,16 @@ const settings = ref({
   congestionAlgo: "",
   qdisc: "",
   githubMirror: "",
+  updateSource: "stable",
   downloadLine: "auto",
 })
 
+const releaseTrack=ref<InstanceType<typeof ReleaseTrack>>()
+const sourceDirty=computed(()=>!!oldSettings.value.updateSource && settings.value.updateSource!==oldSettings.value.updateSource)
+const sourceStale=computed(()=>!!versionInfo.value.source && versionInfo.value.source!==settings.value.updateSource)
+const releasePage=computed(()=>/^https:\/\/github\.com\/Hhz0823\/1s-ui\/releases\/tag\/[\w.+-]+$/.test(versionInfo.value.release_url)?versionInfo.value.release_url:'')
+const fetchBranches=async()=> (await HttpUtils.get('api/version',{view:'branches'})).obj
+const noRelease=ref(false)
 const downloadLineOptions = computed(() => [
   { title: i18n.global.t('setting.downloadLineAuto'), value: 'auto' },
   { title: i18n.global.t('setting.downloadLineCN'), value: 'cn' },
@@ -1185,8 +1182,13 @@ onMounted(async () => {
   await loadXrayInstall()
   await loadReverseProxy()
   loading.value = false
-  // Version checks use the GitHub API and must not delay the settings page.
-  void loadVersion()
+  if(tab.value==='updates' && !versionLoading.value) void loadVersion()
+})
+
+watch(tab,value=>{
+  if(value!==queryTab())void router.replace({query:{...route.query,tab:value,target:value==='t5'?route.query.target:undefined}})
+
+  if(value==='updates' && !versionLoading.value && !sourceDirty.value && !versionInfo.value.source) void loadVersion()
 })
 
 onBeforeUnmount(() => {
@@ -1357,6 +1359,7 @@ const settingFieldLabel = (key: string) => {
     statsBucketSeconds: 'setting.statsBucketSeconds',
     timeLocation: 'setting.timeLoc',
     globalReset: 'setting.globalReset',
+    updateSource: 'fleet.source',
     downloadLine: 'setting.downloadLine',
     githubMirror: 'setting.githubMirror',
     subEncode: 'setting.subEncode',
@@ -1476,21 +1479,25 @@ const xrayGitHubFailed = computed(() => xrayInstall.value.install.state === 'fai
 const versionGitHubFailed = computed(() => versionCheckFailed.value
   || (versionInfo.value.update.state === 'failed' && githubFailure.test(versionInfo.value.update.message || '')))
 
-const loadVersion = async (): Promise<boolean> => {
-  if (versionLoading.value) return false
+let versionRequest=0
+const loadVersion = async (poll=false): Promise<boolean> => {
+  const request=++versionRequest
   versionLoading.value = true
-  const msg = await HttpUtils.get('api/version')
+  const msg = await HttpUtils.get('api/version',poll?{view:'status'}:{})
+  if(request!==versionRequest)return false
+  noRelease.value=!msg.success && /no matching published release|404 Not Found/.test(msg.msg || '')
   // A failed check still reports the running version.
   if (msg.obj) {
-    versionInfo.value = { ...emptyVersionInfo(), ...msg.obj, update: { ...emptyVersionInfo().update, ...(msg.obj.update || {}) } }
+    versionInfo.value = { ...(poll?versionInfo.value:emptyVersionInfo()), ...msg.obj, update: { ...emptyVersionInfo().update, ...(msg.obj.update || {}) } }
   }
+  else if(!msg.success && !poll)versionInfo.value=emptyVersionInfo()
   versionCheckFailed.value = !msg.success
   versionLoading.value = false
   return msg.success
 }
 
 const pollVersionUpdate = async () => {
-  const loaded = await loadVersion()
+  const loaded = await loadVersion(true)
   if (!loaded) {
     versionPollTimer = window.setTimeout(pollVersionUpdate, 2000)
     return
@@ -1516,11 +1523,11 @@ const pollVersionUpdate = async () => {
 }
 
 const requestUpdate = async () => {
-  if (!versionInfo.value.latest) return
+  if (!versionInfo.value.latest || hasUnsaved.value || sourceStale.value || !versionInfo.value.check_id) return
   const confirmed = window.confirm(i18n.global.t('setting.versionUpdateConfirm', { version: versionInfo.value.latest }))
   if (!confirmed) return
   versionUpdating.value = true
-  const msg = await HttpUtils.post('api/update', {})
+  const msg = await HttpUtils.post('api/update', {check_id:versionInfo.value.check_id})
   if (!msg.success) {
     versionUpdating.value = false
     return
@@ -1563,6 +1570,7 @@ const save = async () => {
     if (ok) {
       conflict.value = null
       await loadData()
+      if('updateSource' in changes || 'downloadLine' in changes || 'githubMirror' in changes) void loadVersion()
     } else if (dataStore.lastSaveConflict) {
       await syncConflict()
     }
@@ -1614,7 +1622,7 @@ const stateChange = computed(() => {
   return Object.keys(oldSettings.value).length > 0 && !FindDiff.deepCompare(settings.value, oldSettings.value)
 })
 const hasUnsaved = computed(() => stateChange.value || Boolean(conflict.value))
-const canSave = computed(() => stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
+const canSave = computed(() => releaseTrack.value?.valid!==false && stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
 
 watch(stateChange, changed => {
   if (!changed && conflict.value && !conflict.value.loadFailed) {
@@ -1631,60 +1639,6 @@ const handleBeforeUnload = (event: BeforeUnloadEvent) => {
 }
 onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.discard')))
 
-const sysctlLoading = ref(false)
-const sysctlResult = ref('')
-const sysctlError = ref(false)
-const sysctlMessages = ref<string[]>([])
-
-const bbrOptions = [
-  { title: 'BBR v1', value: 'bbr' },
-  { title: 'BBR v2', value: 'bbr2' },
-  { title: 'BBR v3', value: 'bbr3' },
-  { title: 'BBR v2 Plus', value: 'bbr2plus' },
-  { title: 'BBR Plus', value: 'bbrplus' },
-  { title: 'Cubic (默认)', value: 'cubic' },
-]
-
-const qdiscOptions = [
-  { title: 'FQ (Fair Queue)', value: 'fq' },
-  { title: 'CAKE', value: 'cake' },
-  { title: '默认 (pfifo_fast)', value: '' },
-]
-
-const bbrVersion = computed({
-  get: () => settings.value.congestionAlgo || 'bbr',
-  set: (v: string) => { settings.value.congestionAlgo = v }
-})
-
-const qdisc = computed({
-  get: () => settings.value.qdisc ?? '',
-  set: (v: string) => { settings.value.qdisc = v }
-})
-
-const applyCongestion = async () => {
-  sysctlLoading.value = true
-  sysctlResult.value = ''
-  sysctlError.value = false
-  sysctlMessages.value = []
-
-  const algo = bbrVersion.value || 'bbr'
-  const qdiscVal = qdisc.value
-  const msg = await HttpUtils.post('api/setSysctl', { congestionAlgo: algo, qdisc: qdiscVal })
-
-  sysctlLoading.value = false
-  if (msg.success) {
-    sysctlResult.value = i18n.global.t('success')
-    sysctlError.value = false
-    sysctlMessages.value = msg.obj ?? []
-    settings.value.congestionAlgo = algo
-    settings.value.qdisc = qdiscVal
-    Object.assign(oldSettings.value, {congestionAlgo:algo,qdisc:qdiscVal})
-  } else {
-    sysctlResult.value = i18n.global.t('failed') || 'Failed'
-    sysctlError.value = true
-    sysctlMessages.value = Array.isArray(msg.obj) ? msg.obj : (msg.msg ? msg.msg.split('\n') : [])
-  }
-}
 </script>
 
 <style scoped>
@@ -1701,14 +1655,39 @@ const applyCongestion = async () => {
 .core-preferences label .v-icon { position:absolute; inset-inline-end:10px; pointer-events:none; opacity:.65; }
 .core-preferences select:focus-visible { outline:2px solid var(--ui-link); }
 .core-preferences option { background:rgb(var(--v-theme-surface)); }
-.settings-nav { border-bottom:1px solid var(--ui-separator); }
-@media(max-width:600px) {
-  .core-preferences label { font-size:.89rem; }
-  .settings-nav :deep(.v-tab) { min-width:0; font-size:.84rem; padding-inline:8px; }
-  .settings-nav :deep(.v-btn__content) { white-space:normal; line-height:1.3; }
+.settings-grid{display:grid;grid-template-columns:clamp(185px,18%,230px) minmax(0,1fr);align-items:start;gap:20px;--edge:1px solid var(--ui-separator)}
+.settings-rail{position:sticky;top:82px;min-width:0;max-height:calc(100dvh - 100px);overflow:auto;background:var(--ui-surface);border:var(--edge);border-radius:16px;padding:10px}
+.setting-filter,.setting-role,.settings-rail button{display:flex;align-items:center;gap:10px;font-size:.88rem;line-height:1.4;padding:11px 12px;text-align:start;color:var(--ui-label)}
+.setting-filter{background:var(--ui-control);border-radius:10px;color:var(--ui-secondary);padding:10px;margin-bottom:9px}
+.setting-filter input{appearance:none;border:0;background:none;padding:0;font:inherit;min-width:0;width:100%;outline:none;color:var(--ui-label)}
+.setting-filter input::placeholder{color:var(--ui-secondary);opacity:1}
+.setting-filter:focus-within,.settings-rail button:focus-visible{outline:2px solid var(--ui-link);outline-offset:1px}
+.settings-rail button{width:100%;border-radius:10px;font-weight:500;min-height:44px;overflow-wrap:anywhere}
+.settings-rail button .v-icon{opacity:.76}
+.settings-rail button[aria-current]{color:var(--ui-link);background:rgba(var(--v-theme-primary),.095);font-weight:620}
+@media(hover:hover){.settings-rail button:not([aria-current]):hover{background:var(--ui-control)}}
+.setting-role{margin-top:9px;border-top:var(--edge);padding:14px 10px 4px;color:var(--ui-secondary);font-size:.78rem}
+.settings-rail p{padding:14px 6px;font-size:.84rem;color:var(--ui-secondary)}
+.settings-body{min-width:0}
+.settings-pages:not(.bare){border:var(--edge);background:var(--ui-surface);border-radius:16px}
+.settings-pages:not(.bare)>:deep(.v-window__container>.v-window-item){padding:clamp(16px,2vw,25px)}
+.settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;min-height:38px}
+.settings-actions h2{font-size:1.1rem;font-weight:620;margin:0}
+.settings-actions.dirty{position:sticky;top:68px;z-index:6;padding:8px 12px;border:var(--edge);background:var(--ui-surface);border-radius:12px;box-shadow:0 5px 18px #12335310}
+.settings-actions .v-tabs{min-width:0;max-width:100%}
+.settings-body .settings-mobile{display:none}
+.panel-endpoints,.xray-install-section{margin-top:24px;padding-top:21px;border-top:var(--edge)}
+.role-profile-toggle{display:flex;flex-wrap:wrap;max-width:100%;height:auto!important}
+.role-profile-toggle :deep(.v-btn){min-height:40px;flex:1 1 auto}
+@media(max-width:1110px){
+ .settings-grid{display:block}
+ .settings-rail,.settings-actions h2{display:none}
+ .settings-body .settings-mobile{display:grid;margin-bottom:13px}
+ .settings-actions{min-height:0;margin-bottom:0}
+ .settings-actions:has(.v-btn),.settings-actions:has(.v-tabs){margin-bottom:12px}
+ .settings-actions.dirty{top:58px}
 }
-.settings-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
-.settings-actions .v-tabs { min-width:0; max-width:100%; }
+@media(max-width:600px){.core-preferences label{font-size:.89rem}.role-profile-toggle :deep(.v-btn){flex-basis:48%}}
 .role-section,
 .xray-install-section,
 .version-section {

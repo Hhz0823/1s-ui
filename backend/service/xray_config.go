@@ -49,6 +49,14 @@ func (s *ConfigService) getXrayConfig(db *gorm.DB) (*[]byte, error) {
 		return nil, err
 	}
 
+	rules, err := readXrayRoutes(db)
+	if err != nil {
+		return nil, err
+	}
+	native, exits, err := compileXrayRoutes(db, rules)
+	if err != nil {
+		return nil, err
+	}
 	xrayConfig := XrayConfig{
 		Log: map[string]interface{}{
 			"loglevel": "warning",
@@ -65,10 +73,16 @@ func (s *ConfigService) getXrayConfig(db *gorm.DB) (*[]byte, error) {
 			},
 		},
 		Routing: map[string]interface{}{
-			"rules": []interface{}{},
+			"rules": native,
 		},
 	}
 
+	clientExits, err := clientXrayExits(db)
+	if err != nil {
+		return nil, err
+	}
+	xrayConfig.Outbounds = append(xrayConfig.Outbounds, exits...)
+	xrayConfig.Outbounds = append(xrayConfig.Outbounds, clientExits...)
 	rawConfig, err := json.MarshalIndent(xrayConfig, "", "  ")
 	if err != nil {
 		return nil, err
@@ -77,7 +91,7 @@ func (s *ConfigService) getXrayConfig(db *gorm.DB) (*[]byte, error) {
 }
 
 func (s *ConfigService) validateXrayConfig(db *gorm.DB) error {
-	hasXray, err := s.hasXrayInbounds(db)
+	hasXray, err := dbNeedsXray(db)
 	if err != nil || !hasXray {
 		return err
 	}
@@ -89,7 +103,7 @@ func (s *ConfigService) validateXrayConfig(db *gorm.DB) error {
 		return err
 	}
 	if xrayPtr == nil {
-		xrayPtr = core.NewXrayRuntime()
+		xrayPtr = core.NewXrayRuntime(corePtr)
 	}
 	return xrayPtr.Validate(*rawConfig)
 }
@@ -371,16 +385,9 @@ func (s *InboundService) buildXraySocksInbound(db *gorm.DB, inbound *model.Inbou
 		return nil, err
 	}
 
-	accounts, err := s.fetchXrayAccountClients(db, inbound.Id, "socks")
+	accounts, err := s.fetchXrayAccountClients(db, inbound.Id, inbound.Type)
 	if err != nil {
 		return nil, err
-	}
-	// Mixed clients often store credentials under mixed; also accept that key.
-	if len(accounts) == 0 {
-		accounts, err = s.fetchXrayAccountClients(db, inbound.Id, "mixed")
-		if err != nil {
-			return nil, err
-		}
 	}
 	settings := map[string]interface{}{
 		"udp": boolValueDefault((*full)["udp"], true),
@@ -418,12 +425,6 @@ func (s *InboundService) buildXrayHTTPInbound(db *gorm.DB, inbound *model.Inboun
 	accounts, err := s.fetchXrayAccountClients(db, inbound.Id, "http")
 	if err != nil {
 		return nil, err
-	}
-	if len(accounts) == 0 {
-		accounts, err = s.fetchXrayAccountClients(db, inbound.Id, "mixed")
-		if err != nil {
-			return nil, err
-		}
 	}
 	settings := map[string]interface{}{
 		"allowTransparent": boolValue((*full)["allow_transparent"]),
@@ -909,7 +910,10 @@ func (s *InboundService) fetchXrayAccountClients(db *gorm.DB, inboundId uint, pr
 		username, _ := cfg["username"].(string)
 		password, _ := cfg["password"].(string)
 		if username == "" || password == "" {
-			continue
+			if protocol == "masque" {
+				continue
+			}
+			return nil, common.NewError("missing username or password on an assigned proxy account")
 		}
 		accounts = append(accounts, map[string]interface{}{
 			"user": username,
@@ -946,11 +950,12 @@ type xrayClientConfigRow struct {
 
 func fetchXrayClientConfigs(db *gorm.DB, inboundId uint, protocol string) ([]xrayClientConfigRow, error) {
 	var users []xrayClientConfigRow
-	err := db.Raw(fmt.Sprintf(`SELECT name, json_extract(config, "$.%s") AS config
+	expr := clientConfigExpr(protocol, model.CoreTypeXray)
+	err := db.Raw(fmt.Sprintf(`SELECT name, %s AS config
 		FROM clients
 		WHERE enable = true
-			AND json_extract(config, "$.%s") IS NOT NULL
-			AND ? IN (SELECT json_each.value FROM json_each(clients.inbounds))`, protocol, protocol), inboundId).Scan(&users).Error
+			AND %s IS NOT NULL
+			AND ? IN (SELECT json_each.value FROM json_each(clients.inbounds))`, expr, expr), inboundId).Scan(&users).Error
 	return users, err
 }
 

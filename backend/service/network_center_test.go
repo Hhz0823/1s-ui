@@ -179,6 +179,55 @@ func TestCFSelectionAndFallback(t *testing.T) {
 	}
 }
 
+func TestEdgeProbeQuorum(t *testing.T) {
+	a, b := "104.16.2.3", "104.16.2.4"
+	cn, colo := edgeLocation([]byte("ip=192.0.2.1\nloc=CN\ncolo=HKG\n"))
+	if !cn || colo != "HKG" {
+		t.Fatal("mainland exit and edge datacenter are separate")
+	}
+	if cn, colo = edgeLocation([]byte("loc=HK\ncolo=CN<script>\n")); cn || colo != "" {
+		t.Fatal("untrusted trace accepted")
+	}
+	if !validAgentRPCMethod(agent.RPCMethodEdgeProbe) || agentRPCMonitoring(agent.RPCMethodEdgeProbe) || agentRPCMutatesConfig(agent.RPCMethodEdgeProbe) {
+		t.Fatal("probe permission")
+	}
+	votes := []EdgeProbe{
+		{State: "ok", Samples: []EdgeSample{{IP: a, Hits: 2, Millis: 50}, {IP: b, Hits: 3, Millis: 70}}},
+		{State: "ok", Samples: []EdgeSample{{IP: a, Hits: 3, Millis: 120}, {IP: b, Hits: 3, Millis: 80}}},
+		{State: "offline"},
+	}
+	if ip, ms := rankEdges([]string{a, b}, votes); ip != b || ms != 80 {
+		t.Fatal(ip, ms)
+	}
+	votes[2] = EdgeProbe{State: "ok", Samples: []EdgeSample{{IP: a, Hits: 2, Millis: 90}}}
+	if ip, ms := rankEdges([]string{a, b}, votes); ip != a || ms != 90 {
+		t.Fatal(ip, ms)
+	}
+	votes[2].State = "not_cn"
+	votes[0].Samples[0].Hits = 1
+	if ip, _ := rankEdges([]string{a}, votes); ip != "" {
+		t.Fatal("no majority, outside DNS or no mainland proof")
+	}
+	votes[0].Samples[1].IP = "127.0.0.1"
+	if validatedProbe(1, votes[0]).State != "failed" {
+		t.Fatal("non-CF address")
+	}
+	votes[0].Samples[1].IP = a
+	if validatedProbe(1, votes[0]).State != "failed" {
+		t.Fatal("duplicate votes")
+	}
+	for _, target := range []string{"127.0.0.1:443", "https://bad:443", "host.test:1234", "test.test:0443"} {
+		if p, err := ProbeCloudflare(context.Background(), EdgeProbeRequest{target}); err != nil || p.State != "dns" {
+			t.Fatal("accepted illegal probe")
+		}
+	}
+	changed := false
+	edgeLink("trojan://user@cdn.example.org:8443?security=tls&type=grpc", func(string) string { changed = true; return a })
+	if changed {
+		t.Fatal("eligible gRPC on port other than 443")
+	}
+}
+
 func TestNetworkPolicyStorage(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SUI_DB_FOLDER", dir)
@@ -198,6 +247,11 @@ func TestNetworkPolicyStorage(t *testing.T) {
 	}
 	if err := SaveEdges(EdgeOptions{Targets: []string{"arbitrary.example.com:443"}}); err == nil {
 		t.Fatal("accepted a target not present in the panel")
+	}
+	for _, probes := range [][]uint{nil, {1, 2, 3, 4}, {99}} {
+		if SaveEdges(EdgeOptions{Targets: []string{"cdn.example.com:443"}, Mainland: true, Probes: probes}) == nil {
+			t.Fatal("accepted unusable mainland probes")
+		}
 	}
 	req := GuardRequest{Action: "apply", Policy: GuardPolicy{WebRPS: 30}}
 	result, err := LocalGuard(req)
