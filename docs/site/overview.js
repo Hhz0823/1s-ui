@@ -123,14 +123,17 @@ const opener = document.querySelector('#open-search');
 const dialog = document.querySelector('#search-dialog');
 const input = document.querySelector('#search-input');
 const results = document.querySelector('#search-results');
-const entries = [...document.querySelectorAll('.cards a, .release, .install-links a, .nav-links a, .views a')]
-  .map(link => ({ title: (link.querySelector('h3') || link).textContent.trim(),
+const entries = [...document.querySelectorAll('.cards a, .release, .install-links a, .platforms a, .nav-links a, .views a')]
+  .map(link => ({ title: (link.querySelector('h3, strong') || link).textContent.trim(),
     text: (link.textContent + (link.dataset.caption || '')).toLocaleLowerCase(),
     href: link.dataset.caption ? '#preview' : link.getAttribute('href'), view: link.dataset.caption && link }));
 function filterResults() {
   const query = input.value.trim().toLocaleLowerCase();
   results.replaceChildren();
-  for (const entry of entries.filter(item => item.text.includes(query))) {
+  const matches = entries.filter(item => item.text.includes(query));
+  const titleMatch = item => item.title.toLocaleLowerCase().includes(query);
+  matches.sort((a, b) => Number(titleMatch(b)) - Number(titleMatch(a)));
+  for (const entry of matches) {
     const link = document.createElement('a');
     link.textContent = entry.title;
     link.href = entry.href;

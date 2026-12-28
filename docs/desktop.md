@@ -4,8 +4,8 @@
 
 ## 第一次打开
 
-- **Mac**　将 `1S-UI.app` 放进「应用程序」。通用包包含 Apple 芯片和 Intel 版本，构建目标为 macOS 13 或更高版本。本地包使用本地临时签名，未经 Apple 公证。
-- **Windows**　解压 Windows x64 包，直接双击 `1S-UI.exe`。无需以管理员身份运行。默认窗口使用 Microsoft Edge WebView2。管理员桌面会直接使用已安装的 Microsoft Edge 打开独立应用窗口，部分 WebView2 启动失败时也会自动切换。Windows 本地包未使用商业代码签名证书。
+- **Mac**　将 `1S-UI.app` 放进「应用程序」。通用包包含 Apple 芯片和 Intel 版本，构建目标为 macOS 13 或更高版本。应用使用临时签名，未经 Apple 公证。
+- **Windows**　解压 Windows x64 包，直接双击 `1S-UI.exe`。无需以管理员身份运行。默认窗口使用 Microsoft Edge WebView2。管理员桌面会直接使用已安装的 Microsoft Edge 打开独立应用窗口，部分 WebView2 启动失败时也会自动切换。Windows 程序未使用商业代码签名证书。
 - **监控来源**　首次显示本机采样。点击「连接主控」可添加多个面板。在侧栏切换来源，不会更换本机代理节点。
 - **退出**　原生窗口可通过菜单栏或托盘在后台继续运行。Windows 无托盘或使用兼容窗口时，最小化会保留程序，关闭窗口会退出并停止本机代理。升级前请完全退出。
 

@@ -2,6 +2,14 @@
 
 在手机上集中查看多台服务器的运行状态、系统配置、节点、端口和流量。可从手机发起 ICMP Ping、TCP Ping 或双向 Ping，也能让一台服务器测试到另一台的线路。App 支持节点监测、异常通知，以及飞牛 NAS 和 OpenWrt 的客户端代理管理。
 
+## 签名与升级
+
+v1.8.9 起采用固定发布签名。已安装 v1.8.8 或调试包的用户，请先确认能重新取得所有面板的绑定码，并记录本机偏好，再卸载旧应用、安装新版并重新绑定。卸载会清除本机数据。重新生成监控密钥会让同一密钥绑定的其他设备失效。
+
+[下载 Android 正式包](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-monitor-android.apk) · [Android 应用签名与升级规则](https://developer.android.com/studio/publish/app-signing#considerations)
+
+发布证书的 SHA-256 指纹为 `817CAA91F18D15239C82B1695624091B92DAE82AC79A7634726684110FD78BB6`。可用 Android SDK 的 `apksigner verify --print-certs 1s-ui-monitor-android.apk` 查看。整个 APK 文件的哈希请核对 [SHA256SUMS](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/SHA256SUMS)。
+
 ## 功能
 
 - **首页（服务器）**：绑定多个面板时，默认把所有面板的服务器合并显示（Komari 风格卡片）；顶部标题可切换「全部面板」或某一个面板，可按面板、分组、在线状态筛选和搜索。某个面板连不上时只在列表上方提示，其他面板照常显示。
@@ -115,9 +123,9 @@ cd android
 
 界面状态和逻辑在 `data/MonitorController.kt`，不依赖 Android，可以直接用 JUnit 测试；测速客户端 `data/SpeedTest.kt` 实现面板 `backend/speedtest` 的协议。
 
-GitHub Actions 的「Android 监控 App」工作流会在修改 `android/` 时构建 APK；发布版本时 APK 会作为 `1s-ui-monitor-android.apk` 附在 Release 上。
+GitHub Actions 的「Android 监控 App」工作流会在修改 `android/` 时构建测试包。正式发布只附加经发布密钥签名的 `1s-ui-monitor-android.apk`。
 
-要让每次发布的 APK 能直接覆盖升级，需要在仓库 Secrets 里配置固定的签名密钥：
+项目维护者可以在受信任的本地构建环境完成签名。独立维护的分支如选择 CI 签名，可使用以下变量。
 
 | Secret | 内容 |
 | --- | --- |
@@ -126,4 +134,4 @@ GitHub Actions 的「Android 监控 App」工作流会在修改 `android/` 时�
 | `ANDROID_KEY_ALIAS` | 密钥别名 |
 | `ANDROID_KEY_PASSWORD` | 密钥密码 |
 
-没有配置时 APK 使用调试签名，可以安装使用，但不同构建之间不能覆盖升级，需要先卸载旧版。
+没有配置时生成的调试包只用于测试。正式版升级须沿用原发布密钥。

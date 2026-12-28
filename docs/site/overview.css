@@ -190,9 +190,17 @@ dialog::backdrop { background: #111b2b66; }
 .screenshot { margin: 30px auto 0; max-width: 1000px; background: var(--paper); border: 1px solid var(--line); overflow: hidden; border-radius: var(--r); box-shadow: var(--shadow); }
 .screenshot a { display: block; cursor: zoom-in; }
 .screenshot img { display: block; width: 100%; height: auto; }
-.install { border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1.12fr; align-items: center; gap: clamp(28px,7vw,100px); }
+.install { border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1.12fr; align-items: center; gap: 28px clamp(28px,7vw,100px); }
 .install p { margin-top: 14px; }
 .install-links { margin-top: 20px; gap: 20px; }
+.packages { grid-column: 1 / -1; min-width: 0; }
+.platforms { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 12px; }
+.platforms a { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 3px 10px; padding: 16px 18px; background: var(--wash); border: 1px solid var(--line); border-radius: var(--r); }
+.platforms a:hover { border-color: var(--blue); text-decoration: none; }
+.platforms strong { color: var(--text); }
+.platforms small,.packages p { font-size: .84rem; color: var(--muted); }
+.platforms .icon { grid-column: 2; grid-row: 1 / 3; }
+.packages p + p { margin-top: 6px; }
 .terminal { background: #142033; color: #d6e7fc; padding: 0 22px 22px; border: 1px solid #32435b; border-radius: var(--r); min-width: 0; }
 .terminal-head { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #354256; min-height: 48px; color: #b7c8de; font-size: .82rem; }
 #copy { display: inline-flex; align-items: center; gap: 6px; }

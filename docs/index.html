@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="1S-UI 是开源的多服务器监控与 SD-WAN 管理面板，支持 sing-box、Xray-core 和官方 Hysteria 2。下载稳定版，预览 v1.8.9 的线路地图、双内核配置、BBR 调优和桌面测速。">
+  <meta name="description" content="1S-UI 是开源的多服务器监控与 SD-WAN 管理面板，支持 sing-box、Xray-core 和官方 Hysteria 2。下载 v1.8.9 正式版，使用线路地图、1S-Core 双内核、BBR 调优和桌面测速。">
   <link rel="canonical" href="https://hhz0823.github.io/1s-ui/">
   <meta property="og:title" content="1S-UI · 多服务器监控与 SD-WAN 管理面板">
   <meta property="og:image" content="https://hhz0823.github.io/1s-ui/screenshots/189/monitor.png">
   <title>1S-UI · 多服务器监控与 SD-WAN 管理面板</title>
-  <link rel="icon" href="./site/mark.svg?v=189" type="image/svg+xml">
-  <link rel="stylesheet" href="./site/overview.css?v=189">
-  <script src="./site/overview.js?v=189" defer></script>
+  <link rel="icon" href="./site/mark.svg?v=189-release" type="image/svg+xml">
+  <link rel="stylesheet" href="./site/overview.css?v=189-release">
+  <script src="./site/overview.js?v=189-release" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">跳到主要内容</a>
@@ -33,7 +33,7 @@
   </svg>
   <header class="bar">
     <nav class="navigation" aria-label="主导航">
-      <a class="brand" href="#top"><img src="./site/mark.svg?v=189" alt="" width="27" height="27">1S-UI</a>
+      <a class="brand" href="#top"><img src="./site/mark.svg?v=189-release" alt="" width="27" height="27">1S-UI</a>
       <div class="nav-links"><a href="#preview">界面预览</a><a href="#features">功能指南</a><a href="#install">安装</a><a href="#faq">常见问题</a></div>
       <button id="open-search" class="search-trigger" type="button" aria-label="搜索文档入口" aria-haspopup="dialog" hidden><svg class="icon"><use href="#search-icon"/></svg><span>搜索文档</span><kbd>⌘ K</kbd></button>
       <div class="tools"><button id="theme" class="theme-switch" type="button" aria-label="深色外观" aria-pressed="false" hidden><svg class="icon"><use href="#sun-icon"/></svg></button>
@@ -48,11 +48,11 @@
   <main id="main">
     <div class="showcase">
       <section class="hero wrap" aria-labelledby="hero-title">
-        <a class="release" href="https://github.com/Hhz0823/1s-ui/releases/latest"><i class="dot"></i>稳定版 v1.8.8 <svg class="icon"><use href="#external"/></svg></a>
+        <a class="release" href="https://github.com/Hhz0823/1s-ui/releases/latest"><i class="dot"></i>稳定版 v1.8.9 <svg class="icon"><use href="#external"/></svg></a>
         <h1 id="hero-title">多台服务器<span class="comma">，</span><span>一个控制面板</span></h1>
         <p class="intro">用 1S-UI 监控流量、管理节点，在地图上查看中转到落地的线路。</p>
         <div class="actions">
-          <a class="button primary" href="#install"><svg class="icon"><use href="#download"/></svg>安装稳定版</a>
+          <a class="button primary" href="#install"><svg class="icon"><use href="#download"/></svg>下载与安装</a>
           <a class="button outline" href="#routing">体验自动选路 <svg class="icon"><use href="#arrow"/></svg></a>
         </div>
       </section>
@@ -120,16 +120,33 @@
       </figure>
     </section>
     <section class="install section wrap" id="install" aria-labelledby="install-title">
-      <div><h2 id="install-title">安装稳定版 v1.8.8</h2><p>在使用 systemd 的 Linux 服务器上以 root 执行安装命令。安装完成后按提示打开设置向导。升级前请备份数据库和证书。</p>
-        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/latest">下载稳定版安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui#安装">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
+      <div><h2 id="install-title">下载 1S-UI v1.8.9</h2><p>在使用 systemd 的 Linux 服务器上以 root 执行安装命令，或按系统选择下方安装包。升级前请备份数据库、配置和证书。</p>
+        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/latest">所有安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui/blob/v1.8.9/docs/deployment.md">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
       </div>
       <div class="terminal"><div class="terminal-head"><span>Linux · Bash</span><button type="button" id="copy" hidden><svg class="icon"><use href="#copy-icon"/></svg><span>复制命令</span></button></div>
-        <pre><code id="command">script=$(mktemp) &amp;&amp; curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.8/install.sh -o "$script" &amp;&amp; bash "$script" v1.8.8</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
+        <pre><code id="command">script=$(mktemp) &amp;&amp; curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.8.9/install.sh -o "$script" &amp;&amp; bash "$script" v1.8.9</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
+      </div>
+      <div class="packages">
+        <div class="platforms">
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-desktop-1.8.9-windows-x64.zip"><strong>Windows</strong><small>桌面版 · x64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-desktop-1.8.9-macos-universal.zip"><strong>macOS</strong><small>桌面版 · Apple 芯片与 Intel</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-monitor-android.apk"><strong>Android</strong><small>监控端 · Android 8 及以上</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-linux-amd64.run"><strong>Linux x86_64</strong><small>单文件安装器 · amd64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-linux-arm64.run"><strong>Linux ARM64</strong><small>单文件安装器 · aarch64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-1.8.9-full.zip"><strong>完整离线包</strong><small>全平台 · 含 OpenWrt 和源码</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+        </div>
+        <div class="install-links">
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/SHA256SUMS">SHA-256 校验清单</a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-1.8.9-source.zip">完整源码</a>
+          <a href="https://github.com/Hhz0823/1s-ui/blob/v1.8.9/docs/desktop.md">桌面连接指南</a>
+        </div>
+        <p><strong>Android 升级提醒</strong>　v1.8.9 改用固定发布签名。旧版无法直接覆盖安装，请先确认可重新取得各面板的绑定码，并记录偏好设置。<a href="https://github.com/Hhz0823/1s-ui/blob/v1.8.9/android/README.md#签名与升级">查看迁移步骤和签名指纹</a></p>
+        <p>macOS 包为临时签名，未经 Apple 公证。Windows 包未使用商业代码签名证书。</p>
       </div>
     </section>
     <section class="section wrap faq" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title">常见问题</h2>
-      <details><summary>如何体验 v1.8.9 的桌面测速和 BBR 调优？</summary><p>这里展示的是 v1.8.9 开发版的界面，截图使用演示数据。当前公开下载为 v1.8.8，安装后暂时无法使用新版桌面调优。<a href="https://github.com/Hhz0823/1s-ui/releases">查看发布记录</a></p></details>
+      <details><summary>如何使用桌面测速和 BBR 调优？</summary><p>在网页「设置 → 监控与桌面」生成或使用已有的绑定码，开启测速权限。桌面端连接主控后，在「线路与调优」选择目标并测试。需要修改参数时，在网页「设置 → 网络调优」签发 15 分钟授权码，再到桌面端预览并确认更改。BBR 需要服务器内核支持。</p></details>
       <details><summary>安装时需要 Nginx 吗？</summary><p>Linux 面板直接提供网页和 API。新装默认访问 <code>http://服务器IP:2095/app/</code>，管理员在首次设置向导中创建。</p></details>
       <details><summary>已有的 HY2 节点会自动换内核吗？</summary><p>升级会保留原配置。新建节点时可以改选内核。官方 Hysteria 2 每个 UDP 监听使用一个进程，通过本机直接出站。需要固定落地或分流时，请使用对应的 sing-box 入站。<a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/hysteria2-runtime.md">查看内核说明</a></p></details>
       <details><summary>中转掉线会改变落地 IP 吗？</summary><p>在主控转发的固定落地模式下，新连接会通过其他可用中转到达原来的出口。已断开的连接需要客户端重连。如果没有可用中转，入口将拒绝新连接。</p></details>
@@ -180,6 +197,6 @@
       </details>
     </section>
   </main>
-  <footer><div class="wrap"><a class="brand" href="#top"><img src="./site/mark.svg?v=189" width="25" height="25" alt="">1S-UI</a><a href="https://github.com/Hhz0823/1s-ui/blob/main/LICENSE">GPL-3.0</a><a href="https://github.com/Hhz0823/1s-ui/releases">版本记录</a></div></footer>
+  <footer><div class="wrap"><a class="brand" href="#top"><img src="./site/mark.svg?v=189-release" width="25" height="25" alt="">1S-UI</a><a href="https://github.com/Hhz0823/1s-ui/blob/main/LICENSE">GPL-3.0</a><a href="https://github.com/Hhz0823/1s-ui/releases">版本记录</a></div></footer>
 </body>
 </html>

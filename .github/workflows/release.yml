@@ -9,7 +9,7 @@ on:
       tag:
         description: "发布标签"
         required: true
-        default: "v1.8.8"
+        default: "v1.8.9"
         type: string
 
 permissions:
@@ -22,7 +22,30 @@ env:
   BOOTLIN_BASE_URL: https://toolchains.bootlin.com/downloads/releases/toolchains
 
 jobs:
+  release-state:
+    name: 检查已上传的发布包
+    runs-on: ubuntu-latest
+    outputs:
+      prepared: ${{ steps.check.outputs.prepared }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          tag="v${tag#v}"
+          # Publishing a prepared draft can itself create the tag. Never replace
+          # its checked binaries or signed Android app with a second build.
+          prepared=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$tag" 'any(.[]; .tag_name == $tag and (.assets | any(.name == "SHA256SUMS" and .state == "uploaded")))')
+          echo "prepared=$prepared" >> "$GITHUB_OUTPUT"
+          if [[ $prepared == true ]]; then echo "保留已有的发布文件及校验清单。"; fi
+
   build-frontend:
+    needs: release-state
+    if: needs.release-state.outputs.prepared == 'false'
     runs-on: ubuntu-latest
     steps:
       - name: 检出仓库
@@ -56,6 +79,8 @@ jobs:
           retention-days: 1
 
   build-linux:
+    needs: release-state
+    if: needs.release-state.outputs.prepared == 'false'
     name: 构建-${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -189,12 +214,16 @@ jobs:
           retention-days: 1
 
   build-android:
+    needs: release-state
+    if: needs.release-state.outputs.prepared == 'false'
     uses: ./.github/workflows/android.yml
     secrets: inherit
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
 
   build-openwrt:
+    needs: release-state
+    if: needs.release-state.outputs.prepared == 'false'
     uses: ./.github/workflows/openwrt-lite.yml
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
@@ -252,7 +281,7 @@ jobs:
           path: release-assets
 
       - name: 下载安卓监控 App
-        if: ${{ needs.build-android.result == 'success' }}
+        if: ${{ needs.build-android.result == 'success' && needs.build-android.outputs.signed == 'true' }}
         continue-on-error: true
         uses: actions/download-artifact@v8
         with:

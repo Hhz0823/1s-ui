@@ -12,7 +12,7 @@
 | macOS 本机代理 | `yamabiko` | `~/Library/Application Support/1S-UI Desktop/yamabiko` |
 | 独立 1S-Core | `yamabiko` 或 `yamabiko.exe` | 放在 `1s-core` 所在目录 |
 
-上游两个项目各自采用 PolyForm Noncommercial 1.0.0，使用前请阅读 [Tsubasa 许可](https://github.com/AFK-in-RL/tsubasa/blob/v313.05/LICENSE)和 [Yamabiko 许可](https://github.com/AFK-in-RL/yamabiko/blob/v313.05/LICENSE)。本地包不含这两个程序。兼容测试使用两个项目的 v313.05 源码构建。
+上游两个项目各自采用 PolyForm Noncommercial 1.0.0，使用前请阅读 [Tsubasa 许可](https://github.com/AFK-in-RL/tsubasa/blob/v313.05/LICENSE)和 [Yamabiko 许可](https://github.com/AFK-in-RL/yamabiko/blob/v313.05/LICENSE)。安装包不含这两个程序。兼容测试使用两个项目的 v313.05 源码构建。
 
 按系统和处理器选择官方命令行程序，核对来源和校验值。文件名须与上表一致，Windows 请选择 `yamabiko.exe`。Linux 和 macOS 需有执行权限。主面板和独立内核也会检查绝对路径 `SUI_BIN_FOLDER`、程序目录下的 `bin`、程序目录及常用系统安装目录。请确保只有可信账户可以修改这些目录。
 

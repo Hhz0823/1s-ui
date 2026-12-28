@@ -19,11 +19,13 @@
 
 **主控转发与域名选路的区别**　使用主控地址的 VLESS 入口会经过主控转发。主控根据全程延迟和剩余容量为新连接选择中转。某条中转故障时，后续连接优先走备用线路，固定落地保持不变。全部中转不可用或满载时，绑定入口拒绝新连接。
 
-## v1.8.9 本地完整版
+## v1.8.9 正式版
 
 [本地安装说明](docs/deployment.md) · [版本说明](.github/release-notes/v1.8.9.md)
 
-本地 1.8.9 包含 Linux 主程序、Agent、Web 界面、Windows 和 macOS 桌面端、Android 监控端与 OpenWrt Lite。请使用本地 `.run` 文件安装 1.8.9。官网和本页的在线安装入口仍提供已公开的稳定版。
+[Linux x86_64](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-linux-amd64.run) · [Linux ARM64](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-linux-arm64.run) · [Windows x64](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-desktop-1.8.9-windows-x64.zip) · [macOS 通用版](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-desktop-1.8.9-macos-universal.zip) · [Android](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-monitor-android.apk) · [完整离线包](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-1.8.9-full.zip) · [校验清单](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/SHA256SUMS)
+
+Linux 和桌面版内置 1S-Core 0.1.0。Linux 单文件安装器已包含网页，OpenWrt Lite 使用 sing-box。Android 旧版用户请先阅读[签名迁移说明](android/README.md#签名与升级)。
 
 **[1.8.9 部署与调优](docs/deployment.md)**　支持本地安装包校验、预检、离线安装、SSH 单机部署与失败恢复。设置页可搜索分类，调优支持 BBR、TCP 和 UDP / QUIC。桌面版可从目标服务器启动轻量测试，在取得临时授权后应用参数并自动复测。
 
@@ -122,7 +124,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
-- 在命令末尾加上版本号（例如 `v1.8.8`）可以安装指定版本。
+- 在命令末尾加上版本号（例如 `v1.8.9`）可以安装指定版本。
 - 完整安装包含原生 Web、sing-box 和 Agent。支持的 Linux 架构默认同时运行 sing-box 和 Xray-core。官方 Hysteria 2 按入站启动，可用 `--no-hy2` 跳过安装。Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
@@ -205,14 +207,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.8'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.9'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.8'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.9'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -433,7 +435,7 @@ install-openwrt.sh  OpenWrt 安装
 
 ## 更新日志
 
-v1.8.8 支持 HY2 混淆与端口跳跃、Xray MASQUE 和 VLESS + XHTTP/3。[版本说明](.github/release-notes/v1.8.8.md) · [历次更新](CHANGELOG.md)
+v1.8.9 增加 1S-Core 双引擎、桌面端、服务器线路地图、路由工作台和网络调优。[版本说明](.github/release-notes/v1.8.9.md) · [历次更新](CHANGELOG.md)
 
 ---
 
@@ -453,7 +455,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.8` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.9` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 

@@ -32,5 +32,10 @@ async page => {
   await page.locator('#search-input').press('Enter')
   await check()
   if (!(await page.locator('.views [aria-current=true]').textContent()).includes('BBR')) throw Error('Wrong search target')
+  await page.keyboard.press('Control+k')
+  await page.locator('#search-input').fill('Windows')
+  const firstResult = await page.locator('#search-results a').first().getAttribute('href')
+  if (!firstResult.endsWith('windows-x64.zip')) throw Error('Expected the Windows package before the preview')
+  await page.keyboard.press('Escape')
   return {images: images.size}
 }
