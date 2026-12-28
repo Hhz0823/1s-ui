@@ -107,7 +107,7 @@ fun BindScreen(state: UiState, vm: MonitorController) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                "在面板「设置 → 前端与后端 → 手机监控 App」里生成监控密钥，然后扫描二维码，或手动填写面板地址和密钥。密钥只读，不能修改面板。",
+                "在网页「设置 → 监控与桌面」生成密钥，扫码或粘贴绑定码。只需查看时，请在网页关闭测速、管理代理监测和管理客户端代理三项权限。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -128,7 +128,7 @@ fun BindScreen(state: UiState, vm: MonitorController) {
                 OutlinedButton(
                     onClick = {
                         val text = clipboard.getText()?.text.orEmpty()
-                        if (!applyCode(text)) error = "剪贴板里没有绑定码，请在面板里点复制绑定码"
+                        if (!applyCode(text)) error = "剪贴板里没有绑定码，请在网页复制绑定码后重试"
                     },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),

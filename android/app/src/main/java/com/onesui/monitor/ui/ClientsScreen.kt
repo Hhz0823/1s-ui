@@ -249,7 +249,7 @@ fun ClientScreen(state: UiState, vm: MonitorController) {
             if (!device.manage) {
                 item {
                     Text(
-                        "面板已关闭 App 管理客户端代理，只能查看。可在面板「设置 → 前端与后端 → 手机监控 App」里开启。",
+                        "面板已关闭 App 管理客户端代理，只能查看。可在面板「设置 → 监控与桌面」里开启。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

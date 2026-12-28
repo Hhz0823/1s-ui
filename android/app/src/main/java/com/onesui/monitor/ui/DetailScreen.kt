@@ -116,7 +116,7 @@ fun DetailScreen(state: UiState, vm: MonitorController) {
 fun OutdatedPanel(feature: String, turnedOff: Boolean = false) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(
-            if (turnedOff) "面板已关闭 App $feature，可在面板「设置 → 前端与后端 → 手机监控 App」里开启。"
+            if (turnedOff) "面板已关闭 App $feature，可在面板「设置 → 监控与桌面」里开启。"
             else "面板版本过旧，不支持$feature，请先更新面板。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
