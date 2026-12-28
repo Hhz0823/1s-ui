@@ -460,7 +460,7 @@
               prepend-icon="mdi-refresh"
               variant="tonal"
               :loading="versionLoading"
-              :disabled="sourceDirty || versionUpdating" @click="loadVersion()"
+              :disabled="sourceDirty || (versionUpdating && !pollPaused)" @click="loadVersion()"
             >
               {{ $t('setting.versionCheckNow') }}
             </v-btn>
@@ -479,13 +479,13 @@
             </v-col>
             <v-col cols="12" sm="6" md="3">
               <v-text-field
-                :model-value="sourceDirty || sourceStale ? '-' : versionInfo.latest || '-'"
+                :model-value="sourceDirty || sourceStale ? '-' : (versionUpdating && versionInfo.update.version) || versionInfo.latest || '-'"
                 :label="$t('setting.versionLatest')"
                 readonly
                 hide-details
               ></v-text-field>
             </v-col>
-            <v-col v-if="!sourceDirty && !sourceStale" cols="12" sm="6" md="6" class="d-flex align-center">
+            <v-col v-if="!sourceDirty && !sourceStale && !versionUpdating" cols="12" sm="6" md="6" class="d-flex align-center">
               <v-alert
                 v-if="versionInfo.update_available"
                 type="info"
@@ -507,13 +507,26 @@
             </v-col>
           </v-row>
           <v-alert
-            v-if="versionInfo.update.state !== 'idle'"
-            :type="versionInfo.update.state === 'failed' ? 'error' : 'info'"
+            v-if="versionInfo.update.state !== 'idle' || pollPaused"
+            :type="pollPaused ? 'warning' : versionInfo.update.state === 'failed' ? 'error' : 'info'"
             variant="tonal"
             density="compact"
-            class="mt-3"
+            class="mt-3 version-alert"
+            role="status"
           >
-            {{ versionStateText }}
+            {{ pollPaused ? $t('setting.versionStatusLost') : versionStateText }}
+            <div v-if="downloadFailed && !pollPaused" class="text-body-small mt-1">{{ versionInfo.update.message }}</div>
+            <template v-if="download && !pollPaused">
+              <div class="d-flex align-center flex-wrap ga-2 text-body-small my-1">
+                <span>{{ download.source }}</span>
+                <span>{{ download.file }}</span>
+                <span class="ms-auto">
+                  {{ download.received ? HumanReadable.sizeFormat(download.received, 1) : '0 B' }}
+                  <template v-if="download.total"> / {{ HumanReadable.sizeFormat(download.total, 1) }} · {{ Math.floor(downloadPercent) }}%</template>
+                </span>
+              </div>
+              <v-progress-linear :indeterminate="!download.total" :model-value="downloadPercent" :aria-label="versionStateText" rounded />
+            </template>
           </v-alert>
           <v-alert
             v-if="!sourceDirty && !sourceStale && versionInfo.update_available && !versionInfo.can_update"
@@ -528,23 +541,24 @@
             <v-btn
               color="primary"
               prepend-icon="mdi-download"
-              :loading="versionUpdating"
-              :disabled="!versionInfo.update_available || !versionInfo.can_update || versionLoading || hasUnsaved || sourceStale || !versionInfo.check_id"
+              :loading="versionUpdating && !pollPaused"
+              :disabled="!canRequestUpdate"
               @click="requestUpdate"
             >
-              {{ $t('setting.versionUpdateNow') }}
+              {{ $t(downloadFailed ? 'setting.versionRetry' : 'setting.versionUpdateNow') }}
             </v-btn>
             <a v-if="releasePage && !sourceDirty && !sourceStale" :href="releasePage" target="_blank" rel="noopener noreferrer">{{ $t('fleet.published') }} ↗</a>
             <span class="text-caption text-medium-emphasis">{{ $t('setting.versionUpdateHint') }}</span>
           </div>
           <v-alert v-if="!sourceDirty && noRelease" type="warning" variant="tonal" class="mt-3">{{ $t('fleet.noRelease') }}</v-alert>
-          <v-alert v-else-if="!sourceDirty && versionGitHubFailed" type="info" variant="tonal" density="compact" class="mt-3" icon="mdi-cloud-alert-outline">
+          <v-alert v-else-if="!sourceDirty && versionGitHubFailed && !downloadFailed" type="info" variant="tonal" density="compact" class="mt-3" icon="mdi-cloud-alert-outline">
             {{ $t('setting.githubUnreachableHint') }}
           </v-alert>
           <v-row class="mt-3">
             <v-col cols="12" lg="10">
               <v-select
                 v-model="settings.downloadLine"
+                :disabled="versionUpdating"
                 :items="downloadLineOptions"
                 :label="$t('setting.downloadLine')"
                 :hint="$t('setting.downloadLineHint')"
@@ -555,6 +569,7 @@
             <v-col cols="12" lg="10">
               <v-text-field
                 v-model="settings.githubMirror"
+                :disabled="versionUpdating"
                 :label="$t('setting.githubMirror')"
                 placeholder="https://ghfast.top/"
                 :hint="$t('setting.githubMirrorHint')"
@@ -781,7 +796,7 @@ import { Ref, computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'v
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import ThemeSettings from '@/components/ThemeSettings.vue'
 import HttpUtils from '@/plugins/httputil'
-import { FindDiff } from '@/plugins/utils'
+import { FindDiff, HumanReadable } from '@/plugins/utils'
 import SubJsonExtVue from '@/components/SubJsonExt.vue'
 import SubClashExtVue from '@/components/SubClashExt.vue'
 import TuningSettings from '@/components/network/TuningSettings.vue'
@@ -829,6 +844,7 @@ type VersionInfo = {
     version: string
     message: string
     started: number
+    download?: { source: string; file: string; received: number; total: number }
   }
 }
 
@@ -937,8 +953,15 @@ watch(() => route.query.tab, () => { tab.value=queryTab()||'t0' })
 
 const versionInfo = ref<VersionInfo>(emptyVersionInfo())
 const versionLoading = ref(false)
-const versionUpdating = ref(false)
-const versionTarget = ref('')
+const submittingUpdate = ref(false)
+const isRunning = (state?: string) => state === 'downloading' || state === 'installing' || state === 'restarting'
+const versionUpdating = computed(() => submittingUpdate.value || isRunning(versionInfo.value.update.state))
+const pollFailures = ref(0)
+const pollPaused = computed(() => pollFailures.value >= 4)
+const download = computed(() => versionInfo.value.update.state === 'downloading' ? versionInfo.value.update.download : undefined)
+const downloadPercent = computed(() => download.value?.total ? Math.min(100, download.value.received * 100 / download.value.total) : 0)
+let versionTarget = ''
+let disposed = false
 let versionPollTimer: number | undefined
 const controllerModeLoading = ref(false)
 const pendingControllerProfile = ref('')
@@ -980,12 +1003,14 @@ const xrayInstallStateText = computed(() => {
   return xrayInstall.value.install.message
 })
 
+const downloadFailed = computed(() => versionInfo.value.update.state === 'failed' && /download failed/.test(versionInfo.value.update.message))
 const versionStateText = computed(() => {
   const state = versionInfo.value.update.state
   if (state === 'downloading') return i18n.global.t('setting.versionUpdateDownloading')
   if (state === 'installing') return i18n.global.t('setting.versionUpdateInstalling')
   if (state === 'restarting') return i18n.global.t('setting.versionUpdateRestarting')
-  if (state === 'success') return i18n.global.t('setting.versionUpdateStarted')
+  if (state === 'success') return i18n.global.t(hasUnsaved.value ? 'setting.versionRefreshAfterSave' : 'setting.versionUpdateStarted')
+  if (downloadFailed.value) return i18n.global.t('setting.versionDownloadFailed')
   if (state === 'failed') return versionInfo.value.update.message || i18n.global.t('setting.versionUpdateFailed')
   return versionInfo.value.update.message
 })
@@ -1188,10 +1213,11 @@ onMounted(async () => {
 watch(tab,value=>{
   if(value!==queryTab())void router.replace({query:{...route.query,tab:value,target:value==='t5'?route.query.target:undefined}})
 
-  if(value==='updates' && !versionLoading.value && !sourceDirty.value && !versionInfo.value.source) void loadVersion()
+  if(value==='updates' && !loading.value && !versionLoading.value && !sourceDirty.value && !versionUpdating.value) void loadVersion()
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('beforeunload', handleBeforeUnload)
   if (versionPollTimer !== undefined) window.clearTimeout(versionPollTimer)
   if (xrayInstallPollTimer !== undefined) window.clearTimeout(xrayInstallPollTimer)
@@ -1479,62 +1505,85 @@ const xrayGitHubFailed = computed(() => xrayInstall.value.install.state === 'fai
 const versionGitHubFailed = computed(() => versionCheckFailed.value
   || (versionInfo.value.update.state === 'failed' && githubFailure.test(versionInfo.value.update.message || '')))
 
-let versionRequest=0
-const loadVersion = async (poll=false): Promise<boolean> => {
-  const request=++versionRequest
-  versionLoading.value = true
-  const msg = await HttpUtils.get('api/version',poll?{view:'status'}:{})
-  if(request!==versionRequest)return false
-  noRelease.value=!msg.success && /no matching published release|404 Not Found/.test(msg.msg || '')
-  // A failed check still reports the running version.
-  if (msg.obj) {
-    versionInfo.value = { ...(poll?versionInfo.value:emptyVersionInfo()), ...msg.obj, update: { ...emptyVersionInfo().update, ...(msg.obj.update || {}) } }
-  }
-  else if(!msg.success && !poll)versionInfo.value=emptyVersionInfo()
-  versionCheckFailed.value = !msg.success
-  versionLoading.value = false
-  return msg.success
+const canRequestUpdate = computed(() =>
+  versionInfo.value.update_available && versionInfo.value.can_update && !!versionInfo.value.check_id &&
+  !versionLoading.value && !versionUpdating.value && !hasUnsaved.value && !sourceDirty.value && !sourceStale.value
+)
+
+let versionRequest = 0
+const scheduleStatus = (delay = 2000) => {
+  window.clearTimeout(versionPollTimer)
+  versionPollTimer = window.setTimeout(() => loadVersion(true), delay)
 }
 
-const pollVersionUpdate = async () => {
-  const loaded = await loadVersion(true)
-  if (!loaded) {
-    versionPollTimer = window.setTimeout(pollVersionUpdate, 2000)
+const loadVersion = async (poll = false): Promise<void> => {
+  if (disposed || submittingUpdate.value) return
+  const request = ++versionRequest
+  window.clearTimeout(versionPollTimer)
+  versionLoading.value = !poll
+  const msg = await HttpUtils.get('api/version', poll ? { view: 'status' } : {}, {
+    silent: poll, timeout: poll ? 10000 : 45000,
+  })
+  if (disposed || request !== versionRequest) return
+  versionLoading.value = false
+  if (!msg.obj?.update && (poll || versionUpdating.value)) {
+    // A restart may briefly take the API offline. Never resubmit the update.
+    pollFailures.value++
+    if (!pollPaused.value) scheduleStatus(2000 * 2 ** (pollFailures.value - 1))
     return
   }
-  if (versionTarget.value && versionInfo.value.current === versionTarget.value) {
-    await sleep(2500)
-    allowUnload = true
-    window.location.reload()
+  pollFailures.value = 0
+  const update = { ...emptyVersionInfo().update, ...msg.obj?.update }
+  if (poll) {
+    // The lightweight status response omits release details and the confirmation ID.
+    versionInfo.value = { ...versionInfo.value, current: msg.obj.current, update }
+  } else {
+    noRelease.value = !msg.success && /no matching published release|404 Not Found/.test(msg.msg || '')
+    versionCheckFailed.value = !msg.success
+    versionInfo.value = { ...emptyVersionInfo(), ...msg.obj, update }
+  }
+  if (isRunning(update.state)) {
+    versionTarget = update.version || versionTarget
+    scheduleStatus()
     return
   }
-  const state = versionInfo.value.update.state
-  if (state === 'downloading' || state === 'installing' || state === 'restarting') {
-    versionPollTimer = window.setTimeout(pollVersionUpdate, 2000)
-    return
+  const completed = versionTarget && (versionInfo.value.current === versionTarget || update.state === 'success')
+  versionTarget = ''
+  if (completed) {
+    versionInfo.value.update = { ...update, state: 'success' }
+    versionInfo.value.update_available = false
+    versionPollTimer = window.setTimeout(() => {
+      if (disposed || hasUnsaved.value) return
+      allowUnload = true
+      window.location.reload()
+    }, 2500)
+  } else if (poll && (!versionInfo.value.check_id || sourceStale.value || update.state === 'idle')) {
+    // A page opened mid-update has no checked release to retry.
+    await loadVersion()
   }
-  if (state === 'success') {
-    await sleep(2500)
-    allowUnload = true
-    window.location.reload()
-    return
-  }
-  versionUpdating.value = false
 }
 
 const requestUpdate = async () => {
-  if (!versionInfo.value.latest || hasUnsaved.value || sourceStale.value || !versionInfo.value.check_id) return
-  const confirmed = window.confirm(i18n.global.t('setting.versionUpdateConfirm', { version: versionInfo.value.latest }))
-  if (!confirmed) return
-  versionUpdating.value = true
-  const msg = await HttpUtils.post('api/update', {check_id:versionInfo.value.check_id})
-  if (!msg.success) {
-    versionUpdating.value = false
+  if (!canRequestUpdate.value || !versionInfo.value.latest) return
+  const version = versionInfo.value.latest
+  if (!window.confirm(i18n.global.t('setting.versionUpdateConfirm', { version }))) return
+  submittingUpdate.value = true
+  const msg = await HttpUtils.post('api/update', { check_id: versionInfo.value.check_id }, { silent: true, timeout: 45000 })
+  submittingUpdate.value = false
+  if (disposed) return
+  // Older panels return the running job alongside a duplicate-request error.
+  if (!msg.success && !isRunning(msg.obj?.state)) {
+    if (msg.msg === 'Invalid login') return
+    // A dropped HTTP response doesn't tell us whether the server started work.
+    await loadVersion()
+    if (!disposed && !versionUpdating.value && versionInfo.value.current !== version) {
+      push.error({ title: i18n.global.t('setting.versionUpdateFailed'), message: msg.msg })
+    }
     return
   }
-  if (msg.obj) versionInfo.value.update = { ...versionInfo.value.update, ...msg.obj }
-  versionTarget.value = msg.obj?.version || versionInfo.value.latest
-  await pollVersionUpdate()
+  versionInfo.value.update = { ...emptyVersionInfo().update, ...msg.obj }
+  versionTarget = msg.obj?.version || version
+  await loadVersion(true)
 }
 
 const applyReverseProxy = async () => {
@@ -1714,6 +1763,7 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
 
 .version-alert {
   width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .xray-install-facts {

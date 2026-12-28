@@ -1,4 +1,5 @@
 import api from './api'
+import type { AxiosRequestConfig } from 'axios'
 import { i18n } from '@/locales'
 import router from '@/router'
 import { push } from 'notivue'
@@ -9,7 +10,9 @@ export interface Msg {
   obj: any | null
 }
 
-function _handleMsg(msg: any): void {
+type RequestOptions = AxiosRequestConfig & { silent?: boolean }
+
+function _handleMsg(msg: any, silent = false): void {
   if (!isMsg(msg)) {
     return
   }
@@ -21,6 +24,7 @@ function _handleMsg(msg: any): void {
       logout()
       return
     }
+    if (silent) return
     if (msg.success) {
       push.success({
         message: i18n.global.t('success') + ": " + i18n.global.t('actions.' + msg.msg),
@@ -57,11 +61,11 @@ function _respToMsg(resp: any): Msg {
 }
 
 function isMsg(obj: any): obj is Msg {
-  return Object.hasOwn(obj,'success') && Object.hasOwn(obj,'msg') && Object.hasOwn(obj, 'obj')
+  return obj != null && Object.hasOwn(obj,'success') && Object.hasOwn(obj,'msg') && Object.hasOwn(obj, 'obj')
 }
   
 const HttpUtils = {
-  async get(url: string, data: object = {}, options: any[] = []): Promise<Msg> {
+  async get(url: string, data: object = {}, { silent, ...options }: RequestOptions = {}): Promise<Msg> {
     let msg: Msg
     try {
         const resp = await api.get(url, { params: data, ...options })
@@ -69,10 +73,10 @@ const HttpUtils = {
     } catch (e: any) {
         msg = e.response && isMsg(e.response.data) ? _respToMsg(e.response) : { success: false, msg: e.toString(), obj: null }
     }
-    _handleMsg(msg)
+    _handleMsg(msg, silent)
     return msg
   },
-  async post(url: string, data: object | null, options: any = undefined): Promise<Msg> {
+  async post(url: string, data: object | null, { silent, ...options }: RequestOptions = {}): Promise<Msg> {
     let msg: Msg
     try {
         const resp = await api.post(url, data, options)
@@ -80,7 +84,7 @@ const HttpUtils = {
     } catch (e: any) {
         msg = e.response && isMsg(e.response.data) ? _respToMsg(e.response) : { success: false, msg: e.toString(), obj: null }
     }
-    _handleMsg(msg)
+    _handleMsg(msg, silent)
     return msg
   },
 }

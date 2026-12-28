@@ -325,7 +325,7 @@ func resolveXrayRelease() (xrayRelease, releaseAsset, error) {
 	}
 	attempts.add(urlHost(xrayReleaseAPIURL), err)
 	github := githubSource{trusted: true}
-	tag, err := githubLatestTag(xrayHTTPClient, github, xrayRepo)
+	tag, err := githubLatestTag(context.Background(), xrayHTTPClient, github, xrayRepo)
 	if err == nil {
 		asset = releaseAsset{Name: wanted, BrowserDownloadURL: githubAssetURL(xrayRepo, tag, wanted)}
 		// Without the .dgst file the archive is only fetched from GitHub or
@@ -442,8 +442,10 @@ func downloadXrayArchive(tag string, asset releaseAsset) (string, error) {
 	if !isGitHubAssetURL(asset.BrowserDownloadURL, xrayRepo) {
 		return "", fmt.Errorf("Xray-core release has an untrusted download URL")
 	}
-	return downloadGitHubAsset(xrayHTTPClient, asset.BrowserDownloadURL, asset.Digest, maxXrayArchiveSize, "1s-ui-xray-*.zip", func(source string) {
-		setXrayInstallProgress("downloading", tag, "downloading Xray-core "+tag+" from "+source)
+	return downloadGitHubAsset(xrayHTTPClient, asset.BrowserDownloadURL, asset.Digest, maxXrayArchiveSize, "1s-ui-xray-*.zip", func(p downloadProgress) {
+		if p.Received == 0 {
+			setXrayInstallProgress("downloading", tag, "downloading Xray-core "+tag+" from "+p.Source)
+		}
 	})
 }
 

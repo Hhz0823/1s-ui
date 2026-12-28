@@ -25,7 +25,6 @@ type fakeGitHub struct {
 	latest     string
 	files      map[string][]byte
 	mirrored   map[string][]byte
-	requests   []string
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -33,7 +32,6 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	fake := &fakeGitHub{files: map[string][]byte{}, mirrored: map[string][]byte{}}
 	fake.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		path := request.URL.Path
-		fake.requests = append(fake.requests, path)
 		mirrored := strings.HasPrefix(path, "/mirror/") || strings.HasPrefix(path, "/mirror2/")
 		if mirrored {
 			path = strings.TrimPrefix(path[strings.Index(path[1:], "/")+2:], fake.server.URL)
@@ -99,7 +97,7 @@ func TestGitHubLatestTagFromRedirectAndMirrorPage(t *testing.T) {
 	fake := newFakeGitHub(t)
 	fake.latest = "v99.0.0"
 	for _, source := range []githubSource{{trusted: true}, {prefix: fake.server.URL + "/mirror/"}} {
-		tag, err := githubLatestTag(newGitHubHTTPClient(), source, panelRepo)
+		tag, err := githubLatestTag(t.Context(), newGitHubHTTPClient(), source, panelRepo)
 		if err != nil || tag != "v99.0.0" {
 			t.Fatalf("%q: tag = %q, err = %v", source.prefix, tag, err)
 		}
@@ -107,25 +105,31 @@ func TestGitHubLatestTagFromRedirectAndMirrorPage(t *testing.T) {
 }
 
 func TestPanelVersionCheckWorksWithoutGitHubAPI(t *testing.T) {
-	fake := newFakeGitHub(t)
-	fake.latest = "v99.0.0"
 	oldAPI := panelReleaseAPIURL
 	panelReleaseAPIURL = closedURL(t)
 	t.Cleanup(func() { panelReleaseAPIURL = oldAPI })
 
-	for _, githubDown := range []bool{false, true} {
-		fake.githubDown = githubDown
-		info, err := (&UpdateService{}).CheckVersion()
-		if err != nil {
-			t.Fatalf("github down %v: %v", githubDown, err)
-		}
-		if info.Latest != "99.0.0" || !info.UpdateAvailable {
-			t.Fatalf("github down %v: %#v", githubDown, info)
-		}
-	}
-	fake.latest = ""
-	if _, err := (&UpdateService{}).CheckVersion(); err == nil || !strings.Contains(err.Error(), "refused") {
-		t.Fatalf("an unreachable GitHub must say why, got %v", err)
+	// A lookup may still be serving a slower mirror when another source wins.
+	for _, tc := range []struct {
+		name, tag string
+		down      bool
+	}{
+		{"direct", "v99.0.0", false},
+		{"mirror", "v99.0.0", true},
+		{"unavailable", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeGitHub(t)
+			fake.latest, fake.githubDown = tc.tag, tc.down
+			info, err := (&UpdateService{}).CheckVersion()
+			if tc.tag == "" {
+				if err == nil || !strings.Contains(err.Error(), "refused") {
+					t.Fatalf("an unreachable GitHub must say why, got %v", err)
+				}
+			} else if err != nil || info.Latest != "99.0.0" || !info.UpdateAvailable {
+				t.Fatalf("got %#v, %v", info, err)
+			}
+		})
 	}
 }
 
@@ -272,13 +276,69 @@ func TestSlowDownloadMovesToNextSource(t *testing.T) {
 	archive := []byte("release archive")
 	fake.files[path] = archive
 	started := time.Now()
-	name, err := downloadGitHubAsset(newGitHubHTTPClient(), githubWebBase+path, sha256Digest(archive), 1<<20, "github-test-*", nil)
+	var attempts int
+	var last downloadProgress
+	name, err := downloadGitHubAsset(newGitHubHTTPClient(), githubWebBase+path, sha256Digest(archive), 1<<20, "github-test-*", func(p downloadProgress) {
+		if p.Received == 0 {
+			attempts++
+		}
+		last = p
+	})
 	if err != nil {
 		t.Fatalf("the mirror did not take over from a crawling GitHub: %v", err)
 	}
 	_ = os.Remove(name)
+	if attempts != 2 || last.File != "s-ui-linux-amd64.tar.gz" || last.Received != int64(len(archive)) || last.Total != last.Received {
+		t.Fatalf("progress was not reset for the mirror: %d attempts, %#v", attempts, last)
+	}
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("switching took %v", elapsed)
+	}
+}
+
+func TestLastDownloadSourceDoesNotHang(t *testing.T) {
+	oldGrace := slowDownloadGrace
+	slowDownloadGrace = 120 * time.Millisecond
+	t.Cleanup(func() { slowDownloadGrace = oldGrace })
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 3 * time.Second
+	_, err := downloadGitHubAssetFrom(client, server.URL, "", 1024, "stalled-*", false, &byteCounter{})
+	if err != errDownloadStalled {
+		t.Fatalf("last source did not stop on idle: %v", err)
+	}
+}
+
+func TestSmallMovingDownloadKeepsProgress(t *testing.T) {
+	oldGrace := slowDownloadGrace
+	slowDownloadGrace = 200 * time.Millisecond
+	t.Cleanup(func() { slowDownloadGrace = oldGrace })
+	content := "0123456789"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		for _, b := range []byte(content) {
+			if _, err := w.Write([]byte{b}); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			time.Sleep(40 * time.Millisecond)
+		}
+	}))
+	defer server.Close()
+	var samples []downloadProgress
+	counter := &byteCounter{report: func(p downloadProgress) { samples = append(samples, p) }}
+	name, err := downloadGitHubAssetFrom(server.Client(), server.URL, sha256Digest([]byte(content)), 1024, "moving-*", true, counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(name)
+	if len(samples) < 2 || samples[0].Total != 10 || samples[len(samples)-1].Received != 10 {
+		t.Fatalf("missing progress: %#v", samples)
 	}
 }
 

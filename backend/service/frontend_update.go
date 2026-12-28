@@ -68,7 +68,7 @@ func releaseFrontendAsset(release githubRelease) releaseAsset {
 	return releaseAsset{Name: frontendAssetName, BrowserDownloadURL: githubAssetURL(panelRepo, release.TagName, frontendAssetName)}
 }
 
-func downloadFrontendAsset(asset releaseAsset, status func(source string)) (string, error) {
+func downloadFrontendAsset(asset releaseAsset, status func(downloadProgress)) (string, error) {
 	if asset.Size > maxFrontendArchive || !isGitHubAssetURL(asset.BrowserDownloadURL, panelRepo) {
 		return "", fmt.Errorf("web UI asset is missing or too large")
 	}

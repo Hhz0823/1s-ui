@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -126,6 +128,12 @@ func urlHost(rawURL string) string {
 // still follows downloadGitHubAsset's rules.
 func githubLatestTagFromAny(client *http.Client, repo string) (string, error) {
 	sources := githubSources()
+	ctx, cancel := context.WithCancel(context.Background())
+	var lookups sync.WaitGroup
+	defer func() {
+		cancel()
+		lookups.Wait()
+	}()
 	type result struct {
 		source string
 		tag    string
@@ -133,10 +141,10 @@ func githubLatestTagFromAny(client *http.Client, repo string) (string, error) {
 	}
 	results := make(chan result, len(sources))
 	for _, source := range sources {
-		go func(source githubSource) {
-			tag, err := githubLatestTag(client, source, repo)
+		lookups.Go(func() {
+			tag, err := githubLatestTag(ctx, client, source, repo)
 			results <- result{source: source.name(), tag: tag, err: err}
-		}(source)
+		})
 	}
 	var attempts githubAttempts
 	for range sources {
@@ -192,8 +200,8 @@ func shortNetError(err error) string {
 // githubLatestTag reads the stable tag GitHub's /releases/latest redirects to.
 // Mirrors either pass the redirect on or follow it and return the release
 // page, which names the tag as well.
-func githubLatestTag(client *http.Client, source githubSource, repo string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), githubLookupTimeout)
+func githubLatestTag(parent context.Context, client *http.Client, source githubSource, repo string) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, githubLookupTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.url(githubWebBase+"/"+repo+"/releases/latest"), nil)
 	if err != nil {
@@ -248,10 +256,21 @@ func isGitHubAssetURL(rawURL, repo string) bool {
 		strings.HasPrefix(parsed.Path, "/"+repo+"/releases/download/")
 }
 
+type downloadProgress struct {
+	Source   string `json:"source"`
+	File     string `json:"file"`
+	Received int64  `json:"received"`
+	Total    int64  `json:"total"`
+}
+
 // downloadGitHubAsset saves an asset to a temporary file, from GitHub or a
 // mirror. digest ("sha256:<hex>") is checked when known; without it only
 // GitHub and trusted mirrors are used. status reports the source being tried.
-func downloadGitHubAsset(client *http.Client, assetURL, digest string, maxSize int64, pattern string, status func(source string)) (string, error) {
+func downloadGitHubAsset(client *http.Client, assetURL, digest string, maxSize int64, pattern string, status func(downloadProgress)) (string, error) {
+	asset, err := url.Parse(assetURL)
+	if err != nil {
+		return "", err
+	}
 	sources := githubSources()
 	if digest == "" && isGitHubAssetURL(assetURL, panelRepo) && hasUntrustedSource(sources) {
 		digest = releaseChecksum(client, sources, assetURL)
@@ -264,10 +283,14 @@ func downloadGitHubAsset(client *http.Client, assetURL, digest string, maxSize i
 	}
 	var attempts githubAttempts
 	for index, source := range usable {
-		if status != nil {
-			status(source.name())
+		received := &byteCounter{
+			progress: downloadProgress{Source: source.name(), File: path.Base(asset.Path)},
+			report:   status,
 		}
-		name, err := downloadGitHubAssetFrom(client, source.url(assetURL), digest, maxSize, pattern, index < len(usable)-1)
+		if status != nil {
+			status(received.progress)
+		}
+		name, err := downloadGitHubAssetFrom(client, source.url(assetURL), digest, maxSize, pattern, index < len(usable)-1, received)
 		if err == nil {
 			return name, nil
 		}
@@ -360,28 +383,40 @@ func checksumFor(sums, name string) string {
 	return ""
 }
 
-// A download from a source that is not the last one is dropped for the next
-// source when, after slowDownloadGrace, it has averaged under
-// slowDownloadMinRate or stalled for slowDownloadGrace.
+// Every source has an idle timeout, even when there is no other mirror.
 var (
 	slowDownloadGrace         = 20 * time.Second
 	slowDownloadMinRate int64 = 64 << 10 // bytes per second
 	errDownloadTooSlow        = errors.New("too slow")
+	errDownloadStalled        = errors.New("download stalled")
 )
 
-type byteCounter struct{ total atomic.Int64 }
+type byteCounter struct {
+	total      atomic.Int64
+	progress   downloadProgress
+	report     func(downloadProgress)
+	lastReport time.Time
+}
 
 func (c *byteCounter) Write(p []byte) (int, error) {
-	c.total.Add(int64(len(p)))
+	got := c.total.Add(int64(len(p)))
+	if c.report != nil && (got == c.progress.Total || time.Since(c.lastReport) >= time.Second) {
+		c.lastReport = time.Now()
+		c.progress.Received = got
+		c.report(c.progress)
+	}
 	return len(p), nil
 }
 
-// watchDownloadSpeed cancels the download with errDownloadTooSlow when it
-// crawls. The returned function stops the watch.
-func watchDownloadSpeed(received *byteCounter, cancel context.CancelCauseFunc) func() {
+func watchDownloadSpeed(received *byteCounter, cancel context.CancelCauseFunc, hasFallback bool) func() {
 	done := make(chan struct{})
+	grace, minRate := slowDownloadGrace, float64(slowDownloadMinRate)
+	// Don't throw away a slow transfer that can finish within the deadline.
+	if size := received.progress.Total; size > 0 {
+		minRate = min(minRate, float64(size)/githubDownloadTimeout.Seconds())
+	}
 	go func() {
-		ticker := time.NewTicker(slowDownloadGrace / 4)
+		ticker := time.NewTicker(grace / 4)
 		defer ticker.Stop()
 		start := time.Now()
 		last, lastProgress := int64(0), start
@@ -395,10 +430,11 @@ func watchDownloadSpeed(received *byteCounter, cancel context.CancelCauseFunc) f
 					last, lastProgress = got, now
 				}
 				elapsed := now.Sub(start)
-				if elapsed < slowDownloadGrace {
-					continue
+				if now.Sub(lastProgress) >= grace {
+					cancel(errDownloadStalled)
+					return
 				}
-				if now.Sub(lastProgress) >= slowDownloadGrace || float64(got) < elapsed.Seconds()*float64(slowDownloadMinRate) {
+				if hasFallback && elapsed >= grace && float64(got) < elapsed.Seconds()*minRate {
 					cancel(errDownloadTooSlow)
 					return
 				}
@@ -408,7 +444,7 @@ func watchDownloadSpeed(received *byteCounter, cancel context.CancelCauseFunc) f
 	return func() { close(done) }
 }
 
-func downloadGitHubAssetFrom(client *http.Client, rawURL, digest string, maxSize int64, pattern string, dropIfSlow bool) (string, error) {
+func downloadGitHubAssetFrom(client *http.Client, rawURL, digest string, maxSize int64, pattern string, dropIfSlow bool, received *byteCounter) (string, error) {
 	parent, cancelSlow := context.WithCancelCause(context.Background())
 	defer cancelSlow(nil)
 	ctx, cancel := context.WithTimeout(parent, githubDownloadTimeout)
@@ -443,14 +479,12 @@ func downloadGitHubAssetFrom(client *http.Client, rawURL, digest string, maxSize
 		}
 	}()
 	hash := sha256.New()
-	received := &byteCounter{}
-	if dropIfSlow {
-		stop := watchDownloadSpeed(received, cancelSlow)
-		defer stop()
-	}
+	received.progress.Total = max(0, response.ContentLength)
+	stop := watchDownloadSpeed(received, cancelSlow, dropIfSlow)
+	defer stop()
 	written, err := io.Copy(io.MultiWriter(file, hash, received), io.LimitReader(response.Body, maxSize+1))
 	if err != nil {
-		if cause := context.Cause(ctx); errors.Is(cause, errDownloadTooSlow) {
+		if cause := context.Cause(ctx); cause != nil {
 			return "", cause
 		}
 		return "", err

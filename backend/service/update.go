@@ -48,10 +48,11 @@ var (
 type UpdateService struct{}
 
 type UpdateStatus struct {
-	State   string `json:"state"`
-	Version string `json:"version"`
-	Message string `json:"message"`
-	Started int64  `json:"started"`
+	State    string            `json:"state"`
+	Version  string            `json:"version"`
+	Message  string            `json:"message"`
+	Started  int64             `json:"started"`
+	Download *downloadProgress `json:"download,omitempty"`
 }
 
 type VersionInfo struct {
@@ -88,7 +89,7 @@ type releaseAsset struct {
 
 func (s *UpdateService) CheckVersion() (VersionInfo, error) {
 	current, err := s.Current()
-	if err != nil {
+	if err != nil || isUpdateRunning(current.Update.State) {
 		return current, err
 	}
 	info, _, err := checkPanelSource(current.Source)
@@ -96,6 +97,10 @@ func (s *UpdateService) CheckVersion() (VersionInfo, error) {
 }
 
 func (s *UpdateService) StartUpdate(checkID string) (UpdateStatus, error) {
+	// A second tab (or a retry after a lost response) joins the running job.
+	if status := snapshotUpdateStatus(); isUpdateRunning(status.State) {
+		return status, nil
+	}
 	source, err := panelUpdateSource()
 	if err != nil {
 		return snapshotUpdateStatus(), err
@@ -124,7 +129,7 @@ func (s *UpdateService) StartUpdate(checkID string) (UpdateStatus, error) {
 	panelUpdateState.Lock()
 	defer panelUpdateState.Unlock()
 	if isUpdateRunning(panelUpdateState.value.State) {
-		return panelUpdateState.value, fmt.Errorf("panel update is already running")
+		return panelUpdateState.value, nil
 	}
 	panelUpdateState.value = UpdateStatus{
 		State:   "downloading",
@@ -303,9 +308,7 @@ func runPanelUpdate(release githubRelease, asset releaseAsset) {
 	defer frontendRepair.Unlock()
 	frontendStage := ""
 	if frontendInstalled() {
-		frontendArchive, err := downloadFrontendAsset(releaseFrontendAsset(release), func(source string) {
-			setPanelUpdateState("downloading", "downloading web UI from "+source)
-		})
+		frontendArchive, err := downloadFrontendAsset(releaseFrontendAsset(release), panelDownloadStatus)
 		if err != nil {
 			finishPanelUpdate("failed", err.Error())
 			return
@@ -364,9 +367,7 @@ func downloadReleaseAsset(asset releaseAsset) (string, error) {
 	if !isGitHubAssetURL(asset.BrowserDownloadURL, panelRepo) {
 		return "", fmt.Errorf("release asset has an untrusted download URL")
 	}
-	return downloadGitHubAsset(panelHTTPClient, asset.BrowserDownloadURL, asset.Digest, maxReleaseSize, "s-ui-release-*.tar.gz", func(source string) {
-		setPanelUpdateState("downloading", "downloading release asset from "+source)
-	})
+	return downloadGitHubAsset(panelHTTPClient, asset.BrowserDownloadURL, asset.Digest, maxReleaseSize, "s-ui-release-*.tar.gz", panelDownloadStatus)
 }
 
 func extractReleaseArchive(archivePath, destination string) error {
@@ -565,11 +566,19 @@ func copyFileContents(source string, destination io.Writer) (int64, error) {
 	return io.Copy(destination, input)
 }
 
+func panelDownloadStatus(progress downloadProgress) {
+	panelUpdateState.Lock()
+	defer panelUpdateState.Unlock()
+	panelUpdateState.value.Message = "downloading " + progress.File + " from " + progress.Source
+	panelUpdateState.value.Download = &progress
+}
+
 func setPanelUpdateState(state, message string) {
 	panelUpdateState.Lock()
 	defer panelUpdateState.Unlock()
 	panelUpdateState.value.State = state
 	panelUpdateState.value.Message = message
+	panelUpdateState.value.Download = nil
 }
 
 func finishPanelUpdate(state, message string) {

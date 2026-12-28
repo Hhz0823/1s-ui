@@ -5,10 +5,60 @@ import (
 	"net/http/httptest"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Hhz0823/1s-ui/config"
 )
+
+func TestRunningUpdateIsReused(t *testing.T) {
+	previous := snapshotUpdateStatus()
+	oldAPI := panelReleaseAPIURL
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("status and duplicate submissions must not contact the release API")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	panelReleaseAPIURL = server.URL
+	t.Cleanup(func() {
+		panelReleaseAPIURL = oldAPI
+		panelUpdateState.Lock()
+		panelUpdateState.value = previous
+		panelUpdateState.Unlock()
+	})
+	for _, state := range []string{"downloading", "installing", "restarting"} {
+		want := UpdateStatus{State: state, Version: "99.0.0", Started: 123}
+		panelUpdateState.Lock()
+		panelUpdateState.value = want
+		panelUpdateState.Unlock()
+		if info, err := (&UpdateService{}).CheckVersion(); err != nil || info.Update != want || info.CanUpdate {
+			t.Fatalf("reopening settings did not return the current job: %#v, %v", info, err)
+		}
+		var tabs sync.WaitGroup
+		for range 8 {
+			tabs.Go(func() {
+				// The active update does not depend on another GitHub lookup.
+				s := UpdateService{}
+				got, err := s.StartUpdate("previous-check")
+				if err != nil || got != want {
+					t.Errorf("duplicate update returned %#v, %v", got, err)
+				}
+			})
+		}
+		tabs.Wait()
+	}
+	setPanelUpdateState("downloading", "")
+	panelDownloadStatus(downloadProgress{Source: "example.org", Received: 20, Total: 100})
+	first := snapshotUpdateStatus()
+	panelDownloadStatus(downloadProgress{Source: "example.org", Received: 60, Total: 100})
+	if first.Download.Received != 20 || snapshotUpdateStatus().Download.Received != 60 {
+		t.Fatal("download snapshots were not independent")
+	}
+	finishPanelUpdate("failed", "timeout")
+	if got := snapshotUpdateStatus(); isUpdateRunning(got.State) || got.Download != nil {
+		t.Fatalf("terminal update kept its progress: %#v", got)
+	}
+}
 
 func TestCompareVersions(t *testing.T) {
 	tests := []struct {
