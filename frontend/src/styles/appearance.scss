@@ -39,11 +39,12 @@
   --ui-separator: #e1e6ef;
 }
 :root[data-panel-appearance="dark"] {
-  --ui-link: color-mix(in srgb, var(--ui-accent) 60%, white);
-  --ui-action: color-mix(in srgb, var(--ui-accent) 83%, black);
-  --ui-separator: rgba(255, 255, 255, .08);
+  --ui-link: color-mix(in srgb, var(--ui-accent) 88%, white);
+  --ui-action: var(--ui-accent);
+  --ui-on-action: rgb(var(--v-theme-on-primary));
+  --ui-separator: rgba(168, 201, 243, .135);
   --ui-shadow: none;
-  --ui-segment-fill: #34425a;
+  --ui-segment-fill: #203349;
   --ui-segment-shadow: none;
 }
 :root[data-custom-accent] {
@@ -222,3 +223,54 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
 .setup-actions>:focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
 .setup-actions>button:disabled{cursor:default;opacity:.58}
 @media(max-width:620px){.setup-actions{gap:9px}.app-root .setup-actions>a,.app-root .setup-actions>button{padding:14px;gap:12px}}
+// Shared workspaces use the same motion and focus treatment across pages.
+@keyframes panel-arrive {
+  from { opacity:0; transform:translateY(5px); }
+  to { opacity:1; transform:translateY(0); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=static]) {
+    :is(.page-heading,.login-shell,.setup-card,.network-pulse,.welcome-fleet,.desktop .topline,.flow-nav) {
+      animation:panel-arrive .22s var(--ui-ease) backwards;
+    }
+    :is(.network-pulse,.flow-nav,.welcome-fleet) { animation-delay:45ms; }
+    :is(.mobile-nav,.workspace-dock) .selected .v-icon { animation:panel-arrive .17s var(--ui-ease); }
+    :is(.login-page,.app-root,.setup-page) :is(button:enabled,.v-btn:not(.v-btn--disabled),.rail-link):active { transform:scale(.97); }
+  }
+}
+:root[data-motion=static] {
+  --ui-duration:0s;
+  :is(.flow-dot,.beacon,.connections .pulse,.monitor-title i,.signal)::before { animation:none; }
+  :is(.meter i,.v-btn,.rail-link,.stage,.stage-icon) { transition:none !important; }
+  :is(.v-btn,.stage,.theme-tile):active { transform:none !important; }
+}
+@media (hover:hover) and (pointer:fine) {
+  .app-page :is(.v-table,.node-table-wrap) tbody tr:hover > td { background-color:rgba(var(--v-theme-primary),.035); }
+  .app-page .setup-actions :is(a,button):hover { border-color:rgba(var(--v-theme-primary),.45); }
+  .workspace-rail .rail-link:hover .v-icon { color:var(--ui-link); }
+  .app-root .v-field:hover { box-shadow:inset 0 0 0 1px rgba(var(--v-theme-primary),.2); }
+}
+:where(.login-page,.app-root,.setup-page,.v-overlay-container) :is(button,a,summary,[tabindex="0"]):focus-visible {
+  outline:2px solid var(--ui-link); outline-offset:2px;
+}
+:where(.app-root,.login-page,.setup-page,.v-overlay-container) .v-field.v-field--focused:not(.v-field--error) {
+  box-shadow:inset 0 0 0 1.5px var(--ui-link);
+}
+:root:is([data-panel-theme=ops],[data-panel-theme=opsDark]) {
+  .app-root.ui-style--panel:not(:has(.app-bg-image)) .app-main {
+    background-image:radial-gradient(ellipse 75% 370px at 78% -120px, rgba(var(--v-theme-primary),.075),transparent);
+  }
+  .app-root.ui-style--panel .workspace-bar,.app-root.ui-style--panel .workspace-rail {
+    --ops-chrome-fill:var(--ui-surface);
+    --ops-chrome-blur:none;
+  }
+  .app-page .v-data-table thead th { font-weight:550; color:var(--ui-secondary); }
+  .app-page .v-data-table tbody td { padding-block:8px; }
+  .app-page .v-data-table .v-data-table-footer { gap:6px; }
+}
+@media (max-width:600px) {
+  .app-page .v-data-table .v-data-table-footer { padding:7px 10px; gap:6px 10px; }
+  .app-page .v-data-table-footer__info { padding-inline:0; margin:0; min-width:auto; }
+  .app-page .v-data-table-footer__items-per-page { margin-inline-end:0; }
+  .app-page .page-heading { gap:10px; }
+}

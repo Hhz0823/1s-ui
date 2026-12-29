@@ -11,7 +11,7 @@
     <div class="rail-top">
       <router-link class="brand" to="/" aria-label="1S-UI" @click="close">
         <PanelBrand />
-        <span v-if="!rail">1S-UI <bdi>v{{ version }}</bdi><small>{{ panelName && panelName !== '1S-UI' ? panelName : $t(roleLabel) }}</small></span>
+        <span v-if="!rail">1S-UI <bdi :title="version" dir="ltr">v{{ version.replace(/-preview[.](\d+)$/, ' P$1') }}</bdi><small>{{ panelName && panelName !== '1S-UI' ? panelName : $t(roleLabel) }}</small></span>
       </router-link>
       <v-btn v-if="isMobile" ref="dismiss" icon="mdi-close" size="small" variant="text" :aria-label="$t('actions.close')" @click="close"/>
     </div>
@@ -77,7 +77,7 @@ watch(() => props.isMobile && props.displayDrawer, shown => {
 .rail-top,.brand,.rail-link,.rail-group-title { display:flex; align-items:center; gap:11px; min-width:0; }
 .rail-top { min-height:76px; justify-content:space-between; margin:0 7px; }
 .brand { color:inherit; font-size:1.22rem; font-weight:700; letter-spacing:-.035em; text-decoration:none; line-height:1.25; min-width:0; }
-.brand bdi { font-size:.675rem; font-weight:550; color:var(--ui-link); padding:2px 5px; background:rgba(var(--v-theme-primary),.085); border-radius:5px; vertical-align:middle; letter-spacing:0; }
+.brand bdi { white-space:nowrap; font-size:.675rem; font-weight:550; color:var(--ui-link); padding:2px 5px; background:rgba(var(--v-theme-primary),.085); border-radius:5px; vertical-align:middle; letter-spacing:0; }
 .brand span { min-width:0; }
 .brand small { display:block; margin-top:2px; font-size:.73rem; line-height:1.4; font-weight:450; letter-spacing:0; color:var(--ops-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rail-group { padding-top:6px; }
@@ -88,7 +88,7 @@ watch(() => props.isMobile && props.displayDrawer, shown => {
 .rail-link { text-decoration:none; min-height:40px; margin:2px 0; padding:7px 11px; line-height:1.4; font-size:.875rem; font-weight:500; border-radius:var(--ui-radius-control); color:color-mix(in srgb,var(--ui-label) 84%,var(--ui-surface)); transition:background-color var(--ui-duration) ease,color var(--ui-duration) ease; overflow-wrap:anywhere; }
 .rail-link :deep(.v-icon) { color:var(--ops-muted); }
 .rail-link:hover { background:var(--ops-control-fill); }
-.rail-link.chosen { position:relative; color:var(--ui-link); background:rgba(var(--v-theme-primary),.10); font-weight:610; }
+.rail-link.chosen { position:relative; color:var(--ui-link); background:linear-gradient(100deg,rgba(var(--v-theme-primary),.13),rgba(var(--v-theme-primary),.042)); font-weight:610; }
 .workspace-rail:not(.compact) .rail-link.chosen::before { content:"";height:18px;width:3px;position:absolute;inset-inline-start:-5px;background:var(--ui-link);border-radius:5px; }
 .rail-link:focus-visible,.rail-group-title:focus-visible{outline:2px solid var(--ui-link);outline-offset:1px}
 .rail-link.chosen :deep(.v-icon) { color:inherit; }

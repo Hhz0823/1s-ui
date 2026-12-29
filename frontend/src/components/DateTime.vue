@@ -59,7 +59,7 @@ export default {
   components: { DatePicker },
   computed: {
     locale() {
-      return locale
+      return locale.value
     },
     fieldId() {
       return this.inputId || 'expiry'
@@ -70,7 +70,7 @@ export default {
     dateFormatted() {
       if (this.expDate == 0) return i18n.global.t('unlimited')
       const date = new Date(this.expDate*1000)
-      return date.toLocaleString(locale)
+      return date.toLocaleString(locale.value)
     },
     expDate() {
       return parseInt(this.expiry?? 0)

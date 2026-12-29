@@ -48,7 +48,8 @@
           <bdi dir="ltr">↑ {{ item.upload }}</bdi>
         </div>
       </div>
-      <FleetGlobe v-if="visible.regions !== false" v-model:region="region" :regions="regions" :paths="shown" :wall="wall" class="map"
+      <div v-if="local && visible.regions !== false" class="map local-wave"><SpectrumWave/></div>
+      <FleetGlobe v-else-if="visible.regions !== false" v-model:region="region" :regions="regions" :paths="shown" :wall="wall" class="map"
         @routes="openMap" />
       <button v-if="region && visible.regions !== false" type="button" class="region-chip" @click="region = ''">
         {{ regionName(region,locale) || region }} <v-icon icon="mdi-close" size="15"/>
@@ -84,6 +85,7 @@ import type { AgentNode } from '@/types/agents'
 import { bytes, rate, type monitorRegions, regionName } from '@/utils/monitor'
 import type { FleetTimeline } from '@/utils/fleetTimeline'
 import Line from '@/components/dashboard/SvgLineChart.vue'
+import SpectrumWave from '@/components/SpectrumWave.vue'
 import FleetGlobe from './FleetGlobe.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 
@@ -175,7 +177,7 @@ const chartOptions = {
   position:relative; display:grid; grid-template-columns:minmax(0,56fr) minmax(0,44fr);
   grid-template-rows:auto auto auto; align-items:center; overflow:hidden;
   border-radius:calc(var(--ops-radius) + 3px); color:#f7fbff;
-  background:radial-gradient(ellipse 45% 175% at 78% 103%,#153e85,transparent),linear-gradient(112deg,#0e1b37,#0c2148 62%,#071630);
+  background:radial-gradient(ellipse 45% 175% at 78% 103%,#153e85,transparent),linear-gradient(112deg,#101f34,#0c192d 56%,#11122d);
   box-shadow:inset 0 1px 0 #ffffff13,0 5px 18px #09246010;
   font-variant-numeric:tabular-nums;
   --inset:clamp(18px,2.25cqi,34px);
@@ -184,6 +186,7 @@ const chartOptions = {
 .counts,.bandwidth,.totals { grid-column:1; margin-inline-start:var(--inset); min-width:0; }
 .map { position:absolute; inset-block:0; inset-inline-end:0; width:44%; }
 .atlas:has(.map) { min-height:202px; }
+.local-wave { mask-image:linear-gradient(90deg,transparent,#000 27%); }
 .counts { display:flex; gap:12px; padding-block:21px 15px; }
 .counts > div { flex:1; position:relative; min-width:0; display:flex; flex-direction:column; justify-content:space-between; }
 .counts > div + div { border-inline-start:1px solid #bedcff24; padding-inline-start:clamp(12px,2cqi,34px); }
@@ -236,7 +239,8 @@ button.inspect:hover { color:white; text-decoration:underline; }
   .counts > div + div { padding-inline-start:0; border:0; }
   .counts strong { font-size:1.48rem; }
   .map { grid-area:1/2; width:100%; position:relative; align-self:stretch; min-height:146px; }
-  .region-chip { top:114px; bottom:auto; }
+  .map:not(.local-wave) { min-height:182px; }
+  .region-chip { top:144px; bottom:auto; }
   .bandwidth,.totals { grid-column:1/-1; margin-inline-end:var(--inset); }
   .no-map { padding-inline-end:0; }
   .graph { height:86px; }

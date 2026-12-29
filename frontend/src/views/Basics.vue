@@ -49,7 +49,7 @@
           </v-col>
           <v-col cols="12" sm="6" md="3" lg="2" v-if="appConfig.ntp?.enabled">
             <v-text-field
-              v-model="appConfig.ntp.server_port"
+              v-model.number="appConfig.ntp.server_port" min="1" max="65535"
               hide-details
               type="number"
               clearable
@@ -59,7 +59,7 @@
           </v-col>
           <v-col cols="12" sm="6" md="3" lg="2" v-if="appConfig.ntp?.enabled">
             <v-text-field
-              v-model="ntpInterval"
+              v-model.number="ntpInterval"
               hide-details
               :suffix="$t('date.m')"
               min="0"
@@ -260,9 +260,7 @@ const levels = ["trace", "debug", "info", "warn", "error", "fatal", "panic"]
 const enableNtp = computed({
   get() { return appConfig.value.ntp?.enabled?? false },
   set(v:boolean) { 
-    if (v){
-      appConfig.value.ntp = <Ntp>{ enabled: true, server: 'time.apple.com', server_port: 123, interval: '30m'}
-    } else { appConfig.value.ntp = <Ntp>{}  }
+    appConfig.value.ntp = <Ntp>{ server: 'time.apple.com', server_port: 123, interval: '30m', ...appConfig.value.ntp, enabled: v }
   }
 })
 
@@ -274,9 +272,7 @@ const ntpInterval = computed({
 const enableCacheFile = computed({
   get() { return appConfig.value.experimental.cache_file?.enabled?? false },
   set(v:boolean) { 
-    if (v){
-      appConfig.value.experimental.cache_file = { enabled: true }
-    } else { delete appConfig.value.experimental.cache_file  }
+    appConfig.value.experimental.cache_file = { ...appConfig.value.experimental.cache_file, enabled: v }
   }
 })
 
@@ -294,8 +290,8 @@ const origin = computed({
   get() { return appConfig.value.experimental.clash_api?.access_control_allow_origin &&
     appConfig.value.experimental.clash_api.access_control_allow_origin.length>0 ? appConfig.value.experimental.clash_api.access_control_allow_origin.join(',') : '' },
   set(v:string) {
-    if (appConfig.value.experimental.clash_api?.access_control_allow_origin)
-      appConfig.value.experimental.clash_api.access_control_allow_origin = v.length> 0 ? v.split(',') : undefined
+    const api = appConfig.value.experimental.clash_api
+    if (api) api.access_control_allow_origin = v.trim() ? v.split(',').map(x => x.trim()).filter(Boolean) : undefined
     }
 })
 </script>

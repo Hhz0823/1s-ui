@@ -106,6 +106,10 @@ fun BindScreen(state: UiState, vm: MonitorController) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            SignalBanner(state.settings.particleMotion) {
+                Text("1S-UI", style = MaterialTheme.typography.headlineMedium)
+                Text("服务器监控", style = MaterialTheme.typography.labelLarge)
+            }
             Text(
                 "在网页「设置 → 监控与桌面」生成密钥，扫码或粘贴绑定码。只需查看时，请在网页关闭测速、管理代理监测和管理客户端代理三项权限。",
                 style = MaterialTheme.typography.bodyMedium,

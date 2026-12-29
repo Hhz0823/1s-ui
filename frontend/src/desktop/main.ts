@@ -3,7 +3,7 @@ import {createRouter,createMemoryHistory} from 'vue-router'
 import Desktop from './Desktop.vue'
 import store from '@/store'
 import vuetify from '@/plugins/vuetify'
-import {i18n} from '@/locales'
+import {i18n,initialLocaleReady} from '@/locales'
 import {website} from './native'
 import '@/styles/settings.scss'
 import '@/styles/appearance.scss'
@@ -19,4 +19,4 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('dragover',e=>e.preventDefault())
 document.addEventListener('drop',e=>e.preventDefault())
-createApp(Desktop).use(vuetify).use(store).use(i18n).use(router).mount('#app')
+void initialLocaleReady.then(() => createApp(Desktop).use(vuetify).use(store).use(i18n).use(router).mount('#app'))

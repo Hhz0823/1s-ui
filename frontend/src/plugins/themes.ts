@@ -73,6 +73,7 @@ type Appearance = {
   themeDark: string
   accent: string
   radius: string
+  motion: string
 }
 
 const themeNames = themeChoices.map(t => t.value)
@@ -89,6 +90,7 @@ const readAppearance = (): Appearance => {
     themeLight: pick(localStorage.getItem('themeLight'), 'ops', lightNames),
     themeDark: pick(localStorage.getItem('themeDark'), 'opsDark', darkNames),
     accent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : '',
+    motion: pick(localStorage.getItem('uiMotion'), 'auto', ['auto', 'vivid', 'static']),
     radius: pick(localStorage.getItem('uiRadius'), 'auto', radiusChoices),
   }
 }
@@ -99,6 +101,7 @@ const storageKeys: Record<keyof Appearance, string> = {
   themeDark: 'themeDark',
   accent: 'themeAccent',
   radius: 'uiRadius',
+  motion: 'uiMotion',
 }
 
 export const appearance = reactive<Appearance>(readAppearance())
@@ -168,6 +171,7 @@ export const setupAppearance = (theme: ThemeInstance) => {
 
   watch(() => [appearance.theme, appearance.themeLight, appearance.themeDark], applyTheme, { immediate: true })
   watch(() => appearance.accent, applyAccent, { immediate: true })
+  watch(() => appearance.motion, mode => { document.documentElement.dataset.motion = mode }, { immediate: true })
   watch(() => appearance.radius, applyRadius, { immediate: true })
   watch(() => [theme.global.name.value, theme.current.value.dark] as const, applyPalette, { immediate: true })
 

@@ -2,8 +2,9 @@
   <main class="setup-page" :class="themeClasses">
     <section class="setup-card">
       <header class="setup-header">
+        <SpectrumWave class="setup-art" />
         <div class="brand"><PanelBrand />1S-UI</div>
-        <v-select v-model="$i18n.locale" :items="languages" :aria-label="$t('ops.language')" class="language" density="compact" hide-details @update:model-value="changeLocale" />
+        <v-select :model-value="$i18n.locale" :items="languages" :aria-label="$t('ops.language')" class="language" density="compact" hide-details @update:model-value="changeLocale" />
       </header>
       <v-progress-linear :model-value="step === 1 ? 50 : 100" height="3" color="primary" />
       <div class="setup-body">
@@ -59,12 +60,13 @@
 </template>
 
 <script lang="ts" setup>
+import SpectrumWave from '@/components/SpectrumWave.vue'
 import PanelBrand from '@/components/PanelBrand.vue'
 import { computed, onMounted, ref } from 'vue'
 import SSHLoginHelp from '@/components/SSHLoginHelp.vue'
-import { useLocale, useTheme } from 'vuetify'
+import { useTheme } from 'vuetify'
 import { useRouter } from 'vue-router'
-import { i18n, languages } from '@/locales'
+import { i18n, languages, changeLocale } from '@/locales'
 import HttpUtil from '@/plugins/httputil'
 import { fetchBackendObject, publicPanelUrl } from '@/utils/backend'
 
@@ -75,7 +77,6 @@ const modes = [
 ] as const
 const router = useRouter()
 const { themeClasses } = useTheme()
-const locale = useLocale()
 const form = ref<{validate: () => Promise<{valid:boolean}>}>()
 const step = ref(1)
 const mode = ref<typeof modes[number]['value']>('standard')
@@ -100,7 +101,7 @@ const usernameRules = [(v: string) => { const n = Array.from(v.trim()).length; r
 const passwordRules = [(v: string) => Array.from(v).length >= 8 || t('installFlow.password')]
 const confirmRules = [(v: string) => v === password.value || t('setup.confirmRule')]
 const controllerRules = [(v: string) => !v.trim() || /^https?:\/\/[^\s]+$/i.test(v.trim()) || t('setup.controllerRule')]
-const changeLocale = (value: string) => { locale.current.value = value; localStorage.setItem('locale', value) }
+
 
 async function submit() {
   if (loading.value || !(await form.value?.validate())?.valid) return
@@ -143,9 +144,11 @@ onMounted(async () => {
 <style scoped>
 .setup-card { width:min(100%,640px); overflow:hidden; }
 .setup-header,.brand,.actions { display:flex; align-items:center; gap:12px; }
-.setup-header { justify-content:space-between; padding:14px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
+.setup-art { position:absolute; inset:0; z-index:-1; opacity:.85; mask-image:linear-gradient(90deg,transparent 12%,black 40%,black 65%,transparent 86%); }
+.setup-header { position:relative; isolation:isolate; background:linear-gradient(120deg,#102339,#11162d); color:white; justify-content:space-between; padding:19px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
 .brand { font-size:1.1rem; font-weight:600; }
-.language { max-width:152px; }
+.language { max-width:152px; background:var(--ui-surface); border-radius:var(--ui-radius-control); color:var(--ui-label); }
+@media(max-width:510px){.setup-art{display:none}.language{max-width:46%}.brand{white-space:nowrap;gap:8px;--brand-size:28px}}
 .setup-body { padding:clamp(18px,4vw,36px); }
 h1 { margin:0 0 18px; font-size:clamp(1.45rem,4vw,1.9rem); line-height:1.4; font-weight:600; }
 .mode-list { min-width:0; border:0; display:grid; gap:10px; padding:0; margin:0; }

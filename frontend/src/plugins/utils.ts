@@ -1,51 +1,8 @@
 import { i18n } from "@/locales"
 
-type OBJ = {
-  [key: string]: any
-}
+import { deepCompare } from '@/utils/configEdit'
 
-export const FindDiff = {
-  deepCompare(obj1: any, obj2: any): boolean {
-    // Check if the types of both objects are the same
-    if (typeof obj1 !== typeof obj2) {
-      return false
-    }
-  
-    // Check if both objects are arrays
-    if (Array.isArray(obj1) && Array.isArray(obj2)) {
-      if (obj1.length !== obj2.length) {
-        return false
-      }
-  
-      for (let i = 0; i < obj1.length; i++) {
-        if (!this.deepCompare(obj1[i], obj2[i])) {
-          return false
-        }
-      }
-      return true
-    }
-  
-    // Check if both objects are plain objects
-    if (typeof obj1 === 'object' && typeof obj2 === 'object' && obj1 !== null && obj2 !== null) {
-      const keys1 = Object.keys(obj1).filter(key => obj1[key] !== undefined)
-      const keys2 = Object.keys(obj2).filter(key => obj2[key] !== undefined)
-  
-      if (keys1.length !== keys2.length) {
-        return false
-      }
-  
-      for (const key of keys1) {
-        if (!keys2.includes(key) || !this.deepCompare(obj1[key], obj2[key])) {
-          return false
-        }
-      }
-      return true
-    }
-  
-    // Check primitive values
-    return obj1 === obj2
-  }
-}
+export const FindDiff = {deepCompare}
 
 const ONE_KB = 1024
 const ONE_MB = ONE_KB * 1024

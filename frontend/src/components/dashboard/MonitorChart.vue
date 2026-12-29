@@ -91,12 +91,12 @@ const chartOptions = computed(() => {
 .monitor-chart {
   position: relative;
   width: 100%;
-  height: 260px;
+  height: 202px;
 }
 
 @media (max-width: 600px) {
   .monitor-chart {
-    height: 200px;
+    height: 174px;
   }
 }
 </style>

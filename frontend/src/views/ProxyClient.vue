@@ -596,15 +596,15 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 </script>
 
 <style scoped>
-.proxy-client { display: grid; gap: 14px; }
-.pc-header { align-items:flex-start; }
+.proxy-client { display: grid; grid-template-columns:minmax(0,1fr); gap: 14px; }
+.pc-header { align-items:flex-start; flex-wrap:wrap; }
+.pc-header > div:first-child { flex:1 1 380px; }
 .pc-header p { max-width: 700px; }
-.proxy-client{grid-template-columns:minmax(0,1fr)}
 .proxy-client .pc-status{border:1px solid var(--ui-separator);border-radius:var(--ui-radius-card);box-shadow:var(--ui-shadow);gap:20px;padding:18px 20px}
 .pc-status__mode{padding-inline:clamp(14px,1.6vw,28px);border-inline:1px solid var(--ui-separator)}
 @media(max-width:1120px){.proxy-client .pc-status{grid-template-columns:minmax(0,1fr)}.pc-status__mode{padding:12px 0;border-inline:0;border-block:1px solid var(--ui-separator)}}
-.pc-actions { display: flex; align-items: center; gap: 10px; }
-.pc-device { min-width: 240px; }
+.pc-actions { display: flex; align-items: center; gap: 10px; width:min(302px,100%); }
+.pc-device { min-width: 0; flex: 1; }
 .pc-status { display: grid; grid-template-columns: minmax(200px, 1fr) auto minmax(220px, 1fr); gap: 16px; align-items: center; padding: 14px 16px;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
 .pc-status__switch { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -644,7 +644,8 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 @media (max-width: 600px) {
   .pc-header { flex-direction: column; align-items: stretch; }
   .pc-filter, .pc-search { flex: 1 1 100%; max-width: none; }
-  .pc-device { min-width: 0; flex: 1; }
+  .pc-header > div:first-child { flex: none; }
+  .pc-actions { width:100%; }
   .pc-node { grid-template-columns: auto minmax(0, 1fr); }
   .pc-node__delay { grid-column: 2; flex-direction: row; gap: 8px; justify-content: flex-start; }
   .pc-node__actions { grid-column: 2; }

@@ -200,7 +200,6 @@
         <v-chip v-if="localConnection.configured" color="success" prepend-icon="mdi-link-variant" size="small">
           {{ $t('agent.localConnected') }}
         </v-chip>
-        <v-btn v-if="!controllerMode.enabled" variant="outlined" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ $t('agent.connectController') }}</v-btn>
         <v-btn
           v-if="controllerMode.profile === 'client'"
           color="primary"
@@ -232,9 +231,28 @@
     </header>
     <RelayPool v-if="commerce && relayTab" :visible="true" socks-import :initial-tab="relayTab" @close="relayTab = undefined" />
 
-    <v-alert v-if="!controllerMode.enabled" type="info" variant="tonal" density="comfortable" border="start" icon="mdi-server-outline">
-      {{ $t('agent.controllerDisabledHint') }}
-    </v-alert>
+    <template v-if="!controllerMode.enabled">
+      <div class="welcome-fleet">
+        <div>
+          <h2>{{ t(localConnection.configured ? 'agent.localConnected' : 'agent.connectController') }}</h2>
+          <p>{{ t('fleet.pulse.modes') }}</p>
+          <v-btn variant="flat" color="white" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ t('agent.connectController') }}</v-btn>
+        </div>
+        <FleetGlobe decorative />
+      </div>
+      <nav class="setup-actions" :aria-label="t('atlas.actions')">
+        <router-link to="/">
+          <v-icon icon="mdi-pulse"/><span><strong>{{t('fleet.pulse.local')}}</strong>{{t('dash.cores')}} · {{t('ops.localResources')}}</span><v-icon icon="mdi-chevron-right" size="19"/>
+        </router-link>
+        <router-link to="/settings?tab=t0">
+          <v-icon icon="mdi-server-network"/><span><strong>{{t('fleet.pulse.configure')}}</strong>{{t('setting.roleMonitor')}} · {{t('setting.roleFull')}}</span><v-icon icon="mdi-chevron-right" size="19"/>
+        </router-link>
+        <router-link to="/settings?tab=monitor">
+          <v-icon icon="mdi-monitor-cellphone"/><span><strong>{{t('networkCenter.tune.link')}}</strong>{{t('networkCenter.tune.monitorHint')}}</span><v-icon icon="mdi-chevron-right" size="19"/>
+        </router-link>
+      </nav>
+      <v-alert v-if="!controllerMode.can_enable" type="info" variant="tonal" density="comfortable">{{serverRequirementText}}</v-alert>
+    </template>
     <v-alert v-else-if="hostRequirements && !serverMonitoringAvailable" type="error" variant="tonal" density="comfortable" border="start" icon="mdi-server-off">
       {{ serverRequirementText }}
     </v-alert>
@@ -1183,9 +1201,9 @@ watch([() => route.query.inspect, loaded], ([action,ready]) => {
 function schedulePoll(){
   if(refreshTimer)window.clearInterval(refreshTimer)
   const seconds=prefs.value.limits.refresh
-  if(seconds)refreshTimer=window.setInterval(()=>{if(!document.hidden)void loadNodes()},seconds*1000)
+  if(seconds && controllerMode.value.enabled)refreshTimer=window.setInterval(()=>{if(!document.hidden)void loadNodes()},seconds*1000)
 }
-watch(()=>prefs.value.limits.refresh,schedulePoll)
+watch([()=>prefs.value.limits.refresh,()=>controllerMode.value.enabled],schedulePoll)
 onMounted(() => {
   void Promise.all([loadControllerMode().then(loadNodes), loadLocalConnection()]).then(()=>{
     if((route.query.join==='relay' || route.query.join==='server') && controllerMode.value.enabled) openEnrollment()
@@ -1225,7 +1243,7 @@ onBeforeUnmount(() => {
 .monitor-title .v-btn { color:var(--caption); }
 .install-options{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));margin-bottom:14px}
 .install-options p{grid-column:1/-1;font-size:.84rem;color:var(--ui-secondary);line-height:1.6}
-.welcome-fleet { display:grid; grid-template-columns:1fr 47%; min-height:300px; background:linear-gradient(110deg,#101d3c,#0d2953); color:white; overflow:hidden; border-radius:var(--ops-radius); }
+.welcome-fleet { display:grid; grid-template-columns:1fr 47%; min-height:300px; background:radial-gradient(ellipse at 75% 75%,#15456a,transparent 52%),linear-gradient(110deg,#101e34,#0e1731);border:1px solid #85c9ff32; color:white; overflow:hidden; border-radius:var(--ops-radius); }
 .welcome-fleet > div:first-child { align-self:center; padding:clamp(20px,3.4vw,54px); }
 .welcome-fleet h2 { margin:0; font-size:clamp(1.4rem,2.2vw,2rem); }
 .welcome-fleet p { color:#c1d4ef; margin:10px 0 25px; max-width:29em; font-size:.92rem; }

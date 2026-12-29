@@ -121,6 +121,7 @@ fun SettingsScreen(state: UiState, vm: MonitorController) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     SwitchRow("使用壁纸取色", settings.dynamicColor) { value -> vm.updateSettings { it.copy(dynamicColor = value) } }
                 }
+                SwitchRow("粒子动效", settings.particleMotion) { value -> vm.updateSettings { it.copy(particleMotion = value) } }
             }
 
             Section("后台告警") {

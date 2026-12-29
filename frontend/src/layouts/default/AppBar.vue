@@ -89,10 +89,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { useLocale } from 'vuetify'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { languages } from '@/locales'
+import { changeLocale, languages } from '@/locales'
 import { logout } from '@/plugins/httputil'
 import { hasOpenOverlay, useNavigation } from './menu'
 import ThemePicker from '@/components/ThemePicker.vue'
@@ -110,16 +109,9 @@ const route = useRoute()
 const router = useRouter()
 const nested = computed(() => route.path.startsWith('/agents/'))
 const { locale,t } = useI18n()
-const vuetifyLocale = useLocale()
 const mobileLabels:Record<string,string> = {
   '/':'pages.home','/agents':'ops.mobileServers','/proxy-monitors':'ops.mobileMonitor',
   '/sdwan/landings':'net.mobileRouting','/inbounds':'desk.entries','/clients':'pages.clients',
-}
-function changeLocale(lang:string) {
-  locale.value = lang
-  vuetifyLocale.current.value = lang
-  localStorage.setItem('locale',lang)
-  window.location.reload()
 }
 
 const searching = ref(false)

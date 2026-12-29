@@ -586,6 +586,7 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
   .resource-table .v-data-table__tr--mobile > :is(td:first-child,td:last-child),
   .resource-table .v-data-table__tr--mobile > td:has(.list-mono,.check-stamp,.list-usage),
   .inbounds-table .v-data-table__tr--mobile > td:nth-child(2),
+  .inbounds-table .v-data-table__tr--mobile > td:nth-child(4),
   .inbounds-table .v-data-table__tr--mobile > td:nth-child(6),
   .outbounds-table .v-data-table__tr--mobile > td:nth-child(2),
   .outbounds-table .v-data-table__tr--mobile > td:nth-child(6),

@@ -23,7 +23,7 @@
       <small>{{ $t('topo.portCount',{shown:rows.length,count:items.length}) }}</small>
     </div>
     <div v-if="items.length && !rows.length" class="text-center text-medium-emphasis py-4">{{ $t('topo.noMatches') }}</div>
-    <v-table v-if="!loading && rows.length && !xs" class="traffic-table" density="compact">
+    <v-table v-if="!loading && rows.length && !smAndDown" class="traffic-table" density="compact">
       <thead>
         <tr>
           <th>{{ $t('objects.inbound') }}</th>
@@ -59,7 +59,7 @@
       </tbody>
     </v-table>
 
-    <div v-if="!loading && rows.length && xs" class="traffic-cards">
+    <div v-if="!loading && rows.length && smAndDown" class="traffic-cards">
       <article v-for="item in rows" :key="item.id" class="traffic-card">
         <header>
           <div><strong>{{ item.tag }}</strong><small dir="ltr">{{ [address(item), wireInfo(item)].filter(Boolean).join(" · ") }}</small></div>
@@ -123,7 +123,7 @@ type TrafficItem = {
 }
 
 const props = defineProps<{ agentId?: number; embedded?: boolean }>()
-const { xs } = useDisplay()
+const { smAndDown } = useDisplay()
 const items = ref<TrafficItem[]>([])
 const sampled = ref(0)
 const loading = ref(true)
@@ -255,10 +255,10 @@ onBeforeUnmount(() => {
 .traffic-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
 .traffic-tools > :deep(.v-input) { flex:1 1 130px; }
 .traffic-tools > :deep(.traffic-search) { flex:3 1 240px; }
-.port-traffic { display: grid; gap: 16px; }
-.traffic-header { align-items:flex-start; }
+.port-traffic { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.traffic-header { align-items:flex-start; flex-wrap:wrap; }
 .traffic-header h2 { margin:0; line-height:1.3; font-size:1.05rem; }
-.traffic-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.traffic-actions { display: flex; align-items: center; justify-content: flex-end; flex:none; gap: 10px; }
 .traffic-table { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .traffic-table th { white-space: nowrap; }
 .traffic-table td { padding-block: 10px !important; }
@@ -266,9 +266,9 @@ onBeforeUnmount(() => {
 .traffic-table td small { margin-top: 2px; color: rgba(var(--v-theme-on-surface), .58); }
 .traffic-quota { min-width: 150px; }
 .traffic-quota__line { display: flex; align-items: center; gap: 4px; }
-.traffic-cards { display: grid; gap: 10px; }
+.traffic-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(330px,100%),1fr)); gap: 10px; }
 .traffic-card { padding: 14px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
-.traffic-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.traffic-card > header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; overflow-wrap:anywhere; }
 .traffic-card header strong, .traffic-card header small { display: block; }
 .traffic-card header small { margin-top: 3px; color: rgba(var(--v-theme-on-surface), .62); }
 .traffic-card__meta { display: flex; gap: 8px; margin: 10px 0; color: rgba(var(--v-theme-on-surface), .62); font-size: .78rem; }

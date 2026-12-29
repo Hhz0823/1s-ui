@@ -195,12 +195,15 @@ const Data = defineStore('Data', {
         expected_revision: expected,
         object: object,
         action: action,
-        data: JSON.stringify(data, null, 2),
+        data: JSON.stringify(data),
         initUsers: initUsers?.join(',') ?? undefined
       }
       const msg = await HttpUtils.post('api/save', postData)
       this.lastSaveConflict = Boolean(msg.obj?.conflict)
-      if (msg.obj?.conflict) await this.loadData()
+      if (msg.obj?.conflict) {
+        if (pendingLoadData) await pendingLoadData
+        if (this.revision !== msg.obj.revision) await this.loadData()
+      }
       if (msg.success) {
         const warning = msg.obj?.apply_error || msg.obj?.refresh_error
         if (warning) {
@@ -217,7 +220,10 @@ const Data = defineStore('Data', {
           })
         }
         if (!msg.obj?.refresh_error && this.revision === expected) this.setNewData(msg.obj)
-        else { await this.loadData() }
+        else {
+          if (pendingLoadData) await pendingLoadData
+          await this.loadData()
+        }
       }
       return msg.success
     },

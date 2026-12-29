@@ -64,6 +64,10 @@
         <ChoiceField :model-value="appearance.radius" :label="$t('setting.uiRadius')" :options="radiusOptions"
           @update:model-value="setAppearance('radius', $event)" />
       </v-col>
+      <v-col cols="12" sm="6" md="4">
+        <ChoiceField :model-value="appearance.motion" :label="t('fleet.motion.title')" :options="motionOptions"
+          @update:model-value="setAppearance('motion', $event)" />
+      </v-col>
     </v-row>
   </div>
 </template>
@@ -81,6 +85,7 @@ const lightItems = computed(() => themeChoices.filter(th => !th.dark).map(th => 
 const darkItems = computed(() => themeChoices.filter(th => th.dark).map(th => ({ value: th.value, title: t('theme.' + th.value) })))
 const customAccent = computed(() => appearance.accent !== '' && !accentChoices.includes(appearance.accent))
 
+const motionOptions = computed(() => ['auto','vivid','static'].map(value => ({value, title:t('fleet.motion.' + value)})))
 const radiusOptions = computed(() => [
   { value: 'auto', title: t('setting.uiRadiusAuto') },
   { value: 'sharp', title: t('setting.uiRadiusSharp') },

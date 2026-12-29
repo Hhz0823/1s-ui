@@ -755,7 +755,7 @@
     roleController: "Controller",
     roleFull: "Full controller",
     roleMonitor: "Monitoring only",
-    roleClientHint: "Runs the full Web panel and sing-box and can connect outward to a controller; Agent control endpoints stay closed.",
+    roleClientHint: "Runs the web panel and enabled cores. It can connect to a controller while Agent control endpoints stay closed.",
     roleControllerHint: "Accepts Agent enrollment, heartbeat, and WebSocket control connections for centralized management.",
     roleFullHint: "Monitors and controls managed servers, including terminal, inbound, and command operations.",
     roleMonitorHint: "Collects server status without exposing terminal, inbound, or command controls.",

@@ -41,8 +41,13 @@ object Versions {
             val diff = left.getOrElse(i) { 0 }.compareTo(right.getOrElse(i) { 0 })
             if (diff != 0) return diff
         }
-        return 0
+        // A stable build supersedes its own previews. Keep the historical
+        // -boost suffix equivalent to the base version.
+        return previewNumber(a).compareTo(previewNumber(b))
     }
+
+    private fun previewNumber(version: String) = version.substringBefore('+')
+        .substringAfter("-preview.", "").toIntOrNull() ?: Int.MAX_VALUE
 
     /** Whether [candidate] is newer than [current]; an unknown current version never is. */
     fun isNewer(candidate: String, current: String): Boolean =

@@ -362,7 +362,12 @@ func main() {
 	if err != nil {
 		startupError("无法定位用户配置目录", err)
 	}
-	home := filepath.Join(dir, "1S-UI Desktop")
+	name, id := "1S-UI Desktop", "com.onesui.desktop"
+	if strings.Contains(config.GetVersion(), "-preview.") {
+		name += " Preview"
+		id += ".preview"
+	}
+	home := filepath.Join(dir, name)
 	if custom := os.Getenv("SUI_DESKTOP_HOME"); filepath.IsAbs(custom) {
 		home = custom
 	}
@@ -384,7 +389,7 @@ func main() {
 		Title: "1S-UI", Width: 1340, Height: 870, MinWidth: 900, MinHeight: 610, HideWindowOnClose: true,
 		BackgroundColour: options.NewRGB(246, 248, 252),
 		AssetServer:      &assetserver.Options{Assets: assets}, Bind: []interface{}{app},
-		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "com.onesui.desktop", OnSecondInstanceLaunch: func(options.SecondInstanceData) { show() }},
+		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: id, OnSecondInstanceLaunch: func(options.SecondInstanceData) { show() }},
 		Windows:            &windows.Options{WebviewUserDataPath: filepath.Join(home, "WebView2")},
 		OnStartup:          app.start, OnDomReady: func(context.Context) { installTray() }, OnShutdown: app.shutdown,
 	}

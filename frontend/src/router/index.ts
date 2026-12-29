@@ -1,8 +1,6 @@
 // Composables
 import { createRouter, createWebHistory } from 'vue-router'
 import { homePage, roleAllowsPage } from '@/utils/panelRoles'
-import Login from '@/views/Login.vue'
-import Setup from '@/views/Setup.vue'
 import Data from '@/store/modules/data'
 import { fetchBackendObject, runtimeConfig } from '@/utils/backend'
 import { isChunkLoadError, reloadForNewChunks } from '@/utils/chunkReload'
@@ -11,12 +9,12 @@ const routes = [
   {
     path: '/login',
     name: 'pages.login',
-    component: Login,
+    component: () => import('@/views/Login.vue'),
   },
   {
     path: '/setup',
     name: 'pages.setup',
-    component: Setup,
+    component: () => import('@/views/Setup.vue'),
   },
   {
     path: '/',

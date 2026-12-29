@@ -1,4 +1,10 @@
 export const deskZh = {
+  motion: {title:'粒子动效',auto:'自动',vivid:'绚彩',static:'静止',pause:'暂停粒子动效',play:'开启粒子动效'},
+  pulse: {network:'实时网络',sample:'每 3 秒采样',connecting:'正在采样',paused:'采样中断',heap:'面板进程堆内存',routines:'协程',assigned:'已配置入站',upload:'上行',download:'下行',runtime:'运行环境',auth:'登录工作台',modes:'在设置中启用监控端或主控模式，即可接入更多服务器，查看各地的在线状态、流量和落地线路。',configure:'选择面板模式',local:'查看本机状态',},
+
+  languageFailed:'语言包加载失败，已保留当前语言。请检查网络后重试。',
+  numberRange:'请输入 {min} 到 {max} 之间的整数',
+  clearTraffic:'将保留天数设为 0 会清空所有历史流量统计，并停止记录。确认继续？',
   deploy:{online:'在线安装',local:'本地安装包',cpu:'目标架构',profile:'安装后调优',check:'复制预检命令',pair:'复制一次性地址',hint:'先将对应的 .run 包放入子服务器当前目录。预检通过后执行安装命令，在终端提示时粘贴绑定地址。此方式需要 1.8.9 或兼容安装包。',command:'安装与绑定命令',subscription:'使用订阅地址同步和更新节点。',ready:'适用于内置 1S-Core 的 Linux 单文件包。预检不会绑定服务器。'},
   paths:{relays:'查看中转、上行线路和端口分配',diagnostics:'检查连接状态和转发路径',topology:'查看服务器与落地节点的连接'},
   empty:{
@@ -42,6 +48,12 @@ export const deskZh = {
   noRelease:'没有找到匹配的发布包。请检查分支名称和发布历史。',stale:'更新配置已更改，请重新检查。',published:'查看发布说明',offline:'暂时无法获取列表，也可以直接输入分支名。',
 }
 export const deskEn:typeof deskZh = {
+  motion: {title:'Particle motion',auto:'Auto',vivid:'Vivid',static:'Still',pause:'Pause particle motion',play:'Enable particle motion'},
+  pulse: {network:'Network activity',sample:'Every 3 seconds',connecting:'Sampling',paused:'Sampling interrupted',heap:'Panel process heap',routines:'Goroutines',assigned:'Configured inbounds',upload:'Upload',download:'Download',runtime:'Runtime',auth:'Sign in',modes:'Enable monitor or controller mode in Settings to connect servers and see their status, traffic and exit routes.',configure:'Choose a panel mode',local:'View local status',},
+
+  languageFailed:'Could not load the language. Check your connection and try again.',
+  numberRange:'Enter a whole number from {min} to {max}',
+  clearTraffic:'Zero days will delete all traffic history and stop recording. Continue?',
   deploy:{online:'Online install',local:'Local installer',cpu:'Architecture',profile:'Post-install tuning',check:'Copy preflight',pair:'Copy pairing URL',hint:'Place the matching .run file in the current folder on the child server. After preflight, run the installer and paste the pairing URL when prompted. Requires a 1.8.9 or compatible installer.',command:'Install and pair',subscription:'Sync and refresh nodes from a subscription URL.',ready:'For Linux installers with 1S-Core. Preflight does not pair the server.'},
   paths:{relays:'Review relays, uplinks and ports',diagnostics:'Check connections and forwarding paths',topology:'View servers and outbound destinations'},
   empty:{

@@ -1,0 +1,139 @@
+<template>
+  <canvas ref="canvas" class="spectrum-wave" aria-hidden="true" />
+</template>
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { appearance } from '@/plugins/themes'
+
+const canvas = ref<HTMLCanvasElement>()
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
+const small = window.matchMedia('(max-width: 640px)')
+const economical = (navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData || navigator.hardwareConcurrency <= 2
+let frame = 0, last = 0, time = 0, visible = false
+let size: ResizeObserver, viewport: IntersectionObserver
+let draw: (t: number) => void
+
+function resize() {
+  const el = canvas.value
+  const ctx = el?.getContext('2d')
+  if (!ctx || !el) return
+  const w = el.clientWidth, h = el.clientHeight
+  if (!w || !h) return
+  const scale = Math.min(devicePixelRatio, 2, Math.sqrt(960000 / (w * h)))
+  el.width = Math.round(w * scale)
+  el.height = Math.round(h * scale)
+  ctx.setTransform(scale, 0, 0, scale, 0, 0)
+  ctx.lineCap = 'round'
+  const gradient = ctx.createLinearGradient(0, 0, w, 0)
+  for (const [offset, color] of [[0,'#47dbff'],[.25,'#28ffde'],[.44,'#5aeaff'],[.60,'#458bff'],[.76,'#a780ff'],[.92,'#ff7acf'],[1,'#ffbd9d']] as const)
+    gradient.addColorStop(offset, color)
+  const vivid = appearance.motion === 'vivid'
+  const rows = vivid ? 32 : small.matches || economical ? 14 : 24
+  const gap = vivid ? 3.65 : 4.75
+  const spacing = [.1, gap]
+  const { sin, cos, PI } = Math
+
+  draw = t => {
+    ctx.clearRect(0, 0, w, h)
+    ctx.strokeStyle = gradient
+    ctx.fillStyle = gradient
+    const wave = sin(t * .57)
+    const drift = cos(t * .38)
+    // Two ribbons cross at different depths. Each row uses one dotted stroke
+    // so a frame never needs to allocate or track thousands of particles.
+    for (let layer = 0; layer < 2; layer++) {
+      const side = layer ? -1 : 1
+      const count = layer ? Math.ceil(rows * .68) : rows
+      for (let i = 0; i < count; i++) {
+        const z = i / (count - 1)
+        const phase = z * 1.6 + layer * 2.5
+        const tilt = .38 + .1 * wave - z * .24
+        const y = .54 + side * (.04 + .18 * (z - .5))
+        const bend = .57 + .045 * drift + (z - .5) * .12
+        const cross = .53 + .08 * sin(t + phase) + .10 * (z - .5)
+        ctx.beginPath()
+        ctx.moveTo(-5, h * (.53 + .15 * sin(phase + t)))
+        ctx.bezierCurveTo(w * .17, h * (y + side * (.5 - z * .62)),
+          w * (bend - .19), h * (cross - side * tilt * 1.6), w * bend, h * cross)
+        ctx.bezierCurveTo(w * (bend + .16), h * (cross + side * tilt * 1.35),
+          w * (.78 + .11 * z), h * (y - side * (.47 + .11 * sin(phase + t))), w + 6, h * (y - side * (.08 + .18 * cos(phase + t * .56))))
+        const edge = i === 0 || i === count - 1
+        ctx.globalAlpha = (layer ? .59 : .91) * (.48 + .52 * cos(PI * (z - .36)) ** 2)
+        ctx.lineWidth = edge ? 2.15 : 1.04 + 1.26 * (1 - z)
+        ctx.lineDashOffset = -t * (15 + 6 * z) - z * 22
+        ctx.setLineDash(spacing)
+        ctx.stroke()
+        if (edge || i % 6 === 0) {
+          ctx.setLineDash([])
+          ctx.lineWidth = edge ? .9 : .55
+          ctx.globalAlpha = edge ? .5 : .18
+          ctx.stroke()
+        }
+      }
+    }
+    for (let i = 1; i <= (vivid ? 130 : 76); i++) {
+      const x = (i * .618034 + t * (.007 + .003 * (i % 4))) % 1
+      const y = .5 + .39 * sin(i * 13.73 + t * .17) + .062 * cos(x * 12 + t)
+      const r = .58 + .58 * (i % 3)
+      ctx.globalAlpha = .32 + .31 * sin(i * 2 + t * 1.4)
+      ctx.fillRect(w * x, h * y, r, r)
+      if (i % 9 === 0) {
+        ctx.beginPath()
+        ctx.arc(w * x, h * y, 2.2, 0, PI * 2)
+        ctx.fill()
+        ctx.globalAlpha *= .19
+        ctx.beginPath()
+        ctx.arc(w * x, h * y, 6, 0, PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+  draw(time)
+  schedule()
+}
+
+function tick(now: number) {
+  const fps = appearance.motion === 'vivid' ? 30 : small.matches ? 15 : 20
+  if (now - last >= 1000 / fps - 1) {
+    time += Math.min(100, now - last) * .00062
+    last = now
+    draw(time)
+  }
+  frame = requestAnimationFrame(tick)
+}
+function schedule() {
+  cancelAnimationFrame(frame)
+  if (!visible || document.hidden || reduce.matches || appearance.motion === 'static' ||
+    (economical && appearance.motion === 'auto') || !draw) return
+  last = performance.now()
+  frame = requestAnimationFrame(tick)
+}
+onMounted(() => {
+  const el = canvas.value!
+  size = new ResizeObserver(resize)
+  size.observe(el)
+  viewport = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; schedule() })
+  viewport.observe(el)
+  document.addEventListener('visibilitychange', schedule)
+  reduce.addEventListener('change', schedule)
+  small.addEventListener('change', resize)
+})
+watch(() => appearance.motion, resize)
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame)
+  size.disconnect()
+  viewport.disconnect()
+  document.removeEventListener('visibilitychange', schedule)
+  reduce.removeEventListener('change', schedule)
+  small.removeEventListener('change', resize)
+})
+</script>
+
+<style scoped>
+.spectrum-wave {
+  display:block; width:100%; height:100%; pointer-events:none;
+  background:radial-gradient(ellipse at 37% 45%,#00daff23,transparent 40%),
+    radial-gradient(ellipse at 76% 58%,#6435ed36,transparent 46%);
+}
+</style>

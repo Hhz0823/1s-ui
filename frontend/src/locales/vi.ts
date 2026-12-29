@@ -567,7 +567,7 @@
     roleController: "Bộ điều khiển",
     roleFull: "Bộ điều khiển đầy đủ",
     roleMonitor: "Chỉ giám sát",
-    roleClientHint: "Chạy đầy đủ Web panel và sing-box, có thể kết nối ra máy chủ chính; các cổng điều khiển Agent vẫn đóng.",
+    roleClientHint: "Chạy bảng điều khiển web và các lõi đã bật. Có thể kết nối ra máy chủ chính mà không mở cổng điều khiển Agent.",
     roleControllerHint: "Cho phép đăng ký Agent, heartbeat và WebSocket để quản lý tập trung máy chủ con.",
     roleFullHint: "Giám sát và điều khiển máy chủ, gồm terminal, inbound và lệnh từ xa.",
     roleMonitorHint: "Chỉ thu thập trạng thái, không cung cấp terminal, quản lý inbound hoặc lệnh từ xa.",

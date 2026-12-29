@@ -64,6 +64,11 @@
             </div>
           </article>
           <article>
+            <ChoiceField :model-value="appearance.motion" :label="$t('fleet.motion.title')"
+              :options="['auto','vivid','static'].map(value=>({value,title:$t('fleet.motion.'+value)}))"
+              @update:model-value="setAppearance('motion',$event)"/>
+          </article>
+          <article>
             <h2>版本与更新</h2>
             <p>1S-UI {{info?.version}}　·　1S-Core {{info?.core}}　·　Xray {{info?.xray}}　·　{{info?.os}} / {{info?.arch}}</p>
             <ReleaseTrack ref="releaseTrack" v-model="track" :disabled="checking" :fetch-branches="loadBranches"/>
@@ -103,7 +108,8 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,nextTick,reactive,ref,watch} from 'vue'
 import {useTheme} from 'vuetify'
-import {setAppearance,setupAppearance} from '@/plugins/themes'
+import ChoiceField from '@/components/ChoiceField.vue'
+import {appearance,setAppearance,setupAppearance} from '@/plugins/themes'
 import PanelBrand from '@/components/PanelBrand.vue'
 import ReleaseTrack from '@/components/ReleaseTrack.vue'
 import ProxyClient from '@/views/ProxyClient.vue'

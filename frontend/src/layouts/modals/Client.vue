@@ -302,6 +302,7 @@ export default {
       shuffleConfigs(this.clientConfig, k)
     },
     resetUsage(){
+      this.client.reset_usage = true
       this.client.totalUp = (this.client.totalUp ?? 0) + this.client.up
       this.client.totalDown = (this.client.totalDown ?? 0) + this.client.down
       this.client.up = 0
@@ -356,7 +357,7 @@ export default {
       const ts = this.client.nextReset?? 0
       if (ts == 0) return '-'
       const date = new Date(ts*1000)
-      return date.toLocaleString(locale)
+      return date.toLocaleString(locale.value)
     },
     percent() :number { return this.client.volume>0 ? Math.round((this.client.up + this.client.down) *100 / this.client.volume) : 0 },
     percentColor() :string { return (this.client.up+this.client.down) >= this.client.volume ? 'error' : this.percent>90 ? 'warning' : 'success' },

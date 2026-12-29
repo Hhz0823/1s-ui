@@ -688,7 +688,7 @@
     roleController: "主控制端",
     roleFull: "完整主控制端",
     roleMonitor: "僅監控",
-    roleClientHint: "執行完整 Web 面板與 sing-box，也可主動連接主伺服器；不會開放 Agent 控制入口。",
+    roleClientHint: "執行 Web 面板與已啟用的核心，可主動連接主伺服器。Agent 控制入口保持關閉。",
     roleControllerHint: "開放 Agent 註冊、心跳與 WebSocket 控制入口，可集中管理子伺服器。",
     roleFullHint: "監控並控制受管伺服器，可使用終端、入站管理與命令操作。",
     roleMonitorHint: "只收集伺服器狀態，不提供終端、入站管理或命令控制。",

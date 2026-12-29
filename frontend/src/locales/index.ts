@@ -4,12 +4,9 @@ import {topologyZh,topologyEn} from './topology'
 import {flowZh,flowEn} from './routing'
 import {networkCenterZh,networkCenterEn} from './networkCenter'
 import { createI18n } from 'vue-i18n'
-import en from './en'
-import fa from './fa'
-import vi from './vi'
+import { computed } from 'vue'
+import { push } from 'notivue'
 import zhcn from './zhcn'
-import zhtw from './zhtw'
-import ru from './ru'
 
 export const normalizeLocale = (value: string | null | undefined) => {
   switch ((value || '').toLowerCase()) {
@@ -35,36 +32,49 @@ export const normalizeLocale = (value: string | null | undefined) => {
   }
 }
 
-const initialLocale = normalizeLocale(localStorage.getItem("locale"))
-if (localStorage.getItem("locale") !== initialLocale) {
-  localStorage.setItem("locale", initialLocale)
-}
-
+const chinese = {routes:routesZh, fleet:deskZh, topo:topologyZh, networkCenter:networkCenterZh, flow:flowZh}
+const zhHans = {...zhcn, ...chinese, atlas:atlasZh}
+const messages: Record<string, typeof zhHans> = {zhHans}
 export const i18n = createI18n({
   legacy: false,
-  locale: initialLocale,
+  locale: 'zhHans',
   fallbackLocale: 'zhHans',
-  messages: {
-    en: {...en, atlas:atlasEn, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn},
-    fa: {...fa, monitor:{...en.monitor,...fa.monitor}, atlas:atlasFa, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn},
-    vi: {...vi, monitor:{...en.monitor,...vi.monitor}, atlas:atlasVi, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn},
-    zhHans: {...zhcn, atlas:atlasZh, routes:routesZh, fleet:deskZh, topo:topologyZh, networkCenter:networkCenterZh, flow:flowZh},
-    zhHant: {...zhtw, atlas:atlasTw, routes:routesZh, fleet:deskZh, topo:topologyZh, networkCenter:networkCenterZh, flow:flowZh},
-    ru: {...ru, monitor:{...en.monitor,...ru.monitor}, atlas:atlasRu, routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn}
-  },
+  messages,
 })
 
-export const locale = (() => {
-  const l = i18n.global.locale.value
-  switch (l) {
-    case "zhHans":
-      return "zh-cn"
-    case "zhHant":
-      return "zh-tw"
-    default:
-      return l
+async function translations(lang: string) {
+  if (lang === 'zhHant') return { ...(await import('./zhtw')).default, ...chinese, atlas:atlasTw }
+  const common = {routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn}
+  const english = import('./en')
+  if (lang === 'en') return { ...(await english).default, ...common, atlas:atlasEn }
+  const [base, other] = await Promise.all([english, lang === 'fa' ? import('./fa') : lang === 'vi' ? import('./vi') : import('./ru')])
+  return { ...other.default, ...common, monitor:{...base.default.monitor,...other.default.monitor}, atlas:lang === 'fa' ? atlasFa : lang === 'vi' ? atlasVi : atlasRu }
+}
+
+let request = 0
+export async function changeLocale(value: string) {
+  const lang = normalizeLocale(value)
+  const id = ++request
+  const api = i18n.global
+  if (!api.availableLocales.includes(lang)) {
+    try {
+      const loaded = await translations(lang)
+      if (id !== request) return
+      api.setLocaleMessage(lang, loaded)
+    } catch {
+      if (id === request) push.error({ message: api.t('fleet.languageFailed') })
+      return
+    }
   }
-})()
+  api.locale.value = lang
+  localStorage.setItem('locale', lang)
+}
+
+export const initialLocaleReady = changeLocale(localStorage.getItem('locale') || 'zhHans')
+export const locale = computed(() => {
+  const lang = i18n.global.locale.value
+  return lang === 'zhHans' ? 'zh-cn' : lang === 'zhHant' ? 'zh-tw' : lang
+})
 
 export const languages = [
   { title: 'English', value: 'en' },

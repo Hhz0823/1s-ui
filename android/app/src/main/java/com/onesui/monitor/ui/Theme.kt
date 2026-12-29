@@ -14,19 +14,19 @@ import com.onesui.monitor.data.AppSettings
 import com.onesui.monitor.data.ThemeMode
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF1E6FD9),
-    secondary = Color(0xFF3D8B5A),
-    background = Color(0xFFF7F8FA),
+    primary = Color(0xFF175FE5),
+    secondary = Color(0xFF087A70),
+    background = Color(0xFFF2F5FA),
     surface = Color(0xFFFFFFFF),
     surfaceVariant = Color(0xFFEDEFF3),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF8AB6FF),
-    secondary = Color(0xFF7CD39A),
-    background = Color(0xFF111318),
-    surface = Color(0xFF191C22),
-    surfaceVariant = Color(0xFF252932),
+    primary = Color(0xFF5DDBF5),
+    secondary = Color(0xFF54E1B6),
+    background = Color(0xFF070D17),
+    surface = Color(0xFF101927),
+    surfaceVariant = Color(0xFF19273A),
 )
 
 @Composable

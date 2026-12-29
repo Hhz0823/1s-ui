@@ -5,7 +5,6 @@ import vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 // Utilities
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
-import { randomBytes } from 'crypto'
 import { readFileSync } from 'node:fs'
 import postcss from 'postcss'
 import panelIcons from './build/panel-icons.mjs'
@@ -20,14 +19,6 @@ function emitVersionFile(): Plugin {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: appVersion }) + '\n' })
     },
   }
-}
-
-function getUniqueFileName(template) {
-  if (template.includes('.js') || template.includes('.css')) {
-    const hash = randomBytes(8).toString('hex')
-    return template.replace('[name]', hash)
-  }
-  return template
 }
 
 function preserveStandardBackdropFilter(): Plugin {
@@ -88,11 +79,11 @@ export default defineConfig(({ mode }) => {
           // Each page loads its own chunk, so the first visit downloads far
           // less. main.ts reloads a tab whose chunks a UI update replaced.
           codeSplitting: true,
-          entryFileNames: getUniqueFileName('assets/[name].js'),
-          chunkFileNames: getUniqueFileName('assets/[name].js'),
+          entryFileNames: 'assets/[hash:16].js',
+          chunkFileNames: 'assets/[hash:16].js',
           assetFileNames: (assetInfo) => {
             if (assetInfo.names.some(name => name.endsWith('.css')))
-              return getUniqueFileName('assets/[name].css')
+              return 'assets/[hash:16].css'
             return 'assets/' + assetInfo.names[0]
           },
         },

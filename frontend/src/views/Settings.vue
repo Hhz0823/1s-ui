@@ -33,6 +33,9 @@
           {{ $t('actions.save') }}
         </v-btn>
       </div>
+      <v-alert v-if="invalidNumbers.length" type="warning" variant="tonal" density="compact" class="mb-4">
+        <div v-for="key in invalidNumbers" :key="key">{{ settingFieldLabel(key) }} · {{ integerError(key) }}</div>
+      </v-alert>
       <v-alert v-if="conflict" type="warning" variant="tonal" density="comfortable" class="mb-4">
         <div>{{ $t(conflict.loadFailed ? 'review.conflict' : 'topo.mergeDraft') }}</div>
         <div v-if="conflictFieldLabels.length" class="d-flex flex-wrap align-center ga-1 mt-2">
@@ -134,32 +137,32 @@
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
-              v-model.number="sessionMaxAge"
+              v-model="settings.sessionMaxAge"
               min="0"
               :label="$t('setting.sessionAge')"
               :suffix="$t('date.m')"
-              hide-details
+              :error-messages="integerError('sessionMaxAge')" hide-details="auto"
               ></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
-              v-model.number="trafficAge"
+              v-model="settings.trafficAge"
               min="0"
               :label="$t('setting.trafficAge')"
               :suffix="$t('date.d')"
-              hide-details
+              :error-messages="integerError('trafficAge')" hide-details="auto"
               ></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
-              v-model.number="statsBucketSeconds"
+              v-model="settings.statsBucketSeconds"
               min="1"
               :label="$t('setting.statsBucketSeconds')"
               :suffix="$t('date.s')"
               v-tooltip:top="$t('setting.statsBucketSecondsHint')"
-              hide-details
+              :error-messages="integerError('statsBucketSeconds')" hide-details="auto"
               ></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
@@ -711,10 +714,10 @@
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
-              v-model.number="subPort" :readonly="settings.deploymentSignedSub==='true'"
+              v-model="settings.subPort" :readonly="settings.deploymentSignedSub==='true'"
               min="1"
               :label="$t('setting.port')"
-              hide-details></v-text-field>
+              :error-messages="integerError('subPort')" hide-details="auto" ></v-text-field>
           </v-col>
         </v-row>
         <v-row>
@@ -737,10 +740,10 @@
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
-              v-model.number="subUpdates"
+              v-model="settings.subUpdates"
               min="0"
               :label="$t('setting.update')"
-              hide-details
+              :error-messages="integerError('subUpdates')" hide-details="auto"
               ></v-text-field>
           </v-col>
           <v-col cols="12" sm="6" md="4">
@@ -794,8 +797,10 @@ import { readUiPrefs, normalizeUiChoice, uiPrefChoices, uiPrefValue, notifyUiPre
 import { i18n } from '@/locales'
 import { Ref, computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { setAppearance } from '@/plugins/themes'
 import ThemeSettings from '@/components/ThemeSettings.vue'
 import HttpUtils from '@/plugins/httputil'
+import { integerSettings, validInteger, type NumericSetting } from '@/utils/configEdit'
 import { FindDiff, HumanReadable } from '@/plugins/utils'
 import SubJsonExtVue from '@/components/SubJsonExt.vue'
 import SubClashExtVue from '@/components/SubClashExt.vue'
@@ -1100,6 +1105,7 @@ const handleBgFile = (value: File | File[] | undefined) => {
   reader.readAsDataURL(file)
 }
 const resetUiPrefs = () => {
+  setAppearance('motion', 'auto')
   for (const key of Object.keys(uiPrefs.value)) localStorage.removeItem(key)
   uiPrefs.value = readUiPrefs()
   notifyUiPrefs()
@@ -1614,6 +1620,7 @@ const save = async () => {
     const original = oldSettings.value as Record<string, unknown>
     const changes = Object.fromEntries(Object.entries(settings.value).filter(([key, value]) => original[key] !== value))
     if (!Object.keys(changes).length) return
+    if (changes.trafficAge === '0' && !window.confirm(i18n.global.t('fleet.clearTraffic'))) return
     const expectedRevision = conflict.value ? conflict.value.revision : settingsRevision.value
     const ok = await dataStore.save('settings', 'set', changes, undefined, expectedRevision)
     if (ok) {
@@ -1651,27 +1658,20 @@ const subShowInfo = computed({
   set: (v:boolean) => { settings.value.subShowInfo = v ? "true" : "false" }
 })
 
-function numberSetting(key: keyof typeof settings.value, fallback: number) {
-  return computed({
-    get: () => {
-      const value = Number.parseInt(settings.value[key], 10)
-      return Number.isFinite(value) ? value : fallback
-    },
-    set: (value: number) => { settings.value[key] = String(value > 0 ? value : fallback) },
-  })
+const numericKeys = Object.keys(integerSettings) as NumericSetting[]
+function integerError(key: NumericSetting) {
+  const value = settings.value[key]
+  if (value === oldSettings.value[key] || validInteger(key, value)) return ''
+  const [min, max] = integerSettings[key]
+  return i18n.global.t('fleet.numberRange', {min, max})
 }
-const webPort = numberSetting('webPort', 2095)
-const sessionMaxAge = numberSetting('sessionMaxAge', 0)
-const trafficAge = numberSetting('trafficAge', 0)
-const statsBucketSeconds = numberSetting('statsBucketSeconds', 60)
-const subPort = numberSetting('subPort', 2096)
-const subUpdates = numberSetting('subUpdates', 12)
+const invalidNumbers = computed(() => numericKeys.filter(k => integerError(k)))
 
 const stateChange = computed(() => {
   return Object.keys(oldSettings.value).length > 0 && !FindDiff.deepCompare(settings.value, oldSettings.value)
 })
 const hasUnsaved = computed(() => stateChange.value || Boolean(conflict.value))
-const canSave = computed(() => releaseTrack.value?.valid!==false && stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
+const canSave = computed(() => !invalidNumbers.value.length && releaseTrack.value?.valid!==false && stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
 
 watch(stateChange, changed => {
   if (!changed && conflict.value && !conflict.value.loadFailed) {

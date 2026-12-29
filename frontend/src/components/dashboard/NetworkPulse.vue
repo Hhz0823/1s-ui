@@ -1,0 +1,96 @@
+<template>
+  <section class="network-pulse" :aria-label="t('fleet.pulse.network')">
+    <div class="signal-art"><SpectrumWave /></div>
+    <div class="pulse-title">
+      <span class="beacon" :class="{paused}" />
+      <h2>{{ t('fleet.pulse.network') }}</h2>
+      <small>{{ paused ? t('fleet.pulse.paused') : sampled ? interval : t('fleet.pulse.connecting') }}</small>
+    </div>
+    <div class="rates">
+      <div v-for="item in directions" :key="item.label" class="direction">
+        <span><v-icon :icon="item.icon" size="16" /> {{ item.label }}</span>
+        <div dir="ltr" class="speed"><strong>{{item.number}}</strong><span>{{item.unit}}</span></div>
+        <small v-if="item.total != null">{{ item.totalLabel }} <bdi>{{bytes(item.total)}}</bdi></small>
+      </div>
+    </div>
+    <button type="button" class="motion" :aria-label="motionLabel" :title="motionLabel"
+      @click="setAppearance('motion', stopped ? 'auto' : 'static')">
+      <v-icon :icon="stopped ? 'mdi-play' : 'mdi-pause'" size="17"/>
+    </button>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { HumanReadable } from '@/plugins/utils'
+import { appearance, setAppearance } from '@/plugins/themes'
+import SpectrumWave from '@/components/SpectrumWave.vue'
+
+const props = defineProps<{ up?: number, down?: number, sent?: number, recv?: number, paused?: boolean, interval?: string }>()
+const { t } = useI18n()
+const stopped = computed(() => appearance.motion === 'static')
+const motionLabel = computed(() => t(stopped.value ? 'fleet.motion.play' : 'fleet.motion.pause'))
+const sampled = computed(() => Number.isFinite(props.up) && Number.isFinite(props.down))
+const bytes = (n: number) => n === 0 ? '0 ' + t('stats.B') : HumanReadable.sizeFormat(n, 1)
+const directions = computed(() => [
+  { label:t('fleet.pulse.upload'), icon:'mdi-arrow-top-right', speed:props.up, totalLabel:t('dash.totalSent'), total:props.sent },
+  { label:t('fleet.pulse.download'), icon:'mdi-arrow-bottom-left', speed:props.down, totalLabel:t('dash.totalRecv'), total:props.recv },
+].map(item => {
+  const [number, unit] = sampled.value && !props.paused ? bytes(item.speed!).split(' ') : ['—', t('stats.B')]
+  return { ...item, number, unit: unit + '/s' }
+}))
+</script>
+
+<style scoped>
+.network-pulse {
+  position:relative; isolation:isolate; overflow:hidden; color:#f5faff;
+  border-radius:var(--app-surface-radius, var(--ui-radius-card));
+  border:1px solid #8cbcff32; background:linear-gradient(110deg,#101f34 0%,#0c192d 43%,#11122d 100%);
+  padding:clamp(19px,2vw,28px) clamp(20px,2.4vw,32px); font-variant-numeric:tabular-nums;
+  container-type:inline-size;
+}
+.signal-art { position:absolute; inset:0 0 0 auto; width:min(70%,calc(100% - 280px)); z-index:-1; mask-image:linear-gradient(90deg,transparent,#000 32%); }
+.signal-art::before { content:''; position:absolute; inset:0;
+  background-image:linear-gradient(#96cfff0a 1px,transparent 1px),linear-gradient(90deg,#96cfff0a 1px,transparent 1px);
+  background-size:38px 38px; mask-image:radial-gradient(ellipse,black 12%,transparent 80%); }
+[dir="rtl"] .signal-art { left:0; right:auto; transform:scaleX(-1); }
+.pulse-title,.rates,.direction>span,.speed { display:flex; align-items:center; }
+.pulse-title { gap:10px; padding-inline-end:32px; flex-wrap:wrap; }
+.pulse-title h2 { font-size:.98rem; font-weight:620; color:inherit; letter-spacing:.02em; }
+.beacon { position:relative; width:7px; height:7px; border-radius:100%; background:#53efc4; box-shadow:0 0 12px #21edc891; }
+.beacon.paused { background:#ffcb86; box-shadow:none; }
+@media(prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=static]) .beacon:not(.paused)::before { content:''; position:absolute; inset:0; border-radius:inherit; border:1px solid #53efc4; animation:ping 3s ease-out infinite; }
+}
+@keyframes ping { 0% {transform:scale(1);opacity:.8} 52%,100% {transform:scale(3);opacity:0} }
+small { color:#a4b7d1; font-size:.76rem; line-height:1.45; }
+.rates { margin-top:18px; gap:clamp(34px,4vw,74px); }
+.direction { --ink:#53ebdf; min-width:138px; }
+.direction+.direction { --ink:#aeabff; }
+.direction>span { font-size:.85rem; color:var(--ink); gap:4px; font-weight:550; }
+.speed { margin:5px 0 6px; align-items:baseline; gap:.44em; line-height:1.08; }
+[dir="rtl"] .speed { justify-content:flex-end; }
+.speed strong { font-size:clamp(2rem,3.8cqw,2.8rem); letter-spacing:-.046em; font-weight:610; }
+.speed span { font-size:.9rem; color:#c4d2e7; }
+bdi { color:#d6e3fa; margin-inline-start:4px; }
+.motion { position:absolute; inset-block-start:10px; inset-inline-end:12px; border-radius:50%; width:34px; height:34px; display:grid; place-items:center; color:#c9dcff; background:#0d173042; border:1px solid #acc7f42b; }
+@media (hover:hover) and (pointer:fine) { .motion:hover { color:white; background:#bed4ff25; } }
+@media (prefers-reduced-motion:reduce) { .motion { display:none; } }
+@container (max-width:760px) {
+  .signal-art { width:62%; mask-image:linear-gradient(90deg,transparent 5%,#000 56%); }
+}
+@container (max-width:570px) {
+  .signal-art { width:110%; height:100px; top:auto; bottom:-8px; mask-image:linear-gradient(transparent,#000 35%); }
+  .rates { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-block:14px 75px; }
+  .direction { min-width:0; }
+  .speed { flex-wrap:wrap; gap:4px; }
+  .speed strong { font-size:clamp(1.44rem,8cqw,2.25rem); }
+  small,.speed span { font-size:.72rem; }
+  bdi { display:inline-block; margin:0; }
+}
+@container (max-width:325px) {
+  .direction small bdi { display:block; }
+  .pulse-title { gap:5px; }
+}
+</style>

@@ -35,6 +35,10 @@ if [[ "$arch" == universal ]]; then
  exit 0
 fi
 version=$(tr -d '[:space:]' < backend/config/version)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[1-9][0-9]*)?$ ]] || { echo "Invalid desktop version" >&2; exit 1; }
+base_version="${version%%-*}"
+bundle=com.onesui.desktop
+if [[ "$version" == *-preview.* ]]; then bundle+=.preview; fi
 iconset="$tmp/1S-UI.iconset"
 mkdir -p "$iconset"
 for n in 16 32 128 256 512;do
@@ -53,12 +57,12 @@ if [[ "$os" == darwin ]]; then
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.onesui.desktop</string>
+<key>CFBundleIdentifier</key><string>$bundle</string>
 <key>CFBundleName</key><string>1S-UI</string>
 <key>CFBundleDisplayName</key><string>1S-UI</string>
 <key>CFBundleExecutable</key><string>1S-UI</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleShortVersionString</key><string>$base_version</string>
 <key>CFBundleVersion</key><string>6</string>
 <key>CFBundleIconFile</key><string>1S-UI.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -86,13 +90,12 @@ with open('desktop/web/icon.ico','wb') as out:
   offset+=len(b)
  for n,b in icons:out.write(b)
 PY
- [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric desktop version" >&2; exit 1; }
  cat >"$tmp/icon.rc" <<EOF
 1 ICON "desktop/web/icon.ico"
 1 24 "desktop/1S-UI.exe.manifest"
 1 VERSIONINFO
-FILEVERSION ${version//./,},0
-PRODUCTVERSION ${version//./,},0
+FILEVERSION ${base_version//./,},0
+PRODUCTVERSION ${base_version//./,},0
 FILETYPE 1
 BEGIN
  BLOCK "StringFileInfo"
@@ -119,7 +122,7 @@ fi
 export GOOS="$os" GOARCH="$arch" CGO_ENABLED=1 GOWORK=off
 export GOMAXPROCS="${GOMAXPROCS:-3}"
 tags="production,with_onecore,with_quic,with_grpc,with_utls,with_gvisor,with_wireguard,badlinkname,tfogo_checklinkname0,with_openvpn,with_openconnect,with_tailscale,with_cloudflared"
-(cd desktop;go build -p "$GOMAXPROCS" -mod=readonly -trimpath -tags "$tags" -ldflags "$ldopts" -o "$file" .)
+(cd desktop;go build -p "$GOMAXPROCS" -mod=readonly -trimpath -buildvcs=false -tags "$tags" -ldflags "$ldopts" -o "$file" .)
 if [[ "$os" == darwin ]]; then
  codesign --force -s - "$out/1S-UI.app"
  codesign --verify --deep --strict "$out/1S-UI.app"

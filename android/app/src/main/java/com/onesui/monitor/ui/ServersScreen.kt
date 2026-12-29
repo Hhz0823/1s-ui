@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,22 +61,29 @@ private enum class StatusFilter(val label: String) { ALL("全部"), ONLINE("在�
 @Composable
 fun ServersScreen(state: UiState, vm: MonitorController) {
     var filter by rememberSaveable { mutableStateOf(StatusFilter.ALL) }
-    var group by rememberSaveable { mutableStateOf("") }
-    var panelFilter by rememberSaveable { mutableStateOf("") }
+    var panelFilter by rememberSaveable(state.panelId) { mutableStateOf("") }
+    var group by rememberSaveable(state.panelId, panelFilter) { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
-    val servers = state.servers
-    val groups = servers.map { it.server.group }.filter { it.isNotBlank() }.distinct().sorted()
-    val inScope = servers.filter { panelFilter.isEmpty() || it.panel.id == panelFilter }
-    val shown = inScope.filter { item ->
-        val server = item.server
-        when (filter) {
-            StatusFilter.ALL -> true
-            StatusFilter.ONLINE -> server.online
-            StatusFilter.OFFLINE -> !server.online
-        } && (group.isEmpty() || server.group == group) &&
-            (query.isBlank() || listOf(server.name, server.hostname, server.remoteIp, server.publicHost, server.remark, item.panel.name)
-                .any { it.contains(query.trim(), ignoreCase = true) })
+    val inScope = remember(state.data, state.panels, state.panelId, panelFilter) {
+        val selected = panelFilter.takeIf { state.allPanels && state.panels.any { p -> p.id == it } }
+        state.servers.filter { selected == null || it.panel.id == selected }
+    }
+    val groups = remember(inScope) { inScope.map { it.server.group }.filter { it.isNotBlank() }.distinct().sorted() }
+    val onlineCount = remember(inScope) { inScope.count { it.server.online } }
+    val shown = remember(inScope, filter, group, query) {
+        val needle = query.trim()
+        val selectedGroup = group.takeIf { it in groups }
+        inScope.filter { item ->
+            val server = item.server
+            when (filter) {
+                StatusFilter.ALL -> true
+                StatusFilter.ONLINE -> server.online
+                StatusFilter.OFFLINE -> !server.online
+            } && (selectedGroup == null || server.group == selectedGroup) &&
+                (needle.isEmpty() || listOf(server.name, server.hostname, server.remoteIp, server.publicHost, server.remark, item.panel.name)
+                    .any { it.contains(needle, ignoreCase = true) })
+        }
     }
     val loaded = state.scopedPanels.any { state.data[it.id]?.overview != null }
 
@@ -131,8 +139,8 @@ fun ServersScreen(state: UiState, vm: MonitorController) {
                     items(StatusFilter.entries.toList()) { f ->
                         val count = when (f) {
                             StatusFilter.ALL -> inScope.size
-                            StatusFilter.ONLINE -> inScope.count { it.server.online }
-                            StatusFilter.OFFLINE -> inScope.count { !it.server.online }
+                            StatusFilter.ONLINE -> onlineCount
+                            StatusFilter.OFFLINE -> inScope.size - onlineCount
                         }
                         FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text("${f.label} $count") })
                     }
@@ -175,29 +183,31 @@ fun ServersScreen(state: UiState, vm: MonitorController) {
 @Composable
 private fun SummaryCard(servers: List<Server>, state: UiState, loaded: Boolean) {
     val online = servers.filter { it.online }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("在线 ${online.size} / ${servers.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                val stale = loaded && state.panelErrors.isNotEmpty()
-                Text(
-                    if (stale) "${state.panelErrors.size} 个面板连接中断" else if (loaded) "实时" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (stale) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+    val failures = state.panelErrors.size
+    SignalBanner(state.settings.particleMotion) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("在线 ${online.size} / ${servers.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                if (failures > 0) "${failures} 个面板连接中断" else if (loaded) "实时" else "采样中",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (failures > 0) Color(0xFFFFC781) else Color(0xFF68EBCB),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("↑ 实时上传", color = Color(0xFF72F1DF), style = MaterialTheme.typography.labelMedium)
+                Text(if (loaded) Format.rate(online.sumOf { it.netRate.sent }) else "—", style = MaterialTheme.typography.titleLarge)
+                Text("累计 " + Format.bytes(servers.sumOf { it.network.sent }), style = MaterialTheme.typography.labelSmall)
             }
-            Spacer(Modifier.height(10.dp))
-            Row {
-                LabelValue("↑ 实时上传", Format.rate(online.sumOf { it.netRate.sent }), Modifier.weight(1f))
-                LabelValue("↓ 实时下载", Format.rate(online.sumOf { it.netRate.recv }), Modifier.weight(1f))
-            }
-            Row {
-                LabelValue("↑ 总上传", Format.bytes(servers.sumOf { it.network.sent }), Modifier.weight(1f))
-                LabelValue("↓ 总下载", Format.bytes(servers.sumOf { it.network.recv }), Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("↓ 实时下载", color = Color(0xFFC4C2FF), style = MaterialTheme.typography.labelMedium)
+                Text(if (loaded) Format.rate(online.sumOf { it.netRate.recv }) else "—", style = MaterialTheme.typography.titleLarge)
+                Text("累计 " + Format.bytes(servers.sumOf { it.network.recv }), style = MaterialTheme.typography.labelSmall)
             }
         }
     }

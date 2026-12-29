@@ -3,6 +3,7 @@
     <template v-for="(item,i) in stages" :key="item.key">
       <svg v-if="i" viewBox="0 0 80 32" preserveAspectRatio="none" fill="none" aria-hidden="true">
         <path d="M0 5H19C30 5 30 16 40 16S50 27 61 27H80M0 27H19C30 27 30 16 40 16S50 5 61 5H80"/>
+        <circle class="flow-dot" cx="4" cy="16" r="2.6"/>
         <path class="flow-thread" d="M0 16H80m-10-5 5 5-5 5"/>
       </svg>
       <router-link :to="item.to" class="stage">
@@ -22,8 +23,8 @@ import {useI18n} from 'vue-i18n'
 import Data from '@/store/modules/data'
 const d=Data(),{t}=useI18n()
 const stages=computed(()=>{
-  const sing=d.config.route?.rules?.length || 0, xr=d.routing?.xray.length || 0
-  const online=new Set(d.onlines.inbound)
+  const sing=d.config.route?.rules?.length || 0, xr=d.routing?.xray?.length || 0
+  const online=new Set(d.onlines?.inbound ?? [])
   return [
     {key:'entry', to:'/inbounds', icon:'mdi-login', count:d.inbounds.length,
       detail:t('flow.entryCount',{n:d.inbounds.filter(e=>online.has(e.tag)).length,m:new Set(d.inbounds.map(e=>e.core_type||'sing-box')).size})},
@@ -40,7 +41,12 @@ const stages=computed(()=>{
   margin-bottom:var(--ops-gap,18px); box-shadow:var(--ui-shadow); container-type:inline-size; }
 .stage{display:flex;align-items:center;justify-content:center;gap:14px;padding:12px 8px;min-width:0;text-decoration:none;color:var(--ui-label);
   border-radius:var(--ui-radius-control);transition:background-color var(--ui-duration); }
-.stage:hover{background:var(--ui-control)}
+@media(hover:hover) and (pointer:fine){.stage:hover{background:var(--ui-control)}.stage:hover .stage-icon{transform:translateY(-1px)}}
+.stage:active{transform:scale(.98)}
+.stage-icon{transition:transform .16s var(--ui-ease)}
+.flow-dot{display:none;fill:var(--ui-link);stroke:none}
+@media(prefers-reduced-motion:no-preference){:root:not([data-motion=static]) .flow-dot{display:block;animation:flow 3.8s linear infinite}svg:nth-of-type(2) .flow-dot{animation-delay:-1.9s}}
+@keyframes flow{0%{transform:translateX(0);opacity:0}8%,42%{opacity:.96}50%,100%{opacity:0;transform:translateX(70px)}}
 .stage.router-link-exact-active{background:rgba(var(--v-theme-primary),.075);color:var(--ui-link)}
 .stage-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;color:var(--ui-secondary);background:var(--ui-control)}
 .router-link-exact-active .stage-icon{color:var(--ui-on-action);background:var(--ui-action)}

@@ -93,13 +93,16 @@ for (const [,x,y,n] of world.matchAll(/M(\d+) (\d+)h(\d+)\.1/g)) {
 const rad = Math.PI/180
 const projection = computed(() => {
   const w=width.value, h=height.value, angle=yaw.value
-  const r=props.expanded ? Math.min(w*.43,h*.438) : Math.min(w*.406,h*(linked.value ? .478 : .69))
-  const cx=w*.505, cy=h*(props.expanded ? .505 : linked.value ? .535 : w<290 ? .61 : .74)
+  // On narrow cards the toolbar would otherwise cover northern markers.
+  const tools = !props.decorative && w < 290 ? Math.min(44, h * .3) : 0
+  const room = h - tools
+  const r=props.expanded ? Math.min(w*.43,room*.438) : Math.min(w*.406,room*(linked.value ? .46 : .69))
+  const cx=w*.505, cy=tools + room*(props.expanded ? .505 : linked.value ? .52 : w<290 ? .61 : .74)
   const pitch = (focused.value?.lat ?? (90-(center(region.value)?.[1] ?? (linked.value?63:74))))*rad
   const sin=Math.sin(pitch), cos=Math.cos(pitch)
-  const mapWidth = Math.min(w*.93, h*1.94)
+  const mapWidth = Math.min(w*.93, room*1.94)
   function project(lon:number, lat:number) {
-    if (flat.value) return {x:w/2+lon*mapWidth/360, y:h/2+(7-lat)*mapWidth/360, z:1}
+    if (flat.value) return {x:w/2+lon*mapWidth/360, y:tools+room/2+(7-lat)*mapWidth/360, z:1}
     const a=(lon-angle)*rad, b=lat*rad
     const dx=Math.cos(b)*Math.sin(a), dz=Math.cos(b)*Math.cos(a)
     const dy=dz*sin-Math.sin(b)*cos
@@ -181,7 +184,7 @@ function draw() {
   const c=surface.value?.getContext('2d')
   const {w,h,r,cx,cy,project,mapWidth}=projection.value
   if (!c || !w || !h) return
-  const scale=Math.min(2,window.devicePixelRatio||1)
+  const scale=Math.min(2,window.devicePixelRatio||1,Math.sqrt(1600000/(w*h)))
   if (c.canvas.width!==Math.round(w*scale)) c.canvas.width=Math.round(w*scale)
   if (c.canvas.height!==Math.round(h*scale)) c.canvas.height=Math.round(h*scale)
   c.setTransform(scale,0,0,scale,0,0)
@@ -191,10 +194,10 @@ function draw() {
       c.beginPath(); c.arc(cx,cy,radius,0,Math.PI*2); c.fillStyle=fill; c.fill()
     }
     const glow=c.createRadialGradient(cx,cy,r*.9,cx,cy,r*1.32)
-    glow.addColorStop(0,'#579dffb0'); glow.addColorStop(.32,'#357dff52'); glow.addColorStop(1,'#175ede00')
+    glow.addColorStop(0,'#55ddffae'); glow.addColorStop(.32,'#2d9ffc4e'); glow.addColorStop(1,'#175ede00')
     disk(r*1.32,glow)
     const ocean=c.createRadialGradient(cx-r*.34,cy-r*.48,0,cx,cy,r)
-    ocean.addColorStop(0,'#204d95'); ocean.addColorStop(.54,'#112e6d'); ocean.addColorStop(.9,'#081d49'); ocean.addColorStop(.97,'#13468a'); ocean.addColorStop(1,'#60bdff')
+    ocean.addColorStop(0,'#17507a'); ocean.addColorStop(.54,'#102953'); ocean.addColorStop(.9,'#081531'); ocean.addColorStop(.97,'#164377'); ocean.addColorStop(1,'#71e4ff')
     disk(r,ocean)
     c.strokeStyle='#b8eaffb0'; c.lineWidth=1.2; c.stroke()
     c.beginPath()
@@ -210,8 +213,8 @@ function draw() {
     for (let i=-75;i<=75;i+=15) grid(false,i)
     c.lineWidth=.65; c.strokeStyle='#85cbff30'; c.stroke()
   }
-  const fill=c.createLinearGradient(0,0,w*.55,h)
-  fill.addColorStop(0,'#3e85e4'); fill.addColorStop(.5,'#87d5ff'); fill.addColorStop(1,'#338bfc')
+  const fill=c.createLinearGradient(w*.14,0,w*.9,h*.55)
+  fill.addColorStop(0,'#24cbbd'); fill.addColorStop(.38,'#87faff'); fill.addColorStop(.73,'#77adff'); fill.addColorStop(1,'#ab8fff')
   c.fillStyle=fill
   const size=flat.value?Math.max(.75,mapWidth/430):r/106
   for (const [lon,lat] of land) {
@@ -273,6 +276,7 @@ canvas[tabindex] { touch-action:pan-y; cursor:grab; }
 .connections { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; fill:none; stroke-linejoin:round; stroke-linecap:round; }
 .connections g { --beam:#bdcafe; }
 .connections .active { --beam:#45ffcf; }
+:root[data-motion=static] .connections .pulse { display:none; }
 .connections :is(.checked,.pending) { --beam:#79ccff; }
 .connections .failed { --beam:#ff8786; }
 .connections :is(.offline,.stale) { --beam:#92a6c6; }
