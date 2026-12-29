@@ -659,6 +659,14 @@ func proxyClientTesting() bool { return proxyClientTests.Load() > 0 }
 // TestNodes measures nodes (all with no ids): a TCP connection to the
 // server and a real request through the node, like v2rayN's real delay.
 func (s *ProxyClientService) TestNodes(ids []uint) (*ProxyClientState, error) {
+	if err := s.testNodes(ids); err != nil {
+		return nil, err
+	}
+	// Snapshot the status after releasing this request's test lock.
+	return s.State()
+}
+
+func (s *ProxyClientService) testNodes(ids []uint) error {
 	db := database.GetDB()
 	var nodes []model.ProxyClientNode
 	query := db.Order("id ASC")
@@ -666,13 +674,13 @@ func (s *ProxyClientService) TestNodes(ids []uint) (*ProxyClientState, error) {
 		query = query.Where("id IN ?", ids)
 	}
 	if err := query.Find(&nodes).Error; err != nil {
-		return nil, err
+		return err
 	}
 	if len(nodes) == 0 {
-		return s.State()
+		return nil
 	}
 	if !proxyClientTests.CompareAndSwap(0, 1) {
-		return nil, common.NewError("a latency test is already running")
+		return common.NewError("a latency test is already running")
 	}
 	defer proxyClientTests.Store(0)
 	settings := loadProxyClientSettings(db)
@@ -681,7 +689,7 @@ func (s *ProxyClientService) TestNodes(ids []uint) (*ProxyClientState, error) {
 	ordinary := nodes[:0]
 	for _, node := range nodes {
 		if err := s.lifetime().Err(); err != nil {
-			return nil, err
+			return err
 		}
 		if node.Protocol != tsubasa.Scheme && !strings.HasPrefix(node.Protocol, "xray-") {
 			ordinary = append(ordinary, node)
@@ -691,21 +699,17 @@ func (s *ProxyClientService) TestNodes(ids []uint) (*ProxyClientState, error) {
 		if !settings.Enabled || corePtr == nil || !corePtr.IsRunning() || !corePtr.HasOutbound(tag) {
 			if len(nodes) == 1 {
 				if node.Protocol == tsubasa.Scheme {
-					return nil, errors.New("请先选中并启动这个 Tsubasa 节点再测速")
+					return errors.New("请先选中并启动这个 Tsubasa 节点再测速")
 				}
-				return nil, errors.New("select and start this native Xray node before testing")
+				return errors.New("select and start this native Xray node before testing")
 			}
 			continue
 		}
 		result := s.CheckOutbound(tag, settings.TestURL)
-		delay := uint16(0)
-		if result.OK {
-			delay = max(1, result.Delay)
-		}
-		if err := db.Model(&model.ProxyClientNode{}).Where("id = ?", node.Id).Updates(map[string]any{
-			"delay_ms": delay, "tcp_ms": 0, "tested_at": time.Now().Unix(), "test_error": truncate(result.Error, 255),
-		}).Error; err != nil {
-			return nil, err
+		if err := saveClientProbeBatch([]model.ProxyClientNode{node}, []proxyprobe.Result{{
+			OK: result.OK, LatencyMs: int64(result.Delay), Error: result.Error,
+		}}); err != nil {
+			return err
 		}
 	}
 	nodes = ordinary
@@ -717,20 +721,53 @@ func (s *ProxyClientService) TestNodes(ids []uint) (*ProxyClientState, error) {
 		}
 		response, err := runProxyProbes(s.lifetime(), request)
 		if err != nil {
-			return nil, err
+			return err
+		}
+		if err := saveClientProbeBatch(batch, response.Results); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Commit each completed batch together. A subscription or node edit can replace
+// an outbound while its probe is in flight, so compare inside the transaction.
+func saveClientProbeBatch(nodes []model.ProxyClientNode, results []proxyprobe.Result) error {
+	if len(nodes) != len(results) || len(nodes) == 0 {
+		return errors.New("unexpected latency test result count")
+	}
+	ids := make([]uint, len(nodes))
+	for i := range nodes {
+		ids[i] = nodes[i].Id
+	}
+	return database.GetDB().Transaction(func(tx *gorm.DB) error {
+		var current []model.ProxyClientNode
+		if err := tx.Select("id", "link", "outbound", "overrides").Find(&current, ids).Error; err != nil {
+			return err
+		}
+		byID := make(map[uint]model.ProxyClientNode, len(current))
+		for _, n := range current {
+			byID[n.Id] = n
 		}
 		now := time.Now().Unix()
-		for i, result := range response.Results {
-			updates := map[string]interface{}{"tcp_ms": result.ConnectMs, "delay_ms": int64(0), "tested_at": now, "test_error": ""}
+		for i, n := range nodes {
+			c, ok := byID[n.Id]
+			if !ok || n.Link != c.Link || n.Outbound != c.Outbound || n.Overrides != c.Overrides {
+				continue
+			}
+			result := results[i]
+			updates := map[string]any{"tcp_ms": result.ConnectMs, "delay_ms": int64(0), "tested_at": now, "test_error": ""}
 			if result.OK {
-				updates["delay_ms"] = result.LatencyMs
+				updates["delay_ms"] = max(1, result.LatencyMs)
 			} else {
 				updates["test_error"] = truncate(result.Error, 255)
 			}
-			db.Model(&model.ProxyClientNode{}).Where("id = ?", batch[i].Id).Updates(updates)
+			if err := tx.Model(&model.ProxyClientNode{}).Where("id = ?", n.Id).Updates(updates).Error; err != nil {
+				return err
+			}
 		}
-	}
-	return s.State()
+		return nil
+	})
 }
 
 // clientNodeSpec checks a client node through the same outbound the client

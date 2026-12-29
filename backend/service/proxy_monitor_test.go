@@ -287,3 +287,76 @@ func TestCreatePausedMonitor(t *testing.T) {
 		t.Fatalf("paused at creation: stored enabled=%t, returned %q", stored.Enabled, m.Status)
 	}
 }
+
+func TestProxyMonitorScopedDetail(t *testing.T) {
+	initProxyClientDB(t)
+	db := database.GetDB()
+	monitors := []model.ProxyMonitor{{Name: "A", Password: "unshared", Link: "unshared"}, {Name: "B"}}
+	if err := db.Create(&monitors).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	id := monitors[0].Id
+	rows := []model.ProxyMonitorResult{
+		{MonitorId: id, Time: now - 7200, OK: true, LatencyMs: 25},
+		{MonitorId: id, Time: now - 20, OK: true, LatencyMs: 15},
+		{MonitorId: id, Time: now - 10, Stage: ProxyStageServer},
+		{MonitorId: id, Time: now - 5, Stage: "connect"},
+		{MonitorId: monitors[1].Id, Time: now, OK: true, LatencyMs: 99},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	service := ProxyMonitorService{}
+	d, err := service.Detail(id, 3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.SampledAt < now || d.Status != "down" || d.Checks != 3 || d.AvgLatency != 20 || d.MissedChecks != 1 || len(d.Recent) != 4 || d.Link != "" || d.Password != "" {
+		t.Fatal("detail scope, 24-hour summary or redaction")
+	}
+	total, fail := 0, 0
+	for _, p := range d.Points {
+		total += p.Checks
+		fail += p.Failures
+	}
+	if total != 2 || fail != 1 {
+		t.Fatal("history range or missing checks")
+	}
+	all, err := service.List()
+	if err != nil || len(all) != 2 || all[1].AvgLatency != 99 || all[0].Checks != d.Checks {
+		t.Fatal("list and detail disagree")
+	}
+	if _, err = service.Detail(0, 3600); err == nil {
+		t.Fatal("invalid ID returned an unrelated monitor")
+	}
+}
+
+func TestProxyMonitorStoredPasswordScope(t *testing.T) {
+	var service ProxyMonitorService
+	existing := &model.ProxyMonitor{Type: "http", Host: "a.example", Port: 8080, Username: "user", Password: "stored"}
+	input := ProxyMonitorInput{Type: existing.Type, Host: existing.Host, Port: existing.Port, Username: existing.Username, Name: "renamed", Interval: 300}
+	kept, err := service.normalizeProxyMonitor(input, existing)
+	if err != nil || kept.Password != existing.Password {
+		t.Fatal("same proxy should retain its password")
+	}
+	for key, change := range map[string]func(*ProxyMonitorInput){
+		"host":  func(v *ProxyMonitorInput) { v.Host = "b.example" },
+		"port":  func(v *ProxyMonitorInput) { v.Port++ },
+		"type":  func(v *ProxyMonitorInput) { v.Type = "socks5" },
+		"user":  func(v *ProxyMonitorInput) { v.Username = "other" },
+		"probe": func(v *ProxyMonitorInput) { v.ServerId = 1 },
+	} {
+		changed := input
+		change(&changed)
+		if _, err = service.normalizeProxyMonitor(changed, existing); err == nil || !strings.Contains(err.Error(), "password") || strings.Contains(err.Error(), existing.Password) {
+			t.Errorf("unsafe password reuse on %s change", key)
+		}
+	}
+	input.Host = "b.example"
+	clear := ""
+	input.Password = &clear
+	if next, err := service.normalizeProxyMonitor(input, existing); err != nil || next.Password != "" {
+		t.Fatal("cannot clear password explicitly")
+	}
+}

@@ -44,12 +44,12 @@ import com.onesui.monitor.data.UiState
 
 /** Keep the summary, search and filters above the responsive card grid. */
 @Composable
-internal fun HomeGrid(padding: PaddingValues, hasFab: Boolean = false, content: LazyGridScope.() -> Unit) {
+internal fun HomeGrid(padding: PaddingValues, content: LazyGridScope.() -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 320.dp),
         contentPadding = PaddingValues(
             start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp,
-            bottom = padding.calculateBottomPadding() + if (hasFab) 88.dp else 16.dp,
+            bottom = padding.calculateBottomPadding() + 16.dp,
         ),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

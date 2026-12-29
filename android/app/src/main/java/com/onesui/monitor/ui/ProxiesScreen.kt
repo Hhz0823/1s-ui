@@ -23,10 +23,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,6 +50,7 @@ import com.onesui.monitor.data.Messages
 import com.onesui.monitor.data.MonitorController
 import com.onesui.monitor.data.PanelProxy
 import com.onesui.monitor.data.ProbePoint
+import com.onesui.monitor.data.summarizeProbes
 import com.onesui.monitor.data.ProxyMonitor
 import com.onesui.monitor.data.Screen
 import com.onesui.monitor.data.UiState
@@ -59,7 +60,7 @@ import com.onesui.monitor.data.UiState
 fun proxyStatusColor(status: String): Color = when (status) {
     "up" -> StatusColors.online
     "down" -> StatusColors.offline
-    "unknown" -> StatusColors.warn
+    "unknown", "stale" -> StatusColors.warn
     else -> MaterialTheme.colorScheme.outline
 }
 
@@ -67,6 +68,7 @@ fun proxyStatusText(status: String): String = when (status) {
     "up" -> "可用"
     "down" -> "不可用"
     "unknown" -> "无法检测"
+    "stale" -> "已过期"
     "paused" -> "已暂停"
     else -> "等待检测"
 }
@@ -79,8 +81,13 @@ fun checkedBy(monitor: ProxyMonitor): String =
 fun ProxiesScreen(state: UiState, vm: MonitorController) {
     val proxies = remember(state.data, state.panels, state.panelId) { state.proxies }
     var filter by rememberSaveable(state.panelId) { mutableStateOf("") }
-    val visible = remember(proxies, filter) {
-        if (filter.isBlank()) proxies else proxies.filter { it.monitor.status == filter }
+    var query by rememberSaveable(state.panelId) { mutableStateOf("") }
+    val results = remember(proxies, query) {
+        proxies.filter { it.panel.name.contains(query.trim(), ignoreCase = true) || it.monitor.matches(query) }
+    }
+    val counts = remember(results) { results.groupingBy { it.monitor.status }.eachCount() + ("" to results.size) }
+    val visible = remember(results, filter) {
+        if (filter.isBlank()) results else results.filter { it.monitor.status == filter }
     }
     val manageable = state.scopedPanels.filter { state.features(it.id).manageProxies }
     var choosing by remember { mutableStateOf(false) }
@@ -89,35 +96,40 @@ fun ProxiesScreen(state: UiState, vm: MonitorController) {
             TopAppBar(
                 title = { PanelSwitcher(state, vm, "代理与节点监测") },
                 actions = {
+                    if (manageable.isNotEmpty()) {
+                        IconButton(onClick = {
+                            if (manageable.size > 1) choosing = true else vm.editProxy(manageable.first().id)
+                        }) { Icon(Icons.Default.Add, contentDescription = "添加监测", tint = MaterialTheme.colorScheme.primary) }
+                    }
                     IconButton(onClick = vm::refresh) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
                     IconButton(onClick = { vm.navigate(Screen.SETTINGS) }) { Icon(Icons.Default.Settings, contentDescription = "设置") }
                 },
             )
         },
         bottomBar = { HomeBar(state, vm) },
-        floatingActionButton = {
-            if (manageable.isNotEmpty()) {
-                FloatingActionButton(onClick = {
-                    if (manageable.size > 1) choosing = true else vm.editProxy(manageable.first().id)
-                }) { Icon(Icons.Default.Add, contentDescription = "添加监测") }
-            }
-        },
     ) { padding ->
-        HomeGrid(padding, hasFab = manageable.isNotEmpty()) {
+        HomeGrid(padding) {
             fullRow { ProxySummary(proxies.map { it.monitor }, state.settings.particleMotion) }
             if (proxies.isNotEmpty()) {
                 fullRow {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        label = { Text("搜索名称、协议、地址或服务器") },
+                        trailingIcon = if (query.isEmpty()) null else { { TextButton(onClick = { query = "" }) { Text("清除") } } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                fullRow {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(listOf("", "up", "down", "pending", "unknown", "paused")) { status ->
-                            val n = if (status.isEmpty()) proxies.size else proxies.count { it.monitor.status == status }
-                            if (n > 0 || status == filter) {
-                                FilterChip(selected = filter == status, onClick = { filter = status },
-                                    label = { Text((if (status.isEmpty()) "全部" else proxyStatusText(status)) + " $n") })
-                            }
+                        val choices = listOf("", "up", "down", "unknown", "stale", "pending", "paused")
+                        items(choices.filter { it in counts || it == filter }, key = { it }) { status ->
+                            val label = if (status.isEmpty()) "全部" else proxyStatusText(status)
+                            FilterChip(selected = filter == status, onClick = { filter = status },
+                                label = { Text("$label ${counts[status] ?: 0}") })
                         }
                     }
                 }
-                if (visible.isEmpty()) fullRow { TextButton(onClick = { filter = "" }) { Text("没有匹配的监测，显示全部") } }
+                if (visible.isEmpty()) fullRow { TextButton(onClick = { filter = ""; query = "" }) { Text("没有匹配的监测，显示全部") } }
             }
             state.scopedPanels.forEach { panel ->
                 val data = state.data[panel.id]
@@ -187,14 +199,14 @@ fun ProxiesScreen(state: UiState, vm: MonitorController) {
 @Composable
 private fun ProxySummary(monitors: List<ProxyMonitor>, animate: Boolean) {
     val available = monitors.count { it.status == "up" }
-    val latencies = monitors.filter { it.status == "up" }.mapNotNull { it.last?.latencyMs }
+    val summary = remember(monitors) { summarizeProbes(monitors) }
     SignalBanner(animate) {
         Text("可用 $available / ${monitors.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(10.dp))
         Row {
-            BannerFact("不可用", monitors.count { it.status == "down" }.toString(), Modifier.weight(1f))
-            BannerFact("无法检测", monitors.count { it.status == "unknown" }.toString(), Modifier.weight(1f))
-            BannerFact("平均延迟", if (latencies.isEmpty()) "—" else "${latencies.average().toLong()} ms", Modifier.weight(1f))
+            BannerFact("24 小时可用率", summary.uptime?.let { String.format(java.util.Locale.US, "%.2f%%", it) } ?: "—", Modifier.weight(1f))
+            BannerFact("延迟中位数", summary.median?.let { "${it.toString().removeSuffix(".0")} ms" } ?: "—", Modifier.weight(1f))
+            BannerFact("有效检测", summary.checks.toString(), Modifier.weight(1f))
         }
     }
 }
@@ -222,7 +234,7 @@ private fun ProxyCard(item: PanelProxy, showPanel: Boolean, onClick: () -> Unit)
                 if (showPanel) Tag(item.panel.name)
                 Tag(monitorTag(monitor))
                 Text(
-                    monitor.last?.takeIf { it.ok }?.let { "${it.latencyMs} ms" } ?: proxyStatusText(monitor.status),
+                    monitor.last?.takeIf { it.ok && monitor.status == "up" }?.let { "${it.latencyMs} ms" } ?: proxyStatusText(monitor.status),
                     style = MaterialTheme.typography.labelLarge,
                     color = proxyStatusColor(monitor.status),
                 )
@@ -290,7 +302,7 @@ fun RecentStrip(points: List<ProbePoint>, modifier: Modifier = Modifier) {
         points.forEachIndexed { index, point ->
             val x = (index + offset) * (width + gap)
             val height = if (point.ok) size.height * (0.25f + 0.75f * point.latencyMs / maxLatency.toFloat()) else size.height
-            drawRect(if (point.ok) good else failed, topLeft = Offset(x, size.height - height), size = Size(width, height))
+            drawRect(if (point.stage == "server") empty else if (point.ok) good else failed, topLeft = Offset(x, size.height - height), size = Size(width, height))
         }
     }
 }

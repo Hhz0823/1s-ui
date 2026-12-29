@@ -200,7 +200,7 @@ data class ProbeResult(
     val error: String,
 )
 
-data class ProbePoint(val time: Long, val ok: Boolean, val latencyMs: Long)
+data class ProbePoint(val time: Long, val ok: Boolean, val latencyMs: Long, val stage: String = "")
 
 data class ProxyMonitor(
     val id: Long,
@@ -226,8 +226,23 @@ data class ProxyMonitor(
     val nodeServerId: Long = 0,
     val nodeInboundId: Long = 0,
     val nodeServerName: String = "",
+    val sampledAt: Long = 0,
 ) {
     val isNode: Boolean get() = type == "node"
+
+    fun matches(query: String) = query.isBlank() || listOf(
+        name, type, protocol, "$host:$port", serverName, nodeServerName, last?.exitIp.orEmpty()
+    ).any { it.contains(query.trim(), ignoreCase = true) }
+}
+
+data class ProbeSummary(val checks: Int, val uptime: Double?, val median: Double?)
+
+fun summarizeProbes(monitors: List<ProxyMonitor>): ProbeSummary {
+    val checks = monitors.sumOf { it.checks }
+    val success = monitors.sumOf { kotlin.math.round(it.checks * it.uptime / 100.0) }
+    val ms = monitors.filter { it.status == "up" && it.last?.ok == true }.mapNotNull { it.last?.latencyMs }.sorted()
+    val median = if (ms.isEmpty()) null else (ms[(ms.size - 1) / 2].toDouble() + ms[ms.size / 2]) / 2
+    return ProbeSummary(checks, if (checks > 0) 100 * success / checks else null, median)
 }
 
 data class ProxyBucket(val time: Long, val checks: Int, val failures: Int, val latencyMs: Double, val maxMs: Long)
@@ -240,7 +255,23 @@ data class ProxyDetail(
     val points: List<ProxyBucket>,
     val failures: List<ProbeResult>,
     val exitIps: List<ExitIp>,
-)
+    val missedChecks: Int = 0,
+) {
+    // Match the controller's time buckets. Bound the window even for a malformed response.
+    fun timeline(now: Long): List<ProxyBucket> {
+        if (points.isEmpty()) return emptyList()
+        val seconds = range.coerceIn(1L, 259_200L)
+        val step = maxOf(seconds / 360, monitor.interval.toLong(), 1L)
+        val span = (seconds + step - 1) / step
+        val clock = (monitor.sampledAt.takeIf { it > 0 } ?: now) / step * step
+        val end = maxOf(points.last().time, minOf(clock, points.first().time + span * step))
+        val index = points.associateBy { it.time }
+        return (0L..span).map { i ->
+            val time = end - (span - i) * step
+            index[time] ?: ProxyBucket(time, 0, 0, 0.0, 0)
+        }
+    }
+}
 
 /** What the editor sends; a null password keeps the stored one. */
 data class ProxyInput(
@@ -422,13 +453,19 @@ object MonitorJson {
         avgLatency = obj.optDouble("avg_latency", 0.0).finite(),
         checks = obj.optInt("checks"),
         recent = obj.optJSONArray("recent").objects().map {
-            ProbePoint(it.optLong("time"), it.optBoolean("ok"), it.optLong("latency_ms"))
+            ProbePoint(it.optLong("time"), it.optBoolean("ok"), it.optLong("latency_ms"), it.optString("stage"))
         },
         protocol = obj.optString("protocol"),
         nodeServerId = obj.optLong("node_server_id"),
         nodeInboundId = obj.optLong("node_inbound_id"),
         nodeServerName = obj.optString("node_server_name"),
-    )
+        sampledAt = obj.optLong("sampled_at"),
+    ).let { m ->
+        val last = m.last?.time ?: 0
+        val age = m.sampledAt - last
+        if (m.enabled && m.interval > 0 && last > 0 && m.sampledAt > 0 && age !in -15L..(2L * m.interval + 15))
+            m.copy(status = "stale") else m
+    }
 
     fun parseProxies(array: JSONArray?): List<ProxyMonitor> = array.objects().map(::parseProxy)
 
@@ -441,10 +478,11 @@ object MonitorJson {
                 checks = it.optInt("checks"),
                 failures = it.optInt("failures"),
                 latencyMs = it.optDouble("latency_ms", 0.0).finite(),
-                maxMs = it.optLong("max_ms"),
+                maxMs = it.optLong("max_ms", it.optDouble("latency_ms", 0.0).toLong()),
             )
         },
         failures = obj.optJSONArray("failures").objects().map(::parseProbe),
+        missedChecks = obj.optInt("missed_checks"),
         exitIps = obj.optJSONArray("exit_ips").objects().map {
             ExitIp(it.optString("ip"), it.optString("country"), it.optLong("first_seen"), it.optLong("last_seen"), it.optInt("checks"))
         },

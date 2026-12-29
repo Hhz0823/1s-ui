@@ -25,10 +25,18 @@
       </div>
       <div v-if="visible.speed !== false" class="bandwidth">
         <div class="flow">
+          <template v-if="mode==='bandwidth' || compact">
           <span dir="ltr" :title="t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="17" />{{ total('net_rate','recv') }}</span>
           <span dir="ltr" :title="t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="17" />{{ total('net_rate','sent') }}</span>
+          </template>
+          <template v-else>
+            <span v-for="(line,i) in chart?.datasets" :key="line.label" class="metric-readout">
+              <i :style="{background:line.borderColor}"/>{{line.label}}
+              <bdi dir="ltr">{{ format(line.data.at(-1),i===1) }}</bdi>
+            </span>
+          </template>
           <span v-if="wall && chart" class="inspect">{{ t('atlas.history') }}</span>
-          <button v-else-if="chart" type="button" class="inspect" :title="t('atlas.replayHint')" @click="$emit('inspect')">
+          <button v-else-if="chart" type="button" class="inspect" :title="t('atlas.replayHint')" @click="$emit('inspect',undefined,keys[0])">
             <v-icon icon="mdi-history" size="16" />{{ t('atlas.history') }}<v-icon icon="mdi-chevron-right" size="15" />
           </button>
           <button v-if="!wall" type="button" class="fold" :aria-expanded="!compact" :aria-label="foldLabel"
@@ -36,8 +44,14 @@
             <v-icon :icon="compact?'mdi-chevron-down':'mdi-chevron-up'" size="19"/>
           </button>
         </div>
+        <div v-if="chart && !compact" class="trend-options">
+          <div role="group" :aria-label="t('atlas.history')">
+            <button v-for="item in modes" :key="item" type="button" :data-metric="item" :aria-pressed="mode===item" @click="mode=item">{{ t('fleet.signals.'+item) }}</button>
+          </div>
+          <small>{{ t(mode==='bandwidth'?'atlas.sum':'atlas.maximum') }}</small>
+        </div>
         <div class="graph" v-if="!compact && chart">
-          <Line :data="chart" :options="chartOptions" :inspectable="!wall" @inspect="$emit('inspect',$event)" />
+          <Line :key="mode" :data="chart" :options="chartOptions" :inspectable="!wall" @inspect="$emit('inspect',$event,keys[0])" />
         </div>
         <div v-else-if="!compact" class="waiting" role="status">
           <v-icon :icon="failed ? 'mdi-alert-circle-outline' : 'mdi-chart-timeline-variant'" size="18" />
@@ -90,7 +104,7 @@ import { useI18n } from 'vue-i18n'
 import type { FleetPath, MapFilter } from '@/utils/fleetRoutes'
 import type { AgentNode } from '@/types/agents'
 import { bytes, rate, type monitorRegions, regionName } from '@/utils/monitor'
-import type { FleetTimeline } from '@/utils/fleetTimeline'
+import { timelineValues, type Metric, type FleetTimeline } from '@/utils/fleetTimeline'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import SpectrumWave from '@/components/SpectrumWave.vue'
 import FleetGlobe from './FleetGlobe.vue'
@@ -109,7 +123,7 @@ const props = defineProps<{
   wall?:boolean
   local?:boolean
 }>()
-const emit=defineEmits<{attention:[], inspect:[index?:number], retry:[], routes:[filter:MapFilter]}>()
+const emit=defineEmits<{attention:[], inspect:[index?:number,metric?:Metric], retry:[], routes:[filter:MapFilter]}>()
 const region = defineModel<string>('region', { required: true })
 const folded = ref(false)
 const compact = computed(() => folded.value && !props.wall && props.visible.speed !== false)
@@ -147,24 +161,38 @@ const transfers = computed(() => ([
   .map(item => ({...item, download:total(item.field,'recv'), upload:total(item.field,'sent')})))
 
 const clock = new Intl.DateTimeFormat([], {hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const modes=['bandwidth','load','network'] as const
+const mode=ref<typeof modes[number]>('bandwidth')
+const keys=computed<Metric[]>(()=>mode.value==='load'?['cpu','mem']:mode.value==='network'?['ping','loss']:['down','up'])
+const labels={down:'monitor.downSpeed',up:'monitor.upSpeed',cpu:'atlas.cpu',mem:'monitor.ram',ping:'monitor.latency',loss:'monitor.loss'}
+function format(value:number|null|undefined,second=false){
+  if(value==null)return '—'
+  if(mode.value==='bandwidth')return rate(value).replace(' ','')
+  return Number(value.toFixed(1)) + (mode.value==='network' && !second?' ms':'%')
+}
 const chart = computed(() => {
   const timeline = props.timeline
   if (!timeline?.series.size) return
   return {
     labels:timeline.times.map(at=>clock.format(at*1000)),
-    datasets:(['down','up'] as const).map(key=>({
-      label:t(key==='down'?'monitor.downSpeed':'monitor.upSpeed'),
-      data:timeline.totals.map(row=>row.count ? row[key] : null),
-      borderColor:key==='down'?'#61baff':'#4ce3be', fill:true, fade:true, tension:.28,
+    datasets:keys.value.map((key,i)=>({
+      label:t(labels[key]), data:timelineValues(timeline,key),
+      borderColor:i?(key==='up'?'#45ebc2':'#b69bff'):'#61d5ff',
+      yAxisID:key==='loss'?'y1':'y',fill:true,fade:true,tension:.25,
     })),
   }
 })
-const chartOptions = {
+const chartOptions=computed(()=>({
   plugins:{legend:{display:false},tooltip:{callbacks:{
+    empty:()=>t('fleet.signals.gap'),
     footer:(items:{dataIndex:number}[])=>t('atlas.reports',{count:props.timeline?.totals[items[0].dataIndex].count,total:props.nodes.length}),
   }}},
-  scales:{y:{ticks:{callback:(n:number)=>rate(n).replace(' ','')}}, x:{ticks:{maxTicksLimit:6}}},
-}
+  scales:{
+    y:{ticks:{callback:(n:number)=>format(n)},suggestedMax:mode.value==='load'?100:undefined},
+    y1:mode.value==='network'?{max:100,ticks:{callback:(n:number)=>format(n,true)}}:undefined,
+    x:{ticks:{maxTicksLimit:6}},
+  },
+}))
 </script>
 
 <style scoped>
@@ -188,12 +216,18 @@ const chartOptions = {
   position:relative; display:grid; grid-template-columns:minmax(0,56fr) minmax(0,44fr);
   grid-template-rows:auto auto auto; align-items:center; overflow:hidden;
   border-radius:calc(var(--ops-radius) + 3px); color:#f7fbff;
-  background:radial-gradient(ellipse 35% 100% at 90% 110%,#342560,transparent),
-    radial-gradient(ellipse 44% 115% at 75% 57%,#124675,transparent),linear-gradient(115deg,#102337,#0b1628 56%,#11132c);
-  border:1px solid #8cbcff32;
+  background:radial-gradient(ellipse 36% 94% at 92% 114%,#372864,transparent),
+    radial-gradient(ellipse 39% 108% at 78% 52%,#0e4269,transparent),
+    radial-gradient(ellipse 56% 145% at 2% -60%,#153d53,transparent),linear-gradient(115deg,#0c1c31,#0a1324 52%,#0c1228);
+  border:1px solid #81cdff42;
   box-shadow:inset 0 1px 0 #ffffff13,0 5px 18px #09246010;
   font-variant-numeric:tabular-nums;
   --inset:clamp(18px,2.25cqi,34px);
+}
+.atlas::before {
+  content:''; pointer-events:none; position:absolute; inset:0; opacity:.33;
+  background:linear-gradient(#62cbff1c 1px,transparent 1px) 0 0/38px 38px,linear-gradient(90deg,#62cbff1c 1px,transparent 1px) 0 0/38px 38px;
+  mask-image:linear-gradient(115deg,transparent 24%,black 55%,transparent 81%);
 }
 .atlas.no-map { grid-template-columns:100%; padding-inline-end:var(--inset); }
 .counts,.bandwidth,.totals { grid-column:1; margin-inline-start:var(--inset); min-width:0; }
@@ -232,7 +266,17 @@ const chartOptions = {
 .flow span + span .v-icon { color:#4ce3be; }
 .inspect { font-size:.755rem; gap:4px; color:#d2e3ff; margin-inline-start:auto; min-height:28px; }
 button.inspect:hover { color:white; text-decoration:underline; }
-.graph { margin-top:4px; height:clamp(86px,8.4cqi,118px); direction:ltr; }
+.trend-options,.trend-options div {display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.trend-options {justify-content:space-between;margin:6px 0 5px}
+.trend-options small {font-size:.71rem;color:#acc6e4}
+.trend-options button {padding:4px 10px;font-size:.77rem;font-weight:500;min-height:29px;line-height:1.4;color:#bed2e9;border:1px solid transparent;border-radius:8px}
+.trend-options button:hover {background:#8dbeff14}
+.trend-options button[aria-pressed=true] {color:#8ceaff;background:#64ceff14;border-color:#68dfff3b}
+.trend-options button:focus-visible {outline:2px solid #8ceaff}
+.metric-readout {font-size:.81rem;color:#c6d8f0}
+.metric-readout i {width:7px;height:7px;border-radius:50%}
+.metric-readout bdi {font-size:1rem;margin-inline-start:4px;color:#f3f8ff}
+.graph { margin-top:4px; height:clamp(99px,9cqi,135px); direction:ltr; }
 .graph :deep(.svg-chart) { color:#bcd2f6; }
 .graph :deep(.svg-chart__tip) { top:0; color:var(--ui-label); z-index:2; }
 .graph :deep(.svg-chart__grid) { opacity:.18; stroke-dasharray:3 4; }
@@ -270,6 +314,10 @@ button.inspect:hover { color:white; text-decoration:underline; }
   .alert-filter,.region-filter { inset:-4px 0; }
 }
 @container(max-width:510px) {
+  .trend-options small {display:none}
+  .trend-options div {width:100%;gap:2px}
+  .trend-options button {flex:auto;padding:4px 5px;min-height:35px;font-size:.74rem}
+  .metric-readout,.metric-readout bdi {font-size:.76rem}
   .counts { padding-block:16px; }
   .counts .label { gap:3px; font-size:.72rem; }
   .label .v-icon:first-child { display:none; }

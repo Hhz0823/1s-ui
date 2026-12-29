@@ -42,11 +42,14 @@
             <ServerLocation v-if="node" :node="node" />
             <span v-if="node?.report.hostname && !maskedAddress(node.report.hostname)" dir="ltr">{{ node.report.hostname }}</span>
             <span v-if="node">{{ $t('review.heartbeat') }} · {{ node.last_seen ? new Date(node.last_seen * 1000).toLocaleString() : '—' }}</span>
-            <router-link v-if="node" :to="{ path: '/proxy-monitors', query: { server: node.id } }">{{ $t('review.checks') }}</router-link>
-            <router-link v-if="node" :to="{path:'/topology',query:{server:node.id}}">{{ $t('topo.link') }}</router-link>
-            <router-link v-if="node" :to="{path:'/agents',query:{billing:node.id}}">{{ $t('fleet.modify') }}</router-link>
-            <PriceTags v-if="node" :node="node" />
           </div>
+          <nav v-if="node" class="detail-links">
+            <router-link :to="{ path: '/proxy-monitors', query: { server: node.id } }">{{ $t('review.checks') }}</router-link>
+            <router-link v-if="canControl && supportsClient(node)" :to="{path:'/proxy-client',query:{server:node.id}}">{{ $t('proxyClient.title') }}</router-link>
+            <router-link :to="{path:'/topology',query:{server:node.id}}">{{ $t('topo.link') }}</router-link>
+            <router-link :to="{path:'/agents',query:{billing:node.id}}">{{ $t('fleet.modify') }}</router-link>
+            <PriceTags :node="node" />
+          </nav>
         </div>
         <div class="detail-actions">
           <v-btn v-if="canControl&&node&&remoteTuner(node).available" variant="outlined" prepend-icon="mdi-tune-variant" :to="{path:'/settings',query:{tab:'t5',target:node.id}}">{{ $t('networkCenter.tune.quick') }}</v-btn>
@@ -72,7 +75,8 @@
       <v-alert v-else-if="errorMessage" type="error" variant="tonal">{{ errorMessage }}</v-alert>
 
       <template v-if="node">
-        <SocksChecks class="detail-socks" :checks="socks.get(node.id)" :online="node.online" />
+        <v-alert v-if="checksUnavailable" type="warning" variant="tonal" density="compact">{{ t('fleet.signals.unavailable') }}</v-alert>
+        <ProxyChecks class="detail-checks" :checks="byServer.get(node.id)" :online="node.online" />
         <div class="live-strip">
           <UsageBar label="CPU" :value="node.online ? node.report.cpu_percent : undefined" />
           <UsageBar metric="memory" :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
@@ -114,6 +118,7 @@
           </v-btn-toggle>
           <v-switch v-model="smooth" :label="$t('monitor.smooth')" color="primary" density="compact" hide-details inset class="smooth-switch" @update:model-value="saveSmooth" />
           <v-progress-circular v-if="metricsLoading" indeterminate size="18" width="2" />
+          <v-btn v-else variant="tonal" prepend-icon="mdi-download-outline" size="small" :disabled="!(tab==='ping'?pingRows.length:rows.length)" @click="downloadMetrics">{{ t('fleet.signals.export') }}</v-btn>
         </div>
 
         <v-window v-model="tab">
@@ -217,21 +222,21 @@ import { useTheme } from 'vuetify'
 import { i18n } from '@/locales'
 import {remoteTuner} from '@/utils/tuning'
 import type { AgentMetricPoint, AgentNode } from '@/types/agents'
-import { fetchBackendObject as api, resolveBackendWebSocketUrl } from '@/utils/backend'
+import { downloadBlob, fetchBackendObject as api, resolveBackendWebSocketUrl } from '@/utils/backend'
 import Data from '@/store/modules/data'
 import RelaySpeedtest from '@/components/RelaySpeedtest.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
-import SocksChecks from '@/components/monitor/SocksChecks.vue'
-import { useSocksChecks } from '@/utils/inboundChecks'
+import ProxyChecks from '@/components/monitor/ProxyChecks.vue'
+import { useProxyChecks } from '@/utils/inboundChecks'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import {
-  bytes, currentLatency, ewma, latencyClass as sampleColor, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
+  bytes, supportsClient, currentLatency, ewma, latencyClass as sampleColor, maskedAddress, monitorAddresses, osName, percent, rate, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 
 const { t } = useI18n()
-const { socks, refreshSocks } = useSocksChecks()
+const { byServer, refreshChecks, unavailable:checksUnavailable } = useProxyChecks()
 const route = useRoute()
 const router = useRouter()
 const theme = useTheme()
@@ -277,7 +282,7 @@ const loadNode = async (silent = true) => {
   const request = nodeRead = new AbortController()
   loading.value = true
   try {
-    void refreshSocks()
+    void refreshChecks(!silent)
     const result = await api<AgentNode>(`api/agents/${nodeId.value}`,{signal:request.signal})
     if (request.signal.aborted) return
     node.value = result
@@ -296,8 +301,10 @@ const loadList = async () => {
   catch { push.error({ message: t('agent.loadFailed') }) }
   finally { loadingList.value = false }
 }
+let nextMetricRead=0
 const loadMetrics = async () => {
   metricsRead?.abort()
+  nextMetricRead=Date.now()+60000
   const selected = ranges.find(item => item.key === range.value)
   if (!selected?.seconds) { metrics.value = []; metricsLoading.value = false; return }
   const request = metricsRead = new AbortController()
@@ -380,21 +387,20 @@ const rows = computed(() => {
 })
 type Row = typeof rows.value[number]
 const longRange = computed(() => ['7d', '30d'].includes(range.value))
-const timeLabel = (time: number) => {
-  const date = new Date(time * 1000)
-  if (longRange.value) return date.toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-  if (range.value === 'live') return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
+const labelFormat=computed(()=>new Intl.DateTimeFormat([],{
+  ...(longRange.value?{month:'2-digit',day:'2-digit'} as const:{}),
+  hour:'2-digit',minute:'2-digit',second:range.value==='live'?'2-digit':undefined,hourCycle:'h23',
+}))
+const timeLabel=(time:number)=>labelFormat.value.format(time*1000)
 const labels = computed(() => rows.value.map(row => timeLabel(row.time)))
 const series = (pick: (row: Row) => number | null | undefined, list: Row[] = rows.value) => {
   const values = list.map(row => { const value = pick(row); return value == null ? null : Number(value) })
   return smooth.value ? ewma(values) : values
 }
-const palette = { blue: '#0090ff', green: '#30a46c', amber: '#f76b15', violet: '#8e4ec6', cyan: '#00a2c7', ruby: '#e54666', gray: '#8d8d8d' }
+const palette = { blue:'var(--ui-link)',green:'var(--mint)',amber:'rgb(var(--v-theme-warning))',violet:'var(--violet)',cyan:'var(--ui-link)',ruby:'rgb(var(--v-theme-error))' }
 const line = (label: string, data: (number | null)[], color: string, extra: Record<string, unknown> = {}) => ({
   label, data, borderColor: color, backgroundColor: color, borderWidth: 2, pointRadius: data.length <= 30 ? 2 : 0, pointHitRadius: 8,
-  tension: 0.3, fill: false, spanGaps: false, ...extra,
+  tension:.24, fill:!extra.yAxisID, fade:true, ...extra,
 })
 const cpuChart = computed(() => ({ labels: labels.value, datasets: [
   line('CPU', series(row => row.cpu), palette.blue),
@@ -422,9 +428,22 @@ const rangeTraffic = computed(() => rows.value.reduce((total, row) => ({ sent: t
 
 // Ping comes from the controller's probes over the agent connection.
 const pingRows = computed(() => {
-  if (range.value !== 'live') return metrics.value.map(point => ({ time: point.time, ms: point.ping_ms > 0 ? point.ping_ms : null, loss: point.ping_loss }))
+  if (range.value !== 'live') return metrics.value.map(point => ({
+    time:point.time,ms:point.ping_ms>0?point.ping_ms:null,
+    loss:point.ping_ms>0 || point.ping_loss>0 ? point.ping_loss:null,
+  }))
   return (node.value?.latency_history || []).map(point => ({ time: point.time, ms: point.ok ? point.ms : null, loss: point.ok ? 0 : 100 }))
 })
+// Export the actual readings, not smoothed plot values, names or addresses.
+function downloadMetrics(){
+  const ping=tab.value==='ping'
+  const header=ping?'time_utc,ping_ms,loss_pct':'time_utc,cpu_pct,memory_pct,swap_pct,disk_pct,load1,processes,tcp,udp,upload_Bps,download_Bps,sent_B,received_B'
+  const iso=(time:number)=>new Date(time*1000).toISOString()
+  const data=ping?pingRows.value.map(r=>[iso(r.time),r.ms,r.loss]):rows.value.map(r=>[
+    iso(r.time),r.cpu,r.mem,r.swap,r.disk,r.load1,r.processes,r.tcp,r.udp,r.up,r.down,r.sent,r.recv,
+  ])
+  downloadBlob(new Blob([[header,...data.map(row=>row.join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),`metrics-${tab.value}-${range.value}.csv`)
+}
 const pingChart = computed(() => {
   const ms = pingRows.value.map(row => row.ms)
   return {
@@ -437,9 +456,9 @@ const pingChart = computed(() => {
 })
 const pingStats = computed(() => {
   const values = pingRows.value.map(row => row.ms).filter((value): value is number => value != null).sort((a, b) => a - b)
-  const losses = pingRows.value.map(row => Number(row.loss || 0))
+  const losses=pingRows.value.map(row=>row.loss).filter((value):value is number=>value!=null)
   const avg = values.length ? values.reduce((a, b) => a + b, 0) / values.length : undefined
-  const p95 = values.length ? values[Math.min(values.length - 1, Math.floor(values.length * 0.95))] : undefined
+  const p95 = values.length ? values[Math.ceil(values.length*.95)-1] : undefined
   const loss = losses.length ? losses.reduce((a, b) => a + b, 0) / losses.length : undefined
   return {
     avg: avg == null ? '-' : `${avg.toFixed(1)} ms`,
@@ -590,16 +609,20 @@ const latencyValue = computed(() => {
 })
 const latencyClass = computed(() => node.value ? sampleColor(node.value) : 'text-medium-emphasis')
 
-onMounted(() => {
+function refreshVisible(){
+  if(document.hidden)return
+  void loadNode(true)
+  // Stored history changes by the minute. Keep the live heartbeat independent.
+  if((tab.value==='load'||tab.value==='ping') && !metricsLoading.value && Date.now()>=nextMetricRead &&
+    (range.value==='1h'||range.value==='6h'))void loadMetrics()
+}
+onMounted(()=>{
   void loadNode(false)
-  refreshTimer = window.setInterval(() => {
-    if (document.hidden) return
-    void loadNode(true)
-    // Stored history gains one point a minute; refresh short ranges only.
-    if (!metricsLoading.value && (range.value === '1h' || range.value === '6h')) void loadMetrics()
-  }, 5000)
+  refreshTimer=window.setInterval(refreshVisible,5000)
+  document.addEventListener('visibilitychange',refreshVisible)
 })
-onBeforeUnmount(() => {
+onBeforeUnmount(()=>{
+  document.removeEventListener('visibilitychange',refreshVisible)
   nodeRead?.abort()
   metricsRead?.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
@@ -628,7 +651,7 @@ onBeforeUnmount(() => {
 .details-item > strong { font-size: 0.86rem; font-weight: 400; color: rgba(var(--v-theme-on-surface), 0.78); word-break: break-word; }
 .details-item > small { font-size: 0.72rem; color: rgba(var(--v-theme-on-surface), 0.55); }
 
-.detail-socks { padding: 10px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
+.detail-checks { padding: 10px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .live-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .live-strip > * {
   display:grid; align-content:center; min-width:0; padding:14px 17px; border:1px solid var(--ops-border);
@@ -648,11 +671,15 @@ onBeforeUnmount(() => {
 .detail-tabs { border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .range-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; overflow-x: auto; }
 .smooth-switch { flex: 0 0 auto; }
+.detail-links {display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-top:6px}
+.detail-links a {display:inline-flex;align-items:center;gap:3px;min-height:27px;color:var(--ui-link);font-size:.8rem;text-decoration:none}
+.detail-links a:hover {text-decoration:underline}
 .chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .chart-panel, .control-panel { min-width: 0; padding: 14px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
 .chart-panel--large { grid-column: 1 / -1; }
-.chart-panel header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; }
+.chart-panel header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:2px 12px; margin-bottom: 8px; }
 .chart-panel header span { color: rgba(var(--v-theme-on-surface), 0.65); font-size: 0.82rem; }
+
 .chart-panel header strong { font-size: 0.86rem; font-weight: 500; white-space: nowrap; }
 .chart-body { height: 200px; }
 .chart-body--tall { height: 300px; }
@@ -682,7 +709,12 @@ onBeforeUnmount(() => {
 @media (max-width: 600px) {
   .ping-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chart-grid { grid-template-columns: minmax(0, 1fr); }
-  .detail-actions .v-btn:not(.v-btn--icon) { flex: 1; padding-inline:8px; }
+  .detail-actions .v-btn:not(.v-btn--icon) {flex:1 1 auto;min-height:38px;height:auto;padding:7px 10px;font-size:.83rem;white-space:normal;overflow-wrap:anywhere}
+  .range-bar {gap:8px 12px;overflow:visible}
+  .range-bar :deep(.v-btn-toggle) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;flex:1 0 100%;height:auto;}
+  .range-bar :deep(.v-btn-toggle .v-btn) {min-width:0;min-height:36px;font-size:.82rem;padding-inline:4px;}
+  .range-bar .smooth-switch {flex:1 1 128px}
+  .chart-panel header strong {white-space:normal;overflow-wrap:anywhere}
   .detail-actions .v-btn :deep(.v-btn__prepend) { display:none; }
   .detail-tabs :deep(.v-btn) { min-width: 0; padding-inline: 10px; }
 }

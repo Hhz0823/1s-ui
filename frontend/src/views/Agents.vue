@@ -182,7 +182,7 @@
     @close="mapFilter=undefined" @saved="saveAnnotation" @edit="node=>{mapFilter=undefined;openEdit(node)}"/>
   <FleetReplay v-if="replay && controllerMode.enabled" v-bind="replay" @close="replay = undefined" />
   <FleetWall v-if="wall && controllerMode.enabled" :paths="paths" :nodes="nodes" :issues="issues" :regions="regions" :timeline="timeline"
-    :updated="updated" :sparks="sparks" :stale="!!loadError" :history-error="historyError" @retry="loadTimeline(true)" @close="wall=false"/>
+    :updated="updated" :sparks="sparks" :stale="!!loadError" :manual="!prefs.limits.refresh" :history-error="historyError" @retry="loadTimeline(true)" @close="wall=false"/>
   <section class="monitor-page">
     <header class="page-heading monitor-heading">
       <div class="monitor-title">
@@ -261,6 +261,9 @@
     <v-alert v-if="loadError" type="warning" variant="tonal" density="compact" role="status">
       {{ loaded ? t('topo.failedLoad') + ' · ' : '' }}{{ loadError }}
       <template #append><v-btn variant="text" :loading="loading" @click="loadNodes">{{ $t('actions.update') }}</v-btn></template>
+    </v-alert>
+    <v-alert v-if="checksUnavailable" type="warning" variant="tonal" density="compact" role="status">
+      {{t('fleet.signals.unavailable')}} <v-btn variant="text" @click="refreshChecks(true)">{{ t('actions.update') }}</v-btn>
     </v-alert>
     <FleetSummary v-if="nodes.length" :paths="paths" @routes="mapFilter=$event" v-model:region="region" :attention="statusFilter === 'attention'" @attention="toggleAttention"
       :alerts="issues.size" :nodes="nodes" :regions="regions" :visible="statVisible" :timeline="timeline" :failed="historyError"
@@ -399,6 +402,7 @@
                 <v-list-item prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.modify')" @click="renewals?.open(node)"/>
                   <v-list-item v-if="canControl&&remoteTuner(node).available" prepend-icon="mdi-tune-variant" :title="t('networkCenter.tuning')" :to="{path:'/settings',query:{tab:'t5',target:node.id}}"/>
                 <template v-if="canControl">
+                  <v-list-item v-if="supportsClient(node)" prepend-icon="mdi-router-network" :title="$t('proxyClient.title')" :to="{path:'/proxy-client',query:{server:node.id}}" />
                   <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                   <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
                   <v-list-item prepend-icon="mdi-key-change" :title="$t('agent.rotate')" @click="rotateNode(node)" />
@@ -416,7 +420,7 @@
           </button>
         </div>
         <div class="node-card__body">
-          <SocksChecks :checks="socks.get(node.id)" :online="node.online" />
+          <ProxyChecks compact :hide-address="statVisible.address===false" :checks="byServer.get(node.id)" :online="node.online" />
           <div class="usage-stack">
             <UsageBar label="CPU" :value="node.online ? node.report.cpu_percent : undefined" :detail="node.report.cpu_cores ? $t('monitor.coresN', { n: node.report.cpu_cores }) : ''" />
             <UsageBar metric="memory" :label="$t('monitor.ram')" :value="node.online ? usagePercent(node.report.memory) : undefined" :detail="usageText(node.report.memory)" />
@@ -424,13 +428,13 @@
           </div>
           <div class="node-runtime">
             <button v-if="statVisible.speed !== false && timeline?.series.has(node.id)" class="spark" type="button"
-              :aria-label="t('atlas.replay') + ' · ' + node.name" :title="t('atlas.trend') + ' · ' + t('atlas.history')" @click.stop="openReplay(undefined, node.id)">
+              :aria-label="t('atlas.replay') + ' · ' + node.name" :title="t('atlas.trend') + ' · ' + t('atlas.history')" @click.stop="openReplay(undefined,'down',node.id)">
               <Line spark :data="sparks.get(node.id)!" />
             </button>
             <div class="network-rates">
               <bdi :title="$t('monitor.downSpeed')"><v-icon icon="mdi-arrow-down" size="15" />{{ node.online ? rate(node.report.net_rate?.recv) : '—' }}</bdi>
               <bdi :title="$t('monitor.upSpeed')"><v-icon icon="mdi-arrow-up" size="15" />{{ node.online ? rate(node.report.net_rate?.sent) : '—' }}</bdi>
-              <bdi :class="latencyClass(node,updated)" :title="$t('monitor.pingHint')">Ping {{ latencyLabel(node) }}</bdi>
+              <bdi :class="latencyClass(node,sampledAt)" :title="$t('monitor.pingHint')">Ping {{ latencyLabel(node) }}</bdi>
             </div>
             <template v-if="node.traffic_limit">
               <UsageBar :label="$t('topo.monthUse')" :value="trafficPercent(node)" :text="bytes(trafficUsed(node))+' / '+bytes(node.traffic_limit)" />
@@ -461,7 +465,7 @@
               <div class="info-row">
                 <span>{{ $t('monitor.pingProxy') }}</span>
                 <strong class="core-badges">
-                  <span dir="ltr" :class="latencyClass(node,updated)">{{ latencyLabel(node) }}</span>
+                  <span dir="ltr" :class="latencyClass(node,sampledAt)">{{ latencyLabel(node) }}</span>
                   <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.singbox_running }">sing-box</span>
                   <span class="core-badge" :class="{ 'core-badge--on': node.online && node.report.cores?.xray_running }">Xray</span>
                 </strong>
@@ -508,7 +512,7 @@
                       {{ t(reason.label) }} {{ reason.value }} <v-icon icon="mdi-chevron-right" size="13"/>
                     </button>
                   </div>
-                  <SocksChecks :checks="socks.get(node.id)" :online="node.online" />
+                  <ProxyChecks compact :hide-address="statVisible.address===false" :checks="byServer.get(node.id)" :online="node.online" />
                   <small>{{ node.online ? uptimeText(node.report.uptime, t) : '-' }}</small>
                 </div>
               </td>
@@ -527,7 +531,7 @@
                 <span><v-icon icon="mdi-arrow-up" size="14" />{{ bytes(node.report.network?.sent) }}</span>
               </td>
               <td dir="ltr">{{ bytes(trafficUsed(node)) }}<template v-if="node.traffic_limit"> / {{ bytes(node.traffic_limit) }}</template></td>
-              <td dir="ltr" :class="latencyClass(node,updated)">{{ latencyLabel(node) }}</td>
+              <td dir="ltr" :class="latencyClass(node,sampledAt)">{{ latencyLabel(node) }}</td>
               <td class="col-menu" @click.stop>
                 <v-menu location="bottom end">
                   <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :aria-label="$t('actions.action')" /></template>
@@ -535,7 +539,8 @@
                     <v-list-item prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.modify')" @click="renewals?.open(node)"/>
                   <v-list-item v-if="canControl&&remoteTuner(node).available" prepend-icon="mdi-tune-variant" :title="t('networkCenter.tuning')" :to="{path:'/settings',query:{tab:'t5',target:node.id}}"/>
                     <template v-if="canControl">
-                    <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
+                    <v-list-item v-if="supportsClient(node)" prepend-icon="mdi-router-network" :title="$t('proxyClient.title')" :to="{path:'/proxy-client',query:{server:node.id}}" />
+                  <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                     <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
                     <v-list-item prepend-icon="mdi-key-change" :title="$t('agent.rotate')" @click="rotateNode(node)" />
                     <v-list-item prepend-icon="mdi-delete-outline" :title="$t('actions.del')" base-color="error" @click="askDelete(node)" />
@@ -581,13 +586,14 @@ import {useFleetPreferences} from '@/utils/fleetPreferences'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
 import FleetGlobe from '@/components/monitor/FleetGlobe.vue'
 import Line from '@/components/dashboard/SvgLineChart.vue'
-import { buildTimeline, sparkSeries, type FleetTimeline, type Timeline } from '@/utils/fleetTimeline'
+import { compareMetric } from '@/utils/proxyPanel'
+import { buildTimeline, sparkSeries, type Metric, type FleetTimeline, type Timeline } from '@/utils/fleetTimeline'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
-import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import ProxyChecks from '@/components/monitor/ProxyChecks.vue'
 import PathPreview from '@/components/monitor/PathPreview.vue'
 import { fleetPaths, pathsByServer, type MapFilter } from '@/utils/fleetRoutes'
-import { useSocksChecks } from '@/utils/inboundChecks'
+import { useProxyChecks } from '@/utils/inboundChecks'
 import MonthlyFields from '@/components/monitor/MonthlyFields.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 
@@ -595,12 +601,12 @@ const FleetPreferences = defineAsyncComponent(() => import('@/components/monitor
 
 import {
   billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, monitorAddresses, type Billing, dateInput,
-  currentLatency, issueKinds, type IssueKind, type ServerIssue, serverIssues,
+  supportsClient, currentLatency, issueKinds, type IssueKind, type ServerIssue, serverIssues,
   monitorRegions, nextBillingDate, osIcon, osName, publicHostForSave, renewalLink, rate, regionCode, regionName, trafficPercent, trafficUsed, uptimeText, usagePercent, usageText,
 } from '@/utils/monitor'
 
 const { t, locale } = useI18n()
-const { socks, checks, refreshSocks } = useSocksChecks()
+const { byServer, checks, refreshChecks, unavailable:checksUnavailable } = useProxyChecks()
 const router = useRouter(), route=useRoute()
 const pairName=ref(''), pairBase=ref(''), pairID=ref(0)
 const reachableBase=computed(()=>{try{const u=new URL(pairBase.value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}})
@@ -736,7 +742,7 @@ const issueFilter = ref<IssueKind | ''>('')
 const issues = computed(() => {
   const result = new Map<number,ServerIssue[]>()
   for (const node of nodes.value) {
-    const reasons = serverIssues(node, socks.value.get(node.id), updated.value, prefs.value.limits)
+    const reasons = serverIssues(node, byServer.value.get(node.id), sampledAt.value, prefs.value.limits)
     if (reasons.length) result.set(node.id, reasons)
   }
   return result
@@ -744,7 +750,7 @@ const issues = computed(() => {
 const issueCounts = computed(() => Object.fromEntries(issueKinds.map(kind =>
   [kind, [...issues.value.values()].filter(list => list.some(issue => issue.kind === kind)).length])))
 function inspectReason(node:AgentNode, issue:ServerIssue) {
-  if (issue.label === 'atlas.failedChecks') return router.push({path:'/proxy-monitors', query:{server:node.id}})
+  if (issue.label === 'atlas.failedChecks') return router.push({path:'/proxy-monitors', query:{server:node.id,scope:'probe',status:'down'}})
   if (issue.kind === 'network') return router.push({path:'/agents/'+node.id,query:{tab:'ping'}})
   if (issue.kind === 'billing') return renewals.value?.open(node)
   if (canControl.value && issue.kind === 'quota') return openEdit(node)
@@ -839,32 +845,32 @@ const filteredNodes = computed(() => {
       regionCode(node), regionName(regionCode(node), locale.value), monitorAddresses(node).join(' '), flagEmoji(regionCode(node)), node.group, node.tags, node.remark, node.price ? String(node.price) : '']
       .some(value => String(value || '').toLowerCase().includes(needle))
   })
-  const value = (node: AgentNode): number | string => {
+  const value = (node: AgentNode): number | string | undefined => {
     switch (sortKey.value) {
       case 'name': return node.name.toLowerCase()
       case 'os': return osName(node).toLowerCase()
       case 'status': return node.online ? 1 : 0
-      case 'cpu': return Number(node.report.cpu_percent || 0)
-      case 'memory': return Number(usagePercent(node.report.memory) || 0)
-      case 'disk': return Number(usagePercent(node.report.disk) || 0)
-      case 'latency': return Number(currentLatency(node,updated.value)?.last_ms ?? Number.MAX_SAFE_INTEGER)
-      case 'upload': return Number(node.report.net_rate?.sent || 0)
-      case 'download': return Number(node.report.net_rate?.recv || 0)
+      case 'cpu': return node.online ? node.report.cpu_percent : undefined
+      case 'memory': return node.online ? usagePercent(node.report.memory) : undefined
+      case 'disk': return node.online ? usagePercent(node.report.disk) : undefined
+      case 'latency': return currentLatency(node,sampledAt.value)?.last_ms ?? undefined
+      case 'upload': return node.online ? node.report.net_rate?.sent : undefined
+      case 'download': return node.online ? node.report.net_rate?.recv : undefined
       case 'totalUp': return Number(node.report.network?.sent || 0)
       case 'totalDown': return Number(node.report.network?.recv || 0)
       case 'period': return trafficUsed(node)
       case 'price': return Number(node.price || 0)
-      case 'expire': return nextBillingDate(node)
+      case 'expire': return node.expire_at || node.next_due_at ? nextBillingDate(node) : undefined
       default: return Number(node.sort_weight || 0) * 1e9 + node.id
     }
   }
-  return result.slice().sort((a, b) => {
+  return result.sort((a, b) => {
     // Offline servers go last in the default order.
     if (sortKey.value === 'default' && a.online !== b.online) return a.online ? -1 : 1
     const av = value(a)
     const bv = value(b)
-    const order = typeof av === 'string' && typeof bv === 'string' ? av.localeCompare(bv) : Number(av) - Number(bv)
-    return sortDesc.value ? -order : order
+    if (typeof av==='string' && typeof bv==='string')return sortDesc.value?bv.localeCompare(av):av.localeCompare(bv)
+    return compareMetric(typeof av==='number'?av:undefined,typeof bv==='number'?bv:undefined,sortDesc.value)
   })
 })
 const summaryText = computed(() => {
@@ -882,33 +888,37 @@ const FleetWall = defineAsyncComponent(() => import('@/components/monitor/FleetW
 const wall = ref(false)
 const timeline = shallowRef<FleetTimeline>()
 const historyError = ref(false)
-const replay = shallowRef<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number}>()
+const replay = shallowRef<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number,metric?:Metric}>()
 let pendingTimeline:Promise<void> | undefined
+let timelineRead:AbortController|undefined
 let nextMinute = 0
 const cancel = new AbortController()
 function loadTimeline(force=false) {
   if (pendingTimeline) return pendingTimeline
   if (!nodes.value.length || !controllerMode.value.enabled || (!force && Date.now() < nextMinute)) return
-  pendingTimeline = api<Timeline>('api/agents/timeline', {signal:cancel.signal})
+  const request=timelineRead=new AbortController()
+  pendingTimeline = api<Timeline>('api/agents/timeline', {signal:request.signal})
     .then(result => {
+      if(request.signal.aborted)return
       if (!result?.end || !Array.isArray(result.points)) throw new Error()
       timeline.value = buildTimeline(result)
       historyError.value = false
     })
-    .catch(() => { historyError.value = true; timeline.value = undefined })
-    .finally(() => { nextMinute = Date.now()+60000; pendingTimeline = undefined })
+    .catch(() => { if(!request.signal.aborted){historyError.value=true;timeline.value=undefined} })
+    .finally(() => { if(request===timelineRead){nextMinute=Date.now()+60000;pendingTimeline=undefined} })
   return pendingTimeline
 }
 const sparks = computed(() => new Map(Array.from(timeline.value?.series ?? [], ([id,row]) => [id,sparkSeries(row)])))
-async function openReplay(index?:number, server?:number) {
+async function openReplay(index?:number, metric:Metric='down', server?:number) {
   if (!timeline.value) await loadTimeline(true)
   if (cancel.signal.aborted) return
   if (!timeline.value?.series.size) return push.info({message:t(historyError.value ? 'atlas.historyError':'atlas.empty')})
   // Freeze both the names and the time axis while the live page keeps refreshing.
-  replay.value = {nodes:nodes.value, timeline:timeline.value, index, server}
+  replay.value = {nodes:nodes.value, timeline:timeline.value, index, server, metric}
 }
 function refreshAll() {
   nextMinute = 0
+  void refreshChecks(true)
   void loadNodes()
 }
 const loadNodes = async () => {
@@ -916,12 +926,15 @@ const loadNodes = async () => {
   if (!controllerMode.value.enabled || loading.value) return
   loading.value = true
   try {
-    void refreshSocks()
+    void refreshChecks()
     const list = await api<AgentNode[]>('api/agents', {signal:cancel.signal}) ?? []
     if (!Array.isArray(list)) throw new Error(t('agent.loadFailed'))
     const ids = new Set(list.map(n=>n.id))
     if (nodes.value.length !== list.length || nodes.value.some(n=>!ids.has(n.id))) {
-      timeline.value = undefined
+      timelineRead?.abort()
+      timelineRead=pendingTimeline=undefined
+      timeline.value=undefined
+      historyError.value=false
       nextMinute = 0
     }
     nodes.value = list
@@ -1154,7 +1167,7 @@ const batchCmd = async (type: string, args?: Record<string, any>) => {
 }
 
 const latencyLabel = (node: AgentNode) => {
-  const sample = currentLatency(node,updated.value)
+  const sample = currentLatency(node,sampledAt.value)
   return sample?.last_ms != null ? sample.last_ms + ' ms' : '—'
 }
 const loadText = (node: AgentNode) => {
@@ -1212,6 +1225,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   cancel.abort()
+  timelineRead?.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   document.removeEventListener('keydown', handleKey)

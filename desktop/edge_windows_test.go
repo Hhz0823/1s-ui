@@ -89,3 +89,21 @@ func TestEdgeWindowIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestEdgeCheckBindings(t *testing.T) {
+	w := edgeWindow{desk: &Desk{}}
+	_, missing := w.desk.panel("missing")
+	for name, raw := range map[string]string{"CheckDetail": `["missing",3,3600]`, "Recheck": `["missing",3]`} {
+		q := windowRequest{Name: name}
+		if !strings.Contains(string(edgeScript), "'"+name+"'") || json.Unmarshal([]byte(raw), &q.Args) != nil {
+			t.Fatalf("missing window binding %s", name)
+		}
+		if _, err := w.call(q); err == nil || err.Error() != missing.Error() {
+			t.Fatalf("%s did not reach the selected panel: %v", name, err)
+		}
+		q.Args[1] = json.RawMessage("-1")
+		if result, err := w.call(q); result != nil || err == nil {
+			t.Fatalf("%s accepted a negative monitor ID", name)
+		}
+	}
+}

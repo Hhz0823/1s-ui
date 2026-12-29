@@ -24,7 +24,7 @@
         <button v-if="!expanded && !wall && paths" type="button" :aria-label="t('routes.expand')" :title="t('routes.expand')" @click="emit('routes',{})">
           <v-icon icon="mdi-arrow-expand" size="17"/>
         </button>
-        <button v-if="!flat && yaw !== home" type="button" :aria-label="t('atlas.reset')" :title="t('atlas.reset')" @click="yaw=home">
+        <button v-if="!flat && yaw !== home" type="button" :aria-label="t('atlas.reset')" :title="t('atlas.reset')" @click="resetView">
           <v-icon icon="mdi-crosshairs-gps" size="17" />
         </button>
         <button type="button" :aria-label="t(flat ? 'atlas.globe' : 'atlas.world')" :title="t(flat ? 'atlas.globe' : 'atlas.world')" @click="flat = !flat">
@@ -66,7 +66,10 @@ const home = computed(() => {
   return lon - (lon > 90 ? 24 : 0)
 })
 const yaw = ref(home.value)
-watch(home, value => yaw.value = value)
+let manual=false
+function resetView(){manual=false;yaw.value=home.value}
+watch(home,value=>{if(!manual)yaw.value=value})
+watch([region,()=>props.focus?.from,()=>props.focus?.to],resetView)
 const drag = ref<{x:number, yaw:number}>()
 function start(e:PointerEvent) {
   if (!interactive.value || !e.isPrimary || e.button !== 0) return
@@ -74,13 +77,17 @@ function start(e:PointerEvent) {
   drag.value = {x:e.clientX, yaw:yaw.value}
 }
 function move(e:PointerEvent) {
-  if (drag.value && e.isPrimary) yaw.value = drag.value.yaw - (e.clientX - drag.value.x)*240/width.value
+  if (drag.value && e.isPrimary){
+    manual=true
+    yaw.value=drag.value.yaw-(e.clientX-drag.value.x)*240/width.value
+  }
 }
 function rotateKey(e:KeyboardEvent) {
   if (e.key === 'ArrowLeft') yaw.value -= 20
   else if (e.key === 'ArrowRight') yaw.value += 20
-  else if (e.key === 'Home') yaw.value = home.value
+  else if (e.key === 'Home') resetView()
   else return
+  manual=e.key!=='Home'
   e.preventDefault()
 }
 

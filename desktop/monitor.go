@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/proxyprobe"
 	"github.com/Hhz0823/1s-ui/service"
 )
 
@@ -104,6 +105,9 @@ func (p Panel) monitorRequest(ctx context.Context, route string, body any, grant
 		if route == "tuning" {
 			return errors.New("调优授权无效或已过期，请在主控的设置中重新授权这台服务器")
 		}
+		if strings.HasPrefix(route, "proxies/") {
+			return errors.New("主控未允许代理复测，请检查监控密钥权限")
+		}
 		return errors.New("主控未允许桌面测速，请检查监控密钥权限")
 	}
 	if body != nil && res.StatusCode == 404 {
@@ -129,6 +133,9 @@ func (p Panel) monitorRequest(ctx context.Context, route string, body any, grant
 	if !result.Success && body != nil {
 		if route == "tuning" {
 			return errors.New("调优未完成，请刷新核对参数、权限与受管连接")
+		}
+		if strings.HasPrefix(route, "proxies/") {
+			return errors.New("无法复测此代理，请刷新监测列表后重试")
 		}
 		return errors.New("测速会话创建失败，请检查目标版本和测速端口")
 	}
@@ -320,4 +327,29 @@ func (d *Desk) Checks(id string) ([]service.ProxyMonitorView, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// The desktop can read saved checks and explicitly recheck one by ID.
+// Management permissions are enforced by the controller for every POST.
+func (d *Desk) CheckDetail(id string, monitor uint32, seconds uint32) (service.ProxyMonitorDetail, error) {
+	var result service.ProxyMonitorDetail
+	if monitor == 0 || seconds == 0 || seconds > 3*86400 {
+		return result, errors.New("请选择有效的检测项和时间范围")
+	}
+	p, err := d.panel(id)
+	if err == nil {
+		err = p.request(d.ctx, fmt.Sprintf("proxies/%d?range=%d", monitor, seconds), &result)
+	}
+	return result, err
+}
+func (d *Desk) Recheck(id string, monitor uint32) (proxyprobe.Result, error) {
+	var result proxyprobe.Result
+	if monitor == 0 {
+		return result, errors.New("请选择有效的检测项")
+	}
+	p, err := d.panel(id)
+	if err == nil {
+		err = p.monitorRequest(d.ctx, fmt.Sprintf("proxies/%d/check", monitor), struct{}{}, "", &result)
+	}
+	return result, err
 }

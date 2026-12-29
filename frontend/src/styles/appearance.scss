@@ -264,9 +264,13 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
   box-shadow:inset 0 0 0 1.5px var(--ui-link);
 }
 :root:is([data-panel-theme=ops],[data-panel-theme=opsDark]) {
+  --ui-radius-card:14px;
   .app-root.ui-style--panel:not(:has(.app-bg-image)) .app-main {
-    background-image:radial-gradient(ellipse 72% 550px at 92% -170px,rgba(var(--v-theme-info),.12),transparent),
-      radial-gradient(ellipse 72% 530px at 5% -170px,rgba(var(--v-theme-primary),.10),transparent);
+    background-image:radial-gradient(ellipse 58% 360px at 92% -60px,rgba(var(--v-theme-info),.11),transparent),
+      radial-gradient(ellipse 74% 360px at 15% -70px,rgba(var(--v-theme-primary),.11),transparent);
+  }
+  &:not([data-custom-accent]) .app-root.ui-style--panel .v-btn.bg-primary:is(.v-btn--variant-flat,.v-btn--variant-elevated):not(:disabled) {
+    background-image:linear-gradient(110deg,transparent 10%,rgba(117,134,255,.26)) !important;
   }
   .app-root.ui-style--panel .workspace-bar,.app-root.ui-style--panel .workspace-rail {
     --ops-chrome-fill:var(--ui-surface);
@@ -317,10 +321,23 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
   .app-root.ui-style--panel {
     .workspace-rail {
       --ops-chrome-fill:color-mix(in srgb,var(--ui-surface) 72%,var(--ui-bg));
-      background-image:radial-gradient(ellipse 180% 270px at 6% -80px,rgba(var(--v-theme-primary),.075),transparent);
+      background-image:radial-gradient(ellipse 120% 210px at 0 0,rgba(var(--v-theme-primary),.095),transparent);
+      .rail-link.chosen {
+        background:linear-gradient(100deg,color-mix(in srgb,currentColor 15%,transparent),color-mix(in srgb,currentColor 3%,transparent));
+        box-shadow:none;
+      }
+      .rail-link.chosen .v-icon { filter:drop-shadow(0 0 6px color-mix(in srgb,currentColor 28%,transparent)); }
     }
     .workspace-bar,.workspace-dock {
       --ops-chrome-fill:color-mix(in srgb,var(--ui-bg) 60%,var(--ui-surface));
+    }
+    .workspace-bar {
+      background-image:linear-gradient(90deg,rgba(var(--v-theme-primary),.025),transparent 45%,rgba(var(--v-theme-info),.035));
+    }
+    .app-page .heading-icon {
+      background:linear-gradient(138deg,color-mix(in srgb,var(--area-color) 15%,transparent),transparent);
+      border-color:color-mix(in srgb,var(--area-color) 23%,transparent);
+      border-radius:12px 6px;
     }
     .bar-tools .find-page { border:1px solid var(--ui-separator); background:var(--ui-surface); gap:10px; }
     .bar-tools .find-page:hover { border-color:rgba(var(--v-theme-primary),.45); }
@@ -384,6 +401,42 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
   }
 }
 
+// A static instrument surface for live data. The grid fades behind the readings.
+.telemetry-panel {
+  --signal:var(--ui-link);
+  isolation:isolate; position:relative; min-width:0;
+  border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card);
+  background:radial-gradient(ellipse 48% 180% at 0 0,color-mix(in srgb,var(--signal) 10%,transparent),transparent),
+    radial-gradient(ellipse 32% 200% at 100% 110%,rgba(var(--v-theme-info),.065),transparent),var(--ui-surface);
+  box-shadow:inset 0 1px 0 rgba(var(--v-theme-on-surface),.025),var(--ui-shadow);
+  &::before {
+    content:""; pointer-events:none; z-index:-1; position:absolute; inset:0; border-radius:inherit;
+    background:radial-gradient(circle,color-mix(in srgb,var(--signal) 18%,transparent) 1px,transparent 1.2px) 0 0/14px 14px;
+    mask-image:linear-gradient(112deg,#000,transparent 34%);
+  }
+}
+.telemetry-filters {
+  display:flex; flex-wrap:wrap; gap:4px;
+  button {
+    --tone:var(--ui-link);
+    font-variant-numeric:tabular-nums; font-size:.83rem; font-weight:530; color:var(--ui-secondary);
+    display:flex; align-items:center; justify-content:center; gap:7px; padding:6px 10px;
+    border-radius:9px; min-height:36px; border:1px solid transparent;
+    transition:background-color var(--ui-duration),border-color var(--ui-duration);
+    &:hover { background:var(--ui-control); }
+    &:focus-visible { outline:2px solid var(--ui-link); outline-offset:1px; }
+    &[aria-pressed=true] {
+      background:color-mix(in srgb,var(--tone) 8%,transparent); color:var(--ui-label);
+      border-color:color-mix(in srgb,var(--tone) 28%,transparent);
+    }
+  }
+  :is([data-state=up],[data-state=passed]) { --tone:var(--mint); }
+  :is([data-state=down],[data-state=failed]) { --tone:rgb(var(--v-theme-error)); }
+  :is([data-state=unknown],[data-state=stale]) { --tone:rgb(var(--v-theme-warning)); }
+  :is([data-state=paused],[data-state=untested],[data-state=pending]) { --tone:var(--ui-secondary); }
+  b { color:var(--tone); font-size:.92rem; font-weight:630; }
+}
+@media (prefers-contrast:more) { .telemetry-panel::before { display:none; } }
 .status-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(143px,100%),1fr)); gap:12px;  }
 .status-filters button {
   --tone:var(--ui-link); position:relative; display:grid; grid-template-columns:auto minmax(0,1fr) auto;

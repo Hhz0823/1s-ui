@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTimeline, timelineCsv } from '../src/utils/fleetTimeline.ts'
+import { checkHistory, checkSummary, checkCsv, compareMetric } from '../src/utils/proxyPanel.ts'
+import { buildTimeline, timelineValues, timelineCsv } from '../src/utils/fleetTimeline.ts'
 import { encodeBindCode, decodeBindCode, currentLatency, ipCheckHost, ipCheckTargets, serverIssues, fleetOptions, renewalRows,renewalTotals } from '../src/utils/monitor.ts'
-import { inboundSocks, socksByServer, ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
+import { checksByServer, inboundSocks, ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
 
 test('monitor badges count distinct addresses before masking and omit empty families', () => {
   assert.equal(ipFamilyLabel('V4', ['192.0.2.1', '192.0.2.2', '192.0.2.3']), 'V4 ×3')
@@ -88,13 +89,13 @@ test('VLESS mappings show the newest active check for that server and inbound on
 
 test('downstream checks belong to the probing relay and expire without hiding paused checks', () => {
   const x = { type: 'socks5', id: 1, server_id: 3, status: 'up', interval: 60, last: { ok: true, time: 100, connect_ms: 0, latency_ms: 140 } }
-  const grouped = socksByServer([x, { ...x, server_id: 0 }, { ...x, type: 'node', node_server_id: 3 },
+  const grouped = checksByServer([x, { ...x, server_id: 0 }, { ...x, type: 'node', node_server_id: 3 },
     { ...x, id: 2, server_id: 4 }, { ...x, id: 3, status: 'down' }], 160)
   assert.deepEqual([...grouped.keys()], [3, 4])
-  assert.deepEqual(grouped.get(3).map(m => m.status), ['up', 'down'])
+  assert.deepEqual(grouped.get(3).map(m => m.status), ['up', 'up', 'down'])
   assert.equal(grouped.get(3)[0].last.connect_ms, 0)
   assert.equal(grouped.get(3)[0].last.latency_ms, 140)
-  assert.deepEqual(socksByServer([x, { ...x, status: 'paused' }], 250).get(3).map(m => m.status), ['stale', 'paused'])
+  assert.deepEqual(checksByServer([x, { ...x, status: 'paused' }], 250).get(3).map(m => m.status), ['stale', 'paused'])
 })
 
 test('inbound cards match the relay and SOCKS endpoint even with a shared egress', () => {
@@ -105,6 +106,9 @@ test('inbound cards match the relay and SOCKS endpoint even with a shared egress
   assert.deepEqual(inboundSocks(graph, 7, items).get(3), [x])
   assert.equal(inboundSocks(graph, 6, items).size, 0)
   assert.equal(inboundSocks(undefined, 7, items).size, 0)
+  graph.nodes.backup = {protocol:'SOCKS5', label:'192.0.2.18:1080'}
+  graph.paths.push(path, {...path, nodes:['in', 'server:7', 'backup']})
+  assert.deepEqual(inboundSocks(graph, 7, items).get(3), [x,items[2]])
 })
 
 test('renewal links require a web URL without embedded credentials', async () => {
@@ -258,4 +262,46 @@ test('desktop links keep the selected panel origin, API prefix and server number
   assert.equal(tuningPage(base,'/',0),base+'settings?tab=t5&target=0')
   for (const path of ['//outside.example/','/a/../','/a/?q=','/a/#key','/bad\\path/'])assert.equal(tuningPage(base,path,0),'')
   assert.equal(tuningPage('http://untrusted.example/','/app/',0),'')
+})
+
+test('probe ownership, paused checks, stale latency and weighted availability',()=>{
+  const m={server_id:4,node_server_id:2,type:'node',status:'up',checks:90,uptime:100,interval:30,last:{time:60,ok:true,latency_ms:14}}
+  const grouped=checksByServer([m,{...m,type:'http',checks:10,uptime:0,last:{time:54,ok:true,latency_ms:8}},
+    {...m,enabled:false,checks:0},{...m,server_id:0}],130)
+  assert.deepEqual([...grouped.keys()],[4])
+  assert.deepEqual(grouped.get(4).map(i=>i.status),['up','stale','paused'])
+  assert.deepEqual(checkSummary(grouped.get(4)),{checks:100,uptime:90,median:14})
+  assert.equal(checkSummary([]).uptime,undefined)
+  const skewed={...m,sampled_at:120,receivedAt:2120}
+  assert.equal(checksByServer([skewed],2120).get(4)[0].status,'up')
+  assert.equal(checksByServer([skewed],2140).get(4)[0].status,'stale')
+  assert.equal(compareMetric(undefined,0,true),1)
+})
+
+test('history keeps gaps, zeroes, true peaks and failure counts without exporting identifiers',()=>{
+  const data=checkHistory([
+    {time:60,checks:4,failures:1,latency_ms:40,max_ms:87},
+    {time:120,checks:2,failures:2,latency_ms:0,max_ms:0},
+    {time:240,checks:1,failures:0,latency_ms:0,max_ms:0,host:'example.org'},
+  ],240,60,255)
+  assert.deepEqual(data.rows.map(r=>r.latency),[null,40,null,null,0])
+  assert.deepEqual([data.checks,data.failures,data.peak,data.mean],[7,3,87,30])
+  assert.match(checkCsv(data),/Z,2,2,,\r\n/)
+  assert.doesNotMatch(checkCsv(data),/example/)
+  assert.equal(checkHistory([],3600,30,0).uptime,undefined)
+  // An older controller has no sampled_at. A slow response can cross a time bucket.
+  const points=[0,240].map(time=>({time,checks:4,failures:0,latency_ms:40,max_ms:87}))
+  const delayed=checkHistory(points,240,60,301)
+  assert.equal(delayed.checks,8)
+  assert.deepEqual(delayed.rows.map(r=>r.checks),[4,0,0,0,4])
+})
+
+test('replay and overview share totals and per-minute maxima, without turning missing data into zero',()=>{
+  const points=[{id:1,time:3540,up:3,down:12,cpu:15,loss:null,ping:null},{id:2,time:3540,up:4,down:0,cpu:0,loss:0,ping:null}]
+  const data=buildTimeline({end:3600,points})
+  assert.deepEqual(timelineValues(data,'up').slice(-2),[null,7])
+  assert.deepEqual(timelineValues(data,'loss').slice(-2),[null,0])
+  assert.equal(timelineValues(data,'ping').at(-1),null)
+  assert.equal(timelineValues(data,'cpu').at(-1),15)
+  assert.equal(timelineValues(data,'cpu',2).at(-1),0)
 })

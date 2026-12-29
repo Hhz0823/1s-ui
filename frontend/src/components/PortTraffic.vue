@@ -8,7 +8,7 @@
       </div>
       <div class="traffic-actions">
         <span v-if="sampledAt" class="text-caption text-medium-emphasis">{{ $t('portTraffic.sampledAt') }} {{ sampledAt }}</span>
-        <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
+        <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" :aria-label="$t('actions.update')" @click="load()" />
       </div>
     </header>
 
@@ -16,12 +16,23 @@
     <v-progress-linear v-if="loading" indeterminate class="mb-3" />
     <v-alert v-else-if="!items.length && !errorMessage" type="info" variant="tonal">{{ $t('portTraffic.empty') }}</v-alert>
 
-    <div v-if="!loading && items.length" class="status-filters" role="group" :aria-label="$t('topo.trafficFilter')">
+    <div v-if="!loading && items.length" class="port-live telemetry-panel" :class="{unavailable:!!errorMessage}">
+      <div class="traffic-total">
+        <span>{{ $t('fleet.signals.subset') }} · {{ $t('fleet.signals.reportCount',{n:snapshot.count,total:rows.length}) }}</span>
+        <div><bdi dir="ltr"><v-icon icon="mdi-arrow-down" size="18"/>{{snapshot.count?rate(snapshot.down):'—'}}</bdi>
+          <bdi dir="ltr"><v-icon icon="mdi-arrow-up" size="18"/>{{snapshot.count?rate(snapshot.up):'—'}}</bdi></div>
+      </div>
+      <div class="port-spark" dir="ltr">
+        <Line v-if="samples.length" :data="plot" :options="plotOptions" />
+        <small v-else>{{ $t('fleet.signals.noData') }}</small>
+      </div>
+    </div>
+    <div v-if="!loading && items.length" class="telemetry-filters" role="group" :aria-label="$t('topo.trafficFilter')">
       <button v-for="option in statusOptions" :key="option.key" type="button" :data-state="option.key"
         :aria-pressed="filter===option.key" @click="filter=filter===option.key ? 'allRows' : option.key">
         <v-icon :icon="option.icon" size="19"/>
         <span>{{ $t('topo.'+option.key) }}</span>
-        <strong>{{ option.count }}</strong>
+        <b>{{ option.count }}</b>
       </button>
     </div>
     <div class="traffic-tools" v-if="!loading && items.length">
@@ -29,7 +40,9 @@
       <v-select v-model="sortBy" density="compact" :items="sortOptions" :label="$t('topo.sortTraffic')" hide-details />
       <small>{{ $t('topo.portCount',{shown:rows.length,count:items.length}) }}</small>
     </div>
-    <div v-if="items.length && !rows.length" class="text-center text-medium-emphasis py-4">{{ $t('topo.noMatches') }}</div>
+    <div v-if="items.length && !rows.length" class="text-center text-medium-emphasis py-4">
+      {{ $t('topo.noMatches') }} <v-btn variant="text" @click="query='';filter='allRows'">{{ $t('panelUX.clear') }}</v-btn>
+    </div>
     <v-table v-if="!loading && rows.length && !smAndDown" class="traffic-table" density="compact">
       <thead>
         <tr>
@@ -45,7 +58,9 @@
       </thead>
       <tbody>
         <tr v-for="item in rows" :key="item.id">
-          <td><strong>{{ item.tag }}</strong><small>#{{ item.id }}</small></td>
+          <td><strong>{{ item.tag }}</strong><small>#{{ item.id }}
+            <router-link v-if="item.id>0" :to="inboundChecksLink(agentId||0,item.id)">{{ $t('fleet.signals.checks') }} ↗</router-link>
+          </small></td>
           <td dir="ltr">{{ address(item) }}<small>{{ wireInfo(item) }}</small></td>
           <td><strong>{{ item.type }}</strong><small>{{ item.core_type || 'sing-box' }}</small></td>
           <td><v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip></td>
@@ -56,7 +71,7 @@
             <div class="traffic-quota__line">
               <span dir="ltr">{{ quota(item) }}</span>
               <v-chip v-if="item.exhausted" size="x-small" color="error" variant="tonal">{{ $t('portTraffic.exhausted') }}</v-chip>
-              <v-btn v-if="canReset(item)" icon="mdi-restore" size="x-small" variant="text" :loading="resetting == item.id" :title="$t('portTraffic.resetUsage')" @click="resetUsage(item)" />
+              <v-btn v-if="canReset(item)" icon="mdi-restore" size="x-small" variant="text" :disabled="!!resetting || !!errorMessage" :aria-label="$t('portTraffic.resetUsage')+' '+item.tag" :loading="resetting == item.id" :title="$t('portTraffic.resetUsage')" @click="resetUsage(item)" />
             </div>
             <v-progress-linear v-if="item.traffic_limit > 0" :model-value="quotaPercent(item)" :color="quotaColor(item)" height="4" rounded />
             <small v-if="item.traffic_limit > 0 && item.next_reset > 0">{{ $t('portTraffic.nextReset') }} {{ resetDate(item) }}</small>
@@ -72,7 +87,9 @@
           <div><strong>{{ item.tag }}</strong><small dir="ltr">{{ [address(item), wireInfo(item)].filter(Boolean).join(" · ") }}</small></div>
           <v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip>
         </header>
-        <div class="traffic-card__meta"><span>{{ item.type }}</span><span>{{ item.core_type || 'sing-box' }}</span></div>
+        <div class="traffic-card__meta"><span>{{ item.type }}</span><span>{{ item.core_type || 'sing-box' }}</span>
+          <router-link v-if="item.id>0" :to="inboundChecksLink(agentId||0,item.id)">{{ $t('fleet.signals.checks') }} ↗</router-link>
+        </div>
         <dl>
           <div><dt>{{ $t('portTraffic.realtime') }}</dt><dd v-if="item.supported" dir="ltr">↑ {{ rate(item.upload_bps) }} · ↓ {{ rate(item.download_bps) }}</dd><dd v-else>{{ $t('topo.missingStats') }}</dd></div>
           <div><dt>{{ $t('portTraffic.total') }}</dt><dd dir="ltr">↑ {{ total(item, item.upload_bytes) }} · ↓ {{ total(item, item.download_bytes) }}</dd></div>
@@ -81,7 +98,7 @@
             <dd>
               <span dir="ltr">{{ quota(item) }}</span>
               <v-chip v-if="item.exhausted" size="x-small" color="error" variant="tonal" class="ms-1">{{ $t('portTraffic.exhausted') }}</v-chip>
-              <v-btn v-if="canReset(item)" icon="mdi-restore" size="x-small" variant="text" :loading="resetting == item.id" :title="$t('portTraffic.resetUsage')" @click="resetUsage(item)" />
+              <v-btn v-if="canReset(item)" icon="mdi-restore" size="x-small" variant="text" :disabled="!!resetting || !!errorMessage" :aria-label="$t('portTraffic.resetUsage')+' '+item.tag" :loading="resetting == item.id" :title="$t('portTraffic.resetUsage')" @click="resetUsage(item)" />
               <v-progress-linear v-if="item.traffic_limit > 0" :model-value="quotaPercent(item)" :color="quotaColor(item)" height="4" rounded class="mt-1" />
               <small v-if="item.traffic_limit > 0 && item.next_reset > 0" class="d-block">{{ $t('portTraffic.nextReset') }} {{ resetDate(item) }}</small>
             </dd>
@@ -94,7 +111,9 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import Line from '@/components/dashboard/SvgLineChart.vue'
+import { inboundChecksLink } from '@/utils/inboundChecks'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useStackedList } from '@/utils/listTable'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
@@ -153,19 +172,25 @@ const sampledAt = computed(() => {
   return new Date(milliseconds).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 })
 
-const load = async () => {
-  if (refreshing.value) return
+let reading:AbortController|undefined
+const load = async (force=false) => {
+  if (reading && !force) return
+  reading?.abort()
+  const request=reading=new AbortController()
   refreshing.value = true
   try {
-    const result = await fetchBackendObject<{ sampled_at: number; items: TrafficItem[] }>(endpoint.value)
+    const result = await fetchBackendObject<{ sampled_at: number; items: TrafficItem[] }>(endpoint.value,{signal:request.signal})
+    if(request.signal.aborted)return
     sampled.value = Number(result?.sampled_at || 0)
     items.value = result?.items || []
     errorMessage.value = ''
   } catch (error: any) {
-    errorMessage.value = error?.message || i18n.global.t('portTraffic.loadFailed')
+    if(!request.signal.aborted)errorMessage.value = error?.message || i18n.global.t('portTraffic.loadFailed')
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if(reading===request){
+      reading=undefined
+      loading.value=refreshing.value=false
+    }
   }
 }
 
@@ -183,7 +208,7 @@ const query=ref(''), filter=ref('allRows'), sortBy=ref('portNumber')
 const choices=(keys:string[])=>keys.map(value=>({value,title:i18n.global.t('topo.'+value)}))
 const states = [
   {key:'allRows',icon:'mdi-format-list-bulleted',matches:()=>true},
-  {key:'flowing',icon:'mdi-pulse',matches:(i:TrafficItem)=> i.listening!==false && !!(i.online || i.upload_bps || i.download_bps)},
+  {key:'flowing',icon:'mdi-pulse',matches:(i:TrafficItem)=> i.supported && i.listening!==false && !!(i.online || i.upload_bps || i.download_bps)},
   {key:'idlePort',icon:'mdi-lan-disconnect',matches:(i:TrafficItem)=>i.listening===false},
   {key:'highUsage',icon:'mdi-gauge',matches:(i:TrafficItem)=>i.exhausted || quotaPercent(i)>=80},
   {key:'missingStats',icon:'mdi-chart-line-variant',matches:(i:TrafficItem)=>!i.supported},
@@ -211,6 +236,34 @@ const rows=computed(()=>{
       [item.tag,item.type,item.core_type,address(item),wireInfo(item)].join(' ').toLowerCase().includes(q)
   }).sort((a,b)=>score(b)-score(a)||a.port-b.port||a.id-b.id)
 })
+const snapshot=computed(()=>{
+  let down=0,up=0,count=0
+  for(const item of rows.value){
+    if(!item.supported)continue
+    count++
+    down+=item.download_bps||0
+    up+=item.upload_bps||0
+  }
+  const time=sampled.value>1e12?sampled.value/1000:sampled.value
+  return {time,count,down,up}
+})
+const samples=ref<(typeof snapshot.value)[]>([])
+// Keep only 60 aggregate readings. Never join two different filters or long polling gaps.
+watch([snapshot,query,filter],([point,q,f],[,oldQ,oldF])=>{
+  const last=samples.value.at(-1)
+  if(!point.time||!point.count){samples.value=[];return}
+  if(!last || q!==oldQ || f!==oldF || point.time<last.time || point.time-last.time>10)samples.value=[point]
+  else if(point.time!==last.time)samples.value=[...samples.value.slice(-59),point]
+})
+const timeFormat=new Intl.DateTimeFormat([],{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
+const plot=computed(()=>({
+  labels:samples.value.map(p=>timeFormat.format(p.time*1000)),
+  datasets:(['down','up'] as const).map(k=>({
+    label:i18n.global.t(k==='down'?'stats.download':'stats.upload'),data:samples.value.map(p=>p[k]),
+    borderColor:k==='down'?'var(--ui-link)':'var(--mint)',fill:true,fade:true,tension:.22,
+  })),
+}))
+const plotOptions={plugins:{legend:{display:false}},scales:{y:{ticks:{callback:(n:number)=>rate(n)}},x:{ticks:{maxTicksLimit:5}}}}
 const rate = (value = 0) => value < 1024
   ? `${Math.round(value)} B/s`
   : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB/s` : `${(value / 1024 ** 2).toFixed(2)} MiB/s`
@@ -242,11 +295,11 @@ const ipText = (item: TrafficItem) => `${i18n.global.t('portTraffic.activeIps')}
 // Resetting goes to this panel's own inbounds only.
 const canReset = (item: TrafficItem) => !props.agentId && item.supported && item.traffic_used > 0
 const resetUsage = async (item: TrafficItem) => {
-  if (resetting.value) return
+  if (resetting.value || !canReset(item) || !confirm(i18n.global.t('fleet.signals.confirmReset',{name:item.tag}))) return
   resetting.value = item.id
   try {
     const msg = await HttpUtils.post(`api/port-traffic/${item.id}/reset`, {})
-    if (msg.success) await load()
+    if (msg.success) await load(true)
   } finally {
     resetting.value = 0
   }
@@ -260,12 +313,24 @@ onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibility)
 })
 onBeforeUnmount(() => {
+  reading?.abort()
   if (timer) window.clearInterval(timer)
   document.removeEventListener('visibilitychange', handleVisibility)
 })
 </script>
 
 <style scoped>
+.port-live { display:grid; grid-template-columns:auto minmax(0,1fr); padding:16px 20px; gap:18px; align-items:center; }
+.port-live.unavailable { opacity:.7; }
+.traffic-total span,.port-spark small {font-size:.8rem;color:var(--ui-secondary)}
+.traffic-total div {display:flex;flex-wrap:wrap;gap:6px 16px;font-size:clamp(1rem,1.46vw,1.38rem);font-weight:600;margin-top:6px;font-variant-numeric:tabular-nums}
+.traffic-total .v-icon { color:var(--ui-link); margin-inline-end:4px; }
+.traffic-total bdi+bdi .v-icon { color:var(--mint); }
+.port-spark { min-width:0; height:98px; }
+.traffic-table a,.traffic-card a {color:var(--ui-link);margin-inline-start:5px;text-decoration:none}
+.traffic-table a:hover,.traffic-card a:hover{text-decoration:underline}
+.port-traffic .telemetry-filters [data-state=flowing] {--tone:var(--mint)}
+.port-traffic .telemetry-filters :is([data-state=idlePort],[data-state=highUsage]) {--tone:rgb(var(--v-theme-warning))}
 .traffic-tools { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
 .traffic-tools > :deep(.v-input) { flex:1 1 130px; }
 .traffic-tools > :deep(.traffic-search) { flex:3 1 240px; }
@@ -295,6 +360,12 @@ onBeforeUnmount(() => {
 .traffic-card dl > div { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 8px; }
 .traffic-card dt { color: rgba(var(--v-theme-on-surface), .58); }
 .traffic-card dd { min-width: 0; margin: 0; text-align: end; overflow-wrap: anywhere; }
+@media(max-width:800px){
+  .port-live {grid-template-columns:minmax(0,1fr); padding:14px; gap:8px}
+  .traffic-total div {gap:4px 12px}
+  .traffic-card__meta {flex-wrap:wrap}
+  .port-traffic .telemetry-filters button { padding:5px; gap:5px; flex:auto; }
+}
 @media (max-width: 600px) {
   .traffic-header { align-items: stretch; flex-direction: column; }
   .traffic-actions { justify-content: space-between; }

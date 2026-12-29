@@ -117,8 +117,9 @@ enum class SpeedSuite(val label: String, val phases: List<SpeedPhase>) {
 data class ProxyEditState(
     val panelId: String,
     val input: ProxyInput,
-    val hadPassword: Boolean = false,
-    val busy: Boolean = false,
+    val original: ProxyMonitor? = null,
+    val operation: Any? = null,
+    val forgetPassword: Boolean = false,
     val testResult: ProbeResult? = null,
     val error: String? = null,
     val returnTo: Screen = Screen.PROXIES,
@@ -127,12 +128,31 @@ data class ProxyEditState(
     val inbounds: List<NodeItem>? = null,
     val inboundsError: String? = null,
 ) {
-    /** What is sent: the fields of the chosen kind only. */
+    val busy: Boolean get() = operation != null
+    val validTarget: Boolean get() = input.target.isBlank() || runCatching {
+        val url = java.net.URI(input.target)
+        (url.scheme.equals("http", true) || url.scheme.equals("https", true)) &&
+            !url.host.isNullOrBlank() && url.userInfo == null && (url.port == -1 || url.port in 1..65535) &&
+            input.target.toByteArray().size <= 2048
+    }.getOrDefault(false)
+    val canReusePassword: Boolean get() = original != null && original.hasPassword &&
+        original.type == input.type && original.host == input.host.trim() && original.port == input.port &&
+        original.username == input.username && original.serverId == input.serverId
+
+    // A paste, an inbound reference and a manually configured proxy never share credentials.
     val prepared: ProxyInput
-        get() = when (kind) {
-            MonitorKind.PROXY -> input.copy(type = if (input.type == "node") "socks5" else input.type, nodeServerId = 0, nodeInboundId = 0)
-            MonitorKind.LINK -> input.copy(type = "node", nodeServerId = 0, nodeInboundId = 0)
-            MonitorKind.INBOUND -> input.copy(type = "node", link = "")
+        get() {
+            val manual = kind == MonitorKind.PROXY && input.link.isBlank()
+            return input.copy(
+                type = if (kind == MonitorKind.PROXY) input.type else "node",
+                link = if (kind == MonitorKind.INBOUND) "" else input.link.trim(),
+                host = if (manual) input.host.trim() else "",
+                port = if (manual) input.port else 0,
+                username = if (manual) input.username else "",
+                password = if (!manual) null else if (forgetPassword) "" else input.password,
+                nodeServerId = if (kind == MonitorKind.INBOUND) input.nodeServerId else 0,
+                nodeInboundId = if (kind == MonitorKind.INBOUND) input.nodeInboundId else 0,
+            )
         }
 }
 
@@ -167,6 +187,7 @@ data class UiState(
     val proxyDetail: ProxyDetail? = null,
     val proxyError: String? = null,
     val proxyAction: String? = null,
+    val proxyBusy: Boolean = false,
     val editing: ProxyEditState? = null,
     val clientKey: String? = null,
     val clientReturnTo: Screen = Screen.CLIENTS,
@@ -363,11 +384,14 @@ class MonitorController(
         panels.map { panel ->
             async {
                 val result = runCatching { clientFor(panel).proxies() }
+                if (!isActive) return@async
                 _state.update { state ->
                     val before = state.data[panel.id] ?: PanelData()
                     val after = result.fold(
                         { before.copy(proxies = it, proxiesError = null) },
-                        { before.copy(proxiesError = message(it)) },
+                        { error -> before.copy(proxiesError = message(error), proxies = before.proxies?.map {
+                            if (it.enabled && it.last != null) it.copy(status = "stale") else it
+                        }) },
                     )
                     state.copy(data = state.data + (panel.id to after))
                 }
@@ -397,9 +421,18 @@ class MonitorController(
     private suspend fun pollProxyDetail(current: UiState) {
         val panel = current.proxyPanel ?: return
         val id = current.proxyId ?: return
-        runCatching { clientFor(panel).proxy(id, current.proxyRange) }
-            .onSuccess { detail -> _state.update { if (it.proxyId == id) it.copy(proxyDetail = detail, proxyError = null) else it } }
-            .onFailure { e -> _state.update { if (it.proxyId == id) it.copy(proxyError = message(e)) else it } }
+        val result = try {
+            Result.success(clientFor(panel).proxy(id, current.proxyRange))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        _state.update { state ->
+            if (state.screen != Screen.PROXY_DETAIL || state.proxyPanel != panel ||
+                state.proxyId != id || state.proxyRange != current.proxyRange) return@update state
+            result.fold({ state.copy(proxyDetail = it, proxyError = null) }, { state.copy(proxyError = message(it)) })
+        }
     }
 
     fun selectPanel(id: String) {
@@ -811,6 +844,7 @@ class MonitorController(
             it.copy(
                 screen = Screen.PROXY_DETAIL,
                 proxyPanelId = item.panel.id,
+                proxyBusy = false,
                 proxyId = item.monitor.id,
                 proxyDetail = null,
                 proxyError = null,
@@ -821,7 +855,7 @@ class MonitorController(
     }
 
     fun setProxyRange(seconds: Long) {
-        _state.update { it.copy(proxyRange = seconds, proxyDetail = null) }
+        _state.update { it.copy(proxyRange = seconds, proxyDetail = null, proxyError = null) }
         restartPolling()
     }
 
@@ -836,7 +870,7 @@ class MonitorController(
         _state.update {
             it.copy(
                 screen = Screen.PROXY_EDIT,
-                editing = ProxyEditState(panelId, input, hadPassword = monitor?.hasPassword == true, returnTo = it.screen, kind = kind),
+                editing = ProxyEditState(panelId, input, original = monitor, returnTo = it.screen, kind = kind),
             )
         }
         val panel = _state.value.panels.firstOrNull { it.id == panelId } ?: return
@@ -852,13 +886,34 @@ class MonitorController(
     )
 
     fun updateEditing(transform: (ProxyInput) -> ProxyInput) {
-        _state.update { state -> state.copy(editing = state.editing?.let { it.copy(input = transform(it.input), error = null) }) }
+        _state.update { state ->
+            val editing = state.editing ?: return@update state
+            if (editing.busy) return@update state
+            val old = editing.input
+            var next = transform(old)
+            if (old.password == next.password && (old.host != next.host || old.port != next.port || old.type != next.type ||
+                old.username != next.username || old.serverId != next.serverId || old.link != next.link)) {
+                next = next.copy(password = null)
+            }
+            state.copy(editing = editing.copy(input = next, error = null, testResult = null))
+        }
+    }
+
+    fun forgetProxyPassword(forget: Boolean) {
+        _state.update { state ->
+            val editing = state.editing ?: return@update state
+            if (editing.busy) return@update state
+            state.copy(editing = editing.copy(forgetPassword = forget, input = editing.input.copy(password = null),
+                testResult = null, error = null))
+        }
     }
 
     fun setEditKind(kind: MonitorKind) {
         val editing = _state.value.editing ?: return
-        if (editing.kind == kind) return
-        _state.update { state -> state.copy(editing = state.editing?.copy(kind = kind, error = null, testResult = null)) }
+        if (editing.kind == kind || editing.busy) return
+        val type = if (kind == MonitorKind.PROXY && editing.input.type == "node") "socks5" else editing.input.type
+        val input = editing.input.copy(link = "", password = null, type = type)
+        _state.update { it.copy(editing = editing.copy(kind = kind, input = input, forgetPassword = false, error = null, testResult = null)) }
         if (kind == MonitorKind.INBOUND && editing.inbounds == null) loadInbounds(editing.input.nodeServerId)
     }
 
@@ -876,7 +931,8 @@ class MonitorController(
             val result = runCatching { clientFor(panel).nodes(serverId).filter { it.id > 0 && it.port > 0 } }
             _state.update { state ->
                 val current = state.editing
-                if (current == null || current.input.nodeServerId != serverId) return@update state
+                if (current == null || current.panelId != panel.id || current.kind != MonitorKind.INBOUND ||
+                    current.input.nodeServerId != serverId) return@update state
                 state.copy(
                     editing = result.fold(
                         { current.copy(inbounds = it, inboundsError = if (it.isEmpty()) "这台服务器还没有节点" else null) },
@@ -887,47 +943,60 @@ class MonitorController(
         }
     }
 
-    fun testEditing() = editingCall { client, input ->
-        val result = client.testProxy(input)
-        _state.update { state -> state.copy(editing = state.editing?.copy(testResult = result, busy = false)) }
-    }
+    fun testEditing() = editingCall(save = false)
+    fun saveEditing() = editingCall(save = true)
 
-    fun saveEditing() = editingCall { client, input ->
-        val saved = client.saveProxy(input)
-        val editing = _state.value.editing
-        _state.update { state ->
-            val panelId = editing?.panelId
-            val before = state.data[panelId] ?: PanelData()
-            val list = before.proxies.orEmpty().filter { it.id != saved.id } + saved
-            state.copy(
-                editing = null,
-                data = if (panelId != null) state.data + (panelId to before.copy(proxies = list.sortedBy { it.id })) else state.data,
-                screen = if (editing?.returnTo == Screen.PROXY_DETAIL) Screen.PROXY_DETAIL else Screen.PROXIES,
-            )
-        }
-        restartPolling()
-    }
-
-    private fun editingCall(block: suspend (MonitorApi, ProxyInput) -> Unit) {
-        val editing = _state.value.editing ?: return
-        val panel = _state.value.panels.firstOrNull { it.id == editing.panelId } ?: return
+    private fun editingCall(save: Boolean) {
+        val current = _state.value
+        val editing = current.editing ?: return
+        if (editing.busy || !editing.validTarget || !current.features(editing.panelId).manageProxies) return
+        val panel = current.panels.firstOrNull { it.id == editing.panelId } ?: return
+        val input = editing.prepared
+        val manual = editing.kind == MonitorKind.PROXY && input.link.isEmpty()
         val missing = when {
-            editing.kind == MonitorKind.INBOUND && editing.input.nodeInboundId <= 0 -> "请选择要监测的节点"
-            editing.kind == MonitorKind.LINK && editing.input.id == 0L && editing.input.link.isBlank() -> "请粘贴节点的分享链接"
+            editing.kind == MonitorKind.INBOUND && input.nodeInboundId <= 0 -> "请选择要监测的节点"
+            editing.kind == MonitorKind.LINK && input.link.isBlank() &&
+                (editing.original?.isNode != true || editing.original.nodeInboundId != 0L) -> "请粘贴节点的分享链接"
+            manual && (input.host.isBlank() || input.port !in 1..65535) -> "请填写代理地址和有效端口"
+            manual && editing.original?.hasPassword == true && input.password == null && !editing.canReusePassword ->
+                "代理或探测服务器已变更，请重新填写密码或选择移除旧密码"
             else -> null
         }
         if (missing != null) {
             _state.update { it.copy(editing = editing.copy(error = missing)) }
             return
         }
-        _state.update { it.copy(editing = editing.copy(busy = true, error = null, testResult = null)) }
+        val operation = Any()
+        _state.update { it.copy(editing = editing.copy(operation = operation, error = null, testResult = null)) }
         scope.launch {
             try {
-                block(clientFor(panel), editing.prepared)
+                val client = clientFor(panel)
+                if (!save) {
+                    val result = client.testProxy(input)
+                    _state.update {
+                        if (it.editing?.operation !== operation) it
+                        else it.copy(editing = it.editing.copy(testResult = result, operation = null))
+                    }
+                    return@launch
+                }
+                val saved = client.saveProxy(input)
+                _state.update { state ->
+                    if (state.editing?.operation !== operation) return@update state
+                    val before = state.data[panel.id] ?: PanelData()
+                    val list = before.proxies.orEmpty().filter { it.id != saved.id } + saved
+                    state.copy(
+                        editing = null, screen = editing.returnTo, proxyDetail = null, proxyError = null,
+                        data = state.data + (panel.id to before.copy(proxies = list.sortedBy { it.id })),
+                    )
+                }
+                restartPolling()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { state -> state.copy(editing = state.editing?.copy(busy = false, error = message(e))) }
+                _state.update {
+                    if (it.editing?.operation !== operation) it
+                    else it.copy(editing = it.editing.copy(operation = null, error = message(e)))
+                }
             }
         }
     }
@@ -946,44 +1015,40 @@ class MonitorController(
         }
     }
 
-    fun deleteProxy() {
-        val panel = _state.value.proxyPanel ?: return
-        val id = _state.value.proxyId ?: return
-        scope.launch {
-            try {
-                clientFor(panel).deleteProxy(id)
-                _state.update { state ->
-                    val before = state.data[panel.id] ?: PanelData()
-                    state.copy(
-                        screen = Screen.PROXIES,
-                        proxyId = null,
-                        proxyDetail = null,
-                        data = state.data + (panel.id to before.copy(proxies = before.proxies?.filter { it.id != id })),
-                    )
-                }
-                restartPolling()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update { it.copy(proxyAction = message(e)) }
-            }
-        }
+    fun deleteProxy() = proxyCall("已删除", remove = true) { client, id ->
+        client.deleteProxy(id)
+        null
     }
 
-    private fun proxyCall(done: String, block: suspend (MonitorApi, Long) -> String?) {
-        val panel = _state.value.proxyPanel ?: return
-        val id = _state.value.proxyId ?: return
-        _state.update { it.copy(proxyAction = "正在执行…") }
+    private fun proxyCall(done: String, remove: Boolean = false, block: suspend (MonitorApi, Long) -> String?) {
+        val current = _state.value
+        val panel = current.proxyPanel ?: return
+        val id = current.proxyId ?: return
+        if (current.screen != Screen.PROXY_DETAIL || current.proxyBusy || !current.features(panel.id).manageProxies) return
+        _state.update { it.copy(proxyBusy = true, proxyAction = "正在执行…") }
         scope.launch {
-            val text = try {
-                block(clientFor(panel), id) ?: done
+            val result = try {
+                Result.success(block(clientFor(panel), id) ?: done)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message(e)
+                Result.failure(e)
             }
-            _state.update { if (it.proxyId == id) it.copy(proxyAction = text) else it }
-            pollProxyDetail(_state.value)
+            _state.update { state ->
+                if (state.screen != Screen.PROXY_DETAIL || state.proxyPanel != panel || state.proxyId != id ||
+                    !state.proxyBusy) return@update state
+                if (remove && result.isSuccess) {
+                    val before = state.data[panel.id] ?: PanelData()
+                    state.copy(
+                        screen = Screen.PROXIES, proxyId = null, proxyBusy = false, proxyAction = null, proxyDetail = null,
+                        data = state.data + (panel.id to before.copy(proxies = before.proxies?.filter { it.id != id })),
+                    )
+                } else state.copy(proxyBusy = false, proxyAction = result.getOrElse { message(it) })
+            }
+            val latest = _state.value
+            if (remove && result.isSuccess) restartPolling()
+            else if (latest.screen == Screen.PROXY_DETAIL && latest.proxyPanel == panel && latest.proxyId == id)
+                pollProxyDetail(latest)
         }
     }
 
@@ -1017,12 +1082,19 @@ class MonitorController(
         if (nodeId == 0L) "已改为自动选择最快节点" else "已切换到 ${state.current?.name ?: "所选节点"}"
     }
 
-    /** Tests [ids], or every node; the device measures them through its own line. */
-    fun clientTest(ids: List<Long> = emptyList()) =
-        clientCall("正在测延迟，节点多时需要几分钟…", "test", JSONObject().put("ids", JSONArray(ids))) { state ->
-            val tested = state.nodes.filter { ids.isEmpty() || it.id in ids }
-            "延迟测试完成：${tested.count { it.delayMs > 0 }} / ${tested.size} 个可用"
+    // The server treats an empty list as "all". Never forward an empty selection.
+    fun clientTest(ids: List<Long>) {
+        val current = _state.value
+        val client = current.clientStates[current.clientKey]?.state ?: return
+        if (ids.isEmpty() || client.testing) return
+        val selected = ids.toSet()
+        val eligible = client.nodes.filter { it.id in selected && client.canTest(it) }.map { it.id }.toSet()
+        if (eligible.isEmpty()) return
+        clientCall("正在测延迟，节点多时需要几分钟…", "test", JSONObject().put("ids", JSONArray(eligible))) { state ->
+            val tested = state.nodes.filter { it.id in eligible }
+            "延迟测试完成，${tested.count { it.tested && !it.failed }} / ${tested.size} 个可用"
         }
+    }
 
     /** Updates subscription [id], or every enabled one with 0. */
     fun clientUpdateSubscription(id: Long = 0) =
@@ -1031,7 +1103,7 @@ class MonitorController(
     /** Checks where traffic through the client leaves the internet. */
     fun clientCheckExit() {
         val device = _state.value.openClient ?: return
-        if (_state.value.clientBusy) return
+        if (_state.value.clientBusy || !device.manage || !device.server.online) return
         _state.update { it.copy(clientBusy = true, clientAction = "正在检测出口…", clientExit = null) }
         scope.launch {
             try {
@@ -1056,7 +1128,7 @@ class MonitorController(
 
     private fun clientCall(running: String, action: String, data: JSONObject, done: (ClientState) -> String) {
         val device = _state.value.openClient ?: return
-        if (_state.value.clientBusy) return
+        if (_state.value.clientBusy || !device.manage || !device.server.online) return
         _state.update { it.copy(clientBusy = true, clientAction = running) }
         scope.launch {
             try {

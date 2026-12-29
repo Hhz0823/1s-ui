@@ -60,7 +60,15 @@ data class ClientNode(
     val testError: String,
 ) {
     val tested: Boolean get() = testedAt > 0
-    val failed: Boolean get() = tested && delayMs <= 0 && testError.isNotBlank()
+    val failed: Boolean get() = tested && (delayMs <= 0 || testError.isNotBlank())
+    val result: String get() = when {
+        !tested -> "未测"
+        failed -> "失败"
+        else -> "可用"
+    }
+
+    fun matches(query: String) = query.isBlank() || listOf(name, protocol, "$host:$port", subscription)
+        .any { it.contains(query.trim(), ignoreCase = true) }
 }
 
 data class ClientState(
@@ -76,6 +84,9 @@ data class ClientState(
     val testing: Boolean,
 ) {
     val current: ClientNode? get() = nodes.firstOrNull { it.id == currentId }
+
+    fun canTest(node: ClientNode): Boolean =
+        !(node.protocol == "tsubasa" || node.protocol.startsWith("xray-")) || (applied && currentId == node.id)
 
     /** One line on what the client is doing. */
     val summary: String

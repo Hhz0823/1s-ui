@@ -1,6 +1,6 @@
 import type { AgentNode } from '@/types/agents'
 import type { Monitor } from './monitor'
-import { regionCode } from './monitor.ts'
+import { regionCode, monitorStatus } from './monitor.ts'
 import centers from '../assets/region-centers.json' with {type:'json'}
 
 export const countryCenter=(code:string)=>Object.hasOwn(centers,code)?centers[code as keyof typeof centers]:undefined
@@ -41,7 +41,7 @@ export function fleetPaths(nodes:AgentNode[], monitors:Monitor[], now:number):Fl
     if(!node || !m.enabled || m.status==='paused') continue
     const target=m.node_server_id && byID.get(m.node_server_id)
     const time=m.last?.time||0
-    const stale=m.status==='stale' || time && (now-time>2*m.interval+15 || time>now+15)
+    const stale=monitorStatus(m,now)==='stale'
     const checked=m.status==='up' && m.last?.ok
     const proto=m.type==='node'?m.protocol||'node':m.type
     rows.push({key:node.id+'-m'+m.id,id:m.id,server:node.id,from:known(regionCode(node)),

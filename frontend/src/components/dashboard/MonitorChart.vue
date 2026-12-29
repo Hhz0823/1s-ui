@@ -6,13 +6,13 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
-import { useTheme } from 'vuetify'
+import {useI18n} from 'vue-i18n'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 
 
 export interface MonitorSeries {
   label: string
-  data: number[]
+  data: (number|null)[]
   color: string
 }
 
@@ -25,22 +25,14 @@ const props = defineProps<{
   suggestedMax?: number
 }>()
 
-const theme = useTheme()
-
-const rgba = (hex: string, alpha: number) => {
-  const value = String(hex || '').replace('#', '')
-  if (!/^[0-9a-f]{6}$/i.test(value)) return `rgba(128, 128, 128, ${alpha})`
-  const [red, green, blue] = [0, 2, 4].map(start => Number.parseInt(value.slice(start, start + 2), 16))
-  return `rgba(${red}, ${green}, ${blue}, ${alpha})`
-}
-
+const {t}=useI18n()
 const chartData = computed(() => ({
   labels: [...props.labels],
   datasets: props.series.map(series => ({
     label: series.label,
     data: [...series.data],
     borderColor: series.color,
-    backgroundColor: rgba(series.color, 0.12),
+    fade: true,
     fill: true,
     tension: 0.35,
     borderWidth: 2,
@@ -49,42 +41,16 @@ const chartData = computed(() => ({
   })),
 }))
 
-const chartOptions = computed(() => {
-  const ink = String(theme.current.value.colors['on-surface'] || '#333333')
-  return {
-    animation: false,
-    responsive: true,
-    maintainAspectRatio: false,
-    interaction: { intersect: false, mode: 'index' },
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        callbacks: {
-          label: (context: any) => `${context.dataset.label}: ${props.format(Number(context.parsed.y) || 0)}`,
-        },
-      },
-    },
-    scales: {
-      x: {
-        grid: { display: false },
-        ticks: { color: rgba(ink, 0.5), maxTicksLimit: 6, maxRotation: 0, font: { size: 11 } },
-      },
-      y: {
-        min: 0,
-        max: props.max,
-        suggestedMax: props.suggestedMax,
-        grid: { color: rgba(ink, 0.07) },
-        border: { display: false },
-        ticks: {
-          color: rgba(ink, 0.5),
-          maxTicksLimit: 5,
-          font: { size: 11 },
-          callback: (value: any) => props.format(Number(value) || 0),
-        },
-      },
-    },
-  }
-})
+const chartOptions=computed(()=>({
+  plugins:{
+    legend:{display:false},
+    tooltip:{callbacks:{empty:()=>t('fleet.signals.gap')}},
+  },
+  scales:{
+    x:{ticks:{maxTicksLimit:6}},
+    y:{min:0,max:props.max,suggestedMax:props.suggestedMax,ticks:{callback:props.format}},
+  },
+}))
 </script>
 
 <style scoped>

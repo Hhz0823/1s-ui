@@ -1,5 +1,6 @@
 package com.onesui.monitor.data
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -85,8 +86,11 @@ private class FakeApi(val name: String) : MonitorApi {
         JSONObject().put("items", JSONArray().put(JSONObject().put("id", 1).put("tag", "vless").put("type", "vless").put("port", 443)))
     )
     override suspend fun proxies() = proxyList.toList()
-    override suspend fun proxy(id: Long, rangeSeconds: Long) =
-        ProxyDetail(proxyList.first { it.id == id }, rangeSeconds, emptyList(), emptyList(), emptyList())
+    var proxyHold: CompletableDeferred<Unit>? = null
+    override suspend fun proxy(id: Long, rangeSeconds: Long): ProxyDetail {
+        proxyHold?.await()
+        return ProxyDetail(proxyList.first { it.id == id }, rangeSeconds, emptyList(), emptyList(), emptyList())
+    }
     override suspend fun saveProxy(input: ProxyInput): ProxyMonitor {
         saved += input
         val monitor = proxy(if (input.id == 0L) 99 else input.id, input.name, "pending")
@@ -341,6 +345,91 @@ class ControllerTest {
     }
 
     @Test
+    fun lateProxyResponsesRespectPanelAndRange() = runBlocking {
+        val api = FakeApi("a")
+        val other = FakeApi("b")
+        val first = proxy(1, "first", "up")
+        val second = proxy(1, "second", "up")
+        api.proxyList += first
+        other.proxyList += second
+        val vm = controller(MemoryStore(listOf(tokyo, frankfurt)), mapOf("a" to api, "b" to other))
+        val hold = CompletableDeferred<Unit>()
+        api.proxyHold = hold
+        vm.openProxy(PanelProxy(tokyo, first))
+        val old = async(Dispatchers.Unconfined) { vm.poll() }
+        vm.openProxy(PanelProxy(frankfurt, second))
+        vm.poll()
+        hold.complete(Unit)
+        old.await()
+        assertEquals("second", vm.state.value.proxyDetail?.monitor?.name)
+        val range = CompletableDeferred<Unit>()
+        other.proxyHold = range
+        val stale = async(Dispatchers.Unconfined) { vm.poll() }
+        vm.setProxyRange(3600)
+        other.proxyHold = null
+        vm.poll()
+        range.complete(Unit)
+        stale.await()
+        assertEquals(3600L, vm.state.value.proxyDetail?.range)
+    }
+
+    @Test
+    fun proxyEditsKeepCredentialsScoped() = runBlocking {
+        val api = FakeApi("a")
+        val vm = controller(MemoryStore(listOf(tokyo)), mapOf("a" to api))
+        vm.showHome(Screen.PROXIES)
+        vm.poll()
+        vm.editProxy("a", proxy(1,"old","up").copy(hasPassword=true))
+        vm.updateEditing { it.copy(target = "https://user:pass@example.org/") }
+        vm.testEditing()
+        assertTrue(api.tested.isEmpty())
+        assertFalse(vm.state.value.editing!!.validTarget)
+        vm.updateEditing { it.copy(host = "changed.example", target = "https://example.org/probe") }
+        assertTrue(vm.state.value.editing!!.validTarget)
+        vm.testEditing()
+        assertTrue(api.tested.isEmpty())
+        vm.forgetProxyPassword(true)
+        vm.testEditing()
+        assertEquals("", api.tested.last().password)
+        vm.forgetProxyPassword(false)
+        vm.updateEditing { it.copy(password="test-only") }
+        assertNull(vm.state.value.editing?.testResult)
+        vm.setEditKind(MonitorKind.LINK)
+        vm.testEditing()
+        assertEquals(1, api.tested.size)
+        vm.updateEditing { it.copy(link="vless://example") }
+        vm.testEditing()
+        val node = api.tested.last()
+        assertEquals("", node.host)
+        assertEquals("", node.username)
+        assertNull(node.password)
+        vm.setEditKind(MonitorKind.PROXY)
+        assertEquals("", vm.state.value.editing?.input?.link)
+    }
+
+    @Test
+    fun proxyTimelinePreservesMissingAndFailedSamples() {
+        val detail = MonitorJson.parseProxyDetail(JSONObject("""{
+          "sampled_at":361,"enabled":true,"last":{"time":100,"ok":true},"interval":60,"status":"up","type":"socks5",
+          "range":240,"missed_checks":1,"recent":[{"stage":"server"}],"points":[
+            {"time":0,"checks":4,"latency_ms":70.0,"max_ms":123},
+            {"time":120,"checks":1,"failures":1},
+            {"time":240,"checks":2,"latency_ms":0.0}]}"""))
+        val rows = detail.timeline(500)
+        assertEquals(listOf(4,0,1,0,2), rows.map { it.checks })
+        assertEquals(123L, rows.first().maxMs)
+        assertEquals(1, detail.missedChecks)
+        assertEquals("server", detail.monitor.recent.first().stage)
+        assertEquals("经代理的 TLS 握手失败", Messages.probe(MonitorJson.parseProbe(JSONObject().put("stage", "tls"))))
+        assertEquals("stale", detail.monitor.status)
+        assertTrue(detail.monitor.matches("SOCKS"))
+        val up = proxy(2, "ok", "up").copy(checks=3,uptime=100.0)
+        val down = proxy(3, "failed", "down").copy(checks=1,uptime=0.0)
+        assertEquals(ProbeSummary(4,75.0,120.0), summarizeProbes(listOf(up, down)))
+        assertEquals(ProbeSummary(0,null,null), summarizeProbes(emptyList()))
+    }
+
+    @Test
     fun proxyEditorTestsSavesAndDeletes() = runBlocking {
         val api = FakeApi("tokyo")
         api.proxyList += proxy(1, "hk-socks", "up")
@@ -480,6 +569,11 @@ class ControllerTest {
         assertEquals("hk-01", client.current?.name)
         assertTrue(client.platform.openWrt && client.settings.tun)
         assertTrue(client.nodes[1].failed && !client.nodes[0].failed)
+        assertTrue(client.nodes[0].matches("AIRPORT"))
+        assertEquals(listOf("可用","失败"), client.nodes.map { it.result })
+        assertFalse(client.canTest(client.nodes[1].copy(protocol="xray-vless")))
+        assertFalse(client.canTest(client.nodes[1].copy(protocol="tsubasa")))
+        assertTrue(client.canTest(client.nodes[0].copy(protocol="xray-vless")))
         assertEquals(3072L, client.subscriptions.single().used)
         assertEquals("绕过大陆 · hk-01", client.summary)
         assertEquals("没有符合自动选择条件的节点", Messages.panel("no node matches the automatic selection"))
@@ -584,8 +678,12 @@ class ControllerTest {
         assertFalse(vm.state.value.clientStates[devices[1].key]!!.state!!.settings.enabled)
         vm.clientCheckExit()
         assertEquals("198.51.100.20", vm.state.value.clientExit?.ip)
-        vm.clientTest()
-        assertEquals("test" to """{"ids":[]}""", api.clientCalls.last())
+        val sent = api.clientCalls.size
+        vm.clientTest(emptyList())
+        vm.clientTest(listOf(404L))
+        assertEquals(sent, api.clientCalls.size)
+        vm.clientTest(listOf(2L, 2L, 404L))
+        assertEquals("test" to """{"ids":[2]}""", api.clientCalls.last())
 
         assertTrue(vm.back())
         assertEquals(Screen.CLIENTS, vm.state.value.screen)

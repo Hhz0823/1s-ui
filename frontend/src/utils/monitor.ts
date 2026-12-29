@@ -210,6 +210,8 @@ export function monitorRegions(nodes: AgentNode[]) {
     .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
 }
 
+export const supportsClient=(node:AgentNode)=>node.online && node.report.panel?.capabilities?.includes('client.v1')
+
 export function currentLatency(node: AgentNode, now = Date.now()) {
   const latency = node.latency
   if (!node.online || !latency || latency.updated_at != null && now - latency.updated_at * 1000 > 45000) return
@@ -277,7 +279,7 @@ export function serverIssues(node: AgentNode, checks?: Monitor[], now = Date.now
     const sample = currentLatency(node, now)
     if ((sample?.loss_pct ?? 0) >= limits.loss) issues.push({kind:'network', label:'monitor.loss', value:percent(sample?.loss_pct)})
     if (sample?.last_ms != null && sample.last_ms >= limits.latency) issues.push({kind:'network', label:'agent.latency', value:sample.last_ms + ' ms'})
-    const down = checks?.filter(m => m.status === 'down' && m.last && now/1000 - m.last.time <= 2*m.interval+15).length
+    const down = checks?.filter(m => m.last && monitorStatus(m,now/1000)==='down').length
     if (down) issues.push({kind:'network', label:'atlas.failedChecks', value:String(down)})
     const {cpu_percent, memory, disk} = node.report
     for (const [label, value,limit] of [['atlas.cpu', cpu_percent,limits.cpu], ['monitor.ram', usagePercent(memory),limits.memory], ['agent.disk', usagePercent(disk),limits.disk]] as const) {
@@ -321,6 +323,8 @@ export function ipCheckHost(target?: string) {
 
 export type Monitor = {
   id: number
+  sampled_at?: number
+  receivedAt?: number
   name: string
   type: string
   protocol?: string
@@ -345,13 +349,21 @@ export type Monitor = {
 }
 
 // The checking server owns the sample. A linked inbound may live on a different server.
-export function socksByServer(items: Monitor[], now = Date.now() / 1000) {
+export function monitorStatus(item:Monitor,now:number) {
+  if(item.status==='paused'||item.enabled===false)return 'paused'
+  // Advance the controller's last snapshot by the time elapsed in this browser.
+  if(item.sampled_at && item.receivedAt)now+=item.sampled_at-item.receivedAt
+  if(item.last && (now-item.last.time>2*item.interval+15 || item.last.time>now+15))return 'stale'
+  return item.status
+}
+
+export function checksByServer(items: Monitor[], now = Date.now() / 1000, includeLocal=false) {
   const rows = new Map<number, Monitor[]>()
   for (const m of items) {
-    if (m.type !== 'socks5' || !m.server_id) continue
+    if (!includeLocal && !m.server_id) continue
     const group = rows.get(m.server_id) ?? []
-    const stale = m.last && now - m.last.time > 2 * m.interval + 15
-    group.push(stale && m.status !== 'paused' ? { ...m, status: 'stale' } : m)
+    const status=monitorStatus(m,now)
+    group.push(status===m.status?m:{...m,status})
     rows.set(m.server_id, group)
   }
   return rows
@@ -362,14 +374,25 @@ export function socksByServer(items: Monitor[], now = Date.now() / 1000) {
 export function inboundSocks(graph: Graph | undefined, server: number, checks: Monitor[] = []) {
   const rows = new Map<number, Monitor[]>()
   if (!graph || !checks.length) return rows
+  const endpoints = new Map<string, Monitor[]>()
+  for (const item of checks) {
+    if (item.server_id !== server || item.type !== 'socks5') continue
+    const host = item.host.includes(':') ? '[' + item.host + ']' : item.host
+    const key = host + ':' + item.port
+    const group = endpoints.get(key) ?? []
+    group.push(item)
+    endpoints.set(key, group)
+  }
   for (const path of graph.paths) {
     if (path.kind !== 'pool' || path.nodes[1] !== 'server:' + server) continue
     const exit = graph.nodes[path.nodes[2]]
     const id = Number(path.id.split(':').at(-1))
     if (!id || exit?.protocol !== 'SOCKS5') continue
-    const matched = checks.filter(m => m.server_id === server && m.type === 'socks5' &&
-      (m.host.includes(':') ? '[' + m.host + ']' : m.host) + ':' + m.port === exit.label)
-    if (matched.length) rows.set(id, matched)
+    const matched = endpoints.get(exit.label)
+    if (!matched) continue
+    const group = rows.get(id) ?? []
+    for (const item of matched) if (!group.includes(item)) group.push(item)
+    rows.set(id, group)
   }
   return rows
 }

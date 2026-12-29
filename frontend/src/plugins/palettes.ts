@@ -5,19 +5,19 @@ export const palettes = {
   ops: {
     dark: false,
     colors: {
-      background: '#F3F6FB', surface: '#FFFFFF', primary: '#205DE4',
-      secondary: '#536780', 'tertiary-label': '#66758D', outline: '#D3DCEB', 'control-fill': '#F2F5FA',
-      'on-background': '#141F35', 'on-surface': '#141F35',
+      background: '#F2F6FA', surface: '#FFFFFF', primary: '#155BCE',
+      secondary: '#4E637C', 'tertiary-label': '#60748D', outline: '#D4DFEB', 'control-fill': '#F1F5F9',
+      'on-background': '#0C1A33', 'on-surface': '#0C1A33',
       error: '#C32C45', success: '#057653', warning: '#A2540A', info: '#7444D2',
     },
   },
   opsDark: {
     dark: true,
     colors: {
-      background: '#080E19', surface: '#101A2B', primary: '#64DDF3', 'on-primary': '#06202C',
-      secondary: '#A0B3CB', 'tertiary-label': '#8FA2BC', outline: '#2A3B51', 'control-fill': '#19263C',
-      'on-background': '#EDF3FF', 'on-surface': '#EDF3FF',
-      error: '#FF899A', success: '#54E1B6', warning: '#FFC781', info: '#B4A2FF',
+      background: '#070B13', surface: '#0E1624', primary: '#64E4FC', 'on-primary': '#031D29',
+      secondary: '#A4B8D0', 'tertiary-label': '#8EA3BF', outline: '#27374E', 'control-fill': '#172337',
+      'on-background': '#EAF4FF', 'on-surface': '#EAF4FF',
+      error: '#FF8194', success: '#4CE6BA', warning: '#FFC778', info: '#AE9FFA',
     },
   },
   orbit: {

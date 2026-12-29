@@ -54,7 +54,7 @@ export const matchesQuery = (query: string | null | undefined, ...fields: unknow
 export const hostPort = (host: unknown, port: unknown) => {
   if (!host && !port) return '-'
   const text = String(host ?? '')
-  return (text.includes(':') ? `[${text}]` : text) + (port ? `:${port}` : '')
+  return (text.includes(':') && !text.startsWith('[') ? `[${text}]` : text) + (port ? `:${port}` : '')
 }
 
 // useRowReorder drags table rows onto each other to reorder the list behind

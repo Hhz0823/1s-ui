@@ -1,14 +1,15 @@
 import type {TuneRequest,TunePlan} from '@/utils/tuning'
 import type {AgentNode} from '@/types/agents'
 import type {Timeline} from '@/utils/fleetTimeline'
-import type {Billing,Monitor} from '@/utils/monitor'
+import type {CheckDetail} from '@/utils/proxyPanel'
+import type {Billing,Monitor,Probe as ProxyProbe} from '@/utils/monitor'
 
 // Temporary profiles keep their annotations across page or source switches.
 export const sessionBills=new Map<string,Record<number,Billing>>()
 export type Panel={id:string,name:string,url:string,remember:boolean}
 export type SystemState={active:boolean,pending:boolean,warning:string}
 export type Info={version:string,core:string,os:string,arch:string,xray:string,source:string,notice:string,system:SystemState}
-export type Overview={servers:(AgentNode&{local?:boolean})[],panel_version:string,web_path?:string,server_time:number,features:{host_tuning?:boolean,speedtest?:boolean,proxy_monitors:boolean,timeline?:boolean}}
+export type Overview={servers:(AgentNode&{local?:boolean})[],panel_version:string,web_path?:string,server_time:number,features:{host_tuning?:boolean,speedtest?:boolean,proxy_monitors:boolean,manage_proxies?:boolean,timeline?:boolean}}
 export type Version={latest:string,prerelease:boolean,update_available:boolean,release_url:string}
 export type Probe={sent:number,received:number,min_ms:number,avg_ms:number,max_ms:number,jitter_ms:number,loss_pct:number}
 type Transfer={bits_per_second:number,bytes:number,seconds:number,streams:number}
@@ -23,6 +24,8 @@ interface Desk {
   Overview(id:string):Promise<Overview>
   Timeline(id:string):Promise<Timeline>
   Checks(id:string):Promise<Monitor[]>
+  CheckDetail(id:string,monitor:number,seconds:number):Promise<CheckDetail>
+  Recheck(id:string,monitor:number):Promise<ProxyProbe>
   OpenWebsite(url:string):Promise<void>
   Confirm(message:string):Promise<boolean>
   OpenV2rayN():Promise<void>

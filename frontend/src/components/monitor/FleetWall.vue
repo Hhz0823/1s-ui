@@ -3,7 +3,7 @@
     <section class="watch-room">
       <header>
         <div class="title"><PanelBrand/>1S-UI <span>{{ t('atlas.wall') }}</span></div>
-        <time :class="{stale}"><i/> {{ t(stale?'atlas.stale':'atlas.live') }} · {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}</time>
+        <time :class="{stale}"><i/> {{ t(stale?'atlas.stale':manual?'fleet.manual':'atlas.live') }} · {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}</time>
         <button type="button" :aria-label="t(names?'atlas.hideNames':'atlas.showNames')" @click="names=!names">
           <v-icon :icon="names?'mdi-eye-off-outline':'mdi-eye-outline'" size="18"/><span>{{ t(names?'atlas.hideNames':'atlas.showNames') }}</span>
         </button>
@@ -71,7 +71,7 @@ import UsageBar from './UsageBar.vue'
 
 const props=defineProps<{
   paths:FleetPath[], nodes:AgentNode[], regions:ReturnType<typeof monitorRegions>, issues:Map<number,ServerIssue[]>,
-  timeline?:FleetTimeline, sparks:Map<number,ReturnType<typeof sparkSeries>>, historyError:boolean, updated:number, stale:boolean
+  timeline?:FleetTimeline, sparks:Map<number,ReturnType<typeof sparkSeries>>, historyError:boolean, updated:number, stale:boolean, manual?:boolean
 }>()
 const emit=defineEmits<{close:[],retry:[]}>()
 const {t,locale}=useI18n()

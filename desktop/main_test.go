@@ -42,6 +42,18 @@ func TestMonitorBinding(t *testing.T) {
 			fmt.Fprint(w, `{"success":true,"obj":{"end":120,"points":[{"id":1,"time":60,"up":800,"down":1024}]}}`)
 		case "/panel/apiv2/monitor/proxies":
 			fmt.Fprint(w, `{"success":true,"obj":[]}`)
+		case "/panel/apiv2/monitor/proxies/1":
+			if r.Method != "GET" || r.URL.Query().Get("range") != "3600" {
+				t.Error("incorrect history request")
+			}
+			fmt.Fprint(w, `{"success":true,"obj":{"id":1,"range":3600,"points":[{"time":60,"checks":2,"max_ms":42}]}}`)
+		case "/panel/apiv2/monitor/proxies/1/check":
+			if r.Method != "POST" || r.Header.Get("X-Desktop-Tuning") != "" {
+				t.Error("incorrect recheck request")
+			}
+			fmt.Fprint(w, `{"success":true,"obj":{"ok":false,"stage":"connect"}}`)
+		case "/panel/apiv2/monitor/proxies/2/check":
+			w.WriteHeader(403)
 		default:
 			http.Redirect(w, r, trap.URL, 302)
 		}
@@ -72,6 +84,18 @@ func TestMonitorBinding(t *testing.T) {
 	}
 	if history, e := d.Timeline(p.ID); e != nil || len(history.Points) != 1 || history.Points[0].Down != 1024 {
 		t.Fatal("timeline", e)
+	}
+	if v, e := d.CheckDetail(p.ID, 1, 3600); e != nil || len(v.Points) != 1 || v.Points[0].MaxMs != 42 {
+		t.Fatal("check history", e)
+	}
+	if _, e := d.CheckDetail(p.ID, 1, 259201); e == nil {
+		t.Fatal("invalid range")
+	}
+	if v, e := d.Recheck(p.ID, 1); e != nil || v.OK || v.Stage != "connect" {
+		t.Fatal("probe failed vs API failed", e)
+	}
+	if _, e := d.Recheck(p.ID, 2); e == nil || !strings.Contains(e.Error(), "代理复测") {
+		t.Fatal("missing permission error")
 	}
 	if _, e := d.Checks(p.ID); e != nil {
 		t.Fatal(e)

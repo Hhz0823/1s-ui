@@ -1,4 +1,14 @@
 export const deskZh = {
+  signals:{
+    clearTests:'清除测速结果',peakDirection:'单向峰值',subset:'筛选小计',reportCount:'有统计 {n} / {total}',confirmReset:'要清零「{name}」本月已用流量吗？此操作无法撤销。',openTrend:'查看 {name} 的趋势',rankingLimit:'当前仅列出流量最高的 {n} 位用户，筛选和小计限于该范围。',exportRank:'导出匿名排行',rangeLimit:'请选择不超过 90 天的时间范围。',
+    invalidTarget:'检测点需为 HTTP 或 HTTPS 网址，请勿包含账号或密码。',forget:'移除已保存的密码',changedHost:'代理地址或账号已改变。请重新填写密码，或选择移除已保存的密码。',invalidProxy:'请填写有效的主机名或 IP，端口范围为 1 到 65535。',anotherLink:'请填写分享链接。',
+    all:'全部',passed:'可用',failed:'失败',untested:'未测',locate:'定位当前节点',order:'排序',default:'默认顺序',delay:'低延迟优先',recent:'最近测试',name:'按名称',health:'异常优先',
+    nodeSearch:'节点、协议、地址或订阅',source:'节点来源',test:'测速 {n} 个',testing:'测速中',tested:'测试于 {time}',
+    search:'名称、协议、IP 或服务器',uptime:'24 小时可用率',median:'在线延迟中位数',samples:'有效检测',recheck:'复测异常 {n} 项',
+    stop:'停止后续复测',progress:'已复测 {done} / {total}',summary:'恢复 {ok} 项，仍异常 {bad} 项，请求失败 {errors} 项',stale:'数据过期',
+    staleHelp:'超过两个检测周期和 15 秒宽限时间，尚未收到新结果。',noData:'暂无样本',gap:'缺测',peak:'峰值',mean:'平均延迟',failedChecks:'失败次数',export:'导出 CSV',
+    coverage:'仅统计实际完成的代理检测，探测服务器离线或缺测的时间不计入可用率。',unavailable:'暂时无法刷新代理检测数据',checks:'代理检测',load:'CPU 与内存',network:'时延与丢包',bandwidth:'带宽',
+  },
   syncTime: '面板数据同步耗时',
   foldOverview: '收起地图和流量趋势', expandOverview: '展开地图和流量趋势',
   cacheFile: '缓存文件',
@@ -54,6 +64,16 @@ export const deskZh = {
   noRelease:'没有找到匹配的发布包。请检查分支名称和发布历史。',stale:'更新配置已更改，请重新检查。',published:'查看发布说明',offline:'暂时无法获取列表，也可以直接输入分支名。',
 }
 export const deskEn:typeof deskZh = {
+  signals:{
+    clearTests:'Clear results',peakDirection:'Peak in one direction',subset:'Filtered total',reportCount:'Reporting {n} / {total}',confirmReset:'Reset this month’s usage for {name}? This cannot be undone.',openTrend:'Show trend for {name}',rankingLimit:'Only the top {n} users are listed. Filters and totals below cover this group.',exportRank:'Export anonymous ranking',rangeLimit:'Choose a range of at most 90 days.',
+    invalidTarget:'Use an HTTP or HTTPS URL without credentials.',forget:'Remove saved password',changedHost:'The proxy endpoint or username changed. Enter the password again or remove the saved one.',invalidProxy:'Enter a valid hostname or IP and a port from 1 to 65535.',anotherLink:'Enter a share link.',
+    all:'All',passed:'Passed',failed:'Failed',untested:'Untested',locate:'Locate selected node',order:'Sort',default:'Default order',delay:'Lowest latency',recent:'Recently tested',name:'Name',health:'Problems first',
+    nodeSearch:'Node, protocol, address or subscription',source:'Node source',test:'Test {n}',testing:'Testing',tested:'Tested at {time}',
+    search:'Name, protocol, IP or server',uptime:'24h availability',median:'Median live latency',samples:'Completed checks',recheck:'Recheck issues ({n})',
+    stop:'Stop after this check',progress:'Checked {done} / {total}',summary:'{ok} recovered, {bad} still failing, {errors} requests failed',stale:'Stale',
+    staleHelp:'No fresh result after two check intervals plus a 15-second grace period.',noData:'No samples yet',gap:'Missing sample',peak:'Peak',mean:'Mean latency',failedChecks:'Failed checks',export:'Export CSV',
+    coverage:'Only completed proxy checks count towards availability. Missing samples and unavailable probes are excluded.',unavailable:'Could not refresh proxy checks',checks:'Proxy checks',load:'CPU and memory',network:'Latency and loss',bandwidth:'Bandwidth',
+  },
   foldOverview: 'Collapse map and traffic trend', expandOverview: 'Expand map and traffic trend',
   cacheFile: 'Cache file',
   dnsLinked: 'DNS server {tag} is used by {source}. Change that reference before renaming or deleting it.',

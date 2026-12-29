@@ -51,7 +51,7 @@
     },
     Quit: async () => {socket.close(); window.close()}
   }
-  for (const name of ['Info','Panels','Connect','Forget','Overview','Timeline','Checks','Tune','TestLine','Branches','CheckUpdate','Client','SystemProxy','Hide']) {
+  for (const name of ['Info','Panels','Connect','Forget','Overview','Timeline','Checks','CheckDetail','Recheck','Tune','TestLine','Branches','CheckUpdate','Client','SystemProxy','Hide']) {
     Desk[name] = (...args) => call(name, ...args)
   }
   window.go = {main: {Desk}}

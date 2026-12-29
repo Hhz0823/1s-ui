@@ -118,6 +118,7 @@ type ProxyMonitorPoint struct {
 // ProxyMonitorView never carries the password or a node's share link.
 type ProxyMonitorView struct {
 	model.ProxyMonitor
+	SampledAt      int64               `json:"sampled_at"`
 	HasPassword    bool                `json:"has_password"`
 	ServerName     string              `json:"server_name"`
 	NodeServerName string              `json:"node_server_name,omitempty"`
@@ -183,9 +184,18 @@ func (s *ProxyMonitorService) InboundCheckTimes(source uint64) (map[uint]int64, 
 }
 
 func (s *ProxyMonitorService) List() ([]ProxyMonitorView, error) {
+	return proxyMonitorViews(0)
+}
+
+// The detail dialog only needs one summary and one recent strip.
+func proxyMonitorViews(id uint) ([]ProxyMonitorView, error) {
 	db := database.GetDB()
 	var monitors []model.ProxyMonitor
-	if err := db.Order("sort_order ASC, id ASC").Find(&monitors).Error; err != nil {
+	query := db.Order("sort_order ASC, id ASC")
+	if id != 0 {
+		query = query.Where("id = ?", id)
+	}
+	if err := query.Find(&monitors).Error; err != nil {
 		return nil, err
 	}
 	names, err := managedServerNames()
@@ -199,10 +209,15 @@ func (s *ProxyMonitorService) List() ([]ProxyMonitorView, error) {
 		Latency   float64
 	}
 	var summaries []summary
-	since := time.Now().Add(-24 * time.Hour).Unix()
-	if err := db.Raw(`SELECT monitor_id, COUNT(*) AS checks, SUM(CASE WHEN ok THEN 1 ELSE 0 END) AS good,
-		COALESCE(AVG(CASE WHEN ok THEN latency_ms END), 0) AS latency
-		FROM proxy_monitor_results WHERE time >= ? AND stage <> ? GROUP BY monitor_id`, since, ProxyStageServer).Scan(&summaries).Error; err != nil {
+	now := time.Now().Unix()
+	totals := db.Model(&model.ProxyMonitorResult{}).
+		Select(`monitor_id, COUNT(*) AS checks, SUM(CASE WHEN ok THEN 1 ELSE 0 END) AS good,
+		COALESCE(AVG(CASE WHEN ok THEN latency_ms END), 0) AS latency`).
+		Where("time >= ? AND stage <> ?", now-86400, ProxyStageServer)
+	if id != 0 {
+		totals = totals.Where("monitor_id = ?", id)
+	}
+	if err := totals.Group("monitor_id").Scan(&summaries).Error; err != nil {
 		return nil, err
 	}
 	byID := make(map[uint]summary, len(summaries))
@@ -212,6 +227,7 @@ func (s *ProxyMonitorService) List() ([]ProxyMonitorView, error) {
 	views := make([]ProxyMonitorView, 0, len(monitors))
 	for _, monitor := range monitors {
 		view := newProxyMonitorView(monitor, names)
+		view.SampledAt = now
 		if item, ok := byID[monitor.Id]; ok && item.Checks > 0 {
 			view.Checks = item.Checks
 			view.Uptime = float64(item.Good) * 100 / float64(item.Checks)
@@ -289,21 +305,18 @@ func (s *ProxyMonitorService) Detail(id uint, rangeSeconds int64) (*ProxyMonitor
 	if max := int64(proxyMonitorRetention / time.Second); rangeSeconds > max {
 		rangeSeconds = max
 	}
-	views, err := s.List()
+	if id == 0 {
+		return nil, common.NewError("proxy monitor not found")
+	}
+	views, err := proxyMonitorViews(id)
 	if err != nil {
 		return nil, err
 	}
-	var detail *ProxyMonitorDetail
-	for _, view := range views {
-		if view.Id == id {
-			detail = &ProxyMonitorDetail{ProxyMonitorView: view, Range: rangeSeconds}
-			break
-		}
-	}
-	if detail == nil {
+	if len(views) == 0 {
 		return nil, common.NewError("proxy monitor not found")
 	}
-	from := time.Now().Unix() - rangeSeconds
+	detail := &ProxyMonitorDetail{ProxyMonitorView: views[0], Range: rangeSeconds}
+	from := detail.SampledAt - rangeSeconds
 	var rows []model.ProxyMonitorResult
 	if err := database.GetDB().Where("monitor_id = ? AND time >= ?", id, from).Order("time ASC, id ASC").Find(&rows).Error; err != nil {
 		return nil, err
@@ -456,6 +469,12 @@ func (s *ProxyMonitorService) normalizeProxyMonitor(input ProxyMonitorInput, exi
 	}
 	if err := proxyprobe.Normalize(&spec); err != nil {
 		return monitor, err
+	}
+	// A missing password only means "keep" for the very same proxy and probe.
+	if node == nil && existing != nil && existing.Password != "" && input.Password == nil &&
+		(existing.Type != spec.Type || existing.Host != spec.Host || existing.Port != spec.Port ||
+			existing.Username != spec.Username || existing.ServerId != input.ServerId) {
+		return monitor, common.NewError("proxy or probe changed: re-enter or explicitly clear the password")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {

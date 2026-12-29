@@ -15,6 +15,7 @@ object Messages {
         "a speed test is running on port" to "这台服务器正在用另一个端口测速，请稍后再试",
         "too many speed tests at once" to "同时进行的测速太多，请稍后再试",
         "speed test port" to "测速端口被占用，请在面板「设置 → 监控与桌面」里换一个端口",
+        "proxy or probe changed" to "代理或探测服务器已变更，请重新填写密码或选择移除旧密码",
         "proxy monitor not found" to "代理监测不存在，可能已被删除",
         "at most 100 proxy monitors" to "代理监测最多 100 个",
         "check interval must be" to "检测间隔需在 30～3600 秒之间",
@@ -127,6 +128,6 @@ object Messages {
             "tls" -> "经${what}的 TLS 握手失败：$error"
             "http" -> "测试网址没有正常响应：" + if (error.startsWith("test URL answered")) "返回 ${error.substringAfter("answered ")}" else error
             else -> error.ifBlank { "检测失败" }
-        }
+        }.trimEnd('：')
     }
 }

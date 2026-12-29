@@ -5,7 +5,7 @@
         <h1><v-icon icon="mdi-chart-bar" class="heading-icon"/>{{ $t('userTraffic.title') }}</h1>
         <p>{{ $t('userTraffic.hint') }}</p>
       </div>
-      <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
+      <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" :aria-label="$t('actions.update')" @click="load(true)" />
     </header>
 
     <div class="traffic-controls">
@@ -37,7 +37,7 @@
     </v-alert>
     <v-progress-linear v-if="loading" indeterminate />
 
-    <template v-if="!loading && result.enabled">
+    <template v-if="!loading && result.enabled && result.start">
       <section class="summary-grid">
         <div>
           <span><v-icon icon="mdi-swap-vertical-bold" size="17"/> {{ $t('userTraffic.totalTraffic') }}</span>
@@ -50,8 +50,8 @@
           <small dir="ltr">↑ {{ rate(result.summary.average_upload_bytes_per_sec) }} · ↓ {{ rate(result.summary.average_download_bytes_per_sec) }}</small>
         </div>
         <div>
-          <span><v-icon icon="mdi-speedometer" size="17"/> {{ $t('userTraffic.peakBandwidth') }}</span>
-          <strong dir="ltr">{{ rate(result.summary.peak_upload_bytes_per_sec + result.summary.peak_download_bytes_per_sec) }}</strong>
+          <span><v-icon icon="mdi-speedometer" size="17"/> {{ $t('fleet.signals.peakDirection') }}</span>
+          <strong dir="ltr">{{ rate(peak(result.summary)) }}</strong>
           <small dir="ltr">↑ {{ rate(result.summary.peak_upload_bytes_per_sec) }} · ↓ {{ rate(result.summary.peak_download_bytes_per_sec) }}</small>
         </div>
         <div>
@@ -61,14 +61,14 @@
         </div>
       </section>
 
-      <section v-if="viewMode !== 'ranking'" class="trend-panel">
+      <section v-if="viewMode !== 'ranking'" ref="trendPanel" tabindex="-1" class="trend-panel telemetry-panel">
         <header class="trend-header">
           <div>
             <h2>{{ $t('userTraffic.trendTitle') }}</h2>
             <p>{{ $t('userTraffic.trendHint') }}</p>
           </div>
           <div class="trend-controls">
-            <v-select
+            <v-autocomplete
               v-model="chartUser"
               :items="chartUserOptions"
               :label="$t('userTraffic.chartUser')"
@@ -93,7 +93,7 @@
         <div class="ranking-toolbar">
           <div>
             <h2>{{ $t('userTraffic.ranking') }}</h2>
-            <p>{{ $t('userTraffic.rankingHint') }}</p>
+            <p v-if="result.summary.active_users>result.items.length">{{ $t('fleet.signals.rankingLimit',{n:result.items.length}) }}</p>
           </div>
           <v-text-field
             v-model="query"
@@ -107,7 +107,17 @@
           <v-select v-model="sortKey" :items="sortOptions" density="compact" variant="outlined" hide-details />
         </div>
 
-        <v-alert v-if="!sortedItems.length" type="info" variant="tonal">{{ $t('userTraffic.empty') }}</v-alert>
+        <div class="ranking-results">
+          <div class="telemetry-filters" role="group" :aria-label="$t('agent.status')">
+            <button type="button" v-for="item in statuses" :key="item.key" :data-state="item.key" :aria-pressed="userFilter===item.key"
+              @click="userFilter=userFilter===item.key?'all':item.key">{{ $t(item.label) }} <b>{{ item.count }}</b></button>
+          </div>
+          <span class="ranking-subtotal">{{ $t('fleet.signals.subset') }} <strong dir="ltr">{{ bytes(subtotal) }}</strong></span>
+          <v-btn :disabled="!sortedItems.length || !!errorMessage" size="small" prepend-icon="mdi-download-outline" variant="tonal" @click="exportRanking">{{ $t('fleet.signals.exportRank') }}</v-btn>
+        </div>
+        <v-alert v-if="!sortedItems.length" type="info" variant="tonal">{{ $t('userTraffic.empty') }}
+          <v-btn v-if="query||userFilter!=='all'" variant="text" @click="query='';userFilter='all'">{{ $t('panelUX.clear') }}</v-btn>
+        </v-alert>
 
         <v-table v-else-if="!smAndDown" class="ranking-table" density="compact">
           <thead>
@@ -125,7 +135,7 @@
           <tbody>
             <tr v-for="(item, index) in pagedItems" :key="item.name">
               <td><v-chip size="small" :color="rankColor(displayRank(index))" variant="tonal">{{ displayRank(index) }}</v-chip></td>
-              <td><strong>{{ item.name }}</strong><small>{{ [item.group, item.description].filter(Boolean).join(' · ') || '-' }}</small></td>
+              <td><button type="button" class="rank-trend" :aria-label="$t('fleet.signals.openTrend',{name:item.name})" @click="openTrend(item)"><bdi>{{item.name}}</bdi><v-icon icon="mdi-chart-line" size="16"/></button><small>{{ [item.group, item.description].filter(Boolean).join(' · ') || '-' }}</small></td>
               <td><v-chip size="small" :color="statusColor(item)" variant="tonal">{{ statusLabel(item) }}</v-chip></td>
               <td dir="ltr">↑ {{ bytes(item.upload_bytes) }}<br>↓ {{ bytes(item.download_bytes) }}</td>
               <td>
@@ -142,7 +152,7 @@
         <div v-else-if="sortedItems.length" class="ranking-cards">
           <article v-for="(item, index) in pagedItems" :key="item.name">
             <header>
-              <div class="rank-name"><v-chip size="small" :color="rankColor(displayRank(index))" variant="tonal">#{{ displayRank(index) }}</v-chip><strong>{{ item.name }}</strong></div>
+              <div class="rank-name"><v-chip size="small" :color="rankColor(displayRank(index))" variant="tonal">#{{ displayRank(index) }}</v-chip><button type="button" class="rank-trend" :aria-label="$t('fleet.signals.openTrend',{name:item.name})" @click="openTrend(item)"><bdi>{{item.name}}</bdi><v-icon icon="mdi-chart-line" size="16"/></button></div>
               <v-chip size="small" :color="statusColor(item)" variant="tonal">{{ statusLabel(item) }}</v-chip>
             </header>
             <p>{{ [item.group, item.description].filter(Boolean).join(' · ') || '-' }}</p>
@@ -164,12 +174,12 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import { localDateInput } from '@/utils/configEdit'
 import { useDisplay, useTheme } from 'vuetify'
 import { i18n } from '@/locales'
-import { fetchBackendObject } from '@/utils/backend'
+import { downloadBlob, fetchBackendObject } from '@/utils/backend'
 
 type RangeKey = '1h' | '6h' | '24h' | '7d' | '30d' | 'custom'
 type ViewMode = 'combined' | 'trend' | 'ranking'
@@ -229,7 +239,7 @@ const theme = useTheme()
 const range = ref<RangeKey>('24h')
 const viewMode = ref<ViewMode>('combined')
 const chartMetric = ref<ChartMetric>('bandwidth')
-const chartUser = ref('__all__')
+const chartUser = ref('')
 const trend = ref<TrendResponse>({ stats: {}, startTime: 0, bucketSpan: 60, numBuckets: 0 })
 const customStart = ref('')
 const customEnd = ref('')
@@ -243,7 +253,12 @@ const chartLoading = ref(false)
 const errorMessage = ref('')
 const trendError = ref('')
 let timer: number | undefined
-let trendRequest = 0
+let trendRequest:AbortController | undefined
+let rankRequest:AbortController | undefined
+const trendPanel=ref<HTMLElement>()
+// The two directional maxima can come from different time buckets.
+const peak=(item:TrafficItem|TrafficSummary)=>Math.max(item.peak_upload_bytes_per_sec,item.peak_download_bytes_per_sec)
+
 
 const ranges: Record<Exclude<RangeKey, 'custom'>, number> = { '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800, '30d': 2592000 }
 const rangeOptions = computed(() => [
@@ -263,7 +278,7 @@ const sortOptions = computed(() => [
   { value: 'recent', title: i18n.global.t('userTraffic.sortRecent') },
 ])
 const chartUserOptions = computed(() => [
-  { value: '__all__', title: i18n.global.t('userTraffic.allUsers') },
+  { value: '', title: i18n.global.t('userTraffic.allUsers') },
   ...result.value.items.map(item => ({ value: item.name, title: item.name })),
 ])
 const trendValues = (direction: 0 | 1) => Array.from({ length: trend.value.numBuckets }, (_, index) => {
@@ -271,22 +286,22 @@ const trendValues = (direction: 0 | 1) => Array.from({ length: trend.value.numBu
   return chartMetric.value === 'bandwidth' ? value / Math.max(1, trend.value.bucketSpan) : value
 })
 const chartHasData = computed(() => Object.values(trend.value.stats).some(value => value[0] > 0 || value[1] > 0))
-const chartLabels = computed(() => Array.from({ length: trend.value.numBuckets }, (_, index) => {
-  const date = new Date((trend.value.startTime + index * trend.value.bucketSpan) * 1000)
-  const longRange = result.value.end - result.value.start > 2 * 86400
-  return date.toLocaleString([], {
+const chartLabels = computed(() => {
+  const longRange = result.value.end - result.value.start > 86400
+  const format = new Intl.DateTimeFormat([], {
     month: longRange ? '2-digit' : undefined,
     day: longRange ? '2-digit' : undefined,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   })
-}))
+  return Array.from({length:trend.value.numBuckets},(_,i)=>format.format((trend.value.startTime+i*trend.value.bucketSpan)*1000))
+})
 const chartData = computed(() => ({
   labels: chartLabels.value,
   datasets: [
-    { label: i18n.global.t('stats.upload'), data: trendValues(0), borderColor: '#f59e0b', backgroundColor: '#f59e0b1f', borderWidth: 2, pointRadius: 0, pointHitRadius: 8, tension: 0.28, fill: true },
-    { label: i18n.global.t('stats.download'), data: trendValues(1), borderColor: '#0891b2', backgroundColor: '#0891b21f', borderWidth: 2, pointRadius: 0, pointHitRadius: 8, tension: 0.28, fill: true },
+    { label: i18n.global.t('stats.upload'), data: trendValues(0), borderColor:'var(--mint)',fade:true, borderWidth: 2, pointRadius: 0, pointHitRadius: 8, tension: 0.28, fill: true },
+    { label: i18n.global.t('stats.download'), data: trendValues(1), borderColor:'var(--ui-link)',fade:true, borderWidth: 2, pointRadius: 0, pointHitRadius: 8, tension: 0.28, fill: true },
   ],
 }))
 const chartOptions = computed(() => {
@@ -308,19 +323,35 @@ const chartOptions = computed(() => {
   }
 })
 
-const sortedItems = computed(() => {
+const userFilter=ref('all')
+const userState=(item:TrafficItem)=>!item.exists?'deleted':!item.enabled?'disabled':item.online?'online':'offline'
+const matching=computed(()=>{
   const search = query.value?.trim().toLocaleLowerCase() || ''
-  const items = result.value.items.filter(item => !search || [item.name, item.group, item.description].some(value => value?.toLocaleLowerCase().includes(search)))
+  return result.value.items.filter(item => !search || [item.name, item.group, item.description].some(value => value?.toLocaleLowerCase().includes(search)))
+})
+const statusLabels={all:'fleet.signals.all',online:'online',offline:'agent.offline',disabled:'disable',deleted:'userTraffic.deleted'}
+const statuses=computed(()=>Object.entries(statusLabels).map(([key,label])=>({
+  key,label,count:key==='all'?matching.value.length:matching.value.filter(item=>userState(item)===key).length,
+})))
+const sortedItems=computed(()=>{
+  const items=matching.value.filter(item=>userFilter.value==='all'||userState(item)===userFilter.value)
   const score = (item: TrafficItem) => {
     if (sortKey.value === 'upload') return item.upload_bytes
     if (sortKey.value === 'download') return item.download_bytes
     if (sortKey.value === 'average') return item.average_upload_bytes_per_sec + item.average_download_bytes_per_sec
-    if (sortKey.value === 'peak') return item.peak_upload_bytes_per_sec + item.peak_download_bytes_per_sec
+    if (sortKey.value === 'peak') return peak(item)
     if (sortKey.value === 'recent') return item.last_active
     return item.total_bytes
   }
-  return items.slice().sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name))
+  return items.sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name))
 })
+const subtotal=computed(()=>sortedItems.value.reduce((sum,item)=>sum+item.total_bytes,0))
+function exportRanking(){
+  const rows=sortedItems.value.map((item,index)=>[index+1,userState(item),item.upload_bytes,item.download_bytes,item.total_bytes,item.average_upload_bytes_per_sec,
+    item.average_download_bytes_per_sec,item.peak_upload_bytes_per_sec,item.peak_download_bytes_per_sec,item.last_active||''].join(','))
+  const header='position,status,upload_B,download_B,total_B,average_up_Bps,average_down_Bps,peak_up_Bps,peak_down_Bps,last_active_unix'
+  downloadBlob(new Blob([[header,...rows].join('\r\n')],{type:'text/csv;charset=utf-8'}),`traffic-${result.value.start}-${result.value.end}.csv`)
+}
 const pageCount = computed(() => Math.max(1, Math.ceil(sortedItems.value.length / pageSize)))
 const pagedItems = computed(() => sortedItems.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 const maxTraffic = computed(() => Math.max(1, ...sortedItems.value.map(item => item.total_bytes)))
@@ -334,68 +365,91 @@ const requestWindow = () => {
   return { start: end - ranges[range.value], end }
 }
 const loadTrend = async () => {
+  trendRequest?.abort()
   if (!result.value.enabled || !result.value.start || !result.value.end) {
     trend.value = { stats: {}, startTime: 0, bucketSpan: 60, numBuckets: 0 }
     return
   }
-  const request = ++trendRequest
+  const request=trendRequest=new AbortController()
   chartLoading.value = true
   try {
     const params = new URLSearchParams({
       resource: 'user',
-      tag: chartUser.value === '__all__' ? '' : chartUser.value,
+      tag: chartUser.value||'',
       start: String(result.value.start),
       end: String(result.value.end),
     })
-    const data = await fetchBackendObject<TrendResponse>(`api/stats?${params}`)
-    if (request !== trendRequest) return
+    const data = await fetchBackendObject<TrendResponse>(`api/stats?${params}`,{signal:request.signal})
+    if(request.signal.aborted)return
     trend.value = data
     trendError.value = ''
   } catch (error: any) {
-    if (request !== trendRequest) return
+    if(request.signal.aborted)return
     trend.value = { stats: {}, startTime: result.value.start, bucketSpan: result.value.bucket_seconds, numBuckets: 0 }
     trendError.value = error?.message || i18n.global.t('userTraffic.trendLoadFailed')
   } finally {
-    if (request === trendRequest) chartLoading.value = false
+    if (request === trendRequest){chartLoading.value=false;trendRequest=undefined}
   }
 }
-const load = async () => {
-  if (refreshing.value) return
-  const window = requestWindow()
-  if (!Number.isFinite(window.start) || !Number.isFinite(window.end) || window.start >= window.end) {
-    errorMessage.value = i18n.global.t('userTraffic.invalidRange')
+const load = async (manual=false) => {
+  if(!manual && rankRequest)return
+  rankRequest?.abort()
+  const window=requestWindow()
+  if(!Number.isFinite(window.start)||!Number.isFinite(window.end)||window.start>=window.end||window.start<=0||window.start>Date.now()/1000){
+    errorMessage.value=i18n.global.t('userTraffic.invalidRange')
     return
   }
-  refreshing.value = true
-  try {
-    const params = new URLSearchParams({ start: String(window.start), end: String(window.end), limit: '200' })
-    result.value = await fetchBackendObject<TrafficResponse>(`api/user-traffic?${params}`)
-    if (chartUser.value !== '__all__' && !result.value.items.some(item => item.name === chartUser.value)) chartUser.value = '__all__'
-    errorMessage.value = ''
-    if (viewMode.value !== 'ranking') await loadTrend()
-  } catch (error: any) {
-    errorMessage.value = error?.message || i18n.global.t('userTraffic.loadFailed')
-  } finally {
-    loading.value = false
-    refreshing.value = false
-  }
-}
-const rangeChanged = () => {
-  if (range.value === 'custom') {
-    const end = new Date()
-    const start = new Date(end.getTime() - 86400000)
-    customStart.value = localDateInput(start)
-    customEnd.value = localDateInput(end)
+  if(window.end-window.start>90*86400){
+    errorMessage.value=i18n.global.t('fleet.signals.rangeLimit')
     return
   }
-  void load()
+  const request=rankRequest=new AbortController()
+  if(manual)loading.value=true
+  refreshing.value=true
+  try{
+    const params=new URLSearchParams({start:String(window.start),end:String(window.end),limit:'200'})
+    const next=await fetchBackendObject<TrafficResponse>(`api/user-traffic?${params}`,{signal:request.signal})
+    if(request.signal.aborted)return
+    result.value=next
+    if(chartUser.value && !next.items.some(item=>item.name===chartUser.value))chartUser.value=''
+    errorMessage.value=''
+    if(viewMode.value!=='ranking')void loadTrend()
+  }catch(error:any){
+    if(request.signal.aborted)return
+    errorMessage.value=error?.message||i18n.global.t('userTraffic.loadFailed')
+    if(manual)result.value={...result.value,start:0,end:0,items:[],summary:emptySummary()}
+  }finally{
+    if(request===rankRequest){loading.value=refreshing.value=false;rankRequest=undefined}
+  }
 }
-const viewChanged = () => { if (viewMode.value !== 'ranking') void loadTrend() }
-const applyCustomRange = () => { page.value = 1; void load() }
+const rangeChanged=()=>{
+  page.value=1
+  if(range.value==='custom'){
+    const end=new Date()
+    const start=new Date(end.getTime()-86400000)
+    customStart.value=localDateInput(start)
+    customEnd.value=localDateInput(end)
+    return
+  }
+  void load(true)
+}
+const viewChanged=()=>{
+  if(viewMode.value==='ranking')trendRequest?.abort()
+  else if(!rankRequest)void loadTrend()
+}
+const applyCustomRange=()=>{page.value=1;void load(true)}
+async function openTrend(item:TrafficItem){
+  chartUser.value=item.name
+  viewMode.value='combined'
+  void loadTrend()
+  await nextTick()
+  trendPanel.value?.focus({preventScroll:true})
+  trendPanel.value?.scrollIntoView({block:'center'})
+}
 const displayRank = (index: number) => (page.value - 1) * pageSize + index + 1
 const rankColor = (rank: number) => rank === 1 ? 'warning' : rank === 2 ? 'secondary' : rank === 3 ? 'info' : 'default'
-const statusColor = (item: TrafficItem) => !item.exists ? 'error' : item.online ? 'success' : item.enabled ? 'default' : 'warning'
-const statusLabel = (item: TrafficItem) => !item.exists ? i18n.global.t('userTraffic.deleted') : item.online ? i18n.global.t('online') : item.enabled ? i18n.global.t('agent.offline') : i18n.global.t('disable')
+const statusColor=(item:TrafficItem)=>({deleted:'error',disabled:'warning',offline:'default',online:'success'})[userState(item)]
+const statusLabel=(item:TrafficItem)=>i18n.global.t(statusLabels[userState(item)])
 const trafficPercent = (value: number) => Math.max(0, Math.min(100, value * 100 / maxTraffic.value))
 const dateTime = (unix: number) => unix > 0 ? new Date(unix * 1000).toLocaleString() : '-'
 const bytes = (value = 0) => {
@@ -409,20 +463,23 @@ const rate = (value = 0) => value < 1024 ? `${Math.round(value)} B/s` : value < 
 const autoRefreshEnabled = () => range.value === '1h' || range.value === '6h' || range.value === '24h'
 const handleVisibility = () => { if (!document.hidden && autoRefreshEnabled()) void load() }
 
-watch([query, sortKey], () => { page.value = 1 })
+watch(pageCount,count=>{page.value=Math.min(page.value,count)})
+watch([query, sortKey,userFilter], () => { page.value = 1 })
 onMounted(() => {
   void load()
   timer = window.setInterval(() => { if (!document.hidden && autoRefreshEnabled()) void load() }, 30000)
   document.addEventListener('visibilitychange', handleVisibility)
 })
 onBeforeUnmount(() => {
+  rankRequest?.abort()
+  trendRequest?.abort()
   if (timer) window.clearInterval(timer)
   document.removeEventListener('visibilitychange', handleVisibility)
 })
 </script>
 
 <style scoped>
-.user-traffic-page { display: grid; gap: 16px; padding-bottom: 8px; }
+.user-traffic-page { display: grid; grid-template-columns:minmax(0,1fr); gap: 16px; padding-bottom: 8px; }
 .range-toolbar, .ranking-toolbar, .trend-header { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .ranking-toolbar h2, .trend-header h2 { margin: 0; letter-spacing: 0; }
 .ranking-toolbar h2, .trend-header h2 { font-size: 1.05rem; }
@@ -446,10 +503,21 @@ onBeforeUnmount(() => {
 .summary-grid .v-icon { color:var(--tone,var(--ui-link)); margin-inline-end:4px; }
 .summary-grid strong { display:block; margin-block:6px; font-size:clamp(1.15rem,1.8vw,1.48rem); letter-spacing:-.025em; overflow-wrap:anywhere; }
 .summary-grid small { font-size:.75rem; }
-.trend-panel, .ranking-section { display: grid; gap: 14px; }
-.trend-panel { min-width: 0; padding: 14px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
+.trend-panel, .ranking-section { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.ranking-results { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.ranking-results .telemetry-filters [data-state=online] {--tone:var(--mint)}
+.ranking-results .telemetry-filters [data-state=deleted] {--tone:rgb(var(--v-theme-error))}
+.ranking-results .telemetry-filters [data-state=disabled] {--tone:rgb(var(--v-theme-warning))}
+.ranking-subtotal { margin-inline-start:auto; font-size:.82rem; color:var(--ui-secondary); }
+.ranking-subtotal strong { font-size:.91rem; color:var(--ui-label); font-variant-numeric:tabular-nums; }
+.rank-trend { display:inline-flex;align-items:center;gap:7px;min-height:34px;text-align:start;font-weight:600;color:var(--ui-link);overflow-wrap:anywhere; }
+.rank-trend:hover { text-decoration:underline; }
+.rank-name {min-width:0}
+.trend-panel {scroll-margin-block:80px;}
+.trend-panel:focus-visible {outline:2px solid var(--ui-link)}
+.trend-panel { min-width:0; padding:14px 16px; }
 .trend-controls { display: flex; align-items: center; gap: 10px; }
-.trend-controls > .v-select { width: 220px; }
+.trend-controls > .v-input { width:220px; max-width:100%; min-width:0; }
 .trend-chart { height: 300px; min-width: 0; }
 .ranking-toolbar > :first-child { min-width: 220px; }
 .ranking-toolbar > .v-input { max-width: 260px; }
@@ -474,7 +542,7 @@ onBeforeUnmount(() => {
   .ranking-toolbar > :first-child { flex: 1 1 100%; }
   .ranking-toolbar > .v-input { flex: 1 1 220px; max-width: none; }
   .trend-header { align-items: stretch; flex-direction: column; }
-  .trend-controls > .v-select { flex: 1 1 220px; width: auto; }
+  .trend-controls > .v-input { flex: 1 1 220px; width: auto; }
 }
 @media (max-width: 600px) {
   .page-header { align-items: flex-start; }
@@ -485,11 +553,15 @@ onBeforeUnmount(() => {
   .view-toolbar :deep(.v-btn) { min-width: 0; padding-inline: 6px; }
   .custom-range { grid-template-columns: minmax(0, 1fr); }
   .summary-grid { gap:8px; }
+  .ranking-results .telemetry-filters button {flex:auto;padding:5px;gap:4px}
+  .ranking-results .telemetry-filters {flex:1 0 100%;gap:2px}
+  .ranking-subtotal {margin-inline:0 auto}
+  .ranking-cards p {overflow-wrap:anywhere}
   .summary-grid > div { padding:12px; }
   .summary-grid small { min-height: 2em; white-space: normal; line-height: 1.35; }
   .trend-panel { padding: 12px; }
   .trend-controls { align-items: stretch; flex-direction: column; }
-  .trend-controls > .v-select { flex: 0 0 auto; width: 100%; }
+  .trend-controls > .v-input { flex: 0 0 auto; width: 100%; }
   .trend-controls :deep(.v-btn-toggle) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .trend-chart { height: 250px; }
 }

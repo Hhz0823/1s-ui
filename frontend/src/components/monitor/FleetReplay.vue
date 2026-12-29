@@ -68,19 +68,20 @@ import { useI18n } from 'vue-i18n'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import type { AgentNode } from '@/types/agents'
-import { metrics, timelineCsv, type Metric, type FleetTimeline } from '@/utils/fleetTimeline'
+import { metrics, timelineValues, timelineCsv, type Metric, type FleetTimeline } from '@/utils/fleetTimeline'
 import { percent,rate } from '@/utils/monitor'
 import { downloadBlob } from '@/utils/backend'
 
-const props = defineProps<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number}>()
+const props = defineProps<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number,metric?:Metric}>()
 const emit = defineEmits<{close:[]}>()
 const { t } = useI18n()
 const {times,series,totals} = props.timeline
-const selected = ref<number[]>(props.server ? [props.server] : [])
-const minute = ref(props.index ?? totals.findLastIndex(row=>row.count>0))
+const selected = ref<number[]>(props.server!=null ? [props.server] : [])
+const minute = ref(props.index ?? timelineValues(props.timeline,props.metric??'down',props.server).findLastIndex(value=>value!=null))
+if(minute.value<0)minute.value=totals.findLastIndex(row=>row.count>0)
 const clock = new Intl.DateTimeFormat([],{hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const labels = times.map(time=>clock.format(time*1000))
-const metric = ref<Metric>('down')
+const metric = ref<Metric>(props.metric??'down')
 const titles = {down:'monitor.downSpeed',up:'monitor.upSpeed',cpu:'atlas.cpu',mem:'monitor.ram',ping:'monitor.latency',loss:'monitor.loss'}
 const colors = ['var(--ui-accent)','#0ead8f','#e37b1d','#a267f4']
 function format(value:number|null|undefined, key:Metric) {
@@ -91,20 +92,11 @@ function format(value:number|null|undefined, key:Metric) {
 }
 const chart = computed(()=>{
   const key = metric.value
-  const ids = selected.value.length ? selected.value : [0]
+  const ids = selected.value.length ? selected.value : [undefined]
   const isRate = key === 'down' || key === 'up'
   const datasets = ids.map((id,index)=>{
     const node = props.nodes.find(n=>n.id===id)
-    const data = times.map((_,i)=>{
-      if (id) return series.get(id)?.[i]?.[key] ?? null
-      if (isRate) return totals[i].count ? totals[i][key] : null
-      let max:number|null = null
-      for (const row of series.values()) {
-        const value = row[i]?.[key]
-        if (value != null && (max == null || value > max)) max=value
-      }
-      return max
-    })
+    const data=timelineValues(props.timeline,key,id)
     const label = node?.name ?? t(isRate?'atlas.sum':'atlas.maximum')
     return {id,label,data,borderColor:colors[index],fill:ids.length===1,fade:true,tension:.22}
   })

@@ -1,21 +1,30 @@
 <template>
-  <section v-if="active" class="desktop-monitor">
+  <section v-if="active && checksScope!==undefined" class="desktop-monitor">
+    <ProxyMonitors :remote="remote" @all="checksScope=null">
+      <template #navigation>
+        <v-btn variant="tonal" prepend-icon="mdi-arrow-left" @click="closeChecks">返回服务器</v-btn>
+        <span class="muted">{{source.name}} · {{canCheck?'允许复测':'只读'}}</span>
+      </template>
+    </ProxyMonitors>
+  </section>
+  <section v-else-if="active" class="desktop-monitor">
     <header class="topline">
       <div><h1><v-icon icon="mdi-monitor-dashboard"/>服务器监控</h1><p>{{source.id?source.name:'本机资源'}}<span v-if="version"> · v{{version}}</span><span v-if="updated">　<i class="signal" :class="{on:!error}"/>{{ error?'上次成功':prefs.limits.refresh?'实时':'手动' }} {{new Date(updated).toLocaleTimeString([], {hourCycle:'h23'})}}</span></p></div>
       <div class="top-tools">
-        <v-btn variant="tonal" size="small" icon="mdi-refresh" aria-label="刷新" title="刷新" @click="refresh" :loading="loading"/>
+        <v-btn v-if="hasChecks" variant="tonal" prepend-icon="mdi-pulse" @click="checksScope=null">代理监测</v-btn>
+        <v-btn variant="tonal" size="small" icon="mdi-refresh" aria-label="刷新" title="刷新" @click="refresh(true)" :loading="loading"/>
         <v-btn variant="tonal" size="small" icon="mdi-monitor-dashboard" aria-label="值守大屏" title="值守大屏" :disabled="!nodes.length" @click="wall=true"/>
         <v-btn variant="tonal" size="small" icon="mdi-tune-variant" aria-label="监控设置" title="监控设置" @click="tune=true"/>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="emit('bind')">连接主控</v-btn>
       </div>
     </header>
     <v-alert v-if="error" type="warning" density="compact" variant="tonal">{{error}}{{updated?'。保留上次采样。':''}}
-      <template #append><v-btn v-if="source.id" variant="text" size="small" @click="emit('adjust')">更新密钥</v-btn><v-btn variant="text" size="small" @click="refresh">重试</v-btn></template>
+      <template #append><v-btn v-if="source.id" variant="text" size="small" @click="emit('adjust')">更新密钥</v-btn><v-btn variant="text" size="small" @click="refresh(true)">重试</v-btn></template>
     </v-alert>
     <v-progress-linear v-if="loading && !updated" color="primary" indeterminate/>
     <FleetSummary v-if="nodes.length" :local="!source.id" v-model:region="region" :nodes="nodes" :regions="regions" :paths="paths"
       :alerts="issues.size" :attention="filter==='attention'" :visible="prefs.visible" :timeline="timeline" :failed="false"
-      @routes="map=$event" @attention="source.id?toggleAttention():detail=nodes[0]?.id" @inspect="openReplay" @retry="refresh"/>
+      @routes="map=$event" @attention="source.id?toggleAttention():detail=nodes[0]?.id" @inspect="openReplay" @retry="refresh(true)"/>
     <div v-if="!source.id" class="local-intro">
       <v-icon icon="mdi-server-network" size="24"/>
       <div><strong>将服务器接入桌面</strong><p>填入主控地址和监控密钥，即可查看中转、落地线路、资源告警和续费日期。</p></div>
@@ -32,6 +41,7 @@
       <button class="book-link" v-if="prefs.visible.upkeep===false" type="button" @click="book?.open()"><v-icon size="17" icon="mdi-calendar-clock-outline"/>续费管理</button>
       <v-btn :icon="compact?'mdi-view-grid-outline':'mdi-view-list-outline'" size="small" variant="tonal"
         :title="compact?'卡片视图':'精简列表'" :aria-label="compact?'卡片视图':'精简列表'" @click="compact=!compact"/>
+      <v-select v-model="order" :items="sortOrders" class="sort-order" aria-label="服务器排序" prepend-inner-icon="mdi-sort-variant" density="compact" hide-details/>
       <v-text-field v-model="query" placeholder="搜索服务器、地区或分组" aria-label="搜索服务器" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="search"/>
     </div>
     <div v-if="source.id && compact && shown.length" role="region" aria-label="精简服务器列表" class="metrics-table" tabindex="0">
@@ -59,7 +69,7 @@
         <ServerLocation :node="n" hide-flag :hide-address="prefs.visible.address===false || !source.id"/>
         <PathPreview v-if="nodePaths.has(n.id)" :rows="nodePaths.get(n.id)!" @open="map={server:n.id}"/>
         <div class="callouts" v-if="issues.has(n.id)">
-          <button type="button" v-for="i in issues.get(n.id)" :key="i.label" @click="i.kind==='billing'?book?.open(n):detail=n.id">{{t(i.label)}} {{i.value}}</button>
+          <button type="button" v-for="i in issues.get(n.id)" :key="i.label" @click="i.kind==='billing'?book?.open(n):i.label==='atlas.failedChecks'?openChecks(n.id):detail=n.id">{{t(i.label)}} {{i.value}}</button>
         </div>
         <div class="resources">
           <UsageBar label="CPU" :value="n.online?n.report.cpu_percent:undefined" :detail="(n.report.cpu_cores||'—')+' 核'"/>
@@ -67,7 +77,7 @@
           <UsageBar label="磁盘" metric="disk" :value="n.online?usagePercent(n.report.disk):undefined" :detail="usageText(n.report.disk)"/>
         </div>
         <button v-if="source.id && prefs.visible.speed!==false && sparks.has(n.id)" type="button" class="spark"
-          :aria-label="'流量回放 · '+n.name" @click="openReplay()"><Line spark :data="sparks.get(n.id)!"/></button>
+          :aria-label="'流量回放 · '+n.name" @click="openReplay(undefined,'down',n.id)"><Line spark :data="sparks.get(n.id)!"/></button>
         <div v-if="prefs.visible.speed!==false" class="machine-rate">
           <bdi>↓ {{n.online?rate(n.report.net_rate?.recv):'—'}}</bdi>
           <bdi>↑ {{n.online?rate(n.report.net_rate?.sent):'—'}}</bdi>
@@ -88,8 +98,8 @@
   </section>
   <FleetPreferences v-if="tune" v-model="prefs" grid desktop @close="tune=false"/>
   <FleetRoutes v-if="map" :initial="map" :nodes="nodes" :paths="paths" :editable="false" @close="map=undefined"/>
-  <FleetReplay v-if="replay" :nodes="nodes" v-bind="replay" @close="replay=undefined"/>
-  <FleetWall v-if="wall" :nodes="nodes" :paths="paths" :regions="regions" :issues="issues" :updated="updated" :sparks="sparks" :timeline="timeline" :stale="!!error" :history-error="false" @retry="refresh" @close="wall=false"/>
+  <FleetReplay v-if="replay" v-bind="replay" @close="replay=undefined"/>
+  <FleetWall v-if="wall" :nodes="nodes" :paths="paths" :regions="regions" :issues="issues" :updated="updated" :sparks="sparks" :timeline="timeline" :stale="!!error" :manual="!prefs.limits.refresh" :history-error="false" @retry="refresh(true)" @close="wall=false"/>
   <v-dialog :model-value="!!focused" :aria-label="focused?.name" max-width="540" scrollable @update:model-value="!$event&&(detail=undefined)">
     <v-card v-if="focused" class="machine-dialog">
       <v-card-title>{{focused.name}}</v-card-title>
@@ -103,8 +113,10 @@
             'sing-box '+(focused.report.cores.singbox_running?'运行中':'未运行')+'　Xray '+(focused.report.cores.xray_running?'运行中':'未运行')}}</b>
           <span>采样时间</span><b>{{new Date(focused.last_seen*1000).toLocaleString()}}</b>
         </div>
-        <div class="check" v-for="r in checks.filter(c=>c.server_id===focused?.id)" :key="r.id">
-          <b>{{r.name}}</b><span>{{r.status==='up'?r.last?.latency_ms+' ms':r.status==='down'?'不可用':'待检测'}}</span>
+        <button v-if="hasChecks && byServer.get(focused.id)?.length" type="button" class="check-link" @click="openChecks(focused.id)">代理监测 · {{byServer.get(focused.id)?.length}} <v-icon icon="mdi-chevron-right" size="16"/></button>
+        <div class="check" v-for="r in byServer.get(focused.id)" :key="r.id">
+          <b>{{r.name}}</b>
+          <span>{{ (r.protocol||r.type).toUpperCase() }} · {{ !focused.online?'离线':r.status==='up'&&r.last?.ok?r.last.latency_ms+' ms':t(r.status==='stale'?'fleet.signals.stale':'proxyMonitor.status.'+r.status) }}</span>
         </div>
       </v-card-text>
       <v-card-actions>
@@ -122,10 +134,11 @@ import {useI18n} from 'vue-i18n'
 import {useRouter} from 'vue-router'
 import {desk,message,website,sessionBills,type Panel} from './native'
 import type {AgentNode} from '@/types/agents'
-import {regionCode,regionName,monitorRegions,usageText,usagePercent,uptimeText,serverIssues,bytes,rate,osIcon,osName,trafficUsed,trafficPercent,
+import {compareMetric,type RemoteChecks} from '@/utils/proxyPanel'
+import {checksByServer,currentLatency,regionCode,regionName,monitorRegions,usageText,usagePercent,uptimeText,serverIssues,bytes,rate,osIcon,osName,trafficUsed,trafficPercent,
   type Billing,type Monitor,type ServerIssue} from '@/utils/monitor'
 import {useFleetPreferences} from '@/utils/fleetPreferences'
-import {buildTimeline,sparkSeries,type FleetTimeline,type Minute} from '@/utils/fleetTimeline'
+import {buildTimeline,sparkSeries,type FleetTimeline,type Metric,type Minute} from '@/utils/fleetTimeline'
 import PathPreview from '@/components/monitor/PathPreview.vue'
 import {fleetPaths,pathsByServer,type MapFilter} from '@/utils/fleetRoutes'
 import RegionFlag from '@/components/RegionFlag.vue'
@@ -136,6 +149,7 @@ import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import RenewalBook from '@/components/monitor/RenewalBook.vue'
 
+const ProxyMonitors=defineAsyncComponent(()=>import('@/views/ProxyMonitors.vue'))
 const FleetRoutes = defineAsyncComponent(() => import('@/components/monitor/FleetRoutes.vue'))
 const FleetPreferences = defineAsyncComponent(() => import('@/components/monitor/FleetPreferences.vue'))
 const FleetReplay = defineAsyncComponent(() => import('@/components/monitor/FleetReplay.vue'))
@@ -151,6 +165,26 @@ const prefs=useFleetPreferences(),tune=ref(false),wall=ref(false),map=ref<MapFil
 const error=ref(''),version=ref(''),checksError=ref(false),updated=ref(0),loading=ref(false)
 const book=ref<InstanceType<typeof RenewalBook>>()
 const detail=ref<number>(),query=ref(''),region=ref('')
+const checksScope=ref<number|null>()
+const hasChecks=ref(false),canCheck=ref(false)
+const remote=computed<RemoteChecks>(()=>({
+ server:checksScope.value??null,
+ list:async()=>{
+   const items=await desk().Checks(props.source.id)||[]
+   const now=Date.now()/1000
+   return items.map(item=>({...item,receivedAt:now}))
+ },
+ detail:(id,range)=>desk().CheckDetail(props.source.id,id,range),
+ recheck:canCheck.value?id=>desk().Recheck(props.source.id,id):undefined,
+}))
+function openChecks(id:number){detail.value=undefined;checksScope.value=id}
+function closeChecks(){checksScope.value=undefined;void refresh(true)}
+watch(checksScope,()=>{document.querySelector('.work-area')?.scrollTo({top:0})})
+const order=ref('default')
+const sortOrders=[
+ {title:'默认顺序',value:'default'},{title:'异常优先',value:'health'},{title:'延迟最高',value:'ping'},
+ {title:'CPU 最高',value:'cpu'},{title:'内存最高',value:'mem'},{title:'下载最快',value:'down'},
+]
 const filters={all:'全部',online:'在线',offline:'离线',attention:'需要关注'}
 const filter=ref<keyof typeof filters>('all')
 function toggleAttention(){filter.value=filter.value==='attention'?'all':'attention';region.value='';query.value=''}
@@ -192,15 +226,11 @@ const regions=computed(()=>monitorRegions(nodes.value))
 const paths=computed(()=>fleetPaths(nodes.value,checks.value,Math.floor(sampleTime.value/1000)))
 const nodePaths=computed(()=>pathsByServer(paths.value))
 const sampleTime=ref(Date.now())
+const byServer=computed(()=>checksByServer(checks.value,sampleTime.value/1000,true))
 const issues=computed(()=>{
  const out=new Map<number,ServerIssue[]>()
- const byServer=new Map<number,Monitor[]>()
- for(const c of checks.value){
-  if(!byServer.has(c.server_id))byServer.set(c.server_id,[])
-  byServer.get(c.server_id)!.push(c)
- }
  for(const node of nodes.value){
-  const row=serverIssues(node,byServer.get(node.id),sampleTime.value,prefs.value.limits)
+  const row=serverIssues(node,byServer.value.get(node.id),sampleTime.value,prefs.value.limits)
   if(row.length)out.set(node.id,row)
  }
  return out
@@ -211,15 +241,25 @@ const counts=computed(()=>{
 })
 const shown=computed(()=>{
  const text=query.value?.trim().toLowerCase()
- return nodes.value.filter(n=>(!region.value||region.value===regionCode(n))&&
+ const list=nodes.value.filter(n=>(!region.value||region.value===regionCode(n))&&
   (filter.value==='all'||(filter.value==='attention'?issues.value.has(n.id):filter.value===(n.online?'online':'offline')))&&
   (!text || [n.name,n.group,regionName(regionCode(n),'zhHans'),regionCode(n),n.tags,osName(n)].some(s=>s?.toLowerCase().includes(text))))
+ if(order.value==='default')return list
+ const metric=(n:AgentNode)=>{
+  if(order.value==='health')return issues.value.get(n.id)?.length??0
+  if(!n.online)return
+  if(order.value==='ping')return currentLatency(n,sampleTime.value)?.last_ms??undefined
+  if(order.value==='cpu')return n.report.cpu_percent
+  if(order.value==='mem')return usagePercent(n.report.memory)
+  return n.report.net_rate?.recv
+ }
+ return list.sort((a,b)=>compareMetric(metric(a),metric(b),true))
 })
 const columnStyle=computed(()=>prefs.value.columns?{'--width':(100/Math.max(1,Math.min(prefs.value.columns,shown.value.length)))+'%'}:{})
 const timeline=shallowRef<FleetTimeline>()
-const replay=shallowRef<{timeline:FleetTimeline,index?:number}>()
+const replay=shallowRef<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,metric?:Metric,server?:number}>()
 const sparks=computed(()=>new Map(Array.from(timeline.value?.series??[],([id,row])=>[id,sparkSeries(row)])))
-function openReplay(index?:number){if(timeline.value)replay.value={timeline:timeline.value,index}}
+function openReplay(index?:number,metric:Metric='down',server?:number){if(timeline.value)replay.value={nodes:nodes.value,timeline:timeline.value,index,metric,server}}
 const samples=new Map<string,Minute>()
 const history=ref(false)
 let lastMinute=0
@@ -239,15 +279,18 @@ function syncHistory(serverTime:number){
 }
 function sample(){
  const time=Math.floor(sampleTime.value/60000)*60
- for(const n of raw.value)if(n.online)samples.set(n.id+'/'+time,{id:n.id,time,down:n.report.net_rate?.recv||0,up:n.report.net_rate?.sent||0,
-  cpu:n.report.cpu_percent||0,mem:usagePercent(n.report.memory)||0,ping:n.latency?.last_ms??null,loss:n.latency?.loss_pct??null})
+ for(const n of raw.value)if(n.online){
+  const latency=currentLatency(n,sampleTime.value)
+  samples.set(n.id+'/'+time,{id:n.id,time,down:n.report.net_rate?.recv||0,up:n.report.net_rate?.sent||0,
+    cpu:n.report.cpu_percent??null,mem:usagePercent(n.report.memory)??null,ping:latency?.last_ms??null,loss:latency?.loss_pct??null})
+ }
  const ids=new Set(raw.value.map(n=>n.id))
  for(const [k,p] of samples)if(p.time<=time-3600||p.time>time||!ids.has(p.id))samples.delete(k)
  timeline.value=buildTimeline({end:time+60,points:[...samples.values()]})
 }
 let timer:number|undefined,closed=false,checking=false,lastChecks=0
-async function refresh(){
- if(closed||loading.value)return
+async function refresh(force=false){
+ if(closed||loading.value||checksScope.value!==undefined)return
  loading.value=true
  try{
   const state=await desk().Overview(props.source.id)
@@ -260,8 +303,10 @@ async function refresh(){
   error.value=''
   sample()
   if(state.features?.timeline)syncHistory(state.server_time)
-  if(!state.features?.proxy_monitors){checks.value=[];checksError.value=false}
-  if(props.source.id&&state.features?.proxy_monitors&&!checking && (!prefs.value.limits.refresh||Date.now()-lastChecks>=30000)){
+  hasChecks.value=!!(props.source.id && state.features?.proxy_monitors)
+  canCheck.value=!!state.features?.manage_proxies
+  if(!hasChecks.value){checks.value=[];checksError.value=false}
+  if(hasChecks.value&&!checking && (force||!prefs.value.limits.refresh||Date.now()-lastChecks>=30000)){
    checking=true
    lastChecks=Date.now()
    void desk().Checks(props.source.id).then(r=>{checks.value=r||[];checksError.value=false}).catch(()=>{checks.value=[];checksError.value=true}).finally(()=>{checking=false})
@@ -282,7 +327,7 @@ function resume(){schedule();visible()}
 watch(()=>prefs.value.limits.refresh,schedule)
 watch(()=>props.active,active=>{
  if(active)resume()
- else {clearInterval(timer);detail.value=undefined;map.value=undefined;replay.value=undefined;tune.value=false;wall.value=false}
+ else {clearInterval(timer);checksScope.value=undefined;detail.value=undefined;map.value=undefined;replay.value=undefined;tune.value=false;wall.value=false}
 })
 onMounted(()=>{
  resume()

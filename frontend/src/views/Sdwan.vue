@@ -66,7 +66,7 @@
           <a v-if="renewalLink(relayNodes[member.node_id]?.renewal_url)" :href="renewalLink(relayNodes[member.node_id]?.renewal_url)" target="_blank" rel="noopener noreferrer">{{ $t('topo.renewSite') }} ↗</a>
         </div>
         </div>
-        <SocksChecks class="mx-3 mb-2" :checks="socks.get(member.node_id)" :online="member.online" />
+        <ProxyChecks class="mx-3 mb-2" :checks="byServer.get(member.node_id)" :online="member.online" />
         </div>
         <p v-if="member.needs_resync" class="sdwan-resync">
           <v-icon icon="mdi-alert" size="x-small" color="warning" /> {{ $t('sdwan.needsResync') }}
@@ -233,8 +233,8 @@ import type {DomainState} from '@/utils/domainRouting'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { regionName, bytes, trafficUsed, renewalLink } from '@/utils/monitor'
 import type { AgentNode } from '@/types/agents'
-import SocksChecks from '@/components/monitor/SocksChecks.vue'
-import { useSocksChecks } from '@/utils/inboundChecks'
+import ProxyChecks from '@/components/monitor/ProxyChecks.vue'
+import { useProxyChecks } from '@/utils/inboundChecks'
 
 const SdwanDomainDNS = defineAsyncComponent(() => import('@/components/SdwanDomainDNS.vue'))
 
@@ -259,7 +259,7 @@ interface SdwanSettings {
 }
 
 const router = useRouter(), route=useRoute()
-const { socks, refreshSocks } = useSocksChecks()
+const { byServer, refreshChecks } = useProxyChecks()
 const section=computed(()=>String(route.meta.section??'overview'))
 const relayNodes = ref<Record<number, AgentNode>>({})
 const loadRelayNodes = async () => {
@@ -323,7 +323,7 @@ const load = async (keepForm = false) => {
   loading.value = true
   const version=generation
   try {
-    if (section.value === 'relays') { void refreshSocks(); void loadRelayNodes() }
+    if (section.value === 'relays') { void refreshChecks(); void loadRelayNodes() }
     const result=await api('api/sdwan')
     // Earlier builds had a separate DNS endpoint. Keep their editor accessible.
     if(result.can_control && !('domain_dns' in result) && ['domains','overview'].includes(section.value)){

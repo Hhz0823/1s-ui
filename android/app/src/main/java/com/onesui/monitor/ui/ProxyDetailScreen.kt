@@ -84,7 +84,7 @@ fun ProxyDetailScreen(state: UiState, vm: MonitorController) {
                 },
                 actions = {
                     if (canManage && monitor != null) {
-                        IconButton(onClick = { state.proxyPanelId?.let { vm.editProxy(it, monitor) } }) {
+                        IconButton(enabled = !state.proxyBusy, onClick = { state.proxyPanelId?.let { vm.editProxy(it, monitor) } }) {
                             Icon(Icons.Default.Edit, contentDescription = "编辑")
                         }
                     }
@@ -137,14 +137,14 @@ fun ProxyDetailScreen(state: UiState, vm: MonitorController) {
             state.proxyAction?.let { action ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(action, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = vm::clearProxyAction) { Text("知道了") }
+                    if (!state.proxyBusy) TextButton(onClick = vm::clearProxyAction) { Text("知道了") }
                 }
             }
             if (canManage) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = vm::checkProxyNow) { Text("立即检测") }
-                    OutlinedButton(onClick = { vm.setProxyEnabled(!monitor.enabled) }) { Text(if (monitor.enabled) "暂停检测" else "恢复检测") }
-                    OutlinedButton(onClick = { deleting = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    Button(enabled = !state.proxyBusy, onClick = vm::checkProxyNow) { Text("立即检测") }
+                    OutlinedButton(enabled = !state.proxyBusy, onClick = { vm.setProxyEnabled(!monitor.enabled) }) { Text(if (monitor.enabled) "暂停检测" else "恢复检测") }
+                    OutlinedButton(enabled = !state.proxyBusy, onClick = { deleting = true }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                 }
             }
 
@@ -162,18 +162,24 @@ fun ProxyDetailScreen(state: UiState, vm: MonitorController) {
                         LabelValue("检测次数", checks.toString(), Modifier.weight(1f))
                         LabelValue("失败", failures.toString(), Modifier.weight(1f))
                     }
-                    val points = detail.points.filter { it.latencyMs > 0 }
-                    if (points.size >= 2) {
+                    if (detail.missedChecks > 0) {
+                        Text("探测服务器未完成 ${detail.missedChecks} 次检测，已从可用率中排除。", style = MaterialTheme.typography.bodySmall)
+                    }
+                    val points = remember(detail) { detail.timeline(System.currentTimeMillis() / 1000) }
+                    if (checks > failures && points.size >= 2) {
                         Spacer(Modifier.height(8.dp))
                         LineChart(
-                            series = listOf(ChartSeries("延迟", MaterialTheme.colorScheme.primary, points.map { it.latencyMs })),
+                            series = listOf(
+                                ChartSeries("末段均值", MaterialTheme.colorScheme.primary, points.map { p -> p.latencyMs.takeIf { p.checks > p.failures } }),
+                                ChartSeries("末段峰值", MaterialTheme.colorScheme.tertiary, points.map { p -> p.maxMs.toDouble().takeIf { p.checks > p.failures } }),
+                            ),
                             maxValue = null,
                             formatValue = { "${it.toLong()} ms" },
-                            startLabel = Format.time(points.first().time),
-                            endLabel = Format.time(points.last().time),
+                            startLabel = if (detail.range >= 86400) Format.dateTime(points.first().time) else Format.time(points.first().time),
+                            endLabel = if (detail.range >= 86400) Format.dateTime(points.last().time) else Format.time(points.last().time),
                         )
                     } else {
-                        Text("检测几次后会显示延迟曲线。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (checks > 0) "该时段没有成功的延迟样本。" else "该时段暂无检测数据。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 if (detail.exitIps.isNotEmpty()) {
@@ -234,14 +240,24 @@ fun ProbeSummary(result: ProbeResult, node: Boolean = false) {
     Row {
         LabelValue("TLS", if (result.tlsMs > 0) "${result.tlsMs} ms" else "-", Modifier.weight(1f))
         LabelValue("首包", "${result.ttfbMs} ms", Modifier.weight(1f))
-        LabelValue("出口", if (result.exitIp.isNotBlank()) "${Format.flag(result.country)} ${result.exitIp}" else "-", Modifier.weight(1f))
+        LabelValue("检测时间", if (result.time > 0) Format.dateTime(result.time).replace(" ", "\n") else "—", Modifier.weight(1f))
     }
-    if (result.time > 0) {
-        Text("检测于 ${Format.dateTime(result.time)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (result.exitIp.isNotBlank()) {
+        SelectionContainer {
+            Text("出口 IP  ${Format.flag(result.country)} ${result.exitIp}", style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
-private val intervals = listOf(30, 60, 300, 600, 1800)
+private val intervals = listOf(30, 60, 300, 600, 1800, 3600)
+private val targets = mapOf(
+    "https://www.cloudflare.com/cdn-cgi/trace" to "Cloudflare",
+    "https://api.ip.sb/geoip" to "IP.SB",
+    "https://api-ipv4.ip.sb/geoip" to "IP.SB IPv4",
+    "https://api-ipv6.ip.sb/geoip" to "IP.SB IPv6",
+    "https://api.ipapi.is" to "ipapi.is",
+    "https://api.internetdata.io/myip" to "InternetData",
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -255,6 +271,7 @@ fun ProxyEditScreen(state: UiState, vm: MonitorController) {
     var serverMenu by remember { mutableStateOf(false) }
     var sourceMenu by remember { mutableStateOf(false) }
     var inboundMenu by remember { mutableStateOf(false) }
+    var advanced by remember(editing.panelId, input.id) { mutableStateOf(false) }
     val node = kind != MonitorKind.PROXY
     Scaffold(
         topBar = {
@@ -306,7 +323,7 @@ fun ProxyEditScreen(state: UiState, vm: MonitorController) {
                         value = input.link,
                         onValueChange = { value -> vm.updateEditing { it.copy(link = value.trim()) } },
                         label = { Text("节点分享链接") },
-                        placeholder = { Text(if (input.id != 0L) "留空表示不修改" else "vless://… vmess://… hy2://…") },
+                        placeholder = { Text(if (editing.original?.isNode == true && editing.original.nodeInboundId == 0L) "留空保留已保存链接" else "vless://… vmess://… hy2://…") },
                         supportingText = { Text("vless://、vmess://、trojan://、ss://、hy2://、tuic://、anytls:// 和 naive 链接；链接只保存在面板，App 之后不会再显示它") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -407,13 +424,20 @@ fun ProxyEditScreen(state: UiState, vm: MonitorController) {
                 )
                 OutlinedTextField(
                     value = input.password.orEmpty(),
-                    onValueChange = { value -> vm.updateEditing { it.copy(password = value) } },
+                    enabled = !editing.forgetPassword,
+                    onValueChange = { value -> vm.updateEditing { it.copy(password = value.ifEmpty { null }) } },
                     label = { Text("密码（可选）") },
-                    placeholder = { if (editing.hadPassword) Text("留空表示不修改") },
+                    placeholder = { if (editing.canReusePassword && !editing.forgetPassword) Text("留空保留已保存密码") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (editing.original?.hasPassword == true) {
+                    SwitchRow("移除已保存的密码", editing.forgetPassword, vm::forgetProxyPassword)
+                    if (!editing.canReusePassword && !editing.forgetPassword && input.password == null) {
+                        Text("代理或探测服务器已变更，请重新填写密码。", color = MaterialTheme.colorScheme.error)
+                    }
+                }
             }
 
             Text("由哪台服务器检测", style = MaterialTheme.typography.labelLarge)
@@ -449,17 +473,29 @@ fun ProxyEditScreen(state: UiState, vm: MonitorController) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Text("检测间隔", style = MaterialTheme.typography.labelLarge)
-            ChoiceRow(intervals, input.interval, { Format.interval(it) }) { value -> vm.updateEditing { it.copy(interval = value) } }
-
-            OutlinedTextField(
-                value = input.target,
-                onValueChange = { value -> vm.updateEditing { it.copy(target = value.trim()) } },
-                label = { Text("测试网址（可选）") },
-                placeholder = { Text("默认 Cloudflare，同时显示出口 IP") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            val target = input.target.ifBlank { targets.keys.first() }
+            val targetName = targets[target] ?: "自定义"
+            TextButton(onClick = { advanced = !advanced }) {
+                Text(if (advanced) "收起进阶配置" else "进阶配置 · 每 ${Format.interval(input.interval)} · $targetName")
+            }
+            if (advanced) {
+                Text("检测间隔", style = MaterialTheme.typography.labelLarge)
+                ChoiceRow(intervals, input.interval, { Format.interval(it) }) { value -> vm.updateEditing { it.copy(interval = value) } }
+                Text("IP 检测点", style = MaterialTheme.typography.labelLarge)
+                ChoiceRow(targets.keys.toList(), target, { targets.getValue(it) }) { value -> vm.updateEditing { it.copy(target = value) } }
+                OutlinedTextField(
+                    value = input.target,
+                    isError = !editing.validTarget,
+                    onValueChange = { value -> vm.updateEditing { it.copy(target = value.trim()) } },
+                    label = { Text("自定义测试网址（可选）") },
+                    placeholder = { Text("留空使用 Cloudflare") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (!editing.validTarget) {
+                Text("请在进阶配置填写有效的 HTTP 或 HTTPS 网址，不要包含账号或密码。", color = MaterialTheme.colorScheme.error)
+            }
             SwitchRow("启用检测", input.enabled) { value -> vm.updateEditing { it.copy(enabled = value) } }
 
             editing.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -467,8 +503,8 @@ fun ProxyEditScreen(state: UiState, vm: MonitorController) {
                 Section(if (result.ok) "测试通过" else "测试失败") { ProbeSummary(result, node) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = vm::testEditing, enabled = !editing.busy, modifier = Modifier.weight(1f)) { Text("测试") }
-                Button(onClick = vm::saveEditing, enabled = !editing.busy, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = vm::testEditing, enabled = !editing.busy && editing.validTarget, modifier = Modifier.weight(1f)) { Text("测试") }
+                Button(onClick = vm::saveEditing, enabled = !editing.busy && editing.validTarget, modifier = Modifier.weight(1f)) {
                     if (editing.busy) CircularProgressIndicator(Modifier.height(18.dp), strokeWidth = 2.dp) else Text("保存")
                 }
             }

@@ -26,6 +26,7 @@ import (
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/proxyprobe"
 
 	"github.com/op/go-logging"
 	sb "github.com/sagernet/sing-box"
@@ -598,5 +599,41 @@ func BenchmarkProxyClientViews(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestProxyClientTestSnapshot(t *testing.T) {
+	initProxyClientDB(t)
+	db := database.GetDB()
+	client := ProxyClientService{}
+	state, err := client.AddNodes("socks5://127.0.0.1:8081#A\nhttp://127.0.0.1:8082#B")
+	if err != nil || len(state.Nodes) != 2 {
+		t.Fatalf("local test setup: %v", err)
+	}
+	// Loopback is rejected by the production guard. A completed failed probe
+	// must release the lock, record one result and leave the other node alone.
+	state, err = client.TestNodes([]uint{state.Nodes[0].Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Testing || state.Nodes[0].TestedAt == 0 || state.Nodes[0].TestError == "" || state.Nodes[1].TestedAt != 0 {
+		t.Fatal("incorrect test status or selection")
+	}
+	var nodes []model.ProxyClientNode
+	if err = db.Order("id").Find(&nodes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Model(&model.ProxyClientNode{}).Where("id = ?", nodes[1].Id).Update("overrides", "{}").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = saveClientProbeBatch(nodes, []proxyprobe.Result{{OK: true}, {OK: true, LatencyMs: 42}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := client.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Nodes[0].DelayMs != 1 || after.Nodes[0].TestError != "" || after.Nodes[1].TestedAt != 0 {
+		t.Fatal("lost a fast response or attributed an old result to a changed node")
 	}
 }

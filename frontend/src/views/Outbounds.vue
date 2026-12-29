@@ -81,15 +81,28 @@
     <v-btn v-if="testingAll" color="warning" variant="tonal" prepend-icon="mdi-stop" :disabled="stopping" @click="stopping=true">
       {{t('flow.stop')}} · {{completed}}/{{total}}
     </v-btn>
-    <v-btn v-else variant="outlined" prepend-icon="mdi-speedometer" :disabled="!filteredRows.length" @click="checkAllOutbounds">
-      {{query||exitFilter?t('actions.test')+' · '+filteredRows.length:t('actions.testAll')}}
+    <v-btn v-else variant="outlined" prepend-icon="mdi-speedometer" :disabled="!filteredRows.length || checking" @click="checkAllOutbounds">
+      {{t('fleet.signals.test',{n:filteredRows.length})}}
     </v-btn>
   </ListToolbar>
   <div class="exit-tools">
     <FlowFilters v-model="exitFilter" :items="exitFilters" />
     <IpCheckTarget v-model="ipTarget" compact latency :disabled="testingAll || checking" @update:model-value="clearChecks"/>
   </div>
+  <div v-if="hasResults" class="test-results">
+    <div class="telemetry-filters">
+      <button v-for="key in testFilters" :key="key" type="button" :data-state="key" :aria-pressed="testFilter===key"
+        @click="testFilter=testFilter===key?'all':key">
+        {{t('fleet.signals.'+key)}} <b>{{testCounts[key]}}</b>
+      </button>
+    </div>
+    <v-spacer/>
+    <v-btn prepend-icon="mdi-sort-clock-ascending-outline" :aria-pressed="lowDelay" :color="lowDelay?'primary':undefined" size="small" variant="tonal"
+      @click="sortBy=[];lowDelay=!lowDelay">{{ t('fleet.signals.delay') }}</v-btn>
+    <v-btn variant="text" size="small" :disabled="checking || testingAll" @click="clearChecks">{{ t('fleet.signals.clearTests') }}</v-btn>
+  </div>
   <v-data-table
+    v-model:page="page" v-model:sort-by="sortBy"
     class="list-table resource-table outbounds-table"
     :headers="headers"
     :hide-default-footer="!filteredRows.length"
@@ -103,8 +116,8 @@
     hover
   >
     <template #no-data>
-      <ListEmpty kind="exit" icon="mdi-logout" action="list.import" :filtered="!!(exitFilter || (query || '').trim())"
-        @clear="query = '';exitFilter=''" @create="showBulkModal"/>
+      <ListEmpty kind="exit" icon="mdi-logout" action="list.import" :filtered="!!(exitFilter || testFilter!=='all' || (query || '').trim())"
+        @clear="query='';exitFilter='';testFilter='all'" @create="showBulkModal"/>
     </template>
     <template #item.tag="{ item }">
       <ResourceName :name="item.tag" icon="mdi-arrow-top-right" @click="item.kind === 'warp' ? showEndpointModal(item.id) : showModal(item.id)" />
@@ -134,7 +147,7 @@
       <span class="list-status" :class="{ 'list-status--on': item.online }">{{ item.online ? $t('online') : $t('list.idle') }}</span>
     </template>
     <template #item.delay="{ item }">
-      <div class="list-delay">
+      <div class="list-delay" :title="checkTitle(item.tag)">
         <v-progress-circular v-if="checkResults[item.tag]?.loading" indeterminate size="16" width="2" />
         <template v-else-if="checkResults[item.tag]">
           <span v-if="checkResults[item.tag].success" class="text-success">{{ checkResults[item.tag].data?.Delay }} {{ $t('date.ms') }}</span>
@@ -145,7 +158,7 @@
           variant="text"
           icon="mdi-speedometer"
           :title="item.kind === 'warp' ? $t('out.warpTrace') : $t('actions.test')"
-          :disabled="testingAll||checkResults[item.tag]?.loading"
+          :aria-label="$t('actions.test')+' · '+item.tag" :disabled="testingAll||checkResults[item.tag]?.loading"
           @click="checkExit(item)"
         />
       </div>
@@ -185,6 +198,7 @@ import {useRoute,useRouter} from 'vue-router'
 import FlowLinks from '@/components/routing/FlowLinks.vue'
 import FlowFilters from '@/components/routing/FlowFilters.vue'
 import {fetchBackendObject} from '@/utils/backend'
+import {compareMetric,testFilters} from '@/utils/proxyPanel'
 import {ruleLinks,values} from '@/utils/routing'
 import { hostPort, matchesQuery, useStackedList, useListTable, useListFocus } from '@/utils/listTable'
 import { i18n } from '@/locales'
@@ -198,6 +212,7 @@ const Stats = defineAsyncComponent(() => import('@/layouts/modals/Stats.vue'))
 
 interface CheckResult {
   loading?: boolean
+  time?:number
   success: boolean
   data?: { OK?: boolean; Delay?: number; Error?: string; IP?: string; Colo?: string; Loc?: string; Warp?: string } | null
   errorMessage?: string
@@ -207,23 +222,40 @@ const showSocksImport = ref(false)
 const checkResults = ref<Record<string, CheckResult>>(Object.create(null))
 const ipTarget=ref('')
 const checking=computed(()=>Object.values(checkResults.value).some(r=>r.loading))
-const clearChecks=()=>{checkResults.value=Object.create(null)}
+const hasResults=computed(()=>Object.keys(checkResults.value).length>0)
+const lowDelay=ref(false)
+const testFilter=ref<typeof testFilters[number]>('all')
+const page=ref(1)
+const sortBy=ref<{key:string,order?:boolean|'asc'|'desc'}[]>([])
+function clearChecks(){
+  stopping.value=true
+  checkResults.value=Object.create(null)
+  testFilter.value='all'
+  lowDelay.value=false
+}
+function checkTitle(tag:string) {
+  const check=checkResults.value[tag]
+  return check?.time?t('fleet.signals.tested',{time:new Date(check.time).toLocaleString()}):''
+}
+watch(()=>Data().revision,clearChecks)
+watch(sortBy,sort=>{if(sort.length)lowDelay.value=false})
 const testingAll=ref(false), stopping=ref(false), completed=ref(0), total=ref(0)
 let disposed=false
 onBeforeUnmount(()=>{disposed=true;stopping.value=true})
 async function checkExit({tag,kind}:{tag:string,kind:string}){
   if(checkResults.value[tag]?.loading) return
-  checkResults.value[tag]={loading:true,success:false}
+  const results=checkResults.value
+  results[tag]={...results[tag],loading:true,success:results[tag]?.success||false}
   try {
     const msg=await HttpUtils.get(kind==='warp' || ipTarget.value?'api/checkWarp':'api/checkOutbound',{tag,link:ipTarget.value || undefined})
-    if (!disposed) checkResults.value[tag]={success:!!(msg.success && msg.obj?.OK),data:msg.obj,errorMessage:msg.obj?.Error || msg.msg}
+    if (!disposed && results===checkResults.value) results[tag]={time:Date.now(),success:!!(msg.success && msg.obj?.OK),data:msg.obj,errorMessage:msg.obj?.Error || msg.msg}
   } catch (err) {
-    if (!disposed) checkResults.value[tag]={success:false,errorMessage:String(err)}
+    if (!disposed && results===checkResults.value) results[tag]={time:Date.now(),success:false,errorMessage:String(err)}
   }
 }
 async function checkAllOutbounds(){
-  if(testingAll.value) return
-  const queue=filteredRows.value.filter(o=>!checkResults.value[o.tag]?.loading)
+  if(testingAll.value || checking.value || !filteredRows.value.length) return
+  const queue=filteredRows.value
   total.value=queue.length
   completed.value=0
   stopping.value=false
@@ -331,7 +363,7 @@ const rows = computed(() => [
 ])
 
 const exitFilter=ref('')
-const focus=useListFocus(query,()=>{exitFilter.value=''})
+const focus=useListFocus(query,()=>{exitFilter.value='';testFilter.value='all'})
 const matchesExit=(item:typeof rows.value[number],key:string)=>{
   switch(key){
     case 'groups':return !!item.members
@@ -345,8 +377,23 @@ const matchesExit=(item:typeof rows.value[number],key:string)=>{
 const exitFilters=computed(()=>[['',t('flow.all')],['groups',t('flow.groups')],['online',t('flow.online')],['tls','TLS'],
   ...(!Data().controllerMode.singbox_only && Data().routing?[['xray',t('flow.available')]]:[]),['linked',t('flow.linked')]]
     .map(([key,title])=>({key,title,count:rows.value.filter(o=>matchesExit(o,key)).length})))
-const filteredRows=computed(()=>rows.value.filter(o=>matchesExit(o,exitFilter.value) &&
-  (focus.value?o.kind==='outbound' && o.id===focus.value:matchesQuery(query.value,o.tag,o.address,o.type,o.members,o.detour))))
+const candidates=computed(()=>rows.value.filter(o=>matchesExit(o,exitFilter.value) &&
+  (focus.value?o.kind==='outbound' && o.id===focus.value:matchesQuery(query.value,o.tag,o.address,o.type,o.native,o.members,o.detour,checkResults.value[o.tag]?.data?.IP))))
+const testState=(tag:string)=>{
+  const row=checkResults.value[tag]
+  return !row?.time?'untested':row.success?'passed':'failed'
+}
+const testCounts=computed(()=>{
+  const counts={all:candidates.value.length,passed:0,failed:0,untested:0}
+  for(const item of candidates.value)counts[testState(item.tag)]++
+  return counts
+})
+const delay=(tag:string)=>checkResults.value[tag]?.success?checkResults.value[tag].data?.Delay:undefined
+const filteredRows=computed(()=>{
+  const rows=candidates.value.filter(o=>testFilter.value==='all'||testState(o.tag)===testFilter.value)
+  return lowDelay.value?rows.sort((a,b)=>compareMetric(delay(a.tag),delay(b.tag))):rows
+})
+watch([query,exitFilter,testFilter,lowDelay],()=>{page.value=1})
 
 type GroupView={id:number,tag:string,type:string,selected?:string,busy:boolean,error?:string,
   live?:{Members:string[],TCP:string,UDP:string,Delays:Record<string,{Delay:number,Time:string}>}}
@@ -492,6 +539,11 @@ const closeStats = () => {
 }
 </script>
 <style scoped>
+.test-results {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+@media(max-width:600px){
+  .test-results .telemetry-filters {width:100%;gap:2px}
+  .test-results .telemetry-filters button {flex:auto;padding-inline:5px;gap:4px}
+}
 .exit-tools {display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-bottom:14px}
 .exit-tools .flow-filters {flex:1 1 auto;margin:0}
 .exit-tools .ip-check-target {flex:0 1 228px;max-width:100%;margin-inline-start:auto}

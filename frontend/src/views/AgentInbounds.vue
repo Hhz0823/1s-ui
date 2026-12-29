@@ -69,7 +69,7 @@
   <v-alert v-else-if="node && (!supportsQuickAdd || !supportsRelay || !supportsAdvanced)" type="warning" variant="tonal" class="mb-4">{{ $t('agent.remoteUpgradeRequired') }}</v-alert>
   <v-alert v-else type="info" variant="tonal" density="compact" class="mb-4">{{ $t('agent.remoteInboundHint') }}</v-alert>
 
-  <SocksChecks v-if="!downstream.size && !loading" class="mb-3" :checks="socks.get(nodeId)" :online="!!node?.online" />
+  <ProxyChecks v-if="!loading" class="mb-3" compact :checks="otherProbes" :online="!!node?.online" />
   <div class="list-controls">
     <v-text-field v-model="query" prepend-inner-icon="mdi-magnify" :label="$t('inboundList.search')" density="compact" hide-details clearable />
     <span>{{ filtered.length }} {{ $t('objects.inbound') }}</span>
@@ -94,7 +94,7 @@
         <div><dt>{{ $t('review.lastProbe') }}</dt><dd><router-link :to="checksLink(item.id)">{{ lastCheck(item.id) === '—' ? $t('topo.pending') : lastCheck(item.id) }}</router-link></dd></div>
         <div><dt>TLS</dt><dd>{{ item.tls_id ? $t('enable') : $t('disable') }}</dd></div>
       </dl>
-      <SocksChecks class="mx-3 mb-2" :checks="downstream.get(item.id)" :online="!!node?.online" />
+      <ProxyChecks class="mx-3 mb-2" :checks="downstream.get(item.id)" :online="!!node?.online" />
       <footer>
         <v-btn v-if="supportsAdvanced" icon="mdi-tune-variant" size="small" variant="text" :aria-label="$t('networkCenter.advancedFor',{tag:item.tag})" :title="$t('advancedConfig.title')" @click="openModal(item.id,true)" />
         <v-btn icon="mdi-pencil-outline" size="small" variant="text" :title="$t('actions.edit')" @click="openModal(item.id)" />
@@ -120,7 +120,7 @@ import { useInboundChecks } from '@/utils/inboundChecks'
 import { inboundSocks, regionName } from '@/utils/monitor'
 import type { Graph } from '@/utils/topology'
 import RegionFlag from '@/components/RegionFlag.vue'
-import SocksChecks from '@/components/monitor/SocksChecks.vue'
+import ProxyChecks from '@/components/monitor/ProxyChecks.vue'
 const QuickAdd = defineAsyncComponent(() => import('@/layouts/modals/QuickAdd.vue'))
 const InboundVue = defineAsyncComponent(() => import('@/layouts/modals/Inbound.vue'))
 const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
@@ -130,9 +130,13 @@ const EntryQr = defineAsyncComponent(() => import('@/components/EntryQr.vue'))
 const route = useRoute()
 const router = useRouter()
 const nodeId = Number(route.params.id)
-const { lastCheck, checksLink, socks } = useInboundChecks(nodeId)
+const { lastCheck, checksLink, probes } = useInboundChecks(nodeId)
 const topology = ref<Graph>()
-const downstream = computed(() => inboundSocks(topology.value, nodeId, socks.value.get(nodeId)))
+const downstream = computed(() => inboundSocks(topology.value, nodeId, probes.value))
+const otherProbes = computed(() => {
+  const assigned = new Set([...downstream.value.values()].flat())
+  return probes.value.filter(item => !assigned.has(item))
+})
 const loading = ref(false)
 const loadError = ref('')
 const node = ref<any>(null)

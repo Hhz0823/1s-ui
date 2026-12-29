@@ -102,7 +102,7 @@ fun LabelValue(label: String, value: String, modifier: Modifier = Modifier) {
     }
 }
 
-data class ChartSeries(val name: String, val color: Color, val values: List<Double>)
+data class ChartSeries(val name: String, val color: Color, val values: List<Double?>)
 
 /**
  * Minimal line chart: shared X over the samples, filled area under each line.
@@ -119,7 +119,7 @@ fun LineChart(
     modifier: Modifier = Modifier,
 ) {
     val grid = MaterialTheme.colorScheme.outlineVariant
-    val dataMax = series.flatMap { it.values }.maxOrNull() ?: 0.0
+    val dataMax = series.maxOfOrNull { it.values.filterNotNull().maxOrNull() ?: 0.0 } ?: 0.0
     val top = maxValue ?: dataMax.coerceAtLeast(1.0) * 1.15
     Column(modifier) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -129,12 +129,12 @@ fun LineChart(
                     Spacer(Modifier.width(4.dp))
                     val last = s.values.lastOrNull()
                     Text(
-                        if (last != null) "${s.name} ${formatValue(last)}" else s.name,
+                        if (last != null) "${s.name} ${formatValue(last)}" else "${s.name} —",
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
-            Text("峰值 ${formatValue(dataMax)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("区间峰值 ${formatValue(dataMax)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(6.dp))
         Canvas(
@@ -150,18 +150,25 @@ fun LineChart(
                 if (s.values.size < 2) return@forEach
                 val stepX = size.width / (s.values.size - 1)
                 val line = Path()
-                s.values.forEachIndexed { index, v ->
+                val area = Path()
+                var start = 0f
+                s.values.forEachIndexed { index, value ->
+                    val v = value ?: return@forEachIndexed
                     val x = index * stepX
                     val y = size.height - (v / top).toFloat().coerceIn(0f, 1f) * size.height
-                    if (index == 0) line.moveTo(x, y) else line.lineTo(x, y)
+                    if (s.values.getOrNull(index - 1) == null) {
+                        start = x
+                        line.moveTo(x, y)
+                        area.moveTo(x, size.height)
+                    } else line.lineTo(x, y)
+                    area.lineTo(x, y)
+                    if (s.values.getOrNull(index + 1) == null) {
+                        area.lineTo(x, size.height)
+                        area.close()
+                        if (x == start) drawCircle(s.color, 2.dp.toPx(), Offset(x, y))
+                    }
                 }
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(size.width, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                }
-                drawPath(area, Brush.verticalGradient(listOf(s.color.copy(alpha = 0.28f), s.color.copy(alpha = 0.02f))))
+                drawPath(area, Brush.verticalGradient(listOf(s.color.copy(alpha = 0.22f), s.color.copy(alpha = 0.02f))))
                 drawPath(line, s.color, style = Stroke(width = 2.dp.toPx()))
             }
         }

@@ -12,12 +12,15 @@
       </div>
     </header>
 
+    <v-alert v-if="fetchFailed" type="warning" variant="tonal" density="compact" role="status">
+      {{ $t('fleet.pulse.paused') }} <v-btn variant="text" size="small" @click="loadStatus">{{ $t('actions.update') }}</v-btn>
+    </v-alert>
     <v-alert v-if="status.sub?.last_error" type="warning" variant="tonal" class="service-warning"
       :title="$t('topo.subscriptionRetry')" role="status">
       {{ status.sub.last_error }}
       <v-btn v-if="canManage" variant="text" size="small" to="/settings?tab=t2">{{ $t('setting.sub') }}</v-btn>
     </v-alert>
-    <NetworkPulse :up="sampled ? rates.up : undefined" :down="sampled ? rates.down : undefined"
+    <NetworkPulse :up="rates.up ?? undefined" :down="rates.down ?? undefined"
       :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :interval="$t('fleet.pulse.sample')">
       <MonitorChart :labels="history.labels" :series="networkSeries" :format="rate" :suggested-max="1024" />
     </NetworkPulse>
@@ -210,68 +213,51 @@ const status = ref<any>({})
 const sys = ref<any>(null)
 const tuning = ref<TunePlan>()
 
-const sampled = ref(false)
+const fetchFailed = ref(false)
 const interrupted = ref(false)
 const pollInterval = 3000
 const historyPoints = 40
 const statusKeys = ['cpu', 'lod', 'mem', 'dsk', 'swp', 'net', 'dio', 'sbd', ...(isOpenWrtLite ? [] : ['xry'])]
+type Reading = number|null
 const history = reactive({
-  labels: [] as string[],
-  up: [] as number[],
-  down: [] as number[],
-  read: [] as number[],
-  write: [] as number[],
-  cpu: [] as number[],
-  mem: [] as number[],
+  labels:[] as string[],up:[] as Reading[],down:[] as Reading[],
+  read:[] as Reading[],write:[] as Reading[],cpu:[] as Reading[],mem:[] as Reading[],
 })
-const rates = reactive({ up: 0, down: 0, read: 0, write: 0 })
-let lastSample: { time: number, net: any, dio: any } | null = null
+const rates=reactive<{up:Reading,down:Reading,read:Reading,write:Reading}>({up:null,down:null,read:null,write:null})
+let lastSample:{time:number,net:any,dio:any}|undefined
+const usagePercent=(value:any)=>value?.total>0 && Number.isFinite(value.current)?(value.current*100)/value.total:null
 
-const usagePercent = (value: any) => value?.total > 0 ? (value.current * 100) / value.total : null
-
-// Rates use the real time between samples; counters that went backwards
-// (reboot, interface reset) count as zero.
-const recordSample = (sample: any) => {
-  const now = performance.now()
-  const deltaTime = lastSample ? (now - lastSample.time) / 1000 : 0
-  interrupted.value = !Number.isFinite(sample.net?.sent) || !Number.isFinite(sample.net?.recv)
-  if (lastSample && deltaTime > .25 && deltaTime < 12) {
-    const delta = (current: number, previous: number) => Number.isFinite(current - previous) ? Math.max(0, (current - previous) / deltaTime) : 0
-    sampled.value = !interrupted.value && Number.isFinite(lastSample.net?.recv) && Number.isFinite(lastSample.net?.sent)
-    rates.up = delta(sample.net?.sent, lastSample.net?.sent)
-    rates.down = delta(sample.net?.recv, lastSample.net?.recv)
-    rates.read = delta(sample.dio?.read, lastSample.dio?.read)
-    rates.write = delta(sample.dio?.write, lastSample.dio?.write)
-    const push = (list: number[], value: number) => {
-      list.push(value)
-      if (list.length > historyPoints) list.shift()
-    }
-    push(history.up, rates.up)
-    push(history.down, rates.down)
-    push(history.read, rates.read)
-    push(history.write, rates.write)
-    push(history.cpu, Number(sample.cpu) || 0)
-    push(history.mem, usagePercent(sample.mem) ?? 0)
-    history.labels.push(new Date().toLocaleTimeString(locale.value, { hour12: false }))
-    if (history.labels.length > historyPoints) history.labels.shift()
+// A missing counter or counter reset is not a zero-rate reading.
+function recordSample(sample?:any) {
+  const now=performance.now()
+  const elapsed=lastSample?(now-lastSample.time)/1000:0
+  const delta=(next:number,previous:number)=>elapsed>.25 && elapsed<12 && Number.isFinite(next) && Number.isFinite(previous) && next>=previous?(next-previous)/elapsed:null
+  rates.up=delta(sample?.net?.sent,lastSample?.net?.sent)
+  rates.down=delta(sample?.net?.recv,lastSample?.net?.recv)
+  rates.read=delta(sample?.dio?.read,lastSample?.dio?.read)
+  rates.write=delta(sample?.dio?.write,lastSample?.dio?.write)
+  interrupted.value=!Number.isFinite(sample?.net?.sent)||!Number.isFinite(sample?.net?.recv)
+  lastSample=sample?{time:now,net:sample.net,dio:sample.dio}:undefined
+  const values={...rates,cpu:Number.isFinite(sample?.cpu)?sample.cpu:null,mem:usagePercent(sample?.mem)}
+  for(const key of Object.keys(values) as (keyof typeof values)[]){
+    history[key].push(values[key])
+    if(history[key].length>historyPoints)history[key].shift()
   }
-  if (deltaTime >= 12) sampled.value = false
-  lastSample = { time: now, net: sample.net, dio: sample.dio }
+  history.labels.push(new Date().toLocaleTimeString(locale.value,{hour12:false}))
+  if(history.labels.length>historyPoints)history.labels.shift()
 }
 
-let statusPending = false
-const loadStatus = async () => {
-  if (statusPending) return
-  statusPending = true
-  try {
-    const msg = await HttpUtils.get('api/status', { r: statusKeys.join(',') })
-    if (msg.success && msg.obj) {
-      status.value = msg.obj
-      recordSample(msg.obj)
-    } else interrupted.value = true
-  } finally {
-    statusPending = false
-  }
+let statusPending=false
+const loadStatus=async()=>{
+  if(statusPending || document.hidden)return
+  statusPending=true
+  try{
+    const msg=await HttpUtils.get('api/status',{r:statusKeys.join(',')},{silent:true})
+    if(document.hidden)return
+    fetchFailed.value=!msg.success || !msg.obj
+    if(!fetchFailed.value)status.value=msg.obj
+    recordSample(fetchFailed.value?undefined:msg.obj)
+  }finally{statusPending=false}
 }
 
 const loadSystem = async () => {
@@ -282,8 +268,7 @@ const loadSystem = async () => {
 let timer: ReturnType<typeof setInterval> | null = null
 const handleVisibility = () => {
   if (document.hidden) {
-    lastSample = null
-    sampled.value = false
+    if(lastSample)recordSample()
   } else void loadStatus()
 }
 
@@ -366,7 +351,7 @@ const monitorTabs = computed(() => [
   { value: 'cpu' as const, title: 'CPU' },
   { value: 'mem' as const, title: t('dash.tabMemory') },
 ])
-const rate = (value: number) => value > 0 ? `${HumanReadable.sizeFormat(value, 1)}/s` : `0 ${t('stats.B')}/s`
+const rate = (value:Reading) => value==null?'—':value > 0 ? `${HumanReadable.sizeFormat(value, 1)}/s` : `0 ${t('stats.B')}/s`
 const percent = (value: number) => `${Math.round(value)}%`
 
 const networkSeries = computed(() => [

@@ -67,7 +67,7 @@ import com.onesui.monitor.data.UiState
 /** A latency the way the client lists show it, with its color. */
 @Composable
 fun nodeLatency(node: ClientNode): Pair<String, Color> = when {
-    node.delayMs > 0 -> "${node.delayMs} ms" to when {
+    node.delayMs > 0 && !node.failed -> "${node.delayMs} ms" to when {
         node.delayMs < 300 -> StatusColors.online
         node.delayMs < 800 -> StatusColors.warn
         else -> StatusColors.offline
@@ -226,7 +226,17 @@ fun ClientScreen(state: UiState, vm: MonitorController) {
     val view = state.clientStates[state.clientKey]
     val client = view?.state
     val manage = device?.manage == true && device.server.online
-    var byLatency by rememberSaveable { mutableStateOf(false) }
+    var byLatency by rememberSaveable(state.clientKey) { mutableStateOf(false) }
+    var query by rememberSaveable(state.clientKey) { mutableStateOf("") }
+    var filter by rememberSaveable(state.clientKey) { mutableStateOf("全部") }
+    val candidates = remember(client?.nodes, query) { client?.nodes.orEmpty().filter { it.matches(query) } }
+    val nodes = remember(candidates, filter, byLatency) {
+        val selected = if (filter == "全部") candidates else candidates.filter { it.result == filter }
+        if (!byLatency) selected else selected.sortedBy { if (it.tested && !it.failed) it.delayMs else Long.MAX_VALUE }
+    }
+    val eligible = remember(nodes, client?.currentId, client?.applied) {
+        if (client == null) emptyList() else nodes.filter(client::canTest).map { it.id }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -298,14 +308,33 @@ fun ClientScreen(state: UiState, vm: MonitorController) {
             }
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("节点 ${client.nodes.size}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("节点 ${nodes.size} / ${client.nodes.size}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     FilterChip(selected = byLatency, onClick = { byLatency = !byLatency }, label = { Text("按延迟") })
+                }
+            }
+            if (client.nodes.isNotEmpty()) {
+                item {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        label = { Text("搜索节点、协议、地址或订阅") }, modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = if (query.isEmpty()) null else { { TextButton(onClick = { query = "" }) { Text("清除") } } },
+                    )
+                }
+                item {
+                    ChoiceRow(listOf("全部", "可用", "失败", "未测"), filter, { value ->
+                        val count = if (value == "全部") candidates.size else candidates.count { it.result == value }
+                        "$value $count"
+                    }) { filter = it }
+                }
+                if (nodes.isEmpty()) item { TextButton(onClick = { filter = "全部"; query = "" }) { Text("未找到节点，显示全部") } }
+                if (manage && eligible.size < nodes.size) item {
+                    Text("原生 Xray 和 Tsubasa 节点需要先选中并启动才能测速。", style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (manage) {
                 item {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { vm.clientTest() }, enabled = !state.clientBusy && !client.testing && client.nodes.isNotEmpty()) { Text("全部测延迟") }
+                        Button(onClick = { vm.clientTest(eligible) }, enabled = !state.clientBusy && !client.testing && eligible.isNotEmpty()) { Text("测速 ${eligible.size} 个") }
                         OutlinedButton(onClick = { vm.clientSelect(0) }, enabled = !state.clientBusy && !client.settings.auto) { Text("自动选择最快") }
                     }
                 }
@@ -321,11 +350,6 @@ fun ClientScreen(state: UiState, vm: MonitorController) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            val nodes = if (byLatency) {
-                client.nodes.sortedWith(compareBy<ClientNode> { if (it.delayMs > 0) 0 else 1 }.thenBy { it.delayMs })
-            } else {
-                client.nodes
             }
             items(nodes, key = { "node-${it.id}" }) { node ->
                 NodeRow(node, current = node.id == client.currentId, enabled = manage && !state.clientBusy) { vm.clientSelect(node.id) }

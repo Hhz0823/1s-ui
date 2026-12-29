@@ -96,7 +96,14 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
   &.v-field--focused:not(.v-field--error) { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 }
 .v-input .v-label { font-size: .92rem; }
-.v-input .v-label--floating { font-size: .74rem; }
+.v-input .v-label.v-field-label--floating { font-size:.75rem; line-height:1.18; }
+.v-input--density-compact .v-field--variant-solo-filled:has(.v-field-label--floating) {
+  --v-input-control-height:44px;
+  --v-field-input-padding-top:18px;
+  --v-field-input-padding-bottom:2px;
+  .v-label.v-field-label--floating {top:4px}
+}
+
 .v-tabs .v-tab { letter-spacing: 0; font-weight: 500; }
 .v-tabs .v-tab__slider { height: 2px; border-radius: 2px; }
 .v-application .v-card:not(.v-card--variant-text,.v-card--variant-plain),
@@ -536,6 +543,9 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
 
 /* Inbound, outbound and subscriber pages share this table and toolbar. */
 .resource-table .list-ops { column-gap: 4px; }
+.resource-table .v-data-table__tr:not(.v-data-table__tr--mobile) :is(th,td):has(.list-delay) { white-space:nowrap; }
+.outbounds-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td:nth-child(3) { width:22%; }
+.outbounds-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td:first-child { width:17%; }
 .resource-table .list-ops > a { color:var(--ui-link); }
 .resource-table .check-stamp { color:var(--ui-link); font-size:.8rem; font-variant-numeric:tabular-nums; }
 .resource-table .listen-value { display:inline-block; white-space:nowrap; }

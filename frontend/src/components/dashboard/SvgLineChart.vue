@@ -30,6 +30,7 @@
         <text v-for="(i,k) in xTicks" :key="i" :x="x(i)" :y="height-4" :text-anchor="k===0?'start':k===xTicks.length-1?'end':'middle'">{{ data.labels?.[i] }}</text>
         </template>
         <g :clip-path="`url(#${clip})`">
+          <path v-if="failureBands" class="svg-chart__failures" :d="failureBands" fill="rgb(var(--v-theme-error))" fill-opacity=".21"/>
           <g v-for="line in drawing" :key="line.index">
             <path v-if="line.fill" :d="line.area" :fill="line.fade ? 'url(#'+clip+'-fill-'+line.index+')' : line.backgroundColor || line.borderColor" :fill-opacity="line.fade || line.backgroundColor ? 1 : .12"/>
             <path :d="line.path" fill="none" :stroke="line.borderColor" :stroke-width="line.borderWidth || 2" :stroke-dasharray="line.borderDash?.join(' ')" stroke-linecap="round" stroke-linejoin="round"/>
@@ -49,7 +50,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, useId } from 'vue'
 interface Series { label?: string; data: (number|null)[]; borderColor?: string; backgroundColor?: string; borderWidth?: number; borderDash?: number[]; yAxisID?: string; pointRadius?: number; fill?: boolean; fade?:boolean; tension?: number }
 interface Point {x:number; y:number}
-const props=defineProps<{data:{labels?:unknown[];datasets?:Series[]};options?:any; spark?:boolean; inspectable?:boolean; cursor?:number}>()
+const props=defineProps<{data:{labels?:unknown[];datasets?:Series[];failures?:number[]};options?:any; spark?:boolean; inspectable?:boolean; cursor?:number}>()
 const emit=defineEmits<{inspect:[index:number]}>()
 function inspect() {
   if(props.inspectable && n.value) emit('inspect', selected.value ?? props.cursor ?? n.value-1)
@@ -63,6 +64,10 @@ const axes=computed(()=>props.options?.scales?.y1?['y','y1']:['y'])
 const left=computed(()=>props.spark?1:Math.min(72, Math.max(56,width.value*.14))), right=computed(()=>props.spark?width.value-1:Math.max(left.value+1,width.value-(axes.value.length>1?Math.min(58,width.value*.14):10)))
 const bottom=computed(()=>props.spark?height.value-2:Math.max(15,height.value-22))
 const x=(i:number)=>left.value+(n.value<2?.5:i/(n.value-1))*(right.value-left.value)
+const failureBands=computed(()=>{
+  const width=Math.max(2,(right.value-left.value)/Math.max(1,n.value-1))
+  return props.data?.failures?.map((count,i)=>count?`M${x(i)-width/2} 3h${width}V${bottom.value}h-${width}Z`:'').join('')
+})
 const bounds=computed(()=>Object.fromEntries(axes.value.map(id=>{
   const opts=props.options?.scales?.[id], lo=opts?.min ?? 0
   let hi=Math.max(lo+1,opts?.suggestedMax ?? 0)
@@ -91,7 +96,7 @@ function keyAt(e:KeyboardEvent) {
     selected.value=Math.max(0,Math.min(n.value-1,e.key==='Home'?0:e.key==='End'?n.value-1:i+(e.key==='ArrowRight'?1:-1)))
   }
 }
-const tipRows=computed(()=>{const i=selected.value??0, cb=props.options?.plugins?.tooltip?.callbacks;const items=active.value.filter(l=>typeof l.data[i]==='number').map(l=>({dataset:l,raw:l.data[i],parsed:{y:l.data[i]},dataIndex:i}));const rows=items.map(c=>cb?.label?.(c)??`${c.dataset.label??''} · ${tickLabel(c.raw!,c.dataset.yAxisID??'y',i)}`);if(items.length&&cb?.footer)rows.push(cb.footer(items));return rows})
+const tipRows=computed(()=>{const i=selected.value??0, cb=props.options?.plugins?.tooltip?.callbacks;const items=active.value.filter(l=>typeof l.data[i]==='number').map(l=>({dataset:l,raw:l.data[i],parsed:{y:l.data[i]},dataIndex:i}));const rows=items.map(c=>cb?.label?.(c)??`${c.dataset.label??''} · ${tickLabel(c.raw!,c.dataset.yAxisID??'y',i)}`);if(items.length&&cb?.footer)rows.push(cb.footer(items));if(!items.length&&cb?.empty)rows.push(cb.empty(i));return rows})
 let ro:ResizeObserver
 onMounted(()=>{if(props.spark || !plot.value)return;ro=new ResizeObserver(([e])=>{width.value=Math.max(1,e.contentRect.width);height.value=Math.max(1,e.contentRect.height)});ro.observe(plot.value)})
 onBeforeUnmount(()=>ro?.disconnect())

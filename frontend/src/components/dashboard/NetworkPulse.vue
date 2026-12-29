@@ -19,7 +19,7 @@
     </div>
     <div class="pulse-tools">
       <button type="button" :aria-pressed="trend" :aria-label="t('fleet.trend')" :title="t(trend ? 'fleet.motion.title' : 'fleet.trend')"
-        @click="trend = !trend">
+        @click="toggleTrend">
         <v-icon :icon="trend ? 'mdi-waveform' : 'mdi-chart-line'" size="18"/>
       </button>
       <button v-if="!trend" type="button" class="motion" :aria-label="motionLabel" :title="motionLabel"
@@ -39,7 +39,12 @@ import SpectrumWave from '@/components/SpectrumWave.vue'
 
 const props = defineProps<{ up?: number, down?: number, sent?: number, recv?: number, paused?: boolean, interval?: string }>()
 const { t } = useI18n()
-const trend = ref(false)
+const trend=ref(false)
+try{trend.value=localStorage.getItem('networkTrend')==='1'}catch{/* private window */}
+function toggleTrend(){
+  trend.value=!trend.value
+  try{localStorage.setItem('networkTrend',trend.value?'1':'0')}catch{/* keep this tab's choice */}
+}
 const stopped = computed(() => appearance.motion === 'static')
 const motionLabel = computed(() => t(stopped.value ? 'fleet.motion.play' : 'fleet.motion.pause'))
 const sampled = computed(() => Number.isFinite(props.up) && Number.isFinite(props.down))
@@ -57,7 +62,8 @@ const directions = computed(() => [
 .network-pulse {
   position:relative; isolation:isolate; overflow:hidden; color:#f5faff;
   border-radius:var(--app-surface-radius, var(--ui-radius-card));
-  border:1px solid #8cbcff32; background:linear-gradient(110deg,#101f34 0%,#0c192d 43%,#11122d 100%);
+  border:1px solid #8cbcff38; background:radial-gradient(ellipse 68% 135% at -8% -28%,#123855,transparent),
+    linear-gradient(110deg,#0b1a2f 0%,#091326 43%,#141332 100%);
   padding:clamp(19px,2vw,28px) clamp(20px,2.4vw,32px); font-variant-numeric:tabular-nums;
   container-type:inline-size;
 }

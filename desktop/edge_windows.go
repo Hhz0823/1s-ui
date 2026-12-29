@@ -136,6 +136,16 @@ func (w *edgeWindow) call(req windowRequest) (any, error) {
 		if args(&a) {
 			return d.Checks(a)
 		}
+	case "CheckDetail":
+		var monitor, seconds uint32
+		if args(&a, &monitor, &seconds) {
+			return d.CheckDetail(a, monitor, seconds)
+		}
+	case "Recheck":
+		var monitor uint32
+		if args(&a, &monitor) {
+			return d.Recheck(a, monitor)
+		}
 	case "Tune":
 		var request service.HostTuneRequest
 		if args(&a, &target, &request, &b) {

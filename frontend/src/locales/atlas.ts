@@ -1,7 +1,7 @@
 export const atlasZh = {
   password:'显示密码', wall:'值守大屏', hideNames:'隐藏名称', showNames:'显示名称', autoPage:'每 15 秒翻页', pause:'暂停翻页', onlyIssues:'只看异常',
   sum:'全网合计', maximum:'单机最高', find:'搜索页面、服务器或操作', findLocal:'搜索页面、入口或操作', actions:'快捷操作', pages:'页面', navigate:'选择', open:'打开',
-  offline:'离线', network:'网络质量', resources:'高负载', quota:'流量额度', billing:'即将到期', cpu:'CPU', failedChecks:'SOCKS5 不可用',
+  offline:'离线', network:'网络质量', resources:'高负载', quota:'流量额度', billing:'即将到期', cpu:'CPU', failedChecks:'代理检测失败',
   issues:'按异常原因筛选', healthy:'当前无需处理', alertHint:'包括离线，资源或月度流量达到 90%，7 天内到期，近期延迟 ≥ 250 ms、丢包 ≥ 20% 或下游检测失败。',
   world:'平面地图', globe:'地球视图', rotate:'左右拖动或使用方向键旋转地球', reset:'重置视角', allRegions:'全部地区',
   live:'实时', stale:'更新中断', updated:'上次更新', history:'近 1 小时', replay:'历史回看', compare:'多机对比',
@@ -16,7 +16,7 @@ export const atlasZh = {
 export const atlasEn: typeof atlasZh = {
   password:'Show password', wall:'Wall display', hideNames:'Hide names', showNames:'Show names', autoPage:'Cycle every 15s', pause:'Pause', onlyIssues:'Issues only',
   sum:'Fleet total', maximum:'Highest server', find:'Search pages, servers or actions', findLocal:'Search pages, inbounds or actions', actions:'Shortcuts', pages:'Pages', navigate:'Select', open:'Open',
-  offline:'Offline', network:'Network quality', resources:'High load', quota:'Traffic quota', billing:'Due soon', cpu:'CPU', failedChecks:'SOCKS5 down',
+  offline:'Offline', network:'Network quality', resources:'High load', quota:'Traffic quota', billing:'Due soon', cpu:'CPU', failedChecks:'Proxy checks failed',
   issues:'Filter by issue', healthy:'No issues found', alertHint:'Offline, resource or quota use ≥ 90%, due within 7 days, recent latency ≥ 250 ms, loss ≥ 20% or a failed downstream check.',
   world:'Flat map', globe:'Globe', rotate:'Drag horizontally or use arrow keys to rotate', reset:'Reset view', allRegions:'All regions',
   live:'Live', stale:'Updates interrupted', updated:'Updated', history:'Last hour', replay:'History', compare:'Compare servers',
@@ -32,7 +32,7 @@ export const atlasEn: typeof atlasZh = {
 export const atlasTw: typeof atlasZh = {
   password:'顯示密碼', wall:'監控大螢幕', hideNames:'隱藏名稱', showNames:'顯示名稱', autoPage:'每 15 秒換頁', pause:'暫停換頁', onlyIssues:'只看異常',
   sum:'全網合計', maximum:'單機最高', find:'搜尋頁面、伺服器或操作', findLocal:'搜尋頁面、入口或操作', actions:'快捷操作', pages:'頁面', navigate:'選擇', open:'開啟',
-  offline:'離線', network:'網路品質', resources:'高負載', quota:'流量額度', billing:'即將到期', cpu:'CPU', failedChecks:'SOCKS5 無法使用',
+  offline:'離線', network:'網路品質', resources:'高負載', quota:'流量額度', billing:'即將到期', cpu:'CPU', failedChecks:'代理檢測失敗',
   issues:'依異常原因篩選', healthy:'目前沒有異常', alertHint:'包含離線、資源或流量使用達 90%、7 天內到期、近期延遲 ≥ 250 ms、丟包 ≥ 20% 或下游檢測失敗。',
   world:'平面地圖', globe:'地球檢視', rotate:'左右拖曳或使用方向鍵旋轉地球', reset:'重設視角', allRegions:'全部地區',
   live:'即時', stale:'更新中斷', updated:'上次更新', history:'近 1 小時', replay:'歷史回顧', compare:'多機比較',
@@ -48,7 +48,7 @@ export const atlasTw: typeof atlasZh = {
 export const atlasRu: typeof atlasZh = {
   password:'Показать пароль', wall:'Экран мониторинга', hideNames:'Скрыть имена', showNames:'Показать имена', autoPage:'Листать каждые 15 с', pause:'Пауза', onlyIssues:'Только проблемы',
   sum:'По всей сети', maximum:'Пик на одном сервере', find:'Страницы, серверы и действия', findLocal:'Страницы, входы и действия', actions:'Действия', pages:'Страницы', navigate:'Выбор', open:'Открыть',
-  offline:'Не в сети', network:'Качество сети', resources:'Нагрузка', quota:'Лимит трафика', billing:'Срок оплаты', cpu:'CPU', failedChecks:'Сбои SOCKS5',
+  offline:'Не в сети', network:'Качество сети', resources:'Нагрузка', quota:'Лимит трафика', billing:'Срок оплаты', cpu:'CPU', failedChecks:'Сбои прокси',
   issues:'Причины проблем', healthy:'Проблем нет', alertHint:'Не в сети, расход ресурсов или трафика ≥ 90%, оплата в течение 7 дней, задержка ≥ 250 мс, потери ≥ 20% или сбой проверки SOCKS5.',
   world:'Карта', globe:'Глобус', rotate:'Вращайте глобус мышью или стрелками', reset:'Сбросить вид', allRegions:'Все регионы',
   live:'Онлайн', stale:'Нет обновлений', updated:'Обновлено', history:'За час', replay:'История', compare:'Сравнение',
@@ -64,7 +64,7 @@ export const atlasRu: typeof atlasZh = {
 export const atlasVi: typeof atlasZh = {
   password:'Hiện mật khẩu', wall:'Bảng giám sát', hideNames:'Ẩn tên', showNames:'Hiện tên', autoPage:'Đổi trang sau 15 giây', pause:'Tạm dừng', onlyIssues:'Chỉ lỗi',
   sum:'Tổng toàn mạng', maximum:'Cao nhất trên một máy', find:'Tìm trang, máy chủ hoặc thao tác', findLocal:'Tìm trang, đầu vào hoặc thao tác', actions:'Thao tác', pages:'Trang', navigate:'Chọn', open:'Mở',
-  offline:'Ngoại tuyến', network:'Chất lượng mạng', resources:'Tải cao', quota:'Hạn mức', billing:'Sắp hết hạn', cpu:'CPU', failedChecks:'Lỗi SOCKS5',
+  offline:'Ngoại tuyến', network:'Chất lượng mạng', resources:'Tải cao', quota:'Hạn mức', billing:'Sắp hết hạn', cpu:'CPU', failedChecks:'Lỗi proxy',
   issues:'Lọc theo sự cố', healthy:'Không có sự cố', alertHint:'Ngoại tuyến, tài nguyên hoặc lưu lượng ≥ 90%, hết hạn trong 7 ngày, trễ ≥ 250 ms, mất gói ≥ 20% hoặc lỗi kiểm tra SOCKS5.',
   world:'Bản đồ', globe:'Địa cầu', rotate:'Kéo hoặc dùng phím mũi tên để xoay', reset:'Đặt lại góc nhìn', allRegions:'Mọi khu vực',
   live:'Trực tiếp', stale:'Mất cập nhật', updated:'Đã cập nhật', history:'1 giờ qua', replay:'Lịch sử', compare:'So sánh',
@@ -80,7 +80,7 @@ export const atlasVi: typeof atlasZh = {
 export const atlasFa: typeof atlasZh = {
   password:'نمایش گذرواژه', wall:'نمایشگر پایش', hideNames:'پنهان کردن نام‌ها', showNames:'نمایش نام‌ها', autoPage:'ورق زدن هر ۱۵ ثانیه', pause:'توقف', onlyIssues:'فقط مشکلات',
   sum:'مجموع شبکه', maximum:'بیشترین مقدار یک سرور', find:'جستجوی صفحه، سرور یا عملیات', findLocal:'جستجوی صفحه، ورودی یا عملیات', actions:'میان‌برها', pages:'صفحه‌ها', navigate:'انتخاب', open:'باز کردن',
-  offline:'آفلاین', network:'کیفیت شبکه', resources:'بار زیاد', quota:'سهمیه', billing:'نزدیک سررسید', cpu:'CPU', failedChecks:'خطا در SOCKS5',
+  offline:'آفلاین', network:'کیفیت شبکه', resources:'بار زیاد', quota:'سهمیه', billing:'نزدیک سررسید', cpu:'CPU', failedChecks:'خطا در پراکسی',
   issues:'فیلتر بر اساس مشکل', healthy:'مشکلی نیست', alertHint:'آفلاین، مصرف منابع یا ترافیک حداقل ۹۰٪، سررسید تا ۷ روز، تأخیر حداقل ۲۵۰ میلی‌ثانیه، اتلاف حداقل ۲۰٪ یا خطای بررسی SOCKS5.',
   world:'نقشه', globe:'کره زمین', rotate:'برای چرخش از ماوس یا کلیدهای جهت استفاده کنید', reset:'بازنشانی زاویه', allRegions:'همه مناطق',
   live:'زنده', stale:'توقف به‌روزرسانی', updated:'آخرین به‌روزرسانی', history:'یک ساعت اخیر', replay:'تاریخچه', compare:'مقایسه',

@@ -1,7 +1,7 @@
 export const metrics = ['down', 'up', 'cpu', 'mem', 'ping', 'loss'] as const
 export type Metric = typeof metrics[number]
 export type Minute = {
-  id: number, time: number, down: number, up: number, cpu: number, mem: number,
+  id: number, time: number, down: number, up: number, cpu: number|null, mem: number|null,
   ping: number | null, loss: number | null
 }
 export type Timeline = { end: number, points: Minute[] }
@@ -26,6 +26,20 @@ export function buildTimeline({end, points}: Timeline) {
   return {times, series, totals}
 }
 export type FleetTimeline = ReturnType<typeof buildTimeline>
+
+// Overview and replay both show the bandwidth sum or the highest reported reading.
+export function timelineValues(data:FleetTimeline,key:Metric,id?:number) {
+  if(id!=null)return data.times.map((_,i)=>data.series.get(id)?.[i]?.[key] ?? null)
+  if(key==='down'||key==='up')return data.totals.map(row=>row.count?row[key]:null)
+  const values=Array<number|null>(data.times.length).fill(null)
+  for(const row of data.series.values()){
+    row.forEach((sample,i)=>{
+      const value=sample?.[key]
+      if(value!=null && Number.isFinite(value))values[i]=Math.max(values[i]??value,value)
+    })
+  }
+  return values
+}
 
 export function sparkSeries(row:Series) {
   return {datasets:(['down','up'] as const).map(key=>({
