@@ -332,7 +332,10 @@ def run(binary, dist, tmp):
             saved = api(a, "inbounds?id=" + str(node["id"]))["inbounds"][0]
             assert (saved["listen"], saved["tcp_keep_alive"]) == ("127.0.0.1", "45s")
             snapshot = api(a, "load")
-            assert snapshot["routing"] == {"xray": [], "exits": [], "shared": bool(link_binary)}
+            # Embedded Xray is the default even when the optional 1s-link client isn't under test.
+            shared = bool(link_binary) or (center["onecore"] and not xray)
+            assert report.get("integrated", False) == shared
+            assert snapshot["routing"] == {"xray": [], "exits": [], "shared": shared}
             verdict = api(a, "routing/preview", body=dict(core="sing-box", revision=snapshot["revision"],
                           sample=dict(inbound=saved["tag"], network="tcp", destination="docs.example.org", port=443),
                           route={"rules": [{"action": "sniff"}, {"domain_suffix": ["example.org"], "action": "reject"}]}))
