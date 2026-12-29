@@ -63,7 +63,7 @@ if [[ "$os" == darwin ]]; then
 <key>CFBundleExecutable</key><string>1S-UI</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$base_version</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleVersion</key><string>7</string>
 <key>CFBundleIconFile</key><string>1S-UI.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>

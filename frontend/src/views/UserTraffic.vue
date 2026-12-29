@@ -22,6 +22,7 @@
         <v-btn value="trend" prepend-icon="mdi-chart-line">{{ $t('userTraffic.trendView') }}</v-btn>
         <v-btn value="ranking" prepend-icon="mdi-format-list-numbered">{{ $t('userTraffic.rankingView') }}</v-btn>
       </v-btn-toggle>
+      <RateUnit/>
     </div>
 
     </div>
@@ -174,6 +175,8 @@
 </template>
 
 <script lang="ts" setup>
+import RateUnit from '@/components/monitor/RateUnit.vue'
+import { rate } from '@/utils/monitor'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import { localDateInput } from '@/utils/configEdit'
@@ -459,7 +462,6 @@ const bytes = (value = 0) => {
   if (value < 1024 ** 4) return `${(value / 1024 ** 3).toFixed(2)} GiB`
   return `${(value / 1024 ** 4).toFixed(2)} TiB`
 }
-const rate = (value = 0) => value < 1024 ? `${Math.round(value)} B/s` : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB/s` : value < 1024 ** 3 ? `${(value / 1024 ** 2).toFixed(2)} MiB/s` : `${(value / 1024 ** 3).toFixed(2)} GiB/s`
 const autoRefreshEnabled = () => range.value === '1h' || range.value === '6h' || range.value === '24h'
 const handleVisibility = () => { if (!document.hidden && autoRefreshEnabled()) void load() }
 
@@ -493,6 +495,7 @@ onBeforeUnmount(() => {
 .traffic-controls { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; min-width:0; }
 .traffic-controls .range-toolbar { flex-wrap:wrap; gap:10px; }
 .range-toolbar,.view-toolbar { min-width:0; max-width:100%; }
+.view-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .summary-grid { display:grid; gap:12px; grid-template-columns:repeat(4,minmax(0,1fr)); }
 .summary-grid > div { min-width:0; padding:15px var(--ui-inset); border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card);
   background:linear-gradient(115deg,color-mix(in srgb,var(--tone,var(--ui-link)) 8%,transparent),transparent 80%),var(--ui-surface); }
@@ -546,6 +549,8 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 600px) {
   .page-header { align-items: flex-start; }
+  .view-toolbar { width:100%; gap:5px; display:grid; grid-template-columns:minmax(0,1fr) auto; }
+  .view-toolbar :deep(.v-btn__prepend) {display:none}
   .range-toolbar { align-items: stretch; }
   .range-toolbar :deep(.v-btn-toggle) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .range-toolbar :deep(.v-btn) { min-width: 0; padding-inline: 8px; }

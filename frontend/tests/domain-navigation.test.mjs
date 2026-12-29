@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {roleAllowsPage,primaryPages,homePage,panelGroups,menuTrail} from '../src/utils/panelRoles.ts'
+import {roleAllowsPage,primaryPages,homePage,panelGroups,menuTrail,savedPages} from '../src/utils/panelRoles.ts'
 import {domainIssue,currentAnswers} from '../src/utils/domainRouting.ts'
 
 test('role shortcuts land on usable pages and remote editing is hidden from monitoring',()=>{
@@ -50,4 +50,11 @@ test('desktop navigation and the mobile dock stay in sync across all four worksp
     assert.equal(menuTrail('/agents/9', groups).item.title === 'workspace.commerce', commerce)
     assert.equal(menuTrail('/agents-old', groups).item, undefined)
   }
+})
+
+test('favorites only restore unique canonical destinations for this workspace', () => {
+  const raw = '/inbounds,/agents/42,/topology,/settings?tab=t1,//other.invalid,/agents,/agents'
+  assert.deepEqual(savedPages(panelGroups('full'),raw).map(i => i.path),['/inbounds','/topology','/agents'])
+  assert.deepEqual(savedPages(panelGroups('monitor'),raw).map(i => i.path),['/topology','/agents'])
+  assert.deepEqual(savedPages(panelGroups('client'),'bad,/sdwan/domains,/,/agents/7').map(i => i.path),['/'])
 })

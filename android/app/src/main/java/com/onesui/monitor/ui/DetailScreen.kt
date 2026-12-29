@@ -151,8 +151,8 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
             UsageBar("磁盘", server.disk.percent, "${Format.bytes(server.disk.used)} / ${Format.bytes(server.disk.total)}")
             Spacer(Modifier.height(8.dp))
             Row {
-                LabelValue("↑ 上传速度", Format.rate(server.netRate.sent), Modifier.weight(1f))
-                LabelValue("↓ 下载速度", Format.rate(server.netRate.recv), Modifier.weight(1f))
+                LabelValue("↑ 上传速度", networkRate(server.netRate.sent), Modifier.weight(1f))
+                LabelValue("↓ 下载速度", networkRate(server.netRate.recv), Modifier.weight(1f))
             }
             Row {
                 LabelValue("↑ 总上传", Format.bytes(server.network.sent), Modifier.weight(1f))
@@ -217,7 +217,7 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
                         ChartSeries("下载", StatusColors.download, history.map { it.netRecvRate.toDouble() }),
                     ),
                     maxValue = null,
-                    formatValue = { Format.rate(it.toLong()) },
+                    formatValue = { Format.rate(it.toLong(), state.settings.rateInBits) },
                     startLabel = start,
                     endLabel = end,
                 )

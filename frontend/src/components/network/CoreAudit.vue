@@ -122,6 +122,22 @@ function compatible(r:Report,protocol:string){return r.available&&!r.missing?.in
 .core-metrics strong{font-size:1.55rem;font-weight:550;line-height:1.2}
 .core-metrics b{font-size:.95rem;font-weight:550;gap:5px;min-height:28px;line-height:1.2}
 .core-metrics .fail{color:#ffcc85}
+:root[data-surface=light] .engine-card {
+  --tint:#007765; color:var(--ui-label);
+  background:radial-gradient(ellipse 90% 132% at 98% 0%,#c8f5ed,transparent),linear-gradient(105deg,#fff,#effcfa);
+  box-shadow:inset 0 0 0 1px #0b8b751f,var(--ui-shadow);
+}
+:root[data-surface=light] .engine-card.xray {
+  --tint:#2058dc;
+  background:radial-gradient(ellipse 90% 132% at 98% 0%,#cfdeff,transparent),linear-gradient(105deg,#fff,#f2f6ff);
+  box-shadow:inset 0 0 0 1px #235af31f,var(--ui-shadow);
+}
+:root[data-surface=light] .engine-card::before { background:radial-gradient(circle,var(--tint) .9px,transparent 1.4px) 0 0/10px 10px; opacity:.34 }
+:root[data-surface=light] .engine-card :is(.engine-logo,.life) {color:var(--tint);background:#ffffffc4;box-shadow:inset 0 0 0 1px #0b457716}
+:root[data-surface=light] .engine-card .life.live::before {background:#009872}
+:root[data-surface=light] .engine-card small {color:var(--ui-secondary)}
+:root[data-surface=light] .core-metrics {border-color:var(--ui-separator)}
+:root[data-surface=light] .core-metrics .fail {color:rgb(var(--v-theme-warning))}
 .compatibility small,.muted{font-weight:450;color:var(--ui-secondary);font-size:.78rem}
 .lookup{flex:0 1 236px}
 .compatibility table{width:100%;border-collapse:collapse;text-align:start;table-layout:fixed;font-size:.86rem}

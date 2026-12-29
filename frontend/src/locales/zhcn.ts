@@ -202,8 +202,8 @@
     workers: "工作线程",
   },
   theme: {
-    ops: "运维浅色",
-    opsDark: "运维深色",
+    ops: "白色",
+    opsDark: "深色",
     bt: "宝塔绿",
     onepanel: "1Panel 蓝",
     onepanelDark: "1Panel 暗色",
@@ -747,7 +747,7 @@
     fallback: "这台服务器不支持该协议的默认内核，已选用可用内核。",
   },
   setting: {
-    uiStylePanel: "面板（宝塔 / 1Panel）",
+    uiStylePanel: "标准",
     serverPanel: "前端与后端",
     runtimeRoleTitle: "运行角色",
     runtimeRoleHint: "选择后立即切换。不同角色提供的管理权限和服务不同。",

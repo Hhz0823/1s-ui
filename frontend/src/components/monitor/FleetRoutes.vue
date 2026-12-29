@@ -294,4 +294,10 @@ footer a {color:inherit;white-space:nowrap}
  .pair {gap:7px;font-size:.81rem}
 }
 @media (prefers-reduced-motion:no-preference) { .row,nav button {transition:background .16s ease} }
+:root[data-surface=light] .visual { background:var(--instrument); border:1px solid var(--ui-separator); color:var(--ui-label); }
+:root[data-surface=light] .visual :is(.key,.caption) { color:var(--ui-secondary); }
+:root[data-surface=light] .visual .caption button { color:var(--ui-link); background:var(--ui-surface); }
+:root[data-surface=light] .key i { border-top-color:var(--signal-purple); }
+:root[data-surface=light] .key i.live { border-top-color:var(--signal-teal); }
+:root[data-surface=light] .key i.probe { border-top-color:var(--signal-blue); }
 </style>

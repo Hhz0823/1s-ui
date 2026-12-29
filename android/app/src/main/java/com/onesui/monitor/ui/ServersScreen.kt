@@ -196,14 +196,14 @@ private fun SummaryCard(servers: List<Server>, state: UiState, loaded: Boolean) 
             Text("在线 ${online.size} / ${servers.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             val exits = servers.sumOf { it.landing?.count ?: 0 }
             if (exits > 0) Text(
-                "落地线路 $exits", style = MaterialTheme.typography.labelMedium, color = Color(0xFFA9D8FF),
+                "落地线路 $exits", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(start = 12.dp),
             )
             Spacer(Modifier.weight(1f))
             Text(
                 if (failures > 0) "${failures} 个面板连接中断" else if (loaded) "实时" else "采样中",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (failures > 0) Color(0xFFFFC781) else Color(0xFF68EBCB),
+                color = if (failures > 0) StatusColors.warn else StatusColors.online,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 108.dp),
@@ -212,13 +212,13 @@ private fun SummaryCard(servers: List<Server>, state: UiState, loaded: Boolean) 
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
-                Text("↑ 实时上传", color = Color(0xFF72F1DF), style = MaterialTheme.typography.labelMedium)
-                Text(if (loaded) Format.rate(online.sumOf { it.netRate.sent }) else "—", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("↑ 实时上传", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
+                Text(if (loaded) networkRate(online.sumOf { it.netRate.sent }) else "—", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text("累计 " + Format.bytes(servers.sumOf { it.network.sent }), style = MaterialTheme.typography.labelSmall)
             }
             Column(Modifier.weight(1f)) {
-                Text("↓ 实时下载", color = Color(0xFFC4C2FF), style = MaterialTheme.typography.labelMedium)
-                Text(if (loaded) Format.rate(online.sumOf { it.netRate.recv }) else "—", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Text("↓ 实时下载", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
+                Text(if (loaded) networkRate(online.sumOf { it.netRate.recv }) else "—", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text("累计 " + Format.bytes(servers.sumOf { it.network.recv }), style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -340,7 +340,7 @@ private fun Meter(title: String, value: Double?, detail: String, modifier: Modif
 
 @Composable
 private fun RateText(arrow: String, value: Long, color: Color, modifier: Modifier) {
-    Text("$arrow ${Format.rate(value)}", style = MaterialTheme.typography.labelMedium, color = color, modifier = modifier)
+    Text("$arrow ${networkRate(value)}", style = MaterialTheme.typography.labelMedium, color = color, modifier = modifier)
 }
 
 @Composable

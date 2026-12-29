@@ -169,7 +169,7 @@
     udpIdleTimeout: "Thời gian chờ UDP",
   },
   theme: {
-    ops: "Vận hành sáng",
+    ops: "Trắng",
     opsDark: "Vận hành tối",
     bt: "BaoTa xanh lá",
     onepanel: "1Panel xanh dương",
@@ -559,7 +559,7 @@
     fallback: "Máy chủ này không có lõi ưu tiên. Đã chọn một lõi tương thích.",
   },
   setting: {
-    uiStylePanel: "Bảng điều khiển (BaoTa / 1Panel)",
+    uiStylePanel: "Tiêu chuẩn",
     serverPanel: "Frontend và Backend",
     runtimeRoleTitle: "Vai trò vận hành",
     runtimeRoleHint: "Chuyển vai trò có hiệu lực ngay và thay đổi dịch vụ cũng như quyền quản lý.",

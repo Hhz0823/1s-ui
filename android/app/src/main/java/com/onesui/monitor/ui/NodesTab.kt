@@ -66,7 +66,7 @@ fun NodesTab(state: UiState, vm: MonitorController) {
                     Text("${nodes.size} 个节点", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     if (nodes.isNotEmpty()) {
                         val rate = if (measured.isEmpty()) "实时速率未上报" else
-                            "↑ ${Format.rate(measured.sumOf { it.uploadBps })}  ↓ ${Format.rate(measured.sumOf { it.downloadBps })}"
+                            "↑ ${networkRate(measured.sumOf { it.uploadBps })}  ↓ ${networkRate(measured.sumOf { it.downloadBps })}"
                         Text(rate, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (measured.isNotEmpty() && measured.size < nodes.size) {
                             Text("仅统计 ${measured.size} 个已上报节点", style = MaterialTheme.typography.labelSmall)
@@ -133,8 +133,8 @@ private fun NodeCard(node: NodeItem, ping: NodePing?) {
             }
             Spacer(Modifier.height(6.dp))
             Row {
-                LabelValue("↑ 实时", if (node.supported) Format.rate(node.uploadBps) else "未上报", Modifier.weight(1f))
-                LabelValue("↓ 实时", if (node.supported) Format.rate(node.downloadBps) else "未上报", Modifier.weight(1f))
+                LabelValue("↑ 实时", if (node.supported) networkRate(node.uploadBps) else "未上报", Modifier.weight(1f))
+                LabelValue("↓ 实时", if (node.supported) networkRate(node.downloadBps) else "未上报", Modifier.weight(1f))
                 LabelValue("用户", node.users.toString(), Modifier.weight(1f))
             }
             Row {
@@ -229,8 +229,8 @@ fun PortsTab(state: UiState) {
                     Text(listOf(node.tag, Format.protocol(node.type), node.coreName, node.wireInfo, node.listenerState).filter { it.isNotBlank() }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row {
-                        LabelValue("实时上传", if (node.supported) Format.rate(node.uploadBps) else "未上报", Modifier.weight(1f))
-                        LabelValue("实时下载", if (node.supported) Format.rate(node.downloadBps) else "未上报", Modifier.weight(1f))
+                        LabelValue("实时上传", if (node.supported) networkRate(node.uploadBps) else "未上报", Modifier.weight(1f))
+                        LabelValue("实时下载", if (node.supported) networkRate(node.downloadBps) else "未上报", Modifier.weight(1f))
                     }
                     Row {
                         LabelValue("累计上传", node.total(node.uploadBytes), Modifier.weight(1f))

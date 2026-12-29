@@ -170,7 +170,7 @@
     udpIdleTimeout: "UDP 閒置逾時",
   },
   theme: {
-    ops: "運維淺色",
+    ops: "白色",
     opsDark: "運維深色",
     bt: "寶塔綠",
     onepanel: "1Panel 藍",
@@ -680,7 +680,7 @@
     fallback: "這台伺服器不支援此協定的預設核心，已選用可用核心。",
   },
   setting: {
-    uiStylePanel: "面板（寶塔 / 1Panel）",
+    uiStylePanel: "標準",
     serverPanel: "前端與後端",
     runtimeRoleTitle: "執行角色",
     runtimeRoleHint: "選取後立即切換。不同角色提供的管理權限與服務不同。",

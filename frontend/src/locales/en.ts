@@ -202,8 +202,8 @@
     workers: "Workers",
   },
   theme: {
-    ops: "Operations Light",
-    opsDark: "Operations Dark",
+    ops: "White",
+    opsDark: "Dark",
     bt: "BaoTa Green",
     onepanel: "1Panel Blue",
     onepanelDark: "1Panel Dark",
@@ -747,7 +747,7 @@
     fallback: "The preferred core is unavailable on this server. A compatible core is selected.",
   },
   setting: {
-    uiStylePanel: "Panel (BaoTa / 1Panel)",
+    uiStylePanel: "Standard",
     serverPanel: "Frontend & Backend",
     runtimeRoleTitle: "Runtime role",
     runtimeRoleHint: "Switching roles takes effect immediately and changes the available services and permissions.",

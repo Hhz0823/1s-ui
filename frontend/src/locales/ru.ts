@@ -169,7 +169,7 @@
     udpIdleTimeout: "Тайм-аут UDP",
   },
   theme: {
-    ops: "Светлая рабочая",
+    ops: "Белая",
     opsDark: "Тёмная рабочая",
     bt: "BaoTa зелёная",
     onepanel: "1Panel синяя",
@@ -560,7 +560,7 @@
     fallback: "Предпочтительное ядро недоступно на сервере. Выбрано совместимое ядро.",
   },
   setting: {
-    uiStylePanel: "Панель (BaoTa / 1Panel)",
+    uiStylePanel: "Стандарт",
     serverPanel: "Фронтенд и бэкенд",
     runtimeRoleTitle: "Роль панели",
     runtimeRoleHint: "Смена роли сразу изменит доступные службы и права управления.",

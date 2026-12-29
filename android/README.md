@@ -2,7 +2,10 @@
 
 在手机上集中查看多台服务器的运行状态、系统配置、节点、端口和流量。可从手机发起 ICMP Ping、TCP Ping 或双向 Ping，也能让一台服务器测试到另一台的线路。App 支持节点监测、异常通知，以及飞牛 NAS 和 OpenWrt 的客户端代理管理。
 
-## 1.9.0 Preview 3
+## 1.9.0
+
+- 在绑定页或设置中切换白色、深色与跟随系统。设置中可关闭粒子动效、改用比特每秒显示带宽。
+- 切换页面会取消旧轮询，保留上一次有效状态。前台轮询同时读取的请求最多为 4 个。监测摘要单独列出已暂停项目。
 
 - 本地测试包使用独立应用 ID `com.onesui.monitor.preview` 和调试签名，可以与正式版并存。运行 `./gradlew testPreviewUnitTest assemblePreview` 构建测试包。
 - 在「监测」搜索面板、协议、代理、服务器或出口 IP。24 小时可用率按有效检测次数计算，探测端离线单列。均值与峰值曲线遇到缺测或整段失败时断开。
@@ -13,7 +16,7 @@
 
 v1.8.9 起采用固定发布签名。已安装 v1.8.8 或调试包的用户，请先确认能重新取得所有面板的绑定码，并记录本机偏好，再卸载旧应用、安装新版并重新绑定。卸载会清除本机数据。重新生成监控密钥会让同一密钥绑定的其他设备失效。
 
-[下载 Android 正式包](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-monitor-android.apk) · [Android 应用签名与升级规则](https://developer.android.com/studio/publish/app-signing#considerations)
+[已发布版本](https://github.com/Hhz0823/1s-ui/releases) · [Android 应用签名与升级规则](https://developer.android.com/studio/publish/app-signing#considerations)
 
 发布证书的 SHA-256 指纹为 `817CAA91F18D15239C82B1695624091B92DAE82AC79A7634726684110FD78BB6`。可用 Android SDK 的 `apksigner verify --print-certs 1s-ui-monitor-android.apk` 查看。整个 APK 文件的哈希请核对 [SHA256SUMS](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/SHA256SUMS)。
 
@@ -125,7 +128,7 @@ v1.8.9 起采用固定发布签名。已安装 v1.8.8 或调试包的用户，�
 
 ```bash
 cd android
-./gradlew testDebugUnitTest assembleRelease
+APP_VERSION_NAME=1.9.0 APP_VERSION_CODE=1090000 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
 界面状态和逻辑在 `data/MonitorController.kt`，不依赖 Android，可以直接用 JUnit 测试；测速客户端 `data/SpeedTest.kt` 实现面板 `backend/speedtest` 的协议。
@@ -141,4 +144,4 @@ GitHub Actions 的「Android 监控 App」工作流会在修改 `android/` 时�
 | `ANDROID_KEY_ALIAS` | 密钥别名 |
 | `ANDROID_KEY_PASSWORD` | 密钥密码 |
 
-没有配置时生成的调试包只用于测试。正式版升级须沿用原发布密钥。
+本地没有签名配置时，`assembleRelease` 生成 `app-release-unsigned.apk`，签名后才能安装。CI 没有发布密钥时改为构建 `assemblePreview`。正式包升级须沿用原发布证书，安装前检查应用 ID、版本号和签名。

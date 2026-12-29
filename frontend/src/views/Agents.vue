@@ -188,12 +188,12 @@
       <div class="monitor-title">
         <h1><v-icon icon="mdi-server-network" class="heading-icon"/>{{ $t(commerce ? 'workspace.commerce' : controllerMode.monitor_only ? 'workspace.fleet' : 'pages.agents') }}</h1>
         <time v-if="controllerMode.enabled && statVisible.time !== false && updated" :class="{stale:loadError}" :title="$t('atlas.updated')">
-          <i />{{ $t(loadError?'atlas.stale':prefs.limits.refresh?'atlas.live':'fleet.manual') }} · {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}
+          <i /><span>{{ $t(loadError?'atlas.stale':prefs.limits.refresh?'atlas.live':'fleet.manual') }} ·</span> {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}
         </time>
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading && !loaded" :disabled="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? refreshAll() : loadLocalConnection()" />
       </div>
       <div class="heading-actions">
-        <v-btn v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" variant="outlined" prepend-icon="mdi-tune-variant" to="/settings?tab=t5">{{ t('networkCenter.tune.quick') }}</v-btn>
+        <v-btn class="tune-action" v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" variant="outlined" prepend-icon="mdi-tune-variant" to="/settings?tab=t5">{{ t('networkCenter.tune.quick') }}</v-btn>
         <v-btn v-if="controllerMode.enabled && nodes.length" class="wall-action" size="small" variant="outlined" icon="mdi-monitor-dashboard"
           :title="t('atlas.wall')" :aria-label="t('atlas.wall')" @click="wall=true"/>
         <v-btn v-if="controllerMode.enabled && nodes.length" variant="outlined" prepend-icon="mdi-chart-timeline-variant" @click="openReplay()">{{ t('atlas.compare') }}</v-btn>
@@ -216,6 +216,8 @@
             <v-btn v-bind="props" variant="outlined" icon="mdi-dots-horizontal" size="small" :aria-label="$t('ops.more')" />
           </template>
           <v-list density="compact">
+            <v-list-item v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" class="mobile-tune"
+              prepend-icon="mdi-speedometer" to="/settings?tab=t5" :title="t('networkCenter.tune.quick')"/>
             <v-list-item v-if="controllerMode.enabled" prepend-icon="mdi-tune-variant" :title="t('fleet.prefs')" @click="preferencesOpen=true"/>
             <v-list-item v-if="controllerMode.enabled && nodes.length" prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.book')" @click="renewals?.open()"/>
             <v-list-item prepend-icon="mdi-monitor-cellphone" to="/settings?tab=monitor" :title="t('monitorApp.title')"/>
@@ -236,7 +238,7 @@
         <div>
           <h2>{{ t(localConnection.configured ? 'agent.localConnected' : 'agent.connectController') }}</h2>
           <p>{{ t('fleet.pulse.modes') }}</p>
-          <v-btn variant="flat" color="white" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ t('agent.connectController') }}</v-btn>
+          <v-btn variant="flat" color="primary" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ t('agent.connectController') }}</v-btn>
         </div>
         <FleetGlobe decorative />
       </div>
@@ -362,10 +364,11 @@
       <div>
         <h2>{{ t('atlas.start') }}</h2>
         <p>{{ t('atlas.startHint') }}</p>
-        <v-btn variant="flat" color="white" prepend-icon="mdi-plus" :disabled="!serverMonitoringAvailable" @click="openEnrollment">{{ t('agent.enroll') }}</v-btn>
+        <v-btn variant="flat" color="primary" prepend-icon="mdi-plus" :disabled="!serverMonitoringAvailable" @click="openEnrollment">{{ t('agent.enroll') }}</v-btn>
       </div>
       <FleetGlobe decorative/>
     </div>
+    <LocalSummary v-if="canControl" :updated="updated" />
     <nav class="setup-actions" :aria-label="t('atlas.actions')">
       <router-link to="/settings?tab=monitor"><v-icon icon="mdi-laptop"/><span><strong>{{t('networkCenter.tune.link')}}</strong>{{t('networkCenter.tune.monitorHint')}}</span><v-icon icon="mdi-chevron-right" size="19"/></router-link>
       <router-link v-if="canControl" to="/settings?tab=t5"><v-icon icon="mdi-speedometer"/><span><strong>{{t('networkCenter.tune.quick')}}</strong>{{t('networkCenter.tune.networkHint')}}</span><v-icon icon="mdi-chevron-right" size="19"/></router-link>
@@ -584,6 +587,7 @@ import { fetchBackendObject as api, resolveFrontendUrl, publicPanelUrl } from '@
 import RenewalBook from '@/components/monitor/RenewalBook.vue'
 import {useFleetPreferences} from '@/utils/fleetPreferences'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
+import LocalSummary from '@/components/monitor/LocalSummary.vue'
 import FleetGlobe from '@/components/monitor/FleetGlobe.vue'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import { compareMetric } from '@/utils/proxyPanel'
@@ -939,7 +943,7 @@ const loadNodes = async () => {
     }
     nodes.value = list
     updated.value = Date.now()
-    if (!document.hidden && (wall.value || statVisible.value.speed !== false)) void loadTimeline()
+    if (list.length && !document.hidden && (wall.value || statVisible.value.speed !== false)) void loadTimeline()
     loadError.value = ''
     loaded.value = true
     validateFilters()
@@ -1253,10 +1257,17 @@ onBeforeUnmount(() => {
 .monitor-title .v-btn { color:var(--caption); }
 .install-options{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));margin-bottom:14px}
 .install-options p{grid-column:1/-1;font-size:.84rem;color:var(--ui-secondary);line-height:1.6}
-.welcome-fleet { display:grid; grid-template-columns:1fr 47%; min-height:300px; background:radial-gradient(ellipse at 75% 75%,#15456a,transparent 52%),linear-gradient(110deg,#101e34,#0e1731);border:1px solid #85c9ff32; color:white; overflow:hidden; border-radius:var(--ops-radius); }
+.welcome-fleet {
+  position:relative; isolation:isolate; display:grid; grid-template-columns:1fr 47%; min-height:clamp(275px,29vw,380px);
+  background:var(--instrument); border:1px solid color-mix(in srgb,var(--signal-blue) 15%,var(--ui-separator));
+  color:var(--ui-label); border-radius:calc(var(--ops-radius) + 4px); overflow:hidden; box-shadow:var(--ui-shadow);
+}
+.welcome-fleet::before {content:"";pointer-events:none;position:absolute;inset:0;z-index:-1;
+  background:radial-gradient(circle,var(--signal-blue) .65px,transparent 1px) 0 0/15px 15px;
+  opacity:.3;mask-image:linear-gradient(110deg,transparent 20%,black 75%,transparent);}
 .welcome-fleet > div:first-child { align-self:center; padding:clamp(20px,3.4vw,54px); }
 .welcome-fleet h2 { margin:0; font-size:clamp(1.4rem,2.2vw,2rem); }
-.welcome-fleet p { color:#c1d4ef; margin:10px 0 25px; max-width:29em; font-size:.92rem; }
+.welcome-fleet p { color:var(--ui-secondary); margin:10px 0 25px; max-width:29em; font-size:.92rem; }
 .issues,.reasons { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
 .issues { padding:8px 12px; background:var(--ops-surface); border:1px solid var(--ops-border); border-radius:var(--ops-radius); }
 .issues button, .reasons button { display:inline-flex; align-items:center; gap:4px; font-size:.81rem; min-height:34px; padding:4px 10px; border-radius:var(--ui-radius-control); }
@@ -1461,7 +1472,12 @@ onBeforeUnmount(() => {
   .status-picker button span { font-size: .735rem; }
   .sort-field button { width: 30px; }
 }
+@media(min-width:381px) { .mobile-tune { display:none; } }
 @media(max-width: 380px) {
+  .monitor-title time:not(.stale) span,.heading-actions .tune-action {display:none}
+  .monitor-title {gap:5px}
+  .monitor-title h1 {font-size:1.22rem}
+  .monitor-title time {font-size:.72rem;gap:4px}
   .status-picker button { min-width: 0; padding-inline: 5px; }
   .sort-field { flex: 1.8; }
   .picker { padding-inline: 5px; }

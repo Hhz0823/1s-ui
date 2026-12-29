@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkHistory, checkSummary, checkCsv, compareMetric } from '../src/utils/proxyPanel.ts'
 import { buildTimeline, timelineValues, timelineCsv } from '../src/utils/fleetTimeline.ts'
-import { encodeBindCode, decodeBindCode, currentLatency, ipCheckHost, ipCheckTargets, serverIssues, fleetOptions, renewalRows,renewalTotals } from '../src/utils/monitor.ts'
+import { rate, rateInBits, toggleRateUnit, encodeBindCode, decodeBindCode, currentLatency, ipCheckHost, ipCheckTargets, serverIssues, fleetOptions, renewalRows,renewalTotals } from '../src/utils/monitor.ts'
 import { checksByServer, inboundSocks, ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
 
 test('monitor badges count distinct addresses before masking and omit empty families', () => {
@@ -304,4 +304,15 @@ test('replay and overview share totals and per-minute maxima, without turning mi
   assert.equal(timelineValues(data,'ping').at(-1),null)
   assert.equal(timelineValues(data,'cpu').at(-1),15)
   assert.equal(timelineValues(data,'cpu',2).at(-1),0)
+})
+
+test('monitor and port rates convert bytes to decimal bits only for display', () => {
+  assert.equal(rate(1024 ** 2, false),'1 MiB/s')
+  assert.equal(rate(12500000,true),'100 Mbps')
+  assert.equal(rate(0, true),'0 bps')
+  for (const v of [null,undefined,NaN,Infinity,-1]) assert.equal(rate(v),'—')
+  const initial = rateInBits.value
+  toggleRateUnit()
+  assert.equal(rate(125000),rate(125000,!initial))
+  toggleRateUnit()
 })

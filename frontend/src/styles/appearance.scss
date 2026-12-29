@@ -1,7 +1,7 @@
 // Vuetify resolves the active light/dark palette before these tokens are used.
 // Host the tokens above #app so teleported fields and menus use the same colors.
 :root {
-  --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", sans-serif;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --ui-radius-card: 16px;
   --ui-radius-control: 10px;
   --ui-duration: 155ms;
@@ -31,6 +31,22 @@
   --ui-on-action: white;
   --ui-chrome: var(--ui-surface);
   --ui-blur: none;
+  --signal-blue:#65cdff;
+  --signal-teal:#4de5c6;
+  --signal-purple:#c1a4ff;
+  --instrument:radial-gradient(ellipse 37% 119% at 87% 23%,#113b5f,transparent),
+    radial-gradient(ellipse 50% 81% at 85% 120%,#2c2554,transparent),
+    linear-gradient(116deg,#101f35,#0d182a 56%,#101931);
+  --instrument-grid:#8dc9ff17;
+}
+:root[data-surface=light] {
+  --signal-blue:#175cdd;
+  --signal-teal:#00846e;
+  --signal-purple:#7043cf;
+  --instrument:radial-gradient(ellipse 35% 114% at 85% 36%,#dbedff,transparent),
+    radial-gradient(ellipse 62% 100% at 80% 121%,#e3e5ff,transparent),
+    linear-gradient(115deg,#fff 15%,#f7fbff 66%,#eff5ff);
+  --instrument-grid:#2867ba17;
 }
 /* The mobile drawer is an overlay. Clear the desktop rail immediately on rotation. */
 @media (max-width: 959px) {
@@ -38,10 +54,12 @@
 }
 :root[data-panel-appearance="light"] {
   --ui-link: color-mix(in srgb, var(--ui-accent) 91%, black);
-  --ui-separator:#dfe5ef;
+  --ui-separator:#DEE6F1;
+  --ui-on-action:rgb(var(--v-theme-on-primary));
   --mint:#047969;
   --violet:#7146c2;
-  --ui-shadow:0 1px 2px #1c397008,0 8px 28px #2d497306;
+  --ui-shadow:0 1px 2px #1c397007,0 6px 18px #233c7006;
+  .app-root.ui-style--panel:not(:has(.app-bg-image)) .app-main { background-color:var(--ui-bg); }
 }
 :root[data-panel-appearance="dark"] {
   --ui-link: color-mix(in srgb, var(--ui-accent) 88%, white);
@@ -50,12 +68,14 @@
   --ui-separator:rgba(171,202,248,.14);
   --mint:#50e2c2;
   --violet:#b6a2ff;
-  --ui-shadow: none;
-  --ui-segment-fill: #203349;
+  --ui-shadow: inset 0 1px 0 #d5eeff05;
+  --ui-segment-fill: #21334b;
   --ui-segment-shadow: none;
 }
 :root[data-custom-accent] {
   --ui-on-action: rgb(var(--v-theme-on-primary));
+  &[data-bright-accent][data-surface=light] { --ui-link:color-mix(in srgb, var(--ui-accent) 39%, #0e1935); }
+  &:not([data-bright-accent])[data-surface=dark] { --ui-link:color-mix(in srgb, var(--ui-accent) 42%, white); }
 }
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   :root {
@@ -320,26 +340,20 @@ html:is([data-panel-appearance="light"], [data-panel-appearance="dark"]) body:no
 :root:is([data-panel-theme=ops],[data-panel-theme=opsDark]) {
   .app-root.ui-style--panel {
     .workspace-rail {
-      --ops-chrome-fill:color-mix(in srgb,var(--ui-surface) 72%,var(--ui-bg));
-      background-image:radial-gradient(ellipse 120% 210px at 0 0,rgba(var(--v-theme-primary),.095),transparent);
+      --ops-chrome-fill:var(--ui-surface);
       .rail-link.chosen {
-        background:linear-gradient(100deg,color-mix(in srgb,currentColor 15%,transparent),color-mix(in srgb,currentColor 3%,transparent));
-        box-shadow:none;
+        background:color-mix(in srgb,var(--area-color,var(--ui-link)) 10%,var(--ui-surface));
+        box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--area-color,var(--ui-link)) 9%,transparent);
       }
-      .rail-link.chosen .v-icon { filter:drop-shadow(0 0 6px color-mix(in srgb,currentColor 28%,transparent)); }
     }
-    .workspace-bar,.workspace-dock {
-      --ops-chrome-fill:color-mix(in srgb,var(--ui-bg) 60%,var(--ui-surface));
-    }
-    .workspace-bar {
-      background-image:linear-gradient(90deg,rgba(var(--v-theme-primary),.025),transparent 45%,rgba(var(--v-theme-info),.035));
-    }
+    .workspace-bar,.workspace-dock { --ops-chrome-fill:var(--ui-surface); }
+    .workspace-bar .sync-time { font-family:ui-monospace,monospace; font-variant-numeric:tabular-nums; }
     .app-page .heading-icon {
       background:linear-gradient(138deg,color-mix(in srgb,var(--area-color) 15%,transparent),transparent);
       border-color:color-mix(in srgb,var(--area-color) 23%,transparent);
-      border-radius:12px 6px;
+      border-radius:var(--ui-radius-control);
     }
-    .bar-tools .find-page { border:1px solid var(--ui-separator); background:var(--ui-surface); gap:10px; }
+    .bar-tools .find-page { border:1px solid var(--ui-separator); background:var(--ui-control); gap:10px; }
     .bar-tools .find-page:hover { border-color:rgba(var(--v-theme-primary),.45); }
     .app-page .v-data-table { border:1px solid var(--ui-separator); background:var(--ui-surface); }
     .v-table > .v-table__wrapper > table > thead > tr > th,

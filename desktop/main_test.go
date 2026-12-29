@@ -21,6 +21,33 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+func TestWindowsWindowStartup(t *testing.T) {
+	for _, tc := range []struct {
+		log                string
+		abnormal, fallback bool
+	}{
+		{"", true, false},
+		{windowOpening, false, false},
+		{windowOpening + "\n" + windowReady, true, false},
+		{windowOpening + "\nunexpected exit", true, true},
+		{windowFailed, true, true},
+		{"[WebView2 Error] error creating controller with 80070490: Element not found.", true, true},
+	} {
+		got := needsEdge(strings.NewReader(tc.log), func() error {
+			if strings.Contains(tc.log, windowReady) {
+				t.Fatal("waited on an open window")
+			}
+			if tc.abnormal {
+				return io.ErrUnexpectedEOF
+			}
+			return nil
+		})
+		if got != tc.fallback {
+			t.Errorf("unexpected fallback=%v after %q", got, tc.log)
+		}
+	}
+}
+
 func TestMonitorBinding(t *testing.T) {
 	d := Desk{ctx: t.Context(), home: t.TempDir()}
 	if e := d.panels.load(d.home); e != nil {

@@ -18,7 +18,8 @@ object Format {
         return if (i == 0) "${v.toLong()} B" else String.format(Locale.US, if (v >= 100) "%.0f %s" else "%.1f %s", v, units[i])
     }
 
-    fun rate(bytesPerSecond: Long): String = bytes(bytesPerSecond) + "/s"
+    fun rate(bytesPerSecond: Long, inBits: Boolean = false): String =
+        if (inBits) bits(bytesPerSecond * 8.0) else bytes(bytesPerSecond) + "/s"
 
     /** Bits per second the way speed tests show it, e.g. "94.3 Mbps". */
     fun bits(bitsPerSecond: Double): String {

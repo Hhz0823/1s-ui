@@ -59,6 +59,7 @@ class Store(context: Context) : AppStore {
         refreshSeconds = prefs.getInt("refresh_seconds", 3),
         themeMode = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", null) ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
         dynamicColor = prefs.getBoolean("dynamic_color", false),
+        rateInBits = prefs.getBoolean("rate_in_bits", false),
         particleMotion = prefs.getBoolean("particle_motion", true),
         alertsEnabled = prefs.getBoolean("alerts_enabled", false),
         alertIntervalSeconds = prefs.getInt("alert_interval", 60),
@@ -77,6 +78,7 @@ class Store(context: Context) : AppStore {
             .putInt("refresh_seconds", value.refreshSeconds)
             .putString("theme_mode", value.themeMode.name)
             .putBoolean("dynamic_color", value.dynamicColor)
+            .putBoolean("rate_in_bits", value.rateInBits)
             .putBoolean("particle_motion", value.particleMotion)
             .putBoolean("alerts_enabled", value.alertsEnabled)
             .putInt("alert_interval", value.alertIntervalSeconds)

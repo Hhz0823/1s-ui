@@ -66,8 +66,6 @@ jobs:
           echo "APP_VERSION_NAME=$VERSION" >> "$GITHUB_ENV"
           echo "APP_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
 
-      # Without these secrets the APK is signed with a throwaway debug key, so
-      # each build installs fresh instead of upgrading the previous one.
       - name: 准备签名密钥
         id: signing
         env:
@@ -79,7 +77,7 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::未配置发布密钥，调试 APK 仅用于测试，不附加到正式发布。"
+            echo "::notice::未配置发布密钥，仅构建独立测试包，不附加到正式发布。"
           fi
 
       - name: 测试并构建 APK
@@ -89,12 +87,17 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/1s-ui-monitor-android.apk"
+          if [[ -n "$ANDROID_KEYSTORE_FILE" ]]; then
+            ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/1s-ui-monitor-android.apk"
+          else
+            ./gradlew --no-daemon testPreviewUnitTest assemblePreview
+            cp app/build/outputs/apk/preview/app-preview.apk "$GITHUB_WORKSPACE/1s-ui-monitor-android-preview.apk"
+          fi
 
       - name: 上传 APK
         uses: actions/upload-artifact@v7
         with:
           name: s-ui-android
-          path: 1s-ui-monitor-android.apk
+          path: 1s-ui-monitor-android*.apk
           retention-days: 7

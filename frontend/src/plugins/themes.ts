@@ -1,6 +1,6 @@
 // Appearance preferences: color theme, accent color and corner radius.
 //
-// The palettes live in plugins/vuetify.ts; this file lists them for the
+// The palettes live in plugins/palettes.ts; this file lists them for the
 // pickers and applies the saved choices. Every page reads the result through
 // Vuetify's CSS variables (rgb(var(--v-theme-primary)) and friends) plus the
 // body classes set here:
@@ -112,7 +112,25 @@ export const setAppearance = (key: keyof Appearance, value: string) => {
   else localStorage.removeItem(storageKeys[key])
 }
 
+export function resetAppearance() {
+  for (const key of Object.values(storageKeys)) localStorage.removeItem(key)
+  Object.assign(appearance, readAppearance())
+}
+
 const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)')
+
+// Apply OS changes to the sign-in screen as well as the authenticated app.
+export const isNight = (name: string) => darkNames.includes(name)
+
+// Pick the foreground with higher contrast, even for user-selected accents.
+export function onAccent(hex: string) {
+  const linear = (at: number) => {
+    const channel = parseInt(hex.slice(at, at+2), 16) / 255
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4
+  }
+  const lightness = .2126 * linear(1) + .7152 * linear(3) + .0722 * linear(5)
+  return lightness > .179 ? '#000000' : '#FFFFFF'
+}
 
 // The Vuetify theme to show for a saved choice; "system" follows the OS.
 export const resolveTheme = (name = appearance.theme) =>
@@ -149,9 +167,13 @@ export const setupAppearance = (theme: ThemeInstance) => {
     if (theme.global.name.value !== name) theme.change(name)
   }
   const applyAccent = () => {
-    document.documentElement.toggleAttribute('data-custom-accent', !!appearance.accent)
+    const root = document.documentElement
+    root.toggleAttribute('data-custom-accent', !!appearance.accent)
+    // A very pale or very deep custom color can disappear on its matching surface.
+    root.toggleAttribute('data-bright-accent', !!appearance.accent && onAccent(appearance.accent) === '#000000')
     for (const [name, def] of Object.entries(theme.themes.value)) {
       def.colors.primary = appearance.accent || basePrimary[name]
+      def.colors['on-primary'] = onAccent(String(def.colors.primary))
     }
   }
   const body = document.body.classList
@@ -162,8 +184,10 @@ export const setupAppearance = (theme: ThemeInstance) => {
   const applyPalette = ([name, dark]: readonly [string, boolean]) => {
     const root = document.documentElement
     root.dataset.panelTheme = name
+    root.dataset.surface = dark ? 'dark' : 'light'
     root.dataset.panelAppearance = name === 'ops' ? 'light' : name === 'opsDark' ? 'dark' : 'custom'
     root.style.colorScheme = dark ? 'dark' : 'light'
+    root.style.backgroundColor = String(theme.current.value.colors.background)
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', String(theme.current.value.colors.background))
     body.toggle('theme-dark', dark)
     body.toggle('theme-light', !dark)

@@ -69,6 +69,13 @@ export function panelGroups(profile: string, commerce = false): MenuGroup[] {
   return groups
 }
 
+// Only canonical menu paths can be restored. Never trust a query, a server
+// identifier or an external URL saved in browser storage.
+export function savedPages(groups: MenuGroup[], saved: string) {
+  const allowed = new Map(groups.flatMap(group => group.items).map(item => [item.path,item]))
+  return [...new Set(saved.split(','))].map(path => allowed.get(path)).filter((item): item is MenuItem => !!item)
+}
+
 export function menuTrail(path: string, groups: MenuGroup[]) {
   for (const group of groups) {
     const item = group.items.find(i => i.path === path || (i.path !== '/' && path.startsWith(i.path + '/')))

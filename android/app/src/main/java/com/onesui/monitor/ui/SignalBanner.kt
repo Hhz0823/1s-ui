@@ -36,8 +36,15 @@ import kotlin.math.sin
 internal fun SignalBanner(animate: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val phase = remember { mutableFloatStateOf(0f) }
-    val ink = remember { Brush.linearGradient(listOf(Color(0xFF102840), Color(0xFF0A1830), Color(0xFF251F50))) }
-    val spectrum = remember { Brush.horizontalGradient(listOf(Color(0xFF34FFDE), Color(0xFF549FFF), Color(0xFFFF89DD))) }
+    val light = lightSurface
+    val ink = remember(light) {
+        Brush.linearGradient(if (light) listOf(Color.White, Color(0xFFE8F4FF), Color(0xFFE9EAFF))
+            else listOf(Color(0xFF102840), Color(0xFF0A1830), Color(0xFF251F50)))
+    }
+    val spectrum = remember(light) {
+        Brush.horizontalGradient(if (light) listOf(Color(0xFF008982), Color(0xFF235AF3), Color(0xFF943FDA))
+            else listOf(Color(0xFF34FFDE), Color(0xFF549FFF), Color(0xFFFF89DD)))
+    }
     LaunchedEffect(lifecycle, animate) {
         if (!animate) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -48,7 +55,7 @@ internal fun SignalBanner(animate: Boolean, content: @Composable ColumnScope.() 
         }
     }
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ink)) {
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 53.dp), content = content)
         }
         // Only invalidate this draw layer. The measurements and server list
@@ -78,7 +85,7 @@ internal fun SignalBanner(animate: Boolean, content: @Composable ColumnScope.() 
 @Composable
 internal fun BannerFact(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFBCD5F6))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }

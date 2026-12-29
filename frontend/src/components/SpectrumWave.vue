@@ -1,10 +1,13 @@
 <template>
-  <canvas ref="canvas" class="spectrum-wave" aria-hidden="true" />
+  <canvas ref="canvas" class="spectrum-wave" :class="{sculpture:ring}" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { appearance } from '@/plugins/themes'
+import { appearance, isNight, resolveTheme } from '@/plugins/themes'
+
+const props = defineProps<{ ring?: boolean }>()
+const system = window.matchMedia('(prefers-color-scheme: dark)')
 
 const canvas = ref<HTMLCanvasElement>()
 const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -25,14 +28,57 @@ function resize() {
   el.height = Math.round(h * scale)
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
   ctx.lineCap = 'round'
-  const gradient = ctx.createLinearGradient(0, 0, w, 0)
-  for (const [offset, color] of [[0,'#47dbff'],[.25,'#28ffde'],[.44,'#5aeaff'],[.60,'#458bff'],[.76,'#a780ff'],[.92,'#ff7acf'],[1,'#ffbd9d']] as const)
-    gradient.addColorStop(offset, color)
+  const night = isNight(resolveTheme())
+  const gradient = ctx.createLinearGradient(props.ring ? w*.19 : 0, h*.12, props.ring ? w*.81 : w, h*.71)
+  const colors = night
+    ? ['#61ffe2','#4ff2fa','#65beff','#7f92ff','#bf8fff','#ff92cc']
+    : ['#0086c1','#00b3bc','#1478ff','#3e54f5','#8641f4','#d439a5']
+  colors.forEach((color,i) => gradient.addColorStop(i / (colors.length-1), color))
   const vivid = appearance.motion === 'vivid'
   const rows = vivid ? 32 : small.matches || economical ? 14 : 24
   const gap = vivid ? 3.65 : 4.75
   const spacing = [.1, gap]
   const { sin, cos, PI } = Math
+
+  // Project a twisted ring from a fixed number of cross-sections. Cache the
+  // section axes on resize; only the roll and lighting vary between frames.
+  const segments = small.matches ? 80 : 144
+  const axes = props.ring ? Array.from({length:segments}, (_,j) => {
+    const u = 2*PI*j/segments
+    return {x:cos(u),y:sin(u),u}
+  }) : []
+  const radius = Math.min(h,w) * .336
+  const count = vivid ? 52 : small.matches || economical ? 22 : 38
+  const dense = [.18, small.matches ? 2 : 3.6]
+  const solid:number[] = []
+  const ringFrame = (t:number) => {
+    const tilt = .38 + .18 * sin(t*.53)
+    const plane = cos(tilt), depth = sin(tilt)
+    const spin = t*.31
+    ctx.globalCompositeOperation = night ? 'lighter' : 'source-over'
+    for (let i=0; i<count; i++) {
+      const lane = i/(count-1)
+      const a = (lane-.5)*4.8
+      ctx.beginPath()
+      for (const {x,y,u} of axes) {
+        const roll = 3*u + spin
+        const phi = 2*u + a - t*.48
+        const r = radius*(.95 + .10*sin(roll) + .245*cos(phi) + .072*sin(2*phi+u))
+        const z = radius*(.25*sin(phi) + .26*cos(roll) + .08*sin(u-t*.4))
+        const perspective = 1 + z/radius*.135
+        ctx.lineTo(w*.5 + perspective*(x*r + y*z*.18), h*.5 + perspective*(y*r*plane - z*depth))
+      }
+      ctx.closePath()
+      const trace = i%7===0 || i===count-1
+      ctx.lineWidth = trace ? .88 : Math.min(2.1,Math.max(1,radius/74))
+      ctx.setLineDash(trace ? solid : dense)
+      ctx.lineDashOffset = -t*12 - a*5
+      ctx.globalAlpha = (night ? .88 : .72) * (trace ? .77 : .57+.4*cos(a*.63) ** 2)
+      ctx.stroke()
+    }
+    ctx.setLineDash(solid)
+    ctx.globalCompositeOperation = 'source-over'
+  }
 
   draw = t => {
     ctx.clearRect(0, 0, w, h)
@@ -42,7 +88,8 @@ function resize() {
     const drift = cos(t * .38)
     // Two ribbons cross at different depths. Each row uses one dotted stroke
     // so a frame never needs to allocate or track thousands of particles.
-    for (let layer = 0; layer < 2; layer++) {
+    if (props.ring) ringFrame(t)
+    else for (let layer = 0; layer < 2; layer++) {
       const side = layer ? -1 : 1
       const count = layer ? Math.ceil(rows * .68) : rows
       for (let i = 0; i < count; i++) {
@@ -65,7 +112,7 @@ function resize() {
         ctx.setLineDash(spacing)
         ctx.stroke()
         if (edge || i % 6 === 0) {
-          ctx.setLineDash([])
+          ctx.setLineDash(solid)
           ctx.lineWidth = edge ? .9 : .55
           ctx.globalAlpha = edge ? .5 : .18
           ctx.stroke()
@@ -118,8 +165,9 @@ onMounted(() => {
   document.addEventListener('visibilitychange', schedule)
   reduce.addEventListener('change', schedule)
   small.addEventListener('change', resize)
+  system.addEventListener('change', resize)
 })
-watch(() => appearance.motion, resize)
+watch(() => [appearance.motion,resolveTheme()], resize, {flush:'post'})
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
   size.disconnect()
@@ -127,6 +175,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', schedule)
   reduce.removeEventListener('change', schedule)
   small.removeEventListener('change', resize)
+  system.removeEventListener('change', resize)
 })
 </script>
 
@@ -136,4 +185,5 @@ onBeforeUnmount(() => {
   background:radial-gradient(ellipse at 37% 45%,#00daff23,transparent 40%),
     radial-gradient(ellipse at 76% 58%,#6435ed36,transparent 46%);
 }
+.sculpture { background:none; }
 </style>

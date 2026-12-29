@@ -21,8 +21,8 @@
       <v-btn v-if="canManage" variant="text" size="small" to="/settings?tab=t2">{{ $t('setting.sub') }}</v-btn>
     </v-alert>
     <NetworkPulse :up="rates.up ?? undefined" :down="rates.down ?? undefined"
-      :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :interval="$t('fleet.pulse.sample')">
-      <MonitorChart :labels="history.labels" :series="networkSeries" :format="rate" :suggested-max="1024" />
+      :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :has-history="rows.length>1" :interval="$t('fleet.pulse.sample')">
+      <MonitorChart :labels="sampleLabels" :series="networkSeries" :format="rate" :suggested-max="1024" />
     </NetworkPulse>
 
     <nav v-if="overview.length" class="dash-overview" :aria-label="$t('ops.proxyOverview')">
@@ -149,20 +149,31 @@
           </div>
         </header>
         <div class="dash-card__body">
-          <div class="dash-legend">
-            <span v-for="entry in monitor.legend" :key="entry.label" class="dash-legend__item">
-              <i v-if="entry.color" class="dash-legend__dot" :style="{ background: entry.color }"></i>
-              <span class="dash-legend__label">{{ entry.label }}</span>
-              <span class="dash-legend__value">{{ entry.value }}</span>
-            </span>
+          <div class="readouts">
+            <div v-for="line in monitor.series" :key="line.key" class="readout">
+              <span><i :style="{background:line.color}"/>{{ line.label }}</span>
+              <bdi>{{ monitor.format(line.data.at(-1)) }}</bdi>
+              <small :title="line.peakTime">{{ $t('fleet.units.peak') }} <bdi>{{ monitor.format(line.peak) }}</bdi></small>
+            </div>
           </div>
           <MonitorChart
-            :labels="history.labels"
+            :labels="sampleLabels"
             :series="monitor.series"
             :format="monitor.format"
             :max="monitor.max"
             :suggested-max="monitor.max ? undefined : 1024"
           />
+          <footer class="sample-tools">
+            <div class="dash-tabs" role="group" :aria-label="$t('fleet.units.range')">
+              <button v-for="n in windows" :key="n" type="button" class="dash-tab"
+                :class="{ 'dash-tab--active':minutes===n }" :aria-pressed="minutes===n" @click="minutes=n">
+                {{ $t('fleet.units.minutes',{n}) }}
+              </button>
+            </div>
+            <small>{{ $t('fleet.units.samples',{n:rows.length}) }}</small>
+            <v-btn class="sample-export" icon="mdi-download-outline" size="small" variant="text" :disabled="!rows.length"
+              :title="$t('fleet.units.csv')" :aria-label="$t('fleet.units.csv')" @click="exportSamples"/>
+          </footer>
         </div>
       </section>
 
@@ -193,12 +204,12 @@
 import HttpUtils from '@/plugins/httputil'
 import { HumanReadable } from '@/plugins/utils'
 import Data from '@/store/modules/data'
-import {fetchBackendObject} from '@/utils/backend'
+import {downloadBlob,fetchBackendObject} from '@/utils/backend'
+import { rate } from '@/utils/monitor'
 import type {TunePlan} from '@/utils/tuning'
 import NetworkPulse from '@/components/dashboard/NetworkPulse.vue'
 import MonitorChart from '@/components/dashboard/MonitorChart.vue'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useTheme } from 'vuetify'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { i18n, locale } from '@/locales'
 const LogVue = defineAsyncComponent(() => import('@/layouts/modals/Logs.vue'))
 const Backup = defineAsyncComponent(() => import('@/layouts/modals/Backup.vue'))
@@ -207,7 +218,6 @@ import router from '@/router'
 
 const t = i18n.global.t
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
-const theme = useTheme()
 const loading = ref(false)
 const status = ref<any>({})
 const sys = ref<any>(null)
@@ -216,14 +226,29 @@ const tuning = ref<TunePlan>()
 const fetchFailed = ref(false)
 const interrupted = ref(false)
 const pollInterval = 3000
-const historyPoints = 40
+const windows = [2,5,15]
+const minutes = ref(windows[0])
+const historyPoints = windows[windows.length - 1]*60_000/pollInterval
 const statusKeys = ['cpu', 'lod', 'mem', 'dsk', 'swp', 'net', 'dio', 'sbd', ...(isOpenWrtLite ? [] : ['xry'])]
 type Reading = number|null
-const history = reactive({
-  labels:[] as string[],up:[] as Reading[],down:[] as Reading[],
-  read:[] as Reading[],write:[] as Reading[],cpu:[] as Reading[],mem:[] as Reading[],
+type Sample = { time:number, up:Reading, down:Reading, read:Reading, write:Reading, cpu:Reading, mem:Reading }
+const samples = shallowRef<Sample[]>([])
+const rows = computed(() => {
+  const end = samples.value.at(-1)?.time ?? 0
+  return samples.value.filter(v => v.time > end - minutes.value * 60_000)
 })
-const rates=reactive<{up:Reading,down:Reading,read:Reading,write:Reading}>({up:null,down:null,read:null,write:null})
+const clock = computed(() => new Intl.DateTimeFormat(locale.value,{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}))
+const sampleLabels = computed(() => rows.value.map(row => clock.value.format(row.time)))
+const rates = computed(() => rows.value.at(-1) ?? { up:null, down:null })
+
+function exportSamples() {
+  const data = ['time_utc,upload_Bps,download_Bps,disk_read_Bps,disk_write_Bps,cpu_pct,memory_pct']
+  for (const {time,up,down,read,write,cpu,mem} of rows.value) {
+    data.push([new Date(time).toISOString(),up,down,read,write,cpu,mem].join(','))
+  }
+  downloadBlob(new Blob([data.join('\r\n')],{type:'text/csv;charset=utf-8'}),`system-${Date.now()}.csv`)
+}
+
 let lastSample:{time:number,net:any,dio:any}|undefined
 const usagePercent=(value:any)=>value?.total>0 && Number.isFinite(value.current)?(value.current*100)/value.total:null
 
@@ -232,32 +257,36 @@ function recordSample(sample?:any) {
   const now=performance.now()
   const elapsed=lastSample?(now-lastSample.time)/1000:0
   const delta=(next:number,previous:number)=>elapsed>.25 && elapsed<12 && Number.isFinite(next) && Number.isFinite(previous) && next>=previous?(next-previous)/elapsed:null
-  rates.up=delta(sample?.net?.sent,lastSample?.net?.sent)
-  rates.down=delta(sample?.net?.recv,lastSample?.net?.recv)
-  rates.read=delta(sample?.dio?.read,lastSample?.dio?.read)
-  rates.write=delta(sample?.dio?.write,lastSample?.dio?.write)
-  interrupted.value=!Number.isFinite(sample?.net?.sent)||!Number.isFinite(sample?.net?.recv)
-  lastSample=sample?{time:now,net:sample.net,dio:sample.dio}:undefined
-  const values={...rates,cpu:Number.isFinite(sample?.cpu)?sample.cpu:null,mem:usagePercent(sample?.mem)}
-  for(const key of Object.keys(values) as (keyof typeof values)[]){
-    history[key].push(values[key])
-    if(history[key].length>historyPoints)history[key].shift()
+  const point:Sample = {
+    time:Date.now(),
+    up:delta(sample?.net?.sent,lastSample?.net?.sent),
+    down:delta(sample?.net?.recv,lastSample?.net?.recv),
+    read:delta(sample?.dio?.read,lastSample?.dio?.read),
+    write:delta(sample?.dio?.write,lastSample?.dio?.write),
+    cpu:Number.isFinite(sample?.cpu)?sample.cpu:null,
+    mem:usagePercent(sample?.mem),
   }
-  history.labels.push(new Date().toLocaleTimeString(locale.value,{hour12:false}))
-  if(history.labels.length>historyPoints)history.labels.shift()
+  interrupted.value=!Number.isFinite(sample?.net?.sent) && !Number.isFinite(sample?.net?.recv)
+  lastSample=sample?{time:now,net:sample.net,dio:sample.dio}:undefined
+  samples.value=[...samples.value.slice(1-historyPoints),point]
 }
 
-let statusPending=false
+let pending:AbortController | undefined
 const loadStatus=async()=>{
-  if(statusPending || document.hidden)return
-  statusPending=true
+  if(pending || document.hidden)return
+  const request = pending = new AbortController()
   try{
-    const msg=await HttpUtils.get('api/status',{r:statusKeys.join(',')},{silent:true})
-    if(document.hidden)return
+    const msg=await HttpUtils.get('api/status',{r:statusKeys.join(',')},{silent:true,signal:request.signal,timeout:10000})
+    if(request.signal.aborted || document.hidden)return
     fetchFailed.value=!msg.success || !msg.obj
     if(!fetchFailed.value)status.value=msg.obj
     recordSample(fetchFailed.value?undefined:msg.obj)
-  }finally{statusPending=false}
+  }finally{if(pending===request)pending=undefined}
+}
+
+const cancelStatus = () => {
+  pending?.abort()
+  pending = undefined
 }
 
 const loadSystem = async () => {
@@ -268,6 +297,7 @@ const loadSystem = async () => {
 let timer: ReturnType<typeof setInterval> | null = null
 const handleVisibility = () => {
   if (document.hidden) {
+    cancelStatus()
     if(lastSample)recordSample()
   } else void loadStatus()
 }
@@ -282,6 +312,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  cancelStatus()
   if (timer) clearInterval(timer)
   document.removeEventListener('visibilitychange', handleVisibility)
 })
@@ -351,61 +382,38 @@ const monitorTabs = computed(() => [
   { value: 'cpu' as const, title: 'CPU' },
   { value: 'mem' as const, title: t('dash.tabMemory') },
 ])
-const rate = (value:Reading) => value==null?'—':value > 0 ? `${HumanReadable.sizeFormat(value, 1)}/s` : `0 ${t('stats.B')}/s`
-const percent = (value: number) => `${Math.round(value)}%`
+const percent = (value?: Reading) => value == null ? '—' : `${Math.round(value)}%`
 
+function series(key:Exclude<keyof Sample,'time'>, label:string, color:string) {
+  const data = rows.value.map(r => r[key])
+  let peak:Reading = null, peakTime = ''
+  data.forEach((v,i) => {
+    if(v != null && (peak == null || peak < v)) {
+      peak = v
+      peakTime = sampleLabels.value[i]
+    }
+  })
+  return {key,label,color,data,peak,peakTime}
+}
 const networkSeries = computed(() => [
-  { label:t('dash.upload'), data:history.up, color:'#53ebdf' },
-  { label:t('dash.download'), data:history.down, color:'#aeabff' },
+  series('up',t('dash.upload'),'var(--signal-teal)'),
+  series('down',t('dash.download'),'var(--signal-purple)'),
 ])
 
 const monitor = computed(() => {
-  const colors = theme.current.value.colors
-  const first = String(colors.primary)
-  const second = String(colors.info)
+  const first = 'var(--signal-blue)'
   switch (monitorTab.value) {
     case 'dio':
       return {
-        series: [
-          { label: t('dash.read'), data: history.read, color: first },
-          { label: t('dash.write'), data: history.write, color: second },
-        ],
-        format: rate,
-        max: undefined,
-        legend: [
-          { label: t('dash.read'), value: rate(rates.read), color: first },
-          { label: t('dash.write'), value: rate(rates.write), color: second },
-        ],
+        series:[series('read',t('dash.read'),first),series('write',t('dash.write'),'var(--signal-purple)')],
+        format:(n?:Reading)=>rate(n,false),
       }
     case 'cpu':
-      return {
-        series: [{ label: 'CPU', data: history.cpu, color: first }],
-        format: percent,
-        max: 100,
-        legend: [{ label: t('dash.usage'), value: typeof status.value.cpu === 'number' ? percent(status.value.cpu) : '-', color: first }],
-      }
+      return {series:[series('cpu','CPU',first)],format:percent,max:100}
     case 'mem':
-      return {
-        series: [{ label: t('dash.tabMemory'), data: history.mem, color: first }],
-        format: percent,
-        max: 100,
-        legend: [{ label: t('dash.usage'), value: sizePair(status.value.mem), color: first }],
-      }
+      return {series:[series('mem',t('dash.tabMemory'),first)],format:percent,max:100}
     default:
-      return {
-        series: [
-          { label: t('dash.upload'), data: history.up, color: first },
-          { label: t('dash.download'), data: history.down, color: second },
-        ],
-        format: rate,
-        max: undefined,
-        legend: [
-          { label: t('dash.upload'), value: rate(rates.up), color: first },
-          { label: t('dash.download'), value: rate(rates.down), color: second },
-          { label: t('dash.totalSent'), value: HumanReadable.sizeFormat(status.value.net?.sent), color: '' },
-          { label: t('dash.totalRecv'), value: HumanReadable.sizeFormat(status.value.net?.recv), color: '' },
-        ],
-      }
+      return {series:networkSeries.value,format:rate}
   }
 })
 
@@ -510,7 +518,7 @@ const shortText = (text?: string) => {
 <style scoped>
 .dash, .dash-panels, .dash-grid { display:grid; gap:var(--dash-gap,16px); min-width:0; }
 .dash { --dash-gap:clamp(12px,1.15vw,19px); grid-template-columns:minmax(0,1fr); font-variant-numeric:tabular-nums; }
-.dash-heading,.dash-card__head,.dash-card__tools,.dash-tabs,.dash-legend,.dash-core__head,.dash-core__stats,.kernel-meta {
+.dash-heading,.dash-card__head,.dash-card__tools,.dash-tabs,.sample-tools,.dash-core__head,.dash-core__stats,.kernel-meta {
   display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px;
 }
 .dash-heading { margin-bottom:0; }
@@ -587,11 +595,17 @@ const shortText = (text?: string) => {
 .dash-tab { color:var(--ui-secondary); border-radius:calc(var(--ui-radius-control) - 2px); font-size:.8rem; padding:4px 11px; transition:color var(--ui-duration); }
 .dash-tab--active { color:var(--ui-link); background:var(--ui-segment-fill); box-shadow:var(--ui-segment-shadow); font-weight:560; }
 .dash-card__body { padding:0 var(--ui-inset) 12px; }
-.dash-legend { font-size:.77rem; padding-block:15px; }
-.dash-legend__item { display:flex; align-items:center; gap:5px; }
-.dash-legend__dot { width:7px; height:7px; border-radius:50%; }
-.dash-legend__label,.dash-info dt { color:var(--ui-secondary); }
-.dash-legend__value { font-weight:580; }
+.readouts { display:flex; flex-wrap:wrap; gap:10px 24px; padding-block:14px; }
+.readout { display:flex; gap:3px 10px; flex-wrap:wrap; align-items:baseline; font-size:.84rem; font-variant-numeric:tabular-nums; }
+.readout i { display:inline-block; height:8px; width:8px; border-radius:50%; margin-inline-end:6px; }
+.readout > bdi { font-size:1rem; font-weight:620; }
+.readout small,.sample-tools small { color:var(--ui-secondary); font-size:.76rem; }
+.sample-tools { margin-top:12px; justify-content:flex-start; }
+.sample-tools .sample-export { margin-inline-start:auto; color:var(--ui-link); }
+.sample-tools small { margin-inline-start:5px; }
+.dash-card__body { container-type:inline-size; }
+@container(max-width:425px) { .sample-tools small { display:none; } .sample-tools .dash-tab { padding-inline:5px; } }
+.dash-info dt { color:var(--ui-secondary); }
 .dash-info { display:grid; grid-template-columns:minmax(min-content,auto) minmax(0,1fr); gap:10px 16px; margin:0; padding:14px var(--ui-inset) 16px; font-size:.82rem; }
 .dash-info dd { min-width:0; margin:0; overflow:hidden; text-align:end; text-overflow:ellipsis; white-space:nowrap; }
 .service-warning { overflow-wrap:anywhere; }

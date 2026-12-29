@@ -5,7 +5,7 @@
     <template v-if="!decorative">
       <svg v-if="routes.length" class="connections" :viewBox="'0 0 '+width+' '+height" aria-hidden="true">
         <line v-for="s in stems" :key="s.code" :x1="s.x0" :y1="s.y0" :x2="s.x" :y2="s.y" stroke="#c2e0ff" stroke-width=".9" opacity=".76"/>
-        <g v-for="route in routes" :key="route.from+route.to" :class="[route.state,{dim:route.dim,selected:route.selected}]">
+        <g v-for="route in routes" :key="route.from+route.to" :class="[route.state,{dim:spot ? !touches(route) : route.dim,selected:spot ? touches(route) : route.selected}]">
           <path class="shade" :d="route.path"/>
           <path class="beam" :d="route.path"/>
           <path v-if="route.active" class="pulse" :d="route.path" pathLength="100"/>
@@ -16,10 +16,15 @@
         </g>
       </svg>
       <button v-for="pin in pins" :key="pin.code" type="button" class="pin" :class="[pin.state,{destination:pin.onlyExit,dual:pin.dual}]" :disabled="wall && pin.onlyExit"
-        :style="{left:pin.x+'px', top:pin.y+'px'}" :aria-label="pin.title" :title="pin.title"
+        :style="{left:pin.x+'px', top:pin.y+'px'}" :aria-label="pin.title"
+        @pointerenter="$event.pointerType==='mouse' && (hovered=pin.code)" @pointerleave="hovered=''"
+        @focus="($event.target as HTMLElement).matches(':focus-visible') && (keyboard=pin.code)" @blur="keyboard=''" @keydown.esc="keyboard='';hovered=''"
         :aria-pressed="region === pin.code" @click="pin.onlyExit ? emit('routes',{to:pin.code}) : region = region === pin.code ? '' : pin.code">
         <span v-if="pin.label" :class="pin.label">{{ pin.code }} <b>{{ pin.count }}</b></span>
       </button>
+      <div v-if="spot" aria-hidden="true" class="map-index" :class="{top:spot.y>height*.68}">
+        <b>{{spot.code}}</b>{{spot.title}}
+      </div>
       <div class="map-tools">
         <button v-if="!expanded && !wall && paths" type="button" :aria-label="t('routes.expand')" :title="t('routes.expand')" @click="emit('routes',{})">
           <v-icon icon="mdi-arrow-expand" size="17"/>
@@ -38,6 +43,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useTheme } from 'vuetify'
 import { regionName, type monitorRegions } from '@/utils/monitor'
 import { arcCenter, arcShape, countryCenter as center, groupPaths, type FleetPath, type MapFilter } from '@/utils/fleetRoutes'
 import world from '@/assets/world-dots.svg?raw'
@@ -48,6 +54,8 @@ const props = defineProps<{
 const emit=defineEmits<{routes:[filter:MapFilter]}>()
 const region = defineModel<string>('region', {default:''})
 const {t, locale} = useI18n()
+const theme=useTheme()
+const sunlit=computed(()=>!theme.global.current.value.dark)
 const frame = ref<HTMLElement>(), surface = ref<HTMLCanvasElement>()
 const width = ref(0), height = ref(0), flat = ref(false)
 const interactive = computed(() => !flat.value && !props.decorative)
@@ -150,7 +158,7 @@ const pins = computed(() => {
   // Keep the true endpoints fixed. A short leader separates overlapping pins
   // without moving the actual line or inventing a more precise location.
   if(linked.value){
-    const gap=props.expanded?22:w<290?12:16
+    const gap=props.expanded?24:w<220?15:20
     const placed:typeof points=[]
     for(const p of points){
       if(placed.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<gap)){
@@ -185,6 +193,9 @@ const pins = computed(() => {
   return points
 })
 
+const hovered=ref(''), keyboard=ref('')
+const spot=computed(()=>pins.value.find(p=>p.code===(hovered.value || keyboard.value)))
+const touches=(route:{from:string,to:string})=>route.from===spot.value?.code || route.to===spot.value?.code
 const stems=computed(()=>pins.value.filter(p=>p.x!==p.x0 || p.y!==p.y0))
 
 function draw() {
@@ -196,17 +207,39 @@ function draw() {
   if (c.canvas.height!==Math.round(h*scale)) c.canvas.height=Math.round(h*scale)
   c.setTransform(scale,0,0,scale,0,0)
   c.clearRect(0,0,w,h)
+  const day = sunlit.value
   if (!flat.value) {
     const disk = (radius:number, fill:CanvasGradient) => {
       c.beginPath(); c.arc(cx,cy,radius,0,Math.PI*2); c.fillStyle=fill; c.fill()
     }
     const glow=c.createRadialGradient(cx,cy,r*.9,cx,cy,r*1.32)
-    glow.addColorStop(0,'#55ddffae'); glow.addColorStop(.32,'#2d9ffc4e'); glow.addColorStop(1,'#175ede00')
+    glow.addColorStop(0,day?'#4b94ff65':'#5aebffad')
+    glow.addColorStop(.32,day?'#5ea1ff32':'#328cf848')
+    glow.addColorStop(1,'#175ede00')
     disk(r*1.32,glow)
     const ocean=c.createRadialGradient(cx-r*.34,cy-r*.48,0,cx,cy,r)
-    ocean.addColorStop(0,'#17507a'); ocean.addColorStop(.54,'#102953'); ocean.addColorStop(.9,'#081531'); ocean.addColorStop(.97,'#164377'); ocean.addColorStop(1,'#71e4ff')
+    const colors = day
+      ? ['#ffffff','#f4fcff','#c4ddff','#b8d9fb','#f8ffff']
+      : ['#174665','#102650','#07122b','#114472','#7debff']
+    const stops=[0,.5,.87,.97,1]
+    stops.forEach((stop,i)=>ocean.addColorStop(stop,colors[i]))
     disk(r,ocean)
-    c.strokeStyle='#b8eaffb0'; c.lineWidth=1.2; c.stroke()
+    c.strokeStyle=day?'#528df8a6':'#b8eaffc7'
+    c.lineWidth=1.2
+    c.stroke()
+    // Compass graduations stay on the canvas, independent of map labels.
+    if (r>100 && !props.decorative) {
+      c.beginPath()
+      for(let i=0;i<120;i++) {
+        const dx=Math.cos(i*rad*3),dy=Math.sin(i*rad*3)
+        const length=i%5===0 ? 6 : 2.5
+        c.moveTo(cx+dx*(r+6),cy+dy*(r+6))
+        c.lineTo(cx+dx*(r+6+length),cy+dy*(r+6+length))
+      }
+      c.strokeStyle=day?'#4974bd62':'#93e4ff66'
+      c.lineWidth=.83
+      c.stroke()
+    }
     c.beginPath()
     const grid = (meridian:boolean, fixed:number) => {
       let started=false
@@ -218,16 +251,19 @@ function draw() {
     }
     for (let i=-180;i<180;i+=15) grid(true,i)
     for (let i=-75;i<=75;i+=15) grid(false,i)
-    c.lineWidth=.65; c.strokeStyle='#85cbff30'; c.stroke()
+    c.lineWidth=.65; c.strokeStyle=day?'#4982d63d':'#85cbff30'; c.stroke()
   }
   const fill=c.createLinearGradient(w*.14,0,w*.9,h*.55)
-  fill.addColorStop(0,'#24cbbd'); fill.addColorStop(.38,'#87faff'); fill.addColorStop(.73,'#77adff'); fill.addColorStop(1,'#ab8fff')
+  fill.addColorStop(0,day?'#087c84':'#24cbbd')
+  fill.addColorStop(.38,day?'#1677d1':'#87faff')
+  fill.addColorStop(.73,day?'#395ac5':'#77adff')
+  fill.addColorStop(1,day?'#6947ca':'#ab8fff')
   c.fillStyle=fill
   const size=flat.value?Math.max(.75,mapWidth/430):r/106
   for (const [lon,lat] of land) {
     const {x,y,z}=project(lon,lat)
     if (z<=0 || y<0 || y>h) continue
-    c.globalAlpha=.28+z*.66
+    c.globalAlpha=day ? .46+z*.5 : .28+z*.66
     c.beginPath(); c.arc(x,y,size*(.54+z*.46),0,Math.PI*2); c.fill()
   }
   c.globalAlpha=1
@@ -243,11 +279,11 @@ function draw() {
       if (visible) c.lineTo(x,y); else c.moveTo(x,y)
       visible=true
     }
-    c.lineWidth=.95; c.strokeStyle=tilt<0?'#89e0ff9c':'#5b9dff80'; c.stroke()
+    c.lineWidth=.95; c.strokeStyle=day?'#2a68dd70':tilt<0?'#89e0ff9c':'#5b9dff80'; c.stroke()
   }
 }
 let observer:ResizeObserver, paint=0
-watch([projection,flat,linked],()=>{ if (!paint) paint=requestAnimationFrame(()=>{paint=0;draw()}) })
+watch([projection,flat,linked,sunlit],()=>{ if (!paint) paint=requestAnimationFrame(()=>{paint=0;draw()}) })
 onMounted(()=>{
   observer=new ResizeObserver(([entry])=>{
     width.value=entry.contentRect.width
@@ -288,6 +324,16 @@ canvas[tabindex] { touch-action:pan-y; cursor:grab; }
 .connections .failed { --beam:#ff8786; }
 .connections :is(.offline,.stale) { --beam:#92a6c6; }
 .connections .dim { opacity:.16; }
+.connections .dim .pulse { animation-play-state:paused; }
+.map-index { position:absolute; z-index:4; inset:auto auto 11px 50%; transform:translateX(-50%);
+  width:max-content; max-width:94%; display:flex; align-items:center; gap:7px; color:var(--ui-label);
+  background:var(--ui-surface); font-size:.78rem; line-height:1.4; padding:7px 10px;
+  border:1px solid var(--ui-separator); border-radius:9px; box-shadow:0 4px 20px #08132c1c; pointer-events:none; }
+.map-index b {color:var(--ui-link)}
+.map-index.top {bottom:auto;top:11px}
+@media(hover:hover) and (prefers-reduced-motion:no-preference) {
+  .connections g {transition:opacity var(--ui-duration) ease}
+}
 .connections .shade { stroke:#07183975; stroke-width:3; }
 .connections .beam { stroke:var(--beam); stroke-width:1.45; stroke-dasharray:4 4; }
 .connections .direction { stroke:var(--beam); stroke-width:1.8; }
@@ -296,11 +342,28 @@ canvas[tabindex] { touch-action:pan-y; cursor:grab; }
 .connections .selected .beam { stroke-width:2.6; }
 .connections .pulse { stroke:#fff; stroke-width:2.3; stroke-dasharray:3 97; animation:forward 3.25s linear infinite; }
 .connections .hit { pointer-events:stroke; stroke:transparent; stroke-width:11; cursor:pointer; }
-.connections g:has(.hit:hover) .beam { stroke:white; stroke-width:2.5; }
+.connections g:has(.hit:hover) .beam { stroke:var(--ui-link); stroke-width:2.5; }
 @keyframes forward { to { stroke-dashoffset:-100; } }
 @media(prefers-reduced-motion:reduce){ .connections .pulse { display:none; } }
 .map-tools { position:absolute; top:14px; right:16px; display:flex; gap:5px; }
 .map-tools button { display:grid; place-items:center; width:32px; height:32px; font-size:1rem; color:#d3e7ff; border-radius:9px; background:#122c57ba; border:1px solid #a8ceff45; }
 .map-tools button:hover { color:white; border-color:currentColor; }
+:root[data-surface=light] .earth .pin:not(.destination) { --tone:#00836d; }
+:root[data-surface=light] .earth .pin.off:not(.destination) { --tone:#d5244f; }
+:root[data-surface=light] .earth .pin:is(.mixed,.destination,.dual) { --tone:#a95200; }
+:root[data-surface=light] .pin span,:root[data-surface=light] .map-tools button {
+  color:#112f56; background:#ffffffef; border-color:#6094d76e; box-shadow:0 2px 9px #183d7010;
+}
+:root[data-surface=light] .pin[aria-pressed=true] { outline-color:#1741aa; }
+:root[data-surface=light] .earth .pin.dual::after { background:#009485; }
+:root[data-surface=light] .earth .pin.dual::before { border-color:#b75800; }
+:root[data-surface=light] .connections g { --beam:#5855c8; }
+:root[data-surface=light] .connections .active { --beam:#00815f; }
+:root[data-surface=light] .connections :is(.checked,.pending) { --beam:#205ada; }
+:root[data-surface=light] .connections .failed { --beam:#ce2254; }
+:root[data-surface=light] .connections :is(.offline,.stale) { --beam:#536f9c; }
+:root[data-surface=light] .connections :is(.shade,line) { stroke:#f8fcff; }
+:root[data-surface=light] .connections g:has(.hit:hover) .beam { stroke:#0a2258; }
+:root[data-surface=light] .map-tools button:hover { border-color:#2865e3; }
 @media(max-width:600px) { .map-tools { top:6px; right:6px; } .map-tools button { width:34px; height:34px; } }
 </style>

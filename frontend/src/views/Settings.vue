@@ -425,9 +425,14 @@
       <v-window-item value="updates" :eager="sourceDirty">
         <section class="version-section">
           <div class="version-header">
-            <div>
-              <div class="text-subtitle-1 font-weight-bold">{{ $t('setting.versionCheckTitle') }}</div>
-              <div class="text-body-2 text-medium-emphasis">{{ $t('fleet.hint') }}</div>
+            <div class="version-pair">
+              <label>{{ $t('setting.versionCurrent') }}
+                <input data-current readonly dir="ltr" :value="versionInfo.current || '—'" :title="versionInfo.current"/>
+              </label>
+              <v-icon :icon="sameVersion && versionInfo.latest ? 'mdi-equal' : 'mdi-arrow-right'" size="20"/>
+              <label>{{ $t('fleet.channelVersion') }}
+                <input readonly dir="ltr" :value="channelVersion || '—'" :title="channelVersion"/>
+              </label>
             </div>
             <v-btn
               prepend-icon="mdi-refresh"
@@ -438,47 +443,13 @@
               {{ $t('setting.versionCheckNow') }}
             </v-btn>
           </div>
-          <ReleaseTrack ref="releaseTrack" v-model="settings.updateSource" :fetch-branches="fetchBranches" :disabled="versionUpdating"/>
-          <p v-if="sourceDirty" class="mt-2 text-primary text-body-small" role="status">{{ $t('fleet.saveCheck') }}</p>
-          <p v-else-if="sourceStale" class="mt-2 text-warning text-body-small" role="status">{{ $t('fleet.stale') }}</p>
-          <v-row class="mt-3">
-            <v-col cols="12" sm="6" md="3">
-              <v-text-field
-                :model-value="versionInfo.current || '-'"
-                :label="$t('setting.versionCurrent')"
-                readonly
-                hide-details
-              ></v-text-field>
-            </v-col>
-            <v-col cols="12" sm="6" md="3">
-              <v-text-field
-                :model-value="sourceDirty || sourceStale ? '-' : (versionUpdating && versionInfo.update.version) || versionInfo.latest || '-'"
-                :label="$t('setting.versionLatest')"
-                readonly
-                hide-details
-              ></v-text-field>
-            </v-col>
-            <v-col v-if="!sourceDirty && !sourceStale && !versionUpdating" cols="12" sm="6" md="6" class="d-flex align-center">
-              <v-alert
-                v-if="versionInfo.update_available"
-                type="info"
-                variant="tonal"
-                density="compact"
-                class="version-alert"
-              >
-                {{ $t('setting.versionAvailable') }}
-              </v-alert>
-              <v-alert
-                v-else-if="versionInfo.latest"
-                type="success"
-                variant="tonal"
-                density="compact"
-                class="version-alert"
-              >
-                {{ $t('setting.versionUpToDate') }}
-              </v-alert>
-            </v-col>
-          </v-row>
+          <p v-if="sourceDirty" class="release-info" role="status">{{ $t('fleet.saveCheck') }}</p>
+          <p v-else-if="sourceStale" class="release-info text-warning" role="status">{{ $t('fleet.stale') }}</p>
+          <p v-else-if="!versionUpdating && (versionInfo.latest || versionInfo.update_available)"
+            class="release-info" :class="{matched:sameVersion}" role="status">
+            <v-icon :icon="sameVersion ? 'mdi-check-circle-outline' : 'mdi-information-outline'" size="18"/>
+            {{ $t(versionInfo.update_available ? 'setting.versionAvailable' : sameVersion ? 'setting.versionUpToDate' : 'fleet.otherVersion') }}
+          </p>
           <v-alert
             v-if="versionInfo.update.state !== 'idle' || pollPaused"
             :type="pollPaused ? 'warning' : versionInfo.update.state === 'failed' ? 'error' : 'info'"
@@ -527,8 +498,11 @@
           <v-alert v-else-if="!sourceDirty && versionGitHubFailed && !downloadFailed" type="info" variant="tonal" density="compact" class="mt-3" icon="mdi-cloud-alert-outline">
             {{ $t('setting.githubUnreachableHint') }}
           </v-alert>
-          <v-row class="mt-3">
-            <v-col cols="12" lg="10">
+          <div class="version-channel">
+            <ReleaseTrack ref="releaseTrack" v-model="settings.updateSource" :fetch-branches="fetchBranches" :disabled="versionUpdating"/>
+            <p>{{ $t('fleet.hint') }}</p>
+          </div>
+          <div class="version-source">
               <v-select
                 v-model="settings.downloadLine"
                 :disabled="versionUpdating"
@@ -537,21 +511,20 @@
                 :hint="$t('setting.downloadLineHint')"
                 persistent-hint
                 prepend-inner-icon="mdi-map-marker-path"
-              ></v-select>
-            </v-col>
-            <v-col cols="12" lg="10">
-              <v-text-field
-                v-model="settings.githubMirror"
-                :disabled="versionUpdating"
-                :label="$t('setting.githubMirror')"
-                placeholder="https://ghfast.top/"
-                :hint="$t('setting.githubMirrorHint')"
-                persistent-hint
-                clearable
-                prepend-inner-icon="mdi-cloud-sync-outline"
-              ></v-text-field>
-            </v-col>
-          </v-row>
+              />
+              <details :open="!!oldSettings.githubMirror">
+                <summary>{{ $t('setting.githubMirror') }}</summary>
+                <v-text-field
+                  v-model="settings.githubMirror"
+                  :disabled="versionUpdating"
+                  :label="$t('setting.githubMirror')"
+                  placeholder="https://ghfast.top/"
+                  :hint="$t('setting.githubMirrorHint')"
+                  persistent-hint clearable
+                  prepend-inner-icon="mdi-cloud-sync-outline"
+                />
+              </details>
+          </div>
         </section>
       </v-window-item>
       <v-window-item value="monitor">
@@ -768,7 +741,7 @@ import { readUiPrefs, normalizeUiChoice, uiPrefChoices, uiPrefValue, notifyUiPre
 import { i18n } from '@/locales'
 import { Ref, computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { setAppearance } from '@/plugins/themes'
+import { resetAppearance } from '@/plugins/themes'
 import HttpUtils from '@/plugins/httputil'
 import { integerSettings, validInteger, type NumericSetting } from '@/utils/configEdit'
 import { FindDiff, HumanReadable } from '@/plugins/utils'
@@ -930,6 +903,9 @@ function choose(value:string) {
 watch(() => route.query.tab, () => { tab.value=queryTab()||'t0' })
 
 const versionInfo = ref<VersionInfo>(emptyVersionInfo())
+const channelVersion = computed(() => sourceDirty.value || sourceStale.value ? '' :
+  (versionUpdating.value && versionInfo.value.update.version) || versionInfo.value.latest)
+const sameVersion = computed(() => versionInfo.value.current?.replace(/^v/,'') === versionInfo.value.latest?.replace(/^v/,''))
 const versionLoading = ref(false)
 const submittingUpdate = ref(false)
 const isRunning = (state?: string) => state === 'downloading' || state === 'installing' || state === 'restarting'
@@ -1078,7 +1054,7 @@ const handleBgFile = (value: File | File[] | undefined) => {
   reader.readAsDataURL(file)
 }
 const resetUiPrefs = () => {
-  setAppearance('motion', 'auto')
+  resetAppearance()
   for (const key of Object.keys(uiPrefs.value)) localStorage.removeItem(key)
   uiPrefs.value = readUiPrefs()
   notifyUiPrefs()
@@ -1736,8 +1712,31 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
 @media(max-width:600px){.core-preferences label{font-size:.89rem}}
 .role-section,
 .xray-install-section,
-.version-section {
-  width: 100%;
+.version-section { width:100%; container-type:inline-size; }
+.version-section .version-header {
+  align-items:center; padding:20px; gap:16px; border-radius:var(--ui-radius-card);
+  border:1px solid var(--ui-separator); background:var(--instrument);
+}
+.version-pair { display:grid; flex:1; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:14px; align-items:center; color:var(--ui-secondary); font-size:.8rem; }
+.version-pair label { display:grid; gap:3px; }
+.version-pair input { appearance:none; background:transparent; padding:0; border:0;
+  font-family:inherit; min-width:0; width:100%; cursor:text; font-size:clamp(1.05rem,3cqi,1.46rem); font-weight:610;
+  color:var(--ui-link); font-variant-numeric:tabular-nums; text-overflow:ellipsis; line-height:1.35; }
+.version-pair input:focus-visible {outline:2px solid var(--ui-link);outline-offset:2px}
+.version-pair input[data-current] { color:var(--ui-label); }
+:dir(rtl) .version-pair .v-icon {transform:scaleX(-1)}
+.release-info { display:flex; align-items:center; gap:7px; margin-top:14px; font-size:.9rem; color:var(--ui-link); }
+.release-info.matched { color:rgb(var(--v-theme-success)) }
+.version-channel { margin-block:20px; padding-top:6px; border-top:1px solid var(--ui-separator); }
+.version-channel p,.version-source :deep(.v-messages) { color:var(--ui-secondary); font-size:.8rem; line-height:1.6; }
+.version-channel p { margin-top:5px; }
+.version-source { display:grid; gap:16px; }
+.version-source summary { cursor:pointer; color:var(--ui-link); font-size:.87rem; font-weight:530; padding:6px 0; }
+.version-source details[open] summary { margin-bottom:10px }
+@container(max-width:560px) {
+  .version-section .version-header { align-items:stretch; flex-direction:column; padding:14px; }
+  .version-pair { gap:8px; }
+  .version-pair input { font-size:1rem; }
 }
 
 .role-header,

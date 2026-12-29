@@ -11,7 +11,10 @@
             {{ $t(title) }}
           </li>
         </ol>
-        <v-select :model-value="$i18n.locale" :items="languages" :aria-label="$t('ops.language')" class="language" density="compact" hide-details @update:model-value="changeLocale" />
+        <div class="setup-preferences">
+          <ThemePicker inline/>
+          <v-select :model-value="$i18n.locale" :items="languages" :aria-label="$t('ops.language')" class="language" density="compact" hide-details @update:model-value="changeLocale" />
+        </div>
       </header>
       <v-progress-linear class="setup-progress" :aria-label="$t(step===1?'workspace.choose':'workspace.admin')" :model-value="step === 1 ? 50 : 100" height="3" color="primary" />
       <div class="setup-body" :key="step">
@@ -68,6 +71,7 @@
 
 <script lang="ts" setup>
 import SpectrumWave from '@/components/SpectrumWave.vue'
+import ThemePicker from '@/components/ThemePicker.vue'
 import PanelBrand from '@/components/PanelBrand.vue'
 import { computed, onMounted, ref } from 'vue'
 import SSHLoginHelp from '@/components/SSHLoginHelp.vue'
@@ -151,12 +155,18 @@ onMounted(async () => {
 <style scoped>
 .setup-card { width:min(100%,660px); overflow:hidden; }
 .setup-steps { display:none; }
-.setup-header,.brand,.actions { display:flex; align-items:center; gap:12px; }
+.setup-header,.brand,.actions,.setup-preferences { display:flex; align-items:center; gap:12px; }
 .setup-art { position:absolute; inset:0; z-index:-1; opacity:.85; mask-image:linear-gradient(90deg,transparent 12%,black 40%,black 65%,transparent 86%); }
 .setup-header { position:relative; isolation:isolate; background:linear-gradient(120deg,#102339,#11162d); color:white; justify-content:space-between; padding:19px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
 .brand { font-size:1.1rem; font-weight:600; }
-.language { max-width:152px; background:var(--ui-surface); border-radius:var(--ui-radius-control); color:var(--ui-label); }
-@media(max-width:510px){.setup-art{display:none}.language{max-width:46%}.brand{white-space:nowrap;gap:8px;--brand-size:28px}}
+.language { width:144px; max-width:152px; background:var(--ui-surface); border-radius:var(--ui-radius-control); color:var(--ui-label); }
+@media(max-width:560px) {
+  .setup-header {flex-wrap:wrap}
+  .setup-art{display:none}
+  .setup-preferences {flex:1 0 100%;justify-content:space-between}
+  .language {max-width:52%}
+  .brand {white-space:nowrap;gap:8px;--brand-size:28px}
+}
 .setup-body { padding:clamp(18px,4vw,36px); }
 h1 { margin:0 0 18px; font-size:clamp(1.45rem,4vw,1.9rem); line-height:1.4; font-weight:600; }
 .mode-list { min-width:0; border:0; display:grid; gap:10px; padding:0; margin:0; }
@@ -191,13 +201,19 @@ h1 { margin:0 0 18px; font-size:clamp(1.45rem,4vw,1.9rem); line-height:1.4; font
   .setup-steps span { display:grid; place-items:center; width:32px; height:32px; flex:none; border:1px solid #9cbce243; border-radius:50%; font-size:.87rem; }
   .setup-steps li[aria-current] span { color:#0b2033; background:#65e3ff; border:0; }
   .setup-steps li.complete span { color:#66f4ce; border-color:currentColor; }
-  .setup-header .language { margin-top:auto; width:160px; flex:0; }
+  .setup-preferences {margin-top:auto; display:grid; gap:10px}
+  .setup-header .language {width:152px; flex:0;}
   .setup-header .setup-art { inset:auto 0 14%; height:34%; width:100%; opacity:.92; mask-image:linear-gradient(transparent,#000 37%,#000 76%,transparent); }
   .setup-progress { display:none; }
   .setup-body { align-self:center; min-height:524px; padding:38px 42px; }
   .brand { font-size:1.42rem; letter-spacing:-.036em; }
   .mode-option { padding:17px; }
 }
+:root[data-surface=light] .setup-header { background:var(--instrument); color:var(--ui-label) }
+:root[data-surface=light] .setup-steps li { color:var(--ui-secondary) }
+:root[data-surface=light] .setup-steps li[aria-current] { color:var(--ui-link) }
+:root[data-surface=light] .setup-steps li[aria-current] span { background:var(--ui-accent); color:var(--ui-on-action) }
+:root[data-surface=light] .setup-steps li.complete span { color:var(--mint) }
 @media(max-width:500px) {
   .mode-option { gap:10px; padding:12px; }
   .mode-icon { width:32px; height:32px; border-radius:10px; font-size:.85rem; }

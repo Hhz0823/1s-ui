@@ -1,4 +1,6 @@
 export const deskZh = {
+  units:{ bits:'以比特每秒显示带宽', bytes:'以字节每秒显示带宽', peak:'峰值', minutes:'{n} 分钟', range:'采样范围', csv:'导出当前时段采样数据', samples:'已采集 {n} 次' },
+  channelVersion:'渠道版本', pinned:'常用页面', pin:'收藏本页', unpin:'取消收藏本页', homePage:'登录后打开', homeDefault:'使用角色默认页', otherVersion:'当前版本与渠道版本不同，暂无可用更新',
   signals:{
     clearTests:'清除测速结果',peakDirection:'单向峰值',subset:'筛选小计',reportCount:'有统计 {n} / {total}',confirmReset:'要清零「{name}」本月已用流量吗？此操作无法撤销。',openTrend:'查看 {name} 的趋势',rankingLimit:'当前仅列出流量最高的 {n} 位用户，筛选和小计限于该范围。',exportRank:'导出匿名排行',rangeLimit:'请选择不超过 90 天的时间范围。',
     invalidTarget:'检测点需为 HTTP 或 HTTPS 网址，请勿包含账号或密码。',forget:'移除已保存的密码',changedHost:'代理地址或账号已改变。请重新填写密码，或选择移除已保存的密码。',invalidProxy:'请填写有效的主机名或 IP，端口范围为 1 到 65535。',anotherLink:'请填写分享链接。',
@@ -64,6 +66,8 @@ export const deskZh = {
   noRelease:'没有找到匹配的发布包。请检查分支名称和发布历史。',stale:'更新配置已更改，请重新检查。',published:'查看发布说明',offline:'暂时无法获取列表，也可以直接输入分支名。',
 }
 export const deskEn:typeof deskZh = {
+  units:{ bits:'Show bandwidth in bits per second', bytes:'Show bandwidth in bytes per second', peak:'Peak', minutes:'{n} min', range:'Sample window', csv:'Export samples in this window', samples:'{n} samples' },
+  channelVersion:'Channel version', pinned:'Favorites', pin:'Add this page to favorites', unpin:'Remove this page from favorites', homePage:'Start page', homeDefault:'Default for role', otherVersion:'This channel offers a different version. No update is available.',
   signals:{
     clearTests:'Clear results',peakDirection:'Peak in one direction',subset:'Filtered total',reportCount:'Reporting {n} / {total}',confirmReset:'Reset this month’s usage for {name}? This cannot be undone.',openTrend:'Show trend for {name}',rankingLimit:'Only the top {n} users are listed. Filters and totals below cover this group.',exportRank:'Export anonymous ranking',rangeLimit:'Choose a range of at most 90 days.',
     invalidTarget:'Use an HTTP or HTTPS URL without credentials.',forget:'Remove saved password',changedHost:'The proxy endpoint or username changed. Enter the password again or remove the saved one.',invalidProxy:'Enter a valid hostname or IP and a port from 1 to 65535.',anotherLink:'Enter a share link.',

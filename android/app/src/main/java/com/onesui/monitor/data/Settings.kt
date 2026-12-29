@@ -20,4 +20,5 @@ data class AppSettings(
     val speedStreams: Int = 4,
     val udpMbps: Int = 50,
     val particleMotion: Boolean = true,
+    val rateInBits: Boolean = false,
 )

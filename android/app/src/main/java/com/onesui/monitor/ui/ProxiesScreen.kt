@@ -198,10 +198,15 @@ fun ProxiesScreen(state: UiState, vm: MonitorController) {
 
 @Composable
 private fun ProxySummary(monitors: List<ProxyMonitor>, animate: Boolean) {
-    val available = monitors.count { it.status == "up" }
+    val available = monitors.count { it.enabled && it.status == "up" }
+    val enabled = monitors.count { it.enabled }
+    val paused = monitors.size - enabled
     val summary = remember(monitors) { summarizeProbes(monitors) }
     SignalBanner(animate) {
-        Text("可用 $available / ${monitors.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("可用 $available / $enabled", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (paused > 0) Text("已暂停 $paused", style = MaterialTheme.typography.labelLarge)
+        }
         Spacer(Modifier.height(10.dp))
         Row {
             BannerFact("24 小时可用率", summary.uptime?.let { String.format(java.util.Locale.US, "%.2f%%", it) } ?: "—", Modifier.weight(1f))

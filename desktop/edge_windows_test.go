@@ -13,17 +13,6 @@ import (
 	"github.com/coder/websocket"
 )
 
-func TestWindowsWindowStartup(t *testing.T) {
-	for line, compat := range map[string]bool{
-		"startup\n" + windowReady + "\n": false, "": false, windowFailed: true,
-		"[WebView2 Error] error creating controller with 80070490: Element not found.": true,
-	} {
-		if needsEdge(strings.NewReader(line)) != compat {
-			t.Fatalf("wrong window choice for %q", line)
-		}
-	}
-}
-
 func TestEdgeWindowIsolation(t *testing.T) {
 	assets, err := fs.Sub(web, "web")
 	if err != nil {

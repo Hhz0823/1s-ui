@@ -48,6 +48,17 @@ import com.onesui.monitor.data.Screen
 import com.onesui.monitor.data.ThemeMode
 import com.onesui.monitor.data.UiState
 
+@Composable
+internal fun ThemeChoice(selected: ThemeMode, vm: MonitorController) {
+    ChoiceRow(ThemeMode.entries.toList(), selected, {
+        when (it) {
+            ThemeMode.SYSTEM -> "跟随系统"
+            ThemeMode.LIGHT -> "白色"
+            ThemeMode.DARK -> "深色"
+        }
+    }) { value -> vm.updateSettings { it.copy(themeMode = value) } }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(state: UiState, vm: MonitorController) {
@@ -116,15 +127,12 @@ fun SettingsScreen(state: UiState, vm: MonitorController) {
             }
 
             Section("外观") {
-                ChoiceRow(ThemeMode.entries.toList(), settings.themeMode, {
-                    when (it) {
-                        ThemeMode.SYSTEM -> "跟随系统"
-                        ThemeMode.LIGHT -> "浅色"
-                        ThemeMode.DARK -> "深色"
-                    }
-                }) { value -> vm.updateSettings { it.copy(themeMode = value) } }
+                ThemeChoice(settings.themeMode, vm)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     SwitchRow("使用壁纸取色", settings.dynamicColor) { value -> vm.updateSettings { it.copy(dynamicColor = value) } }
+                }
+                SwitchRow("带宽用比特显示（Mbps）", settings.rateInBits) { value ->
+                    vm.updateSettings { it.copy(rateInBits = value) }
                 }
                 SwitchRow("粒子动效", settings.particleMotion) { value -> vm.updateSettings { it.copy(particleMotion = value) } }
             }

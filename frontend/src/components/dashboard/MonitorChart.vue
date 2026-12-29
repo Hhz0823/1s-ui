@@ -48,7 +48,7 @@ const chartOptions=computed(()=>({
   },
   scales:{
     x:{ticks:{maxTicksLimit:6}},
-    y:{min:0,max:props.max,suggestedMax:props.suggestedMax,ticks:{callback:props.format}},
+    y:{min:0,max:props.max,suggestedMax:props.suggestedMax,ticks:{callback:(value:number)=>props.format(value)}},
   },
 }))
 </script>

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -359,6 +361,35 @@ func trayAction(action int) {
 	}()
 }
 
+const (
+	windowOpening = "1S-UI: starting WebView2"
+	windowReady   = "1S-UI: DOM ready"
+	windowFailed  = "1S-UI: WebView2 unavailable"
+)
+
+// Only retry a failed Windows renderer. A normal exit can mean that Wails
+// handed the window to an existing instance. Earlier setup errors have their
+// own dialog. Never store the child process's output or run two copies.
+func needsEdge(in io.Reader, wait func() error) bool {
+	opening, failed := false, false
+	lines := bufio.NewScanner(in)
+	for lines.Scan() {
+		switch line := lines.Text(); {
+		case line == windowReady:
+			return false
+		case line == windowOpening:
+			opening = true
+		case line == windowFailed || strings.HasPrefix(line, "[WebView2 Error]"):
+			failed = true
+		}
+	}
+	if lines.Err() != nil || (!opening && !failed) {
+		return false
+	}
+	err := wait()
+	return failed || err != nil
+}
+
 func startupError(stage string, err error) {
 	fmt.Fprintf(os.Stderr, "1S-UI: %s: %v\n", stage, err)
 	showStartupError(stage, err)
@@ -412,10 +443,14 @@ func main() {
 			return true
 		}
 	}
+	supervised := runtime.GOOS == "windows" && len(os.Args) == 2 && os.Args[1] == "--desktop-window"
+	if supervised {
+		fmt.Println(windowOpening)
+	}
 	err = wails.Run(opts)
 	if err != nil {
-		if runtime.GOOS == "windows" && len(os.Args) == 2 && os.Args[1] == "--desktop-window" {
-			fmt.Println("1S-UI: WebView2 unavailable")
+		if supervised {
+			fmt.Println(windowFailed)
 			os.Exit(1)
 		}
 		startupError("无法初始化桌面窗口", err)

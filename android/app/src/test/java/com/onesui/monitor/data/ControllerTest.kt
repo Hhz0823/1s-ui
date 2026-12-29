@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -60,6 +61,7 @@ private fun proxy(id: Long, name: String, status: String) = MonitorJson.parsePro
 
 private class FakeApi(val name: String) : MonitorApi {
     var failing = false
+    var beforeOverview: suspend () -> Unit = {}
     var proxyList = mutableListOf<ProxyMonitor>()
     val saved = mutableListOf<ProxyInput>()
     val tested = mutableListOf<ProxyInput>()
@@ -67,6 +69,7 @@ private class FakeApi(val name: String) : MonitorApi {
     var relayOptions: RelayOptions? = null
     var relayPolls = 0
     override suspend fun overview(): Overview {
+        beforeOverview()
         if (failing) throw MonitorError.Unauthorized()
         return Overview(
             "1.7.0", 0,
@@ -154,6 +157,29 @@ class ControllerTest {
             if (System.currentTimeMillis() > deadline) throw AssertionError("timed out waiting for $what")
             Thread.sleep(20)
         }
+    }
+
+    @Test
+    fun cancellingRefreshPreservesLastSuccessAndLimitsOutstandingReads() = runBlocking {
+        val panels = List(12) { tokyo.copy(id = it.toString()) }
+        val api = FakeApi("test")
+        val vm = controller(MemoryStore(panels), panels.associate { it.id to api })
+        vm.poll()
+        val previous = vm.state.value.data
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        var active = 0
+        api.beforeOverview = {
+            if (++active == 4) started.complete(Unit)
+            try { gate.await() } finally { active-- }
+        }
+        val refresh = async { vm.poll() }
+        kotlinx.coroutines.withTimeout(3000) { started.await() }
+        assertEquals(4, active)
+        refresh.cancelAndJoin()
+        assertEquals(0, active)
+        assertEquals(previous, vm.state.value.data)
+        assertFalse(vm.state.value.loading)
     }
 
     @Test
@@ -585,6 +611,7 @@ class ControllerTest {
         assertEquals("这台服务器的面板版本过旧，不支持测速，请先更新", Messages.panel("the panel on this server is too old for speed tests; update it"))
         assertEquals("something new", Messages.panel("something new"))
         assertEquals("94.3 Mbps", Format.bits(94.3e6))
+        assertEquals("100 Mbps", Format.rate(12_500_000, inBits = true))
         assertEquals("1.20 Gbps", Format.bits(1.2e9))
         assertEquals("SOCKS5", Format.protocol("socks"))
         assertEquals("HY2", Format.protocol("hysteria2"))

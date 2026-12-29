@@ -6,7 +6,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -267,6 +270,8 @@ class MonitorController(
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var poller: Job? = null
+    private var pollGeneration = 0L
+    private val readSlots = Semaphore(4)
     private var speedJob: Job? = null
     // A quick sequence of TCP pings must not consume all four server sessions.
     private var pingSession: SpeedtestTarget? = null
@@ -319,7 +324,22 @@ class MonitorController(
         }
     }
 
+    // A cancelled page refresh must not overwrite a newer view or mark a
+    // healthy panel offline. Keep the same limit across tab changes.
+    private suspend fun <T> readMonitor(block: suspend () -> T): Result<T> {
+        val result = try {
+            Result.success(readSlots.withPermit { block() })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+        currentCoroutineContext().ensureActive()
+        return result
+    }
+
     suspend fun poll() {
+        val generation = ++pollGeneration
         val current = _state.value
         _state.update { it.copy(loading = true) }
         try {
@@ -344,14 +364,14 @@ class MonitorController(
                 else -> pollOverviews(current.scopedPanels)
             }
         } finally {
-            _state.update { it.copy(loading = false) }
+            if (generation == pollGeneration) _state.update { it.copy(loading = false) }
         }
     }
 
     private suspend fun pollOverviews(panels: List<Panel>) = coroutineScope {
         panels.map { panel ->
             async {
-                val result = runCatching { clientFor(panel).overview() }
+                val result = readMonitor { clientFor(panel).overview() }
                 _state.update { state ->
                     val before = state.data[panel.id] ?: PanelData()
                     val after = result.fold(
@@ -367,7 +387,7 @@ class MonitorController(
     private suspend fun pollClients(devices: List<ClientDevice>) = coroutineScope {
         devices.map { device ->
             async {
-                val result = runCatching { clientFor(device.panel).clientState(device.serverId) }
+                val result = readMonitor { clientFor(device.panel).clientState(device.serverId) }
                 _state.update { state ->
                     val before = state.clientStates[device.key] ?: ClientView()
                     val after = result.fold(
@@ -383,8 +403,7 @@ class MonitorController(
     private suspend fun pollProxies(panels: List<Panel>) = coroutineScope {
         panels.map { panel ->
             async {
-                val result = runCatching { clientFor(panel).proxies() }
-                if (!isActive) return@async
+                val result = readMonitor { clientFor(panel).proxies() }
                 _state.update { state ->
                     val before = state.data[panel.id] ?: PanelData()
                     val after = result.fold(
@@ -405,7 +424,7 @@ class MonitorController(
         val key = current.detailKey
         val client = clientFor(panel)
         val serverId = if (current.detailLocal) 0 else id
-        runCatching { client.server(serverId) }
+        readMonitor { client.server(serverId) }
             .onSuccess { server -> _state.update { if (it.detailKey == key) it.copy(detail = server, detailError = null) else it } }
             .onFailure { e -> _state.update { if (it.detailKey == key) it.copy(detailError = message(e)) else it } }
         if ((current.detailTab == DetailTab.NODES || current.detailTab == DetailTab.PORTS) &&
@@ -413,7 +432,7 @@ class MonitorController(
     }
 
     private suspend fun loadNodes(client: MonitorApi, serverId: Long, key: String) {
-        runCatching { client.nodes(serverId) }
+        readMonitor { client.nodes(serverId) }
             .onSuccess { nodes -> _state.update { if (it.detailKey == key) it.copy(nodes = nodes, nodesError = null) else it } }
             .onFailure { e -> _state.update { if (it.detailKey == key) it.copy(nodesError = message(e)) else it } }
     }
@@ -421,13 +440,7 @@ class MonitorController(
     private suspend fun pollProxyDetail(current: UiState) {
         val panel = current.proxyPanel ?: return
         val id = current.proxyId ?: return
-        val result = try {
-            Result.success(clientFor(panel).proxy(id, current.proxyRange))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        val result = readMonitor { clientFor(panel).proxy(id, current.proxyRange) }
         _state.update { state ->
             if (state.screen != Screen.PROXY_DETAIL || state.proxyPanel != panel ||
                 state.proxyId != id || state.proxyRange != current.proxyRange) return@update state
@@ -928,7 +941,7 @@ class MonitorController(
         val panel = _state.value.panels.firstOrNull { it.id == editing.panelId } ?: return
         _state.update { state -> state.copy(editing = state.editing?.copy(inbounds = null, inboundsError = null)) }
         scope.launch {
-            val result = runCatching { clientFor(panel).nodes(serverId).filter { it.id > 0 && it.port > 0 } }
+            val result = readMonitor { clientFor(panel).nodes(serverId).filter { it.id > 0 && it.port > 0 } }
             _state.update { state ->
                 val current = state.editing
                 if (current == null || current.panelId != panel.id || current.kind != MonitorKind.INBOUND ||

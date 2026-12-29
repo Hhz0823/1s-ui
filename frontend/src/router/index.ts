@@ -1,5 +1,6 @@
 // Composables
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, START_LOCATION } from 'vue-router'
+import { savedHome } from '@/layouts/default/menu'
 import { homePage, roleAllowsPage } from '@/utils/panelRoles'
 import Data from '@/store/modules/data'
 import { fetchBackendObject, runtimeConfig } from '@/utils/backend'
@@ -202,6 +203,11 @@ router.beforeEach(async (to, from) => {
   await data.loadControllerMode()
   if (!data.controllerModeLoaded) return loadDataInterval(to.path)
   const profile = data.controllerMode.profile
+  if (to.path === '/' && (from === START_LOCATION || from.path === '/login' || from.path === '/setup')
+    && !Object.keys(to.query).length && !to.hash) {
+    const start = savedHome(profile)
+    if (start && start !== '/') return start
+  }
   if (to.path === '/' && homePage(profile) !== '/') {
     return { path: homePage(profile), query: to.query, hash: to.hash }
   }

@@ -118,6 +118,7 @@ fun BindScreen(state: UiState, vm: MonitorController) {
                     Text("1S-UI", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     Text("服务器监控  ·  线路状态  ·  资源告警", style = MaterialTheme.typography.labelLarge)
                 }
+                ThemeChoice(state.settings.themeMode, vm)
                 Text(
                     "在主控「设置 → 监控与桌面」生成绑定码。仅需查看时，可关闭测速、代理监测管理和客户端代理管理权限。",
                     style = MaterialTheme.typography.bodyMedium,

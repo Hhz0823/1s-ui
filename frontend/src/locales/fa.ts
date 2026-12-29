@@ -169,7 +169,7 @@
     udpIdleTimeout: "مهلت بیکاری UDP",
   },
   theme: {
-    ops: "عملیات روشن",
+    ops: "سفید",
     opsDark: "عملیات تیره",
     bt: "BaoTa سبز",
     onepanel: "1Panel آبی",
@@ -559,7 +559,7 @@
     fallback: "هستهٔ پیش‌فرض در این سرور در دسترس نیست. یک هستهٔ سازگار انتخاب شد.",
   },
   setting: {
-    uiStylePanel: "پنل (BaoTa / 1Panel)",
+    uiStylePanel: "استاندارد",
     serverPanel: "فرانت‌اند و بک‌اند",
     runtimeRoleTitle: "نقش اجرا",
     runtimeRoleHint: "تغییر نقش بلافاصله اجرا می‌شود و خدمات و مجوزهای در دسترس را تغییر می‌دهد.",

@@ -23,6 +23,9 @@
       <v-icon v-if="nested" class="crumb" icon="mdi-chevron-right" size="15"/>
       <strong>{{ $t(nested || !nav.trail.item ? String(route.name) : nav.trail.item.title) }}</strong>
     </div>
+    <v-btn v-if="nav.active===route.path && !nested && nav.active!=='/settings'" class="pin-page"
+      :icon="nav.pinned?'mdi-star':'mdi-star-outline'" size="small" variant="text" :aria-pressed="nav.pinned"
+      :aria-label="pinTitle" :title="pinTitle" @click="nav.togglePin"/>
     <v-spacer/>
     <div class="bar-tools">
       <span v-if="!isMobile && menuPosition!=='top'" class="sync-time" :class="{stale:data.syncFailed}" :title="syncHint" :aria-label="syncHint">
@@ -42,6 +45,7 @@
           <v-list-item v-for="language in languages" :key="language.value" :title="language.title" :active="language.value===locale" @click="changeLocale(language.value)"/>
         </v-list>
       </v-menu>
+      <ThemePicker v-if="!isMobile && menuPosition!=='top'" inline/>
       <v-menu :close-on-content-click="false" location="bottom end" :offset="8">
         <template #activator="{props}">
           <v-btn v-bind="props" icon="mdi-palette-outline" variant="text" size="small" :aria-label="$t('ops.appearance')" :title="$t('ops.appearance')"/>
@@ -113,6 +117,7 @@ const route = useRoute()
 const router = useRouter()
 const nested = computed(() => route.path.startsWith('/agents/'))
 const { locale,t } = useI18n()
+const pinTitle = computed(() => t(nav.value.pinned ? 'fleet.unpin' : 'fleet.pin'))
 const mobileLabels:Record<string,string> = {
   '/':'pages.home','/agents':'ops.mobileServers','/proxy-monitors':'ops.mobileMonitor',
   '/sdwan/landings':'net.mobileRouting','/inbounds':'desk.entries','/clients':'pages.clients',
@@ -164,6 +169,8 @@ const results = computed(() => {
     if (terms.every(term => text.includes(term))) items.push({title,icon,path,label})
   }
   const action = (title:string, icon:string, path:string, extra='') => add(t(title)+(path.includes('engine=xray')?' · Xray':''),icon,path,t('atlas.actions'),extra)
+  const showPins = !terms.length && (all || scope.value==='atlas.pages')
+  if (showPins) for (const item of nav.value.pins) add(t(item.title), item.icon, item.path, t('fleet.pinned'))
   if (all || scope.value==='atlas.actions') {
     if (mode.value.enabled) {
       action('atlas.compare','mdi-chart-timeline-variant','/agents?inspect=replay',t('atlas.replay'))
@@ -171,6 +178,8 @@ const results = computed(() => {
       action('monitor.attention','mdi-alert-circle-outline','/agents?inspect=attention',t('topo.issues'))
       if (mode.value.can_enable) action('agent.enroll','mdi-server-plus','/agents?inspect=enroll')
     }
+    action('setting.versionCheckTitle','mdi-update','/settings?tab=updates','GitHub release 分支 升级 下载')
+    action('setting.interface','mdi-palette-outline','/settings?tab=t1','theme appearance 外观 主题 白色 深色 首页')
     action('networkCenter.cores','mdi-chip','/network-center?tab=cores','Xray sing-box')
     action('networkCenter.cloudflare','mdi-cloud-outline','/network-center?tab=cloudflare','Cloudflare nginx caddy tunnel')
     action('networkCenter.edge','mdi-access-point-network','/network-center?tab=edge','Cloudflare CN 大陆')
@@ -187,7 +196,7 @@ const results = computed(() => {
   }
   if (all || scope.value==='atlas.pages') {
     for (const {label,items:pages} of nav.value.groups) {
-      for (const item of pages) add(t(item.title),item.icon,item.path,t(label),item.path==='/inbounds'?'vless socks5':'')
+      for (const item of pages) if (!showPins || !nav.value.pins.includes(item)) add(t(item.title),item.icon,item.path,t(label),item.path==='/inbounds'?'vless socks5':'')
     }
   }
   if (all && !terms.length) return items
@@ -295,6 +304,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 .wordmark { color:inherit; font-size:1.08rem; letter-spacing:-.035em; text-decoration:none; white-space:nowrap; }
 .trail { min-width:0; color:var(--ops-muted); font-size:.86rem; white-space:nowrap; }
 .trail strong { color:var(--ui-label); font-weight:550; overflow:hidden; text-overflow:ellipsis; }
+.pin-page { color:var(--ops-muted); margin-inline-start:-10px; }
+.pin-page[aria-pressed=true],.pin-page:hover { color:var(--ui-link); }
+@media(max-width:959px){.pin-page{margin:0;min-width:44px;min-height:44px}}
+@media(max-width:359px){.wordmark strong{display:none}}
 .trail a { color:inherit; text-decoration:none; }
 :dir(rtl) .trail .crumb { transform:scaleX(-1); }
 .bar-tools { gap:4px; }
@@ -333,6 +346,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 .workspace-dock { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:5px 8px calc(5px + env(safe-area-inset-bottom)); border-top:1px solid var(--ops-chrome-edge); }
 .workspace-dock a,.workspace-dock button { min-height:48px; min-width:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:2px; text-decoration:none; color:var(--ops-muted); border-radius:12px; font-size:.73rem; line-height:1.25; font-weight:500; overflow-wrap:anywhere; }
 .workspace-dock .selected { color:var(--ui-link); background:rgba(var(--v-theme-primary),.09); }
+.mode-switch { margin-inline:5px 0; }
+@media(max-width:1199px){.mode-switch{display:none}}
 @media(max-width:1150px){.find-page span,.find-page kbd{display:none}.find-page{background:transparent;width:42px;min-height:42px;justify-content:center;margin:0}.bar-tools{gap:0}.sections{gap:0}}
 @media(max-width:1330px){
   .sections ~ .bar-tools .find-page :is(span,kbd) { display:none; }

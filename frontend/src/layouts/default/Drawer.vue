@@ -18,11 +18,12 @@
     <section v-for="group in sections" :key="group.label" class="rail-group" :data-area="group.label">
       <button v-if="!rail" type="button" class="rail-group-title" :aria-expanded="isOpen(group.label)"
         :aria-controls="'section-'+group.label" @click="open[group.label] = !isOpen(group.label)">
+        <v-icon v-if="group.label==='fleet.pinned'" icon="mdi-star" size="14"/>
         {{ $t(group.label) }} <v-icon icon="mdi-chevron-down" size="16"/>
       </button>
       <div :id="'section-'+group.label" v-show="rail || isOpen(group.label)">
         <router-link v-for="item in group.items" :key="item.path" :to="item.path" class="rail-link"
-          :class="{chosen:nav.active===item.path}" :aria-label="$t(item.title)" :title="rail ? $t(item.title) : undefined" @click="close">
+          :class="{chosen:nav.active===item.path}" :aria-current="nav.active===item.path?'page':undefined" :aria-label="$t(item.title)" :title="rail ? $t(item.title) : undefined" @click="close">
           <v-icon :icon="item.icon" size="19"/>
           <span v-if="!rail">{{ $t(item.title) }}</span>
         </router-link>
@@ -49,8 +50,15 @@ import { useNavigation } from './menu'
 const props = defineProps<{isMobile:boolean,displayDrawer:boolean,expanded:boolean}>()
 const emit = defineEmits<{closeDrawer:[]}>()
 const nav = useNavigation()
-const sections = computed(() => (props.isMobile ? nav.value.more : nav.value.groups)
-  .map(g => ({...g, items:g.items.filter(item => item.path !== '/settings')})).filter(g => g.items.length))
+const sections = computed(() => {
+  const { groups, more, pins, dock } = nav.value
+  const favorites = pins.filter(i => !props.isMobile || !dock.includes(i))
+  const rest = (props.isMobile ? more : groups)
+    .map(g => ({...g, items:g.items.filter(item => item.path !== '/settings' && !pins.includes(item))}))
+    .filter(g => g.items.length)
+  if (favorites.length) rest.unshift({label:'fleet.pinned',items:favorites})
+  return rest
+})
 const version = __APP_VERSION__
 const rail = computed(() => !props.isMobile && !props.expanded)
 const open = reactive<Record<string, boolean>>({})
@@ -61,8 +69,8 @@ const roleLabel = computed(() => {
   if (profile === 'client') return 'setting.roleClient'
   return configured === 'commerce' ? 'workspace.commerce' : 'setting.roleFull'
 })
-const isOpen = (key:string) => open[key] ?? (key === nav.value.trail.group?.label || key === 'desk.monitor' || key === 'desk.resources' || props.isMobile)
-watch(() => nav.value.trail.group?.label, group => { if (group) open[group] = true })
+const isOpen = (key:string) => open[key] ?? (key === nav.value.trail.group?.label || key === 'fleet.pinned' || key === 'desk.monitor' || key === 'desk.resources' || props.isMobile)
+watch(() => nav.value.pinned ? 'fleet.pinned' : nav.value.trail.group?.label, group => { if (group) open[group] = true })
 const dismiss = ref<{ $el:HTMLElement }>()
 const close = () => { if (props.isMobile) emit('closeDrawer') }
 watch(() => props.isMobile && props.displayDrawer, shown => {
@@ -81,6 +89,10 @@ watch(() => props.isMobile && props.displayDrawer, shown => {
 .brand span { min-width:0; }
 .brand small { display:block; margin-top:2px; font-size:.73rem; line-height:1.4; font-weight:450; letter-spacing:0; color:var(--ops-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rail-group { padding-top:5px; }
+[data-area="fleet.pinned"] .rail-group-title { color:var(--ui-link); }
+[data-area="fleet.pinned"] .rail-group-title .v-icon:first-child { order:0; }
+.rail-top { position:sticky; top:0; z-index:1; background:var(--ops-chrome-fill); margin-inline:0; padding-inline:7px; }
+.rail-top::after { content:""; position:absolute; inset:auto 0 0; height:1px; background:linear-gradient(90deg,var(--ops-chrome-edge),transparent); }
 .rail-group + .rail-group { margin-top:8px; }
 .rail-group-title { width:100%; padding:8px 11px; justify-content:space-between; color:var(--ops-muted); font-weight:590; font-size:.76rem; border-radius:8px; }
 .rail-group-title::after { content:''; height:1px; flex:1; background:var(--ops-chrome-edge); }

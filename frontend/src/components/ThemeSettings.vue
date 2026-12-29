@@ -41,7 +41,7 @@
               @click="setAppearance('accent', color)"
             >
               <v-icon v-if="!color" icon="mdi-palette-swatch-outline" size="16" />
-              <v-icon v-else-if="appearance.accent === color" icon="mdi-check" size="16" color="white" />
+              <v-icon v-else-if="appearance.accent === color" icon="mdi-check" size="16" :color="onAccent(color)" />
             </button>
             <label
               class="accent-swatch accent-swatch--custom"
@@ -49,7 +49,7 @@
               :style="customAccent ? { background: appearance.accent } : undefined"
               :title="$t('setting.themeAccentCustom')"
             >
-              <v-icon :icon="customAccent ? 'mdi-check' : 'mdi-eyedropper-variant'" size="16" :color="customAccent ? 'white' : undefined" />
+              <v-icon :icon="customAccent ? 'mdi-check' : 'mdi-eyedropper-variant'" size="16" :color="customAccent ? onAccent(appearance.accent) : undefined" />
               <input
                 type="color"
                 :value="appearance.accent || '#2563eb'"
@@ -68,18 +68,29 @@
         <ChoiceField :model-value="appearance.motion" :label="t('fleet.motion.title')" :options="motionOptions"
           @update:model-value="setAppearance('motion', $event)" />
       </v-col>
+      <v-col cols="12" sm="6" md="4" class="d-flex align-end">
+        <v-select class="start-page" :model-value="nav.home" :items="startPages" :label="t('fleet.homePage')"
+          prepend-inner-icon="mdi-home-outline" hide-details @update:model-value="nav.setHome"/>
+      </v-col>
     </v-row>
   </div>
 </template>
 
 <script lang="ts" setup>
+import { useNavigation } from '@/layouts/default/menu'
 import ChoiceField from '@/components/ChoiceField.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ThemePicker from '@/components/ThemePicker.vue'
-import { accentChoices, appearance, setAppearance, systemTheme, themeChoices } from '@/plugins/themes'
+import { onAccent, accentChoices, appearance, setAppearance, systemTheme, themeChoices } from '@/plugins/themes'
 
 const { t } = useI18n()
+
+const nav = useNavigation()
+const startPages = computed(() => [
+  { value:'', title:t('fleet.homeDefault') },
+  ...nav.value.groups.flatMap(g => g.items.map(i => ({value:i.path, title:t(i.title)}))),
+])
 
 const lightItems = computed(() => themeChoices.filter(th => !th.dark).map(th => ({ value: th.value, title: t('theme.' + th.value) })))
 const darkItems = computed(() => themeChoices.filter(th => th.dark).map(th => ({ value: th.value, title: t('theme.' + th.value) })))

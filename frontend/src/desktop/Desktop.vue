@@ -65,8 +65,8 @@
           </article>
           <article>
             <h2><v-icon icon="mdi-palette-outline"/>界面外观</h2>
-            <ChoiceField :model-value="dark?'opsDark':'ops'" label="主题"
-              :options="[{value:'opsDark',title:'深色'},{value:'ops',title:'浅色'}]"
+            <ChoiceField :model-value="appearance.theme" label="主题"
+              :options="[{value:'system',title:'跟随系统'},{value:'ops',title:'白色'},{value:'opsDark',title:'深色'}]"
               @update:model-value="setAppearance('theme',$event)"/>
             <ChoiceField :model-value="appearance.motion" :label="$t('fleet.motion.title')"
               :options="['auto','vivid','static'].map(value=>({value,title:$t('fleet.motion.'+value)}))"

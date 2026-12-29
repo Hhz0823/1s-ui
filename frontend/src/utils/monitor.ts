@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import type { Graph } from './topology'
 import type { AgentNode, AgentUsage } from '@/types/agents'
 import targets from '../../../backend/internal/ipecho/targets.json' with { type: 'json' }
@@ -33,7 +34,33 @@ export const bytes = (value?: number) => {
   return `${size.toFixed(digits)} ${units[unit]}`
 }
 
-export const rate = (value?: number) => value == null ? '-' : `${bytes(value)}/s`
+// Network counters and limits arrive in bytes per second. Keep the raw
+// values for comparisons and CSV, and only convert at the display boundary.
+const bitUnits = ['bps','Kbps','Mbps','Gbps','Tbps','Pbps']
+const byteUnits = ['B/s','KiB/s','MiB/s','GiB/s','TiB/s','PiB/s']
+export const rateInBits = ref(false)
+if (typeof window !== 'undefined') {
+  try { rateInBits.value = window.localStorage.getItem('rateUnit') === 'bits' } catch { /* Storage may be unavailable. */ }
+  window.addEventListener('storage', e => {
+    if (!e.key || e.key === 'rateUnit') rateInBits.value = e.newValue === 'bits'
+  })
+}
+export function toggleRateUnit() {
+  rateInBits.value = !rateInBits.value
+  try { window.localStorage.setItem('rateUnit', rateInBits.value ? 'bits' : 'bytes') } catch { /* Keep the in-memory choice. */ }
+}
+export function rate(value?: number|null, bits = rateInBits.value) {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—'
+  const units = bits ? bitUnits : byteUnits
+  const base = bits ? 1000 : 1024
+  let size = bits ? value * 8 : value, unit = 0
+  while (size >= base && unit < units.length - 1) {
+    size /= base
+    unit++
+  }
+  const digits = unit === 0 ? 0 : size >= 100 || unit === 1 ? 1 : 2
+  return `${Number(size.toFixed(digits))} ${units[unit]}`
+}
 
 export function usageText(value?:AgentUsage) {
   if (!value?.total) return '—'

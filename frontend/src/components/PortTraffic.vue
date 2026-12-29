@@ -8,6 +8,7 @@
       </div>
       <div class="traffic-actions">
         <span v-if="sampledAt" class="text-caption text-medium-emphasis">{{ $t('portTraffic.sampledAt') }} {{ sampledAt }}</span>
+        <RateUnit/>
         <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" :aria-label="$t('actions.update')" @click="load()" />
       </div>
     </header>
@@ -111,6 +112,8 @@
 </template>
 
 <script lang="ts" setup>
+import RateUnit from '@/components/monitor/RateUnit.vue'
+import { rate } from '@/utils/monitor'
 import Line from '@/components/dashboard/SvgLineChart.vue'
 import { inboundChecksLink } from '@/utils/inboundChecks'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -264,9 +267,6 @@ const plot=computed(()=>({
   })),
 }))
 const plotOptions={plugins:{legend:{display:false}},scales:{y:{ticks:{callback:(n:number)=>rate(n)}},x:{ticks:{maxTicksLimit:5}}}}
-const rate = (value = 0) => value < 1024
-  ? `${Math.round(value)} B/s`
-  : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB/s` : `${(value / 1024 ** 2).toFixed(2)} MiB/s`
 const bytes = (value = 0) => value < 1024
   ? `${Math.round(value)} B`
   : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KiB`

@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Release signing comes from environment variables (CI secrets). Without them
-// the release build falls back to the debug key so it still installs.
+// Keep the production app ID unsigned until a release key is provided.
+// The installable preview has a separate ID and a debug signature.
 val releaseKeystore = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
 
 android {
@@ -36,7 +36,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (releaseKeystore != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
         }
         create("preview") {
             initWith(getByName("release"))
