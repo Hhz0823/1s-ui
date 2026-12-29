@@ -1,5 +1,5 @@
 <template>
-  <ServiceVue 
+  <ServiceVue v-if="modal.visible"
     v-model="modal.visible"
     :visible="modal.visible"
     :id="modal.id"
@@ -32,7 +32,7 @@
         @clear="query = ''" @create="showModal(0)"/>
     </template>
     <template #item.tag="{ item }">
-      <span class="list-main">{{ item.tag }}</span>
+      <ResourceName :name="item.tag" icon="mdi-cube-outline" @click="showModal(item.id)" />
     </template>
     <template #item.type="{ item }">
       <v-chip size="small" label variant="tonal" color="primary">{{ item.type }}</v-chip>
@@ -53,15 +53,19 @@
 </template>
 
 <script lang="ts" setup>
+import ResourceName from '@/components/ResourceName.vue'
+import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import { Srv } from '@/types/services'
 import { computed, ref } from 'vue'
-import ServiceVue from '@/layouts/modals/Service.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { i18n } from '@/locales'
 import { hostPort, matchesQuery, useListTable } from '@/utils/listTable'
+
+const ServiceVue = defineAsyncComponent(() => import('@/layouts/modals/Service.vue'))
+
 
 const services = computed((): Srv[] => {
   return <Srv[]> Data().services

@@ -85,7 +85,7 @@ export default {
 
     watch(() => props.visible, (v) => {
       if (v) refresh()
-    })
+    }, { immediate:true })
 
     return {
       loading,

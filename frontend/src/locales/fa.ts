@@ -562,7 +562,7 @@
     uiStylePanel: "پنل (BaoTa / 1Panel)",
     serverPanel: "فرانت‌اند و بک‌اند",
     runtimeRoleTitle: "نقش اجرا",
-    runtimeRoleHint: "حالت کلاینت، کنترل‌گر کامل یا فقط پایش را برای این پنل انتخاب کنید.",
+    runtimeRoleHint: "تغییر نقش بلافاصله اجرا می‌شود و خدمات و مجوزهای در دسترس را تغییر می‌دهد.",
     roleClient: "کلاینت",
     roleController: "کنترل‌گر",
     roleFull: "کنترل‌گر کامل",

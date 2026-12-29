@@ -1,111 +1,67 @@
 <template>
-  <v-text-field
-    :id="fieldId"
-    :label="fieldLabel"
-    v-model="dateFormatted"
-    prepend-inner-icon="mdi-calendar"
-    readonly
-    hide-details
-  ></v-text-field>
-  <DatePicker
-    v-model="Input"
-    @input="Input=$event"
-    :locale="locale"
-    :element="fieldId"
-    compact-time
-    type="datetime">
-      <template v-slot:next-month>
-        <v-icon icon="mdi-chevron-right" />
-      </template>
-      <template v-slot:prev-month>
-        <v-icon icon="mdi-chevron-left" />
-      </template>
-      <template #submit-btn="{ submit, canSubmit  }">
-        <v-btn
-          :disabled="!canSubmit"
-          @click="submit"
-        >{{ $t('submit') }}</v-btn>
-      </template>
-      <template #cancel-btn="{ vm }">
-        <v-btn
-          @click="reset(vm)"
-        >{{ $t('reset') }}</v-btn>
-      </template>
-      <template #now-btn="{ goToday }">
-        <v-btn
-          @click="goToday"
-        >{{ $t('now') }}</v-btn>
-      </template>
-    </DatePicker>
+  <v-text-field :id="fieldId" :label="title" :model-value="formatted"
+    prepend-inner-icon="mdi-calendar" readonly hide-details aria-haspopup="dialog"
+    @click="open" @keydown.enter.prevent="open" @keydown.space.prevent="open"/>
+  <PersianDate v-if="locale==='fa'" :model-value="instant" @update:model-value="pickPersian"
+    locale="fa" :element="fieldId" compact-time type="datetime">
+    <template #next-month><v-icon icon="mdi-chevron-right"/></template>
+    <template #prev-month><v-icon icon="mdi-chevron-left"/></template>
+    <template #submit-btn="{submit,canSubmit}">
+      <v-btn :disabled="!canSubmit" @click="submit">{{ $t('submit') }}</v-btn>
+    </template>
+    <template #cancel-btn="{vm}">
+      <v-btn @click="emit('submit',0); vm.visible=false">{{ $t('reset') }}</v-btn>
+    </template>
+    <template #now-btn="{goToday}"><v-btn @click="goToday">{{ $t('now') }}</v-btn></template>
+  </PersianDate>
+  <v-dialog v-else v-model="menu" max-width="410" :aria-label="title">
+    <v-card>
+      <v-card-title>{{ title }}</v-card-title>
+      <v-card-text>
+        <v-text-field v-model="draft" type="datetime-local" :label="title" step="1"
+          dir="ltr" hide-details :error="!valid" @keydown.enter.prevent="commit"/>
+      </v-card-text>
+      <v-card-actions>
+        <v-btn @click="emit('submit',0); menu=false">{{ $t('reset') }}</v-btn>
+        <v-btn @click="draft=localDateInput(new Date(),true)">{{ $t('now') }}</v-btn>
+        <v-spacer/>
+        <v-btn variant="flat" color="primary" :disabled="!valid" @click="commit">{{ $t('submit') }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
-<script lang="ts">
-import DatePicker from 'vue3-persian-datetime-picker'
+<script setup lang="ts">
+import { computed, defineAsyncComponent, ref, useId } from 'vue'
 import { i18n, locale } from '@/locales'
-import 'moment/locale/ru'
-import 'moment/locale/vi'
-import 'moment/locale/zh-cn'
-import 'moment/locale/zh-tw'
+import { localDateInput } from '@/utils/configEdit'
 
-export default {
-  props: ['expiry', 'label', 'inputId'],
-  emits: ['submit'],
-  data() {
-    return {
-      menu: false,
-      input: new Date(),
-    }
-  },
-  components: { DatePicker },
-  computed: {
-    locale() {
-      return locale.value
-    },
-    fieldId() {
-      return this.inputId || 'expiry'
-    },
-    fieldLabel() {
-      return this.label || i18n.global.t('date.expiry')
-    },
-    dateFormatted() {
-      if (this.expDate == 0) return i18n.global.t('unlimited')
-      const date = new Date(this.expDate*1000)
-      return date.toLocaleString(locale.value)
-    },
-    expDate() {
-      return parseInt(this.expiry?? 0)
-    },
-    Input: {
-      get() { return this.expDate == 0 ? new Date() : new Date(this.expDate*1000) },
-      set(v:string) {
-        this.input = new Date(v)
-        this.submit()
-      }
-    }
-  },
-  methods: {
-    updateInput(v:Date) {
-      this.input = v
-    },
-    setNow() {
-      this.input = new Date()
-    },
-    submit() {
-      this.$emit('submit',Math.floor(this.input.getTime()/1000))
-    },
-    reset(vm:any) {
-      this.$emit('submit',0)
-      this.input = new Date()
-      vm.visible = false
-    }
-  },
-  watch: {
-    menu(v) {
-      if (v) {
-        this.input = this.expiry == 0 ? new Date() : new Date(this.expDate*1000)
-      }
-    }
-  }
+// Gregorian locales use the OS controls. Only load the Jalali calendar for Persian.
+const PersianDate = defineAsyncComponent(() => import('vue3-persian-datetime-picker'))
+const props = defineProps<{expiry?:number|string, label?:string, inputId?:string}>()
+const emit = defineEmits<{submit:[seconds:number]}>()
+const fieldId = props.inputId || 'expiry-'+useId()
+const title = computed(() => props.label || i18n.global.t('date.expiry'))
+const instant = computed(() => Number(props.expiry)>0 ? new Date(Number(props.expiry)*1000) : new Date())
+const formatted = computed(() => Number(props.expiry)>0 ? instant.value.toLocaleString(locale.value) : i18n.global.t('unlimited'))
+const menu = ref(false)
+const draft = ref('')
+const value = computed(() => new Date(draft.value))
+// Reject partial fields and non-existent local times at a daylight-saving transition.
+const valid = computed(() => value.value.getTime()>0 && localDateInput(value.value,true).startsWith(draft.value))
+function open() {
+  if (locale.value === 'fa') return
+  draft.value = localDateInput(Number(props.expiry)>0 ? instant.value : new Date(),true)
+  menu.value = true
+}
+function commit() {
+  if (!valid.value) return
+  emit('submit',Math.floor(value.value.getTime()/1000))
+  menu.value=false
+}
+function pickPersian(date: string | Date) {
+  const ms=new Date(date).getTime()
+  if (ms>0) emit('submit',Math.floor(ms/1000))
 }
 </script>
 

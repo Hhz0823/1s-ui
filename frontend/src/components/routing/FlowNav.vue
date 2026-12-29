@@ -37,9 +37,9 @@ const stages=computed(()=>{
 
 <style scoped>
 .flow-nav{ display:grid; grid-template-columns:1fr minmax(20px,8%) 1fr minmax(20px,8%) 1fr; align-items:center;
-  padding:6px; background:var(--ui-surface); border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card);
+  padding:5px; background:linear-gradient(106deg,rgba(var(--v-theme-primary),.04),transparent 38%,rgba(var(--v-theme-info),.05)),var(--ui-surface); border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card);
   margin-bottom:var(--ops-gap,18px); box-shadow:var(--ui-shadow); container-type:inline-size; }
-.stage{display:flex;align-items:center;justify-content:center;gap:14px;padding:12px 8px;min-width:0;text-decoration:none;color:var(--ui-label);
+.stage{display:flex;align-items:center;justify-content:center;gap:13px;padding:10px 8px;--tone:var(--ui-link);min-width:0;text-decoration:none;color:var(--ui-label);
   border-radius:var(--ui-radius-control);transition:background-color var(--ui-duration); }
 @media(hover:hover) and (pointer:fine){.stage:hover{background:var(--ui-control)}.stage:hover .stage-icon{transform:translateY(-1px)}}
 .stage:active{transform:scale(.98)}
@@ -47,9 +47,11 @@ const stages=computed(()=>{
 .flow-dot{display:none;fill:var(--ui-link);stroke:none}
 @media(prefers-reduced-motion:no-preference){:root:not([data-motion=static]) .flow-dot{display:block;animation:flow 3.8s linear infinite}svg:nth-of-type(2) .flow-dot{animation-delay:-1.9s}}
 @keyframes flow{0%{transform:translateX(0);opacity:0}8%,42%{opacity:.96}50%,100%{opacity:0;transform:translateX(70px)}}
-.stage.router-link-exact-active{background:rgba(var(--v-theme-primary),.075);color:var(--ui-link)}
-.stage-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;color:var(--ui-secondary);background:var(--ui-control)}
-.router-link-exact-active .stage-icon{color:var(--ui-on-action);background:var(--ui-action)}
+.stage:first-child{--tone:var(--mint)}
+.stage:last-child{--tone:var(--violet)}
+.stage.router-link-exact-active{background:linear-gradient(110deg,color-mix(in srgb,var(--tone) 13%,transparent),color-mix(in srgb,var(--tone) 4%,transparent));color:var(--tone);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tone) 24%,transparent)}
+.stage-icon{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,transparent)}
+.router-link-exact-active .stage-icon{color:var(--ui-bg);background:var(--tone);box-shadow:0 3px 15px color-mix(in srgb,var(--tone) 17%,transparent)}
 .stage-data{display:grid;gap:2px;min-width:0}
 .stage-title{display:flex;align-items:baseline;gap:10px;font-weight:600;font-size:.95rem}
 .stage b{font-size:1.24rem;line-height:1.25;letter-spacing:-.03em;font-variant-numeric:tabular-nums}

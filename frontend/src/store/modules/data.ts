@@ -2,12 +2,14 @@ import HttpUtils from '@/plugins/httputil'
 import { defineStore } from 'pinia'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
-import { Inbound } from '@/types/inbounds'
-import { Client } from '@/types/clients'
+import type { Inbound } from '@/types/inbounds'
+import type { Client } from '@/types/clients'
 import { resolveFrontendUrl } from '@/utils/backend'
 
 let pendingLoadData: Promise<void> | null = null
+let pendingOverview: Promise<void> | null = null
 let pendingControllerMode: Promise<boolean> | null = null
+type Overview = {inbounds:number, sing:number, xray:number, outbounds:number, clients:number, traffic:number, online:number}
 
 const emptyControllerMode = () => ({
   profile: 'client',
@@ -31,6 +33,11 @@ const emptyControllerMode = () => ({
 const Data = defineStore('Data', {
   state: () => ({ 
     lastLoad: 0,
+    lastSync: 0,
+    lastEditorSync: 0,
+    syncMs: 0,
+    syncFailed: false,
+    overview: null as Overview | null,
     revision: null as number | null,
     saveWarning: "",
     lastSaveConflict: false,
@@ -94,37 +101,39 @@ const Data = defineStore('Data', {
         pendingControllerMode = null
       }
     },
-    async loadData() {
-      if (pendingLoadData) return pendingLoadData
-      pendingLoadData = (async () => {
-        const msg = await HttpUtils.get('api/load', this.revision !== null ? { revision: this.revision, lu: this.lastLoad } : {})
-        if (msg.success) {
-          if (msg.obj.lastUpdate) this.lastLoad = msg.obj.lastUpdate
-          if (msg.obj.panelVersion) this.checkPanelVersion(msg.obj.panelVersion)
-          this.onlines = msg.obj.onlines
-          if (msg.obj.hostRequirements) {
-            this.hostRequirements = msg.obj.hostRequirements
-          }
-          const lastCoreLog = msg.obj.lastLog || ""
-          if (lastCoreLog && lastCoreLog !== this.lastCoreLog) {
-            push.error({
-              title: i18n.global.t('error.core'),
-              duration: 5000,
-              message: lastCoreLog
-            })
-          }
-          this.lastCoreLog = lastCoreLog
-
-          if (msg.obj.config && (this.revision === null || msg.obj.revision >= this.revision)) {
-            this.setNewData(msg.obj)
-          }
-        }
-      })()
-      try {
-        await pendingLoadData
-      } finally {
-        pendingLoadData = null
+    async loadData(view: 'overview' | 'shell' | 'editor' = 'editor') {
+      // An in-flight summary cannot satisfy a request for the editor's data.
+      if (view === 'editor') {
+        return pendingLoadData ??= this.fetchData(view).finally(() => { pendingLoadData = null })
       }
+      if (view === 'overview') {
+        return pendingOverview ??= this.fetchData(view).finally(() => { pendingOverview = null })
+      }
+      return this.fetchData(view)
+    },
+    async fetchData(view: 'overview' | 'shell' | 'editor') {
+      const cursor = this.revision !== null ? { revision: this.revision, lu: this.lastLoad } : {}
+      const start = performance.now()
+      const msg = await HttpUtils.get('api/load', view === 'editor' ? cursor : {view})
+      this.syncFailed = !msg.success || !msg.obj
+      if (!msg.success || !msg.obj) return
+      this.lastSync = Date.now()
+      this.syncMs = Math.round(performance.now() - start)
+      const data = msg.obj
+      if (data.panelVersion) this.checkPanelVersion(data.panelVersion)
+      if (data.hostRequirements) this.hostRequirements = data.hostRequirements
+      const lastCoreLog = data.lastLog || ''
+      if (lastCoreLog && lastCoreLog !== this.lastCoreLog) {
+        push.error({ title: i18n.global.t('error.core'), duration: 5000, message: lastCoreLog })
+      }
+      this.lastCoreLog = lastCoreLog
+      if (data.overview) this.overview = data.overview
+      // Older panels ignore "view" and return the full record.
+      if (view !== 'editor' && !data.config) return
+      this.lastEditorSync = this.lastSync
+      if (data.lastUpdate) this.lastLoad = data.lastUpdate
+      if (data.onlines) this.onlines = data.onlines
+      if (data.config && (this.revision === null || data.revision >= this.revision)) this.setNewData(data)
     },
     // The panel and its UI are released together. A page older than the
     // panel is either cached by the browser, when the server already serves
@@ -153,6 +162,7 @@ const Data = defineStore('Data', {
       this.uiOutdated = { ui, panel }
     },
     setNewData(data: any) {
+      this.overview = null
       if (typeof data.revision === "number") this.revision = data.revision
       if (data.hostRequirements) this.hostRequirements = data.hostRequirements
       if (Object.hasOwn(data, 'subURI')) this.subURI = data.subURI ?? ''

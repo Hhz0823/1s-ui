@@ -2,7 +2,7 @@
   <section class="port-traffic" :class="{ 'port-traffic--embedded': embedded }">
     <header class="page-heading traffic-header">
       <div>
-        <h1 v-if="!embedded">{{ $t('portTraffic.title') }}</h1>
+        <h1 v-if="!embedded"><v-icon icon="mdi-chart-timeline-variant" class="heading-icon"/>{{ $t('portTraffic.title') }}</h1>
         <h2 v-else>{{ $t('portTraffic.title') }}</h2>
         <p>{{ $t(agentId ? 'portTraffic.remoteHint' : 'portTraffic.hint') }}</p>
       </div>
@@ -16,9 +16,16 @@
     <v-progress-linear v-if="loading" indeterminate class="mb-3" />
     <v-alert v-else-if="!items.length && !errorMessage" type="info" variant="tonal">{{ $t('portTraffic.empty') }}</v-alert>
 
+    <div v-if="!loading && items.length" class="status-filters" role="group" :aria-label="$t('topo.trafficFilter')">
+      <button v-for="option in statusOptions" :key="option.key" type="button" :data-state="option.key"
+        :aria-pressed="filter===option.key" @click="filter=filter===option.key ? 'allRows' : option.key">
+        <v-icon :icon="option.icon" size="19"/>
+        <span>{{ $t('topo.'+option.key) }}</span>
+        <strong>{{ option.count }}</strong>
+      </button>
+    </div>
     <div class="traffic-tools" v-if="!loading && items.length">
       <v-text-field v-model="query" class="traffic-search" density="compact" :label="$t('topo.portSearch')" prepend-inner-icon="mdi-magnify" clearable hide-details />
-      <v-select v-model="filter" density="compact" :items="statusOptions" :label="$t('topo.trafficFilter')" hide-details />
       <v-select v-model="sortBy" density="compact" :items="sortOptions" :label="$t('topo.sortTraffic')" hide-details />
       <small>{{ $t('topo.portCount',{shown:rows.length,count:items.length}) }}</small>
     </div>
@@ -88,7 +95,7 @@
 
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useDisplay } from 'vuetify'
+import { useStackedList } from '@/utils/listTable'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
 import HttpUtils from '@/plugins/httputil'
@@ -123,7 +130,7 @@ type TrafficItem = {
 }
 
 const props = defineProps<{ agentId?: number; embedded?: boolean }>()
-const { smAndDown } = useDisplay()
+const smAndDown = useStackedList()
 const items = ref<TrafficItem[]>([])
 const sampled = ref(0)
 const loading = ref(true)
@@ -174,7 +181,16 @@ const wireInfo = (item:TrafficItem) => [item.listen_network?.toUpperCase().repla
   portCount(item) > 1 && item.hop_interval_seconds && item.hop_interval_seconds+'s'].filter(Boolean).join(' · ')
 const query=ref(''), filter=ref('allRows'), sortBy=ref('portNumber')
 const choices=(keys:string[])=>keys.map(value=>({value,title:i18n.global.t('topo.'+value)}))
-const statusOptions=computed(()=>choices(['allRows','flowing','idlePort','highUsage','missingStats']))
+const states = [
+  {key:'allRows',icon:'mdi-format-list-bulleted',matches:()=>true},
+  {key:'flowing',icon:'mdi-pulse',matches:(i:TrafficItem)=> i.listening!==false && !!(i.online || i.upload_bps || i.download_bps)},
+  {key:'idlePort',icon:'mdi-lan-disconnect',matches:(i:TrafficItem)=>i.listening===false},
+  {key:'highUsage',icon:'mdi-gauge',matches:(i:TrafficItem)=>i.exhausted || quotaPercent(i)>=80},
+  {key:'missingStats',icon:'mdi-chart-line-variant',matches:(i:TrafficItem)=>!i.supported},
+]
+const statusOptions=computed(()=>states.map(state=>({
+  ...state, count:items.value.reduce((n,i)=>n+Number(state.matches(i)),0),
+})))
 const sortOptions=computed(()=>choices(['portNumber','upRate','downRate','totalTraffic','quotaRate']))
 const score=(item:TrafficItem)=>{
   switch(sortBy.value){
@@ -188,11 +204,9 @@ const score=(item:TrafficItem)=>{
 const rows=computed(()=>{
   const q=query.value?.trim().toLowerCase() || ''
   const port=/^\d+$/.test(q) ? Number(q) : -1
+  const status = states.find(s=>s.key===filter.value) ?? states[0]
   return items.value.filter(item=>{
-    if (filter.value==='flowing' && !(item.online || item.upload_bps || item.download_bps)) return false
-    if (filter.value==='idlePort' && item.listening!==false) return false
-    if (filter.value==='highUsage' && !item.exhausted && quotaPercent(item)<80) return false
-    if (filter.value==='missingStats' && item.supported) return false
+    if (!status.matches(item)) return false
     return !q || (port>=item.port && port<item.port+portCount(item)) ||
       [item.tag,item.type,item.core_type,address(item),wireInfo(item)].join(' ').toLowerCase().includes(q)
   }).sort((a,b)=>score(b)-score(a)||a.port-b.port||a.id-b.id)
@@ -259,7 +273,12 @@ onBeforeUnmount(() => {
 .traffic-header { align-items:flex-start; flex-wrap:wrap; }
 .traffic-header h2 { margin:0; line-height:1.3; font-size:1.05rem; }
 .traffic-actions { display: flex; align-items: center; justify-content: flex-end; flex:none; gap: 10px; }
-.traffic-table { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.traffic-table { border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card); }
+.traffic-table thead { background:var(--ui-control); }
+.traffic-table td { font-size:.84rem; }
+.traffic-table td strong { font-weight:600; overflow-wrap:anywhere; }
+.traffic-table tbody tr:hover { background:rgba(var(--v-theme-primary),.042); }
+.traffic-table :deep(tbody td:nth-child(5)) { color:var(--ui-link); }
 .traffic-table th { white-space: nowrap; }
 .traffic-table td { padding-block: 10px !important; }
 .traffic-table td strong, .traffic-table td small { display: block; }

@@ -53,8 +53,23 @@ const defaultValues: Record<DnsType, DnsServer> = {
   resolved: { type: 'resolved' },
 }
 export function createDnsServer<T extends DnsServer>(type: string, json?: Partial<T>): DnsServer {
-  const defaultObject: DnsServer = { ...defaultValues[type], ...(json || {}) }
+  const defaultObject: DnsServer = { ...structuredClone(defaultValues[type] ?? {}), ...(json || {}) }
   return defaultObject
+}
+
+// Only check resolver references, not arbitrary host names or IPs in "server".
+export function dnsReference(tag: string, dns: Dns, route: any, resources: Record<string, any[]>) {
+  if (!tag) return
+  const matches = (resolver: any) => (resolver?.server ?? resolver) === tag
+  const uses = (resource: any) => matches(resource?.domain_resolver) || resource?.address_resolver === tag
+  if (dns.final === tag) return 'dns.final'
+  if (dns.rules.some(rule => rule.server === tag)) return 'dns.rule.title'
+  if (dns.servers.some(uses)) return 'dns.title'
+  if (matches(route?.default_domain_resolver) ||
+      route?.rules?.some((rule: any) => rule.action === 'resolve' && rule.server === tag)) return 'pages.rules'
+  for (const [source, rows] of Object.entries(resources)) {
+    if (rows.some(uses)) return source
+  }
 }
 
 interface generalDnsRule {

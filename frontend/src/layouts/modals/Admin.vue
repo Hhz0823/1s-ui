@@ -87,10 +87,13 @@ export default {
     },
   },
   watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.resetData()
-      }
+    visible: {
+      immediate: true,
+      handler(newValue) {
+        if (newValue) {
+          this.resetData()
+        }
+      },
     },
   },
 }

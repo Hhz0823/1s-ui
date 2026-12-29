@@ -563,7 +563,7 @@
     uiStylePanel: "Панель (BaoTa / 1Panel)",
     serverPanel: "Фронтенд и бэкенд",
     runtimeRoleTitle: "Роль панели",
-    runtimeRoleHint: "Выберите режим клиента, полного контроллера или только мониторинга.",
+    runtimeRoleHint: "Смена роли сразу изменит доступные службы и права управления.",
     roleClient: "Клиент",
     roleController: "Контроллер",
     roleFull: "Полный контроллер",

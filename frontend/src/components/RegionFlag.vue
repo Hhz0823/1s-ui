@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 const props=defineProps<{region?:string;decorative?:boolean}>()
-const files=import.meta.glob('/node_modules/flag-icons/flags/4x3/*.svg',{eager:true,import:'default',query:'?url&no-inline'}) as Record<string,string>
+const files=import.meta.glob('/node_modules/flag-icons/flags/4x3/[a-z][a-z].svg',{eager:true,import:'default',query:'?url&no-inline'}) as Record<string,string>
 const name=computed(()=>(props.region||'').trim().toUpperCase())
 const src=computed(()=>/^[A-Z]{2}$/.test(name.value)?files['/node_modules/flag-icons/flags/4x3/'+name.value.toLowerCase()+'.svg']:undefined)
 </script>

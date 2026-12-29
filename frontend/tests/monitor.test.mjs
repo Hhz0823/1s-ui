@@ -155,7 +155,7 @@ test('timeline aligns samples to the controller minute and exports only numeric 
   assert.deepEqual(buildTimeline({end,points:[]}).series.size,0)
 })
 
-import { arcShape, arcCenter, fleetPaths, groupPaths } from '../src/utils/fleetRoutes.ts'
+import { arcShape, arcCenter, fleetPaths, groupPaths, pathsByServer } from '../src/utils/fleetRoutes.ts'
 
 test('exit map separates observed dispatches, probe paths and missing geography',()=>{
   const nodes=[{id:1,geo_region:'SG',region:'JP',online:true,landing_notes:{1:{region:'US',name:'A'}},report:{panel:{landings:{at:997,exits:[
@@ -174,6 +174,10 @@ test('exit map separates observed dispatches, probe paths and missing geography'
   assert.equal(rows.find(r=>r.server===2).state,'offline')
   assert.equal(rows.find(r=>r.server===2).active,0)
   assert.equal(JSON.stringify(rows).includes('hidden'),false)
+  const byServer=pathsByServer(rows)
+  assert.equal(byServer.get(1)[0].active,3)
+  assert.equal(byServer.get(1).length,4)
+  assert.equal(byServer.get(2)[0].state,'offline')
   const groups=groupPaths(rows)
   assert.equal(groups.length,3)
   assert.deepEqual(groups[0],{from:'JP',to:'US',count:2,state:'active',active:3})

@@ -38,3 +38,10 @@ export function validInteger(key: NumericSetting, value: string) {
   const [min, max] = integerSettings[key]
   return /^(0|[1-9]\d*)$/.test(value) && Number(value) >= min && Number(value) <= max
 }
+
+// datetime-local uses the offset at the selected instant, not today's offset.
+export function localDateInput(value:Date, seconds=false) {
+  if (!Number.isFinite(value.getTime())) return ''
+  const local = new Date(value.getTime() - value.getTimezoneOffset()*60000)
+  return local.toISOString().slice(0,seconds ? 19 : 16)
+}

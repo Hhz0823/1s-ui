@@ -2,13 +2,18 @@
   <section class="proxy-client">
     <header v-if="!desktop" class="page-heading pc-header">
       <div>
-        <h1>{{ $t('proxyClient.title') }}</h1>
-        <p>{{ $t('proxyClient.hint') }}</p>
+        <h1><v-icon icon="mdi-router-network" class="heading-icon"/>{{ $t('proxyClient.title') }}</h1>
+        <v-menu :close-on-content-click="false" max-width="380">
+          <template #activator="{ props }">
+            <v-btn v-bind="props" icon="mdi-information-outline" size="small" variant="text" :aria-label="$t('proxyClient.title')"/>
+          </template>
+          <v-card class="pa-4 text-body-2">{{ $t('proxyClient.hint') }}</v-card>
+        </v-menu>
       </div>
       <div class="pc-actions">
-        <v-select v-model="server" :items="deviceOptions" item-title="title" item-value="value" item-props="props"
+        <v-select :model-value="server" :disabled="!!busy" :items="deviceOptions" item-title="title" item-value="value" item-props="props"
           :label="$t('proxyClient.device')" density="compact" hide-details class="pc-device" @update:model-value="switchDevice" />
-        <v-btn icon="mdi-refresh" :aria-label="$t('actions.update')" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load()" />
+        <v-btn icon="mdi-refresh" :disabled="!!busy" :aria-label="$t('actions.update')" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load()" />
       </div>
     </header>
 
@@ -16,16 +21,25 @@
     <v-progress-linear v-if="loading" indeterminate />
 
     <template v-if="state">
-      <div class="pc-status">
+      <div class="pc-status" :class="{'is-live':state.applied && state.settings.enabled}">
         <div class="pc-status__switch">
-          <v-switch :model-value="state.settings.enabled" color="primary" hide-details inset :loading="busy === 'mode'"
-            :disabled="!!busy" @update:model-value="setEnabled(!!$event)" />
+          <button type="button" class="pc-power" role="switch" :aria-checked="state.settings.enabled"
+            :aria-label="$t('proxyClient.title')" :disabled="!!busy" @click="setEnabled(!state.settings.enabled)">
+            <v-progress-circular v-if="busy==='mode'" indeterminate size="21" width="2"/>
+            <v-icon v-else icon="mdi-power" size="26"/>
+          </button>
           <div>
             <strong>{{ state.settings.enabled ? $t('proxyClient.on') : $t('proxyClient.off') }}</strong>
             <div class="pc-sub">
               <span class="pc-dot" :class="statusClass" />
               {{ statusText }}
             </div>
+            <button v-if="state.settings.tun || state.settings.mixed" type="button" class="pc-access"
+              :title="$t('proxyClient.tabs.settings')" @click="tab='settings'">
+              <bdi v-if="state.settings.tun">TUN</bdi>
+              <bdi v-if="state.settings.mixed">HTTP / SOCKS5 · {{ state.settings.mixed_port }}</bdi>
+              <v-icon icon="mdi-chevron-right" size="14"/>
+            </button>
           </div>
         </div>
         <div class="pc-status__mode">
@@ -85,7 +99,7 @@
           </div>
           <v-btn v-else-if="!visibleNodes.length" variant="text" @click="nodeFilter=-1;search=''">{{ $t('panelUX.noMatch') }} · {{ $t('panelUX.clear') }}</v-btn>
           <div class="pc-nodes">
-            <div v-for="node in visibleNodes" :key="node.id" class="pc-node" :class="{ 'pc-node--active': activeId === node.id }">
+            <div v-for="node in pageNodes" :key="node.id" class="pc-node" :class="{ 'pc-node--active': activeId === node.id }">
               <v-icon :icon="activeId === node.id ? 'mdi-radiobox-marked' : 'mdi-radiobox-blank'" :color="activeId === node.id ? 'primary' : undefined" size="small" />
               <div class="pc-node__main">
                 <div class="pc-node__name" dir="auto">{{ node.name }}</div>
@@ -109,6 +123,10 @@
                 <v-btn v-if="!node.subscription_id" size="small" variant="text" icon="mdi-delete-outline" color="error" :title="$t('actions.del')" :disabled="!!busy" @click="deleteNode(node)" />
               </div>
             </div>
+          </div>
+          <div class="pc-pages" v-if="pageCount>1">
+            <small>{{ $t('topo.portCount',{shown:pageNodes.length,count:visibleNodes.length}) }}</small>
+            <v-pagination v-model="pageNumber" :length="pageCount" density="compact" :total-visible="5"/>
           </div>
         </v-window-item>
 
@@ -302,11 +320,12 @@
 <script lang="ts" setup>
 import IpCheckTarget from '@/components/IpCheckTarget.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import ProtocolFields from '@/components/ProtocolFields.vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
+
+const ProtocolFields = defineAsyncComponent(() => import('@/components/ProtocolFields.vue'))
 
 type Settings = {
   enabled: boolean, mode: string, node_id: number, auto: boolean, auto_subscription: number, auto_filter: string
@@ -340,7 +359,7 @@ const route = useRoute()
 
 const server = ref(Number(route.query.server) || 0)
 const devices = ref<{ id: number, name: string, online: boolean, supported: boolean }[]>([])
-const state = ref<State | null>(null)
+const state = shallowRef<State | null>(null)
 const form = ref<Settings | null>(null)
 const lists = reactive({ bypass_ips: '', proxy_ips: '', direct_domains: '', proxy_domains: '' })
 const loading = ref(true)
@@ -394,6 +413,13 @@ const visibleNodes = computed(() => {
     (nodeFilter.value < 0 || node.subscription_id === nodeFilter.value) &&
     (!keyword || node.name.toLowerCase().includes(keyword) || node.host.toLowerCase().includes(keyword)))
 })
+// Keep node tests and filtering scoped to the full result, but only mount one page.
+const pageSize = 40
+const pageNumber = ref(1)
+const pageCount = computed(() => Math.max(1, Math.ceil(visibleNodes.value.length / pageSize)))
+const pageNodes = computed(() => visibleNodes.value.slice((pageNumber.value-1)*pageSize, pageNumber.value*pageSize))
+watch([nodeFilter,search], () => { pageNumber.value = 1 })
+watch(pageCount, count => { pageNumber.value = Math.min(pageNumber.value,count) })
 const activeId = computed(() => {
   if (!state.value) return 0
   if (state.value.current_id) return state.value.current_id
@@ -457,7 +483,7 @@ const maskUrl = (value: string) => {
     const parsed = new URL(value)
     return `${parsed.protocol}//${parsed.host}/…`
   } catch {
-    return value
+    return '…'
   }
 }
 
@@ -472,23 +498,36 @@ const resetForm = () => {
 const applyState = (next: State | null, resetSettings = false) => {
   if (!next) return
   const first = !state.value
+  if (state.value?.current_id !== next.current_id || state.value?.settings.mode !== next.settings.mode ||
+      !next.applied || !next.settings.enabled) exit.value = null
   state.value = next
   const cfg=next.settings
   emit('status',next.applied && cfg.enabled,cfg.mixed_port,!!(cfg.mixed_username||cfg.mixed_password),next.nodes.find(n=>n.id===(next.current_id||cfg.node_id))?.name||'')
   if (first || resetSettings || !form.value) resetForm()
 }
 
+let read: AbortController | undefined
+function cancelRead() {
+  read?.abort()
+  read = undefined
+  refreshing.value = false
+}
 const load = async (resetSettings = false) => {
-  if (refreshing.value) return
+  if (busy.value || read) return
+  const request = read = new AbortController()
   refreshing.value = true
   try {
-    applyState(props.desktop?await props.desktop('state','{}'):await fetchBackendObject<State>(endpoint.value), resetSettings)
+    const next = props.desktop ? await props.desktop('state','{}') : await fetchBackendObject<State>(endpoint.value,{signal:request.signal})
+    if (request.signal.aborted) return
+    applyState(next, resetSettings)
     errorMessage.value = ''
   } catch (error: any) {
-    errorMessage.value = error?.message || (typeof error==='string'?error:t('failed'))
+    if (!request.signal.aborted) errorMessage.value = error?.message || (typeof error==='string'?error:t('failed'))
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if (read === request) {
+      read = undefined
+      loading.value = refreshing.value = false
+    }
   }
 }
 
@@ -500,8 +539,17 @@ const loadDevices = async () => {
   }
 }
 
-const switchDevice = () => {
-  nodeEdit.visible=false
+const switchDevice = (id:number) => {
+  if (busy.value || id === server.value) return
+  cancelRead()
+  server.value = id
+  nodeEdit.visible = nodeDialog.visible = subDialog.visible = false
+  nodeDialog.links = ''
+  subDialog.form = emptySubscription()
+  nodeEdit.options = {}
+  nodeFilter.value = -1
+  search.value = errorMessage.value = ''
+  pageNumber.value = 1
   state.value = null
   form.value = null
   exit.value = null
@@ -511,6 +559,8 @@ const switchDevice = () => {
 
 // call runs one client action; a state comes back for most of them.
 const call = async (name: string, action: string, data?: unknown, resetSettings = false) => {
+  if (busy.value) return null
+  cancelRead()
   busy.value = name
   try {
     const result = props.desktop?await props.desktop(action,JSON.stringify(data??{})):await fetchBackendObject<any>(endpoint.value, { method: 'POST', body: JSON.stringify({ action, data }) })
@@ -592,23 +642,40 @@ onMounted(() => {
   void load(true)
   timer = window.setInterval(() => { if (!document.hidden && !busy.value) void load() }, 10000)
 })
-onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
+onBeforeUnmount(() => { cancelRead(); if (timer) window.clearInterval(timer) })
 </script>
 
 <style scoped>
-.proxy-client { display: grid; grid-template-columns:minmax(0,1fr); gap: 14px; }
-.pc-header { align-items:flex-start; flex-wrap:wrap; }
-.pc-header > div:first-child { flex:1 1 380px; }
-.pc-header p { max-width: 700px; }
-.proxy-client .pc-status{border:1px solid var(--ui-separator);border-radius:var(--ui-radius-card);box-shadow:var(--ui-shadow);gap:20px;padding:18px 20px}
-.pc-status__mode{padding-inline:clamp(14px,1.6vw,28px);border-inline:1px solid var(--ui-separator)}
-@media(max-width:1120px){.proxy-client .pc-status{grid-template-columns:minmax(0,1fr)}.pc-status__mode{padding:12px 0;border-inline:0;border-block:1px solid var(--ui-separator)}}
-.pc-actions { display: flex; align-items: center; gap: 10px; width:min(302px,100%); }
-.pc-device { min-width: 0; flex: 1; }
-.pc-status { display: grid; grid-template-columns: minmax(200px, 1fr) auto minmax(220px, 1fr); gap: 16px; align-items: center; padding: 14px 16px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
-.pc-status__switch { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.pc-status__switch :deep(.v-switch) { flex: none; }
+.proxy-client { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; container-type:inline-size; }
+.pc-header { align-items:center; flex-wrap:wrap; }
+.pc-header > div:first-child { display:flex; gap:5px; align-items:center; }
+.pc-actions { display:flex; align-items:center; gap:10px; width:min(302px,100%); }
+.pc-device { min-width:0; flex:1; }
+.pc-status {
+  --signal:var(--ui-link); display:grid; grid-template-columns:minmax(202px,1fr) auto minmax(220px,1fr);
+  gap:20px; align-items:center; padding:22px; border-radius:var(--ui-radius-card);
+  border:1px solid var(--ui-separator); box-shadow:var(--ui-shadow);
+  background:linear-gradient(118deg,color-mix(in srgb,var(--signal) 9%,transparent),transparent 48%),var(--ui-surface);
+}
+.pc-status.is-live { --signal:var(--mint); }
+.pc-status__mode { padding-inline:clamp(14px,1.6vw,28px); border-inline:1px solid var(--ui-separator); min-width:0; }
+.pc-status__mode :deep(.v-btn-toggle) { height:auto; flex-wrap:wrap; max-width:100%; }
+.pc-status__mode :deep(.v-btn) { min-height:36px; }
+.pc-status__switch { display:flex; align-items:center; gap:15px; min-width:0; }
+.pc-status__switch>div { min-width:0; }
+.pc-power {
+  color:var(--signal); width:56px; height:56px; flex:none; display:grid; place-items:center;
+  border-radius:50%; border:1px solid color-mix(in srgb,currentColor 44%,transparent);
+  background:color-mix(in srgb,currentColor 9%,var(--ui-surface));
+  box-shadow:0 0 0 5px color-mix(in srgb,currentColor 6%,transparent);
+}
+.pc-power:hover,.pc-power:focus-visible { border-color:currentColor; }
+.pc-power:active { transform:scale(.96); }
+.pc-power[aria-checked=true] { color:rgb(var(--v-theme-warning)); }
+.is-live .pc-power { color:var(--mint); box-shadow:0 0 0 5px rgba(var(--v-theme-success),.1),0 0 24px rgba(var(--v-theme-success),.14); }
+.pc-access { display:flex; gap:5px; align-items:center; flex-wrap:wrap; color:var(--ui-link); font-size:.76rem; min-height:27px; }
+.pc-access:hover { text-decoration:underline; }
+.pc-pages { display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap; align-items:center; margin-top:14px; color:var(--ui-secondary); }
 .pc-sub { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: rgba(var(--v-theme-on-surface), .66); overflow-wrap: anywhere; }
 .pc-label { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .6); margin-bottom: 4px; }
 .pc-target {width:228px;max-width:100%;margin-bottom:8px}
@@ -619,35 +686,40 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer) })
 .pc-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
 .pc-filter { max-width: 220px; }
 .pc-search { max-width: 260px; }
-.pc-nodes { display: grid; gap: 6px; }
+.pc-nodes { display:grid; gap:8px; }
+.pc-node__main { min-width:0; }
 .pc-node { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 8px 12px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
-.pc-node--active { border-color: rgba(var(--v-theme-primary), .6); }
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius:var(--ui-radius-control); background:var(--ui-surface); }
+.pc-node--active { border-color:rgba(var(--v-theme-primary),.6); background:rgba(var(--v-theme-primary),.06); }
 .pc-node__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-node__meta { display: flex; align-items: center; gap: 6px; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .62); overflow: hidden; white-space: nowrap; }
 .pc-node__delay { display: flex; flex-direction: column; align-items: flex-end; font-size: .8rem; font-variant-numeric: tabular-nums; }
 .pc-node__actions { display: flex; align-items: center; gap: 4px; }
-.pc-sub-card { padding: 10px 14px; margin-bottom: 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
+.pc-sub-card { padding: 10px 14px; margin-bottom: 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius:var(--ui-radius-control); background:var(--ui-surface); }
 .pc-sub-card__head { display: flex; align-items: center; gap: 8px; }
 .pc-sub-card__meta { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .64); overflow-wrap: anywhere; }
 .pc-quota { height: 4px; margin: 6px 0 2px; border-radius: 2px; background: rgba(var(--v-theme-on-surface), .08); overflow: hidden; }
 .pc-quota span { display: block; height: 100%; background: rgb(var(--v-theme-primary)); }
 .pc-settings { display: grid; gap: 14px; margin-top: 12px; }
-.pc-settings section { padding: 12px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
+.pc-settings section { padding: 12px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius:var(--ui-radius-control); background:var(--ui-surface); }
 .pc-settings h3 { margin: 0 0 6px; font-size: .98rem; }
 .pc-help { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .62); margin: 0 0 4px 2px; }
 .pc-rule { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .pc-save { display: flex; justify-content: flex-end; gap: 10px; }
-@media (max-width: 860px) {
-  .pc-status { grid-template-columns: 1fr; }
+@container (max-width:835px) {
+  .proxy-client .pc-status { grid-template-columns:1fr; gap:13px; padding:18px; }
+  .pc-status__mode { padding:12px 0; border-inline:0; border-block:1px solid var(--ui-separator); }
+  .pc-status__exit { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+  .pc-target { margin-bottom:0; flex:1 1 175px; }
 }
-@media (max-width: 600px) {
+@container (max-width:600px) {
   .pc-header { flex-direction: column; align-items: stretch; }
   .pc-filter, .pc-search { flex: 1 1 100%; max-width: none; }
   .pc-header > div:first-child { flex: none; }
   .pc-actions { width:100%; }
   .pc-node { grid-template-columns: auto minmax(0, 1fr); }
   .pc-node__delay { grid-column: 2; flex-direction: row; gap: 8px; justify-content: flex-start; }
-  .pc-node__actions { grid-column: 2; }
+  .pc-node__actions { grid-column:1/-1; justify-content:flex-end; flex-wrap:wrap; }
+  .pc-pages { justify-content:center; }
 }
 </style>

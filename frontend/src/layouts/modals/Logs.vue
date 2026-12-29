@@ -53,7 +53,7 @@
 import HttpUtils from '@/plugins/httputil'
 
 export default {
-  props: ['control', 'visible'],
+  props: ['control'],
   data() {
     return {
       loading: false,
@@ -78,16 +78,7 @@ export default {
       }
     }
   },
-  watch: {
-    visible(v) {
-      this.lines = []
-      this.logLevel = 'info'
-      this.logCount = 10
-      if (v) {
-        this.loadData()
-      }
-    },
-  },
+  mounted() { this.loadData() },
 }
 </script>
 

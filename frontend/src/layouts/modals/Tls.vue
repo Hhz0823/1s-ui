@@ -698,10 +698,13 @@ export default {
     }
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.updateData(this.$props.id)
-      }
+    visible: {
+      immediate: true,
+      handler(v) {
+        if (v) {
+          this.updateData(this.$props.id)
+        }
+      },
     },
   },
   components: { AcmeVue, EchVue }

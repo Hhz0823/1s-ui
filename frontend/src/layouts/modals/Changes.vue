@@ -132,14 +132,17 @@ export default {
     },
   },
   watch: {
-    visible(newValue) {
-      this.changes = []
-      this.user = this.$props.actor
-      this.key = ''
-      this.chngCount = 10
-      if (newValue) {
-        this.loadData()
-      }
+    visible: {
+      immediate: true,
+      handler(newValue) {
+        this.changes = []
+        this.user = this.$props.actor
+        this.key = ''
+        this.chngCount = 10
+        if (newValue) {
+          this.loadData()
+        }
+      },
     },
   },
 }

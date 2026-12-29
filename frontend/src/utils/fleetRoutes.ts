@@ -52,6 +52,17 @@ export function fleetPaths(nodes:AgentNode[], monitors:Monitor[], now:number):Fl
   return rows.sort((a,b)=>b.active-a.active || Number(!!a.probe)-Number(!!b.probe) || a.server-b.server || a.id-b.id)
 }
 
+// fleetPaths is ordered by active sessions, then configured exits before probes.
+export function pathsByServer(rows:FleetPath[]) {
+  const byServer=new Map<number,FleetPath[]>()
+  for(const row of rows) {
+    const group=byServer.get(row.server)
+    if (group) group.push(row)
+    else byServer.set(row.server,[row])
+  }
+  return byServer
+}
+
 export type Arc={from:string,to:string,state:PathState,active:number,count:number}
 const rank:PathState[]=['active','failed','configured','checked','pending','stale','offline']
 export function groupPaths(rows:FleetPath[]){

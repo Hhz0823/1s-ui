@@ -195,7 +195,7 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
-  <InboundVue 
+  <InboundVue v-if="modal.visible"
     v-model="modal.visible"
     :initial-type="modal.initialType"
     :legacy-masque="xrayMissing.includes('masque')"
@@ -208,14 +208,14 @@
     :available-cores="availableCores"
     @close="closeModal"
   />
-  <Stats
+  <Stats v-if="stats.visible"
     v-model="stats.visible"
     :visible="stats.visible"
     :resource="stats.resource"
     :tag="stats.tag"
     @close="closeStats"
   />
-  <RelayPool
+  <RelayPool v-if="relayModal.visible"
     :visible="relayModal.visible"
     @close="relayModal.visible = false"
   />
@@ -259,7 +259,7 @@
         @clear="inboundQuery = '';entryFilter=''" @create="openQuickAdd"/>
     </template>
     <template #item.tag="{ item }">
-      <span class="list-main">{{ item.tag }}</span>
+      <ResourceName :name="item.tag" icon="mdi-arrow-bottom-left" :data-engine="item.core_type" @click="showModal(item.id)" />
       <div v-if="bindings[item.id] || entryUsers.has(item.id)" class="list-sub list-ops binding-link">
         <router-link v-if="bindings[item.id]" :to="{path:'/sdwan/landings',query:{entry:item.id}}">{{ $t('topo.autoRelay') }} → {{ bindings[item.id] }}</router-link>
         <v-btn v-if="entryUsers.has(item.id)" size="small" variant="text" color="primary" :aria-label="$t('topo.autoCopy')+' · '+item.tag" prepend-icon="mdi-qrcode" aria-haspopup="dialog" @click="openEntryQr(item)">{{ $t('topo.autoCopy') }}</v-btn>
@@ -309,6 +309,8 @@
 </template>
 
 <script lang="ts" setup>
+import ResourceName from '@/components/ResourceName.vue'
+import { defineAsyncComponent } from 'vue'
 import FlowLinks from '@/components/routing/FlowLinks.vue'
 import FlowFilters from '@/components/routing/FlowFilters.vue'
 import {ruleLinks} from '@/utils/routing'
@@ -318,13 +320,9 @@ import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import {onMounted} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import type { Client } from '@/types/clients'
-import AutoVless from '@/components/AutoVless.vue'
 import type {Wan} from '@/utils/autoVless'
-import EntryQr from '@/components/EntryQr.vue'
 import Data from '@/store/modules/data'
 import HttpUtils from '@/plugins/httputil'
-import InboundVue from '@/layouts/modals/Inbound.vue'
-import Stats from '@/layouts/modals/Stats.vue'
 import { Config } from '@/types/config'
 import { computed, ref, watch } from 'vue'
 import { useListFocus, useStackedList } from '@/utils/listTable'
@@ -332,7 +330,6 @@ import { CoreTypes, createInbound, Inbound } from '@/types/inbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import { i18n } from '@/locales'
 import { push } from 'notivue'
-import RelayPool from '@/layouts/modals/RelayPool.vue'
 import { fetchBackendObject } from '@/utils/backend'
 import NaiveQuickAdd from '@/components/NaiveQuickAdd.vue'
 import { protocolCores, quickProtocols, manualProtocols, compatibleCores, preferredCore, useQuickAddDraft, quickAddPartialInfo, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
@@ -343,6 +340,13 @@ import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
 import { createVlessQuickAddOptions, normalizeCdnDomain, normalizeRealityServer, vlessCdnVariants } from '@/types/vless'
+
+const AutoVless = defineAsyncComponent(() => import('@/components/AutoVless.vue'))
+const EntryQr = defineAsyncComponent(() => import('@/components/EntryQr.vue'))
+const InboundVue = defineAsyncComponent(() => import('@/layouts/modals/Inbound.vue'))
+const Stats = defineAsyncComponent(() => import('@/layouts/modals/Stats.vue'))
+const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
+
 
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 

@@ -25,6 +25,10 @@
     </div>
     <v-spacer/>
     <div class="bar-tools">
+      <span v-if="!isMobile && menuPosition!=='top'" class="sync-time" :class="{stale:data.syncFailed}" :title="syncHint" :aria-label="syncHint">
+        <v-icon :icon="data.syncFailed ? 'mdi-cloud-alert-outline' : 'mdi-pulse'" size="18"/>
+        <bdi dir="ltr">{{ data.syncFailed || !data.lastSync ? '—' : data.syncMs+' ms' }}</bdi>
+      </span>
       <button ref="findBtn" type="button" class="find-page" aria-keyshortcuts="Meta+K Control+K" :aria-label="prompt" @click="openModal(findBtn)">
         <v-icon icon="mdi-magnify" size="19"/><span>{{ prompt }}</span><kbd>{{ shortcut }}</kbd>
       </button>
@@ -123,6 +127,10 @@ let returnFocusEl: HTMLElement | null = null
 const shortcut = /Mac/i.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const query = ref('')
 const data = Data()
+const syncHint = computed(() => [
+  t(data.syncFailed ? 'atlas.stale' : 'fleet.syncTime'),
+  data.lastSync ? new Date(data.lastSync).toLocaleTimeString() : '',
+].filter(Boolean).join(' · '))
 const mode = computed(() => data.controllerMode)
 const prompt = computed(() => t(mode.value.enabled ? 'atlas.find' : 'atlas.findLocal'))
 const scope = ref('monitor.all')
@@ -217,6 +225,7 @@ async function openModal(trigger?: HTMLElement | null, initialScope='monitor.all
   query.value = ''
   scope.value = initialScope
   searching.value = true
+  if (mode.value.profile !== 'monitor' && (data.revision === null || Date.now() - data.lastEditorSync > 15000)) void data.loadData()
   await nextTick()
   if (searching.value) searchInput.value?.focus()
 }
@@ -289,6 +298,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 .trail a { color:inherit; text-decoration:none; }
 :dir(rtl) .trail .crumb { transform:scaleX(-1); }
 .bar-tools { gap:4px; }
+.sync-time { display:flex; align-items:center; gap:6px; margin-inline-end:15px; min-width:64px; font-size:.76rem; font-variant-numeric:tabular-nums; color:var(--ui-secondary); }
+.sync-time .v-icon { color:rgb(var(--v-theme-success)); }
+.sync-time.stale .v-icon { color:rgb(var(--v-theme-warning)); }
+@media(max-width:1070px) { .sync-time { display:none; } }
 .bar-tools .quick-actions{color:var(--ui-link);margin-inline:3px}
 .bar-tools :is(button,a):focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
 .find-page { color:var(--ops-muted); background:var(--ops-control-fill); padding:6px 9px; border-radius:var(--ui-radius-control); font-size:.825rem; min-height:36px; margin-inline-end:8px; border:1px solid transparent; }

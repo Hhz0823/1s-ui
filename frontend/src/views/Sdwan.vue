@@ -1,7 +1,7 @@
 <template>
 <section class="network-desk" aria-labelledby="network-heading">
  <DeleteConfirm v-model="removal.visible" :title="$t('sdwan.remove')" :message="$t('panelUX.removeHint')" :target="removal.name" :loading="busy==='remove-'+removal.id" @confirm="removeMember"/>
- <header class="page-heading desk-header" :class="{'desk-header--single':section==='domains'}"><div><h1 id="network-heading">{{ $t(section==='domains'?'dnsSteer.title':section==='landings'?'net.routingDesk':'net.'+section) }}</h1><p>{{ $t(section==='domains'?'dnsSteer.hint':'net.'+section+'Hint') }}</p></div><div class="page-actions"><v-btn v-if="section==='overview'" to="/inbounds?create=quick" color="primary" variant="flat" prepend-icon="mdi-plus">{{ $t('pages.quickAddNode') }}</v-btn><v-btn v-if="section==='landings'" to="/outbounds" variant="tonal" prepend-icon="mdi-map-marker-outline">{{ $t('net.exits') }}</v-btn>
+ <header class="page-heading desk-header" :class="{'desk-header--single':section==='domains'}"><div><h1 id="network-heading"><v-icon icon="mdi-routes" class="heading-icon"/>{{ $t(String(route.name)) }}</h1><p>{{ $t(section==='domains'?'dnsSteer.hint':'net.'+section+'Hint') }}</p></div><div class="page-actions"><v-btn v-if="section==='overview'" to="/inbounds?create=quick" color="primary" variant="flat" prepend-icon="mdi-plus">{{ $t('pages.quickAddNode') }}</v-btn><v-btn v-if="section==='landings'" to="/outbounds" variant="tonal" prepend-icon="mdi-map-marker-outline">{{ $t('net.exits') }}</v-btn>
   <v-btn v-if="section==='landings' && state?.can_control" color="primary" variant="flat" prepend-icon="mdi-plus" to="/inbounds?create=auto">{{ $t('topo.autoVless') }}</v-btn>
   <v-btn v-if="section==='landings'" to="/inbounds" variant="text" prepend-icon="mdi-access-point-network">{{ $t('net.entries') }}</v-btn>
   <v-btn v-if="section==='diagnostics'" variant="tonal" prepend-icon="mdi-speedometer" :loading="busy==='test'" :disabled="!state?.active || !!busy || !state.can_control" @click="runTest">{{ $t('sdwan.testNow') }}</v-btn>
@@ -223,21 +223,24 @@
 </template>
 <script lang="ts" setup>
 import { protocolRows } from '@/utils/networkOverview'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
 import { fetchBackendObject as api } from '@/utils/backend'
-import SdwanDomainDNS from '@/components/SdwanDomainDNS.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
-import NetworkOverview from '@/components/NetworkOverview.vue'
 import type {DomainState} from '@/utils/domainRouting'
-import SdwanTuning from '@/components/SdwanTuning.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { regionName, bytes, trafficUsed, renewalLink } from '@/utils/monitor'
 import type { AgentNode } from '@/types/agents'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import { useSocksChecks } from '@/utils/inboundChecks'
+
+const SdwanDomainDNS = defineAsyncComponent(() => import('@/components/SdwanDomainDNS.vue'))
+
+const NetworkOverview = defineAsyncComponent(() => import('@/components/NetworkOverview.vue'))
+
+const SdwanTuning = defineAsyncComponent(() => import('@/components/SdwanTuning.vue'))
 
 interface SdwanSettings {
   revision: number

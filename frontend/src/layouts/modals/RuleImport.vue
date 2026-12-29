@@ -146,7 +146,7 @@
 <script lang="ts">
 import {ruleBlock} from '@/utils/routing'
 export default {
-  props: ["engine", "visible", "existingRulesCount", "existingRulesetsCount", "existingRulesetTags"],
+  props: ["engine", "existingRulesCount", "existingRulesetsCount", "existingRulesetTags"],
   emits: ['save', 'close'],
   data() {
     return {
@@ -249,10 +249,8 @@ export default {
       this.$emit('close')
     },
   },
-  watch: {
-    visible(v: boolean) {
-      if (v) this.reset()
-    },
+  created() {
+    this.reset()
   },
 }
 </script>

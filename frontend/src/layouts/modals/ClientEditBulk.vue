@@ -185,13 +185,16 @@ export default {
     },
   },
   watch: {
-    visible(newVal) {
-      if (newVal) {
-        this.draftRevision = Data().revision
-        this.actionMode = 'change_limits'
-        this.editData = { enable: true, addDays: 0, addVolume: 0, inboundTags: [] }
-        this.selectedClients = { model: 'none', values: [] }
-      }
+    visible: {
+      immediate: true,
+      handler(newVal) {
+        if (newVal) {
+          this.draftRevision = Data().revision
+          this.actionMode = 'change_limits'
+          this.editData = { enable: true, addDays: 0, addVolume: 0, inboundTags: [] }
+          this.selectedClients = { model: 'none', values: [] }
+        }
+      },
     },
   },
 }

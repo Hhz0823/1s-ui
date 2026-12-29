@@ -1,14 +1,14 @@
 <template>
-  <LogVue v-model="logModal.visible" :control="logModal" :visible="logModal.visible" activator="#dashboard-logs" />
-  <Backup v-model="backupModal.visible" :control="backupModal" :visible="backupModal.visible" activator="#dashboard-backup" />
-  <UsageStats v-model:visible="usageStatsModal.visible" activator="#dashboard-usage" />
+  <LogVue v-if="logModal.visible" v-model="logModal.visible" :control="logModal" />
+  <Backup v-if="backupModal.visible" v-model="backupModal.visible" :control="backupModal" />
+  <UsageStats v-if="usageStatsModal.visible" v-model:visible="usageStatsModal.visible" />
   <div class="dash">
     <header class="page-heading dash-heading">
-      <h1>{{ $t('net.systemHealth') }}</h1>
+      <h1><v-icon icon="mdi-view-dashboard-outline" class="heading-icon"/>{{ $t('net.systemHealth') }}</h1>
       <div class="dash-card__tools">
-        <v-btn id="dashboard-logs" size="small" variant="outlined" prepend-icon="mdi-text-box-outline">{{ $t('basic.log.title') }}</v-btn>
-        <v-btn id="dashboard-usage" size="small" variant="outlined" prepend-icon="mdi-chart-box-outline">{{ $t('main.stats.title') }}</v-btn>
-        <v-btn id="dashboard-backup" size="small" variant="outlined" prepend-icon="mdi-backup-restore">{{ $t('main.backup.title') }}</v-btn>
+        <v-btn id="dashboard-logs" @click="logModal.visible = true" size="small" variant="outlined" prepend-icon="mdi-text-box-outline">{{ $t('basic.log.title') }}</v-btn>
+        <v-btn id="dashboard-usage" @click="usageStatsModal.visible = true" size="small" variant="outlined" prepend-icon="mdi-chart-box-outline">{{ $t('main.stats.title') }}</v-btn>
+        <v-btn id="dashboard-backup" @click="backupModal.visible = true" size="small" variant="outlined" prepend-icon="mdi-backup-restore">{{ $t('main.backup.title') }}</v-btn>
       </div>
     </header>
 
@@ -18,11 +18,13 @@
       <v-btn v-if="canManage" variant="text" size="small" to="/settings?tab=t2">{{ $t('setting.sub') }}</v-btn>
     </v-alert>
     <NetworkPulse :up="sampled ? rates.up : undefined" :down="sampled ? rates.down : undefined"
-      :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :interval="$t('fleet.pulse.sample')" />
+      :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :interval="$t('fleet.pulse.sample')">
+      <MonitorChart :labels="history.labels" :series="networkSeries" :format="rate" :suggested-max="1024" />
+    </NetworkPulse>
 
-    <nav v-if="overview.length" class="dash-card dash-overview" :aria-label="$t('ops.proxyOverview')">
-        <router-link v-for="item in overview" :key="item.key" :to="item.to" class="dash-stat">
-          <span class="dash-stat__label"><v-icon :icon="item.icon" size="16" />{{ item.label }}</span>
+    <nav v-if="overview.length" class="dash-overview" :aria-label="$t('ops.proxyOverview')">
+        <router-link v-for="item in overview" :key="item.key" :to="item.to" class="dash-card dash-stat" :data-stat="item.key">
+          <span class="dash-stat__label"><v-icon :icon="item.icon" size="16" />{{ item.label }}<v-icon icon="mdi-chevron-right" size="15" class="quick-arrow"/></span>
           <span class="dash-stat__value">{{ item.value }}</span>
         </router-link>
     </nav>
@@ -106,9 +108,14 @@
         </header>
         <div class="dash-gauges">
           <div v-for="gauge in gauges" :key="gauge.key" :title="gauge.tooltip" class="gauge" :data-key="gauge.key"
-            :class="{warm:gauge.percent >= 75, hot:gauge.percent >= 90}">
+            :class="{dial:gauge.dial, warm:gauge.percent >= 75, hot:gauge.percent >= 90}">
             <span>{{ gauge.title }}</span>
-            <div class="meter" aria-hidden="true"><i :style="{transform:'scaleX('+Math.min(1,Math.max(0,gauge.percent/100))+')'}"/></div>
+            <svg v-if="gauge.dial" viewBox="0 0 80 80" aria-hidden="true" fill="none" stroke-width="5" stroke-linecap="round">
+              <circle cx="40" cy="40" r="35" pathLength="100" stroke="currentColor" opacity=".14" stroke-dasharray="82 100"/>
+              <circle v-if="gauge.percent > 0" cx="40" cy="40" r="35" pathLength="100" stroke="currentColor"
+                :stroke-dasharray="Math.min(100,gauge.percent)*.82+' 100'"/>
+            </svg>
+            <div v-else class="meter" aria-hidden="true"><i :style="{transform:'scaleX('+Math.min(1,Math.max(0,gauge.percent/100))+')'}"/></div>
             <strong>{{ gauge.percent == null ? '—' : percent(gauge.percent) }}</strong>
             <small :class="gauge.captionTone && 'text-'+gauge.captionTone">{{ gauge.caption || '—' }}</small>
           </div>
@@ -187,12 +194,12 @@ import {fetchBackendObject} from '@/utils/backend'
 import type {TunePlan} from '@/utils/tuning'
 import NetworkPulse from '@/components/dashboard/NetworkPulse.vue'
 import MonitorChart from '@/components/dashboard/MonitorChart.vue'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useTheme } from 'vuetify'
 import { i18n, locale } from '@/locales'
-import LogVue from '@/layouts/modals/Logs.vue'
-import Backup from '@/layouts/modals/Backup.vue'
-import UsageStats from '@/layouts/modals/UsageStats.vue'
+const LogVue = defineAsyncComponent(() => import('@/layouts/modals/Logs.vue'))
+const Backup = defineAsyncComponent(() => import('@/layouts/modals/Backup.vue'))
+const UsageStats = defineAsyncComponent(() => import('@/layouts/modals/UsageStats.vue'))
 import router from '@/router'
 
 const t = i18n.global.t
@@ -298,6 +305,7 @@ onBeforeUnmount(() => {
 const profile = computed(() => Data().controllerMode.profile)
 const canManage = computed(() => profile.value !== 'monitor')
 const assigned = computed(() => {
+  if (Data().overview) return Data().overview!
   const counts = { sing: 0, xray: 0 }
   for (const node of Data().inbounds || []) {
     if (node.core_type === 'xray') counts.xray++
@@ -308,13 +316,14 @@ const assigned = computed(() => {
 const overview = computed(() => {
   const data = Data()
   if (data.controllerMode?.profile === 'monitor') return []
+  const totals = data.overview
   const clients: any[] = data.clients || []
-  const traffic = clients.reduce((sum, client) => sum + Number(client.up || 0) + Number(client.down || 0), 0)
+  const traffic = totals?.traffic ?? clients.reduce((sum, client) => sum + Number(client.up || 0) + Number(client.down || 0), 0)
   return [
-    { key: 'inbounds', icon: 'mdi-arrow-down-bold-circle-outline', label: t('pages.inbounds'), value: (data.inbounds || []).length, to: '/inbounds' },
-    { key: 'clients', icon: 'mdi-account-group-outline', label: t('pages.clients'), value: clients.length, to: '/clients' },
-    { key: 'online', icon: 'mdi-account-check-outline', label: t('dash.onlineUsers'), value: data.onlines?.user?.length || 0, to: '/clients' },
-    { key: 'outbounds', icon: 'mdi-arrow-up-bold-circle-outline', label: t('pages.outbounds'), value: (data.outbounds || []).length, to: '/outbounds' },
+    { key: 'inbounds', icon: 'mdi-arrow-down-bold-circle-outline', label: t('pages.inbounds'), value: totals?.inbounds ?? data.inbounds.length, to: '/inbounds' },
+    { key: 'clients', icon: 'mdi-account-group-outline', label: t('pages.clients'), value: totals?.clients ?? clients.length, to: '/clients' },
+    { key: 'online', icon: 'mdi-account-check-outline', label: t('dash.onlineUsers'), value: totals?.online ?? data.onlines?.user?.length ?? 0, to: '/clients?state=online' },
+    { key: 'outbounds', icon: 'mdi-arrow-up-bold-circle-outline', label: t('pages.outbounds'), value: totals?.outbounds ?? data.outbounds.length, to: '/outbounds' },
     { key: 'traffic', icon: 'mdi-swap-vertical-bold', label: t('dash.userTraffic'), value: traffic > 0 ? HumanReadable.sizeFormat(traffic) : '0 ' + t('stats.B'), to: '/user-traffic' },
   ]
 })
@@ -341,9 +350,9 @@ const gauges = computed(() => {
   const loads = ['load1', 'load5', 'load15'].map(key => typeof s.lod?.[key] === 'number' ? s.lod[key].toFixed(2) : '-').join(' / ')
   const items: any[] = [
     { key: 'load', title: t('dash.load'), percent: loadPercent, caption: loadCaption, captionTone: loadTone, tooltip: t('dash.loadAverages', { values: loads }) },
-    { key: 'cpu', title: t('dash.cpu'), percent: typeof s.cpu === 'number' ? s.cpu : null, caption: `${cpus} ${t('main.info.core')}`, tooltip: sys.value?.cpuType || '' },
-    { key: 'mem', title: t('dash.memory'), percent: usagePercent(s.mem), caption: sizePair(s.mem) },
-    { key: 'disk', title: t('dash.disk'), percent: usagePercent(s.dsk), caption: sizePair(s.dsk) },
+    { key: 'cpu', dial:true, title: t('dash.cpu'), percent: typeof s.cpu === 'number' ? s.cpu : null, caption: `${cpus} ${t('main.info.core')}`, tooltip: sys.value?.cpuType || '' },
+    { key: 'mem', dial:true, title: t('dash.memory'), percent: usagePercent(s.mem), caption: sizePair(s.mem) },
+    { key: 'disk', dial:true, title: t('dash.disk'), percent: usagePercent(s.dsk), caption: sizePair(s.dsk) },
   ]
   if (s.swp?.total > 0) items.push({ key: 'swap', title: t('dash.swap'), percent: usagePercent(s.swp), caption: sizePair(s.swp) })
   return items
@@ -359,6 +368,11 @@ const monitorTabs = computed(() => [
 ])
 const rate = (value: number) => value > 0 ? `${HumanReadable.sizeFormat(value, 1)}/s` : `0 ${t('stats.B')}/s`
 const percent = (value: number) => `${Math.round(value)}%`
+
+const networkSeries = computed(() => [
+  { label:t('dash.upload'), data:history.up, color:'#53ebdf' },
+  { label:t('dash.download'), data:history.down, color:'#aeabff' },
+])
 
 const monitor = computed(() => {
   const colors = theme.current.value.colors
@@ -521,13 +535,20 @@ const shortText = (text?: string) => {
 :global(.ui-style--glass) .dash-card,:global(.ui-style--clear) .dash-card { background:rgba(var(--v-theme-surface),.7); backdrop-filter:blur(14px); }
 .dash-card__head { min-height:55px; padding:10px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
 .dash-card__title { font-size:1rem; flex:1 1 auto; min-width:0; }
-.dash-overview { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding-block:16px; }
-.dash-overview .dash-stat { display:grid; gap:4px; padding:0 var(--ui-inset); text-decoration:none !important; color:inherit; min-width:0; align-content:start; }
-.dash-stat + .dash-stat { border-inline-start:1px solid var(--ui-separator); }
-.dash-stat__label { display:flex; align-items:center; gap:7px; color:var(--ui-secondary); font-size:.81rem; }
-.dash-stat__label .v-icon { color:var(--ui-link); }
-.dash-stat:nth-child(2n) .v-icon { color:rgb(var(--v-theme-info)); }
-.dash-stat__value { font-size:clamp(1.38rem,1.8vw,1.75rem); font-weight:610; line-height:1.22; letter-spacing:-.024em; }
+.dash-overview { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:var(--dash-gap); }
+.dash-overview .dash-stat {
+  --tone:var(--ui-link); display:grid; gap:8px; padding:14px var(--ui-inset); text-decoration:none !important;
+  color:inherit; min-width:0; align-content:start;
+  background-image:linear-gradient(115deg,color-mix(in srgb,var(--tone) 7%,transparent),transparent 85%);
+}
+.dash-overview [data-stat=clients] { --tone:var(--violet); }
+.dash-overview [data-stat=online] { --tone:var(--mint); }
+.dash-overview [data-stat=outbounds] { --tone:rgb(var(--v-theme-info)); }
+.dash-stat__label { display:flex; align-items:center; gap:7px; color:var(--ui-secondary); font-size:.81rem; overflow-wrap:anywhere; }
+.dash-stat__label .v-icon { color:var(--tone); }
+.dash-stat__label .quick-arrow { margin-inline-start:auto; color:inherit; opacity:.56; }
+[dir=rtl] .quick-arrow { transform:rotate(180deg); }
+.dash-stat__value { font-size:clamp(1.38rem,1.8vw,1.75rem); font-weight:610; line-height:1.22; letter-spacing:-.024em; overflow-wrap:anywhere; }
 .dash-panels { grid-template-columns:minmax(0,1.08fr) minmax(0,1fr); }
 .dash-grid { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); }
 .dash-grid__side { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); }
@@ -548,20 +569,33 @@ const shortText = (text?: string) => {
 .hy2 .dash-core__name { font-size:.82rem; font-weight:550; color:var(--ui-secondary); }
 .kernel-meta { padding:12px var(--ui-inset); color:var(--ui-secondary); font-size:.77rem; gap:4px 19px; line-height:1.5; overflow-wrap:anywhere; }
 .kernel-meta bdi { font-family:ui-monospace,monospace; }
-.dash-gauges { row-gap:12px; align-content:space-evenly; padding-block:16px; container-type:inline-size; }
+.dash-gauges { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 7px; align-content:space-evenly; padding-block:16px; container-type:inline-size; }
 .gauge { display:grid; gap:6px 12px; align-items:center; grid-template-columns: minmax(75px,auto) minmax(36px,1fr) 3em 128px; font-size:.82rem; }
+.gauge:not(.dial) { grid-column:1/-1; }
+.dial {
+  order:-1; grid-template-columns:1fr; gap:1px; justify-items:center; text-align:center;
+  color:var(--ui-secondary); grid-template-rows:1fr auto 1fr;
+}
+.dial svg { grid-area:2/1; transform:rotate(122.4deg); width:clamp(68px,22cqw,94px); color:var(--start,var(--ui-link)); }
+.dial strong { grid-area:2/1; font-size:clamp(1rem,4.2cqw,1.25rem); color:var(--ui-label); }
+.dial small { text-align:center; align-self:start; overflow-wrap:anywhere; }
+.dial span { align-self:end; }
+@media(prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=static]) .dial circle { transition:stroke-dasharray .4s ease; }
+}
 .gauge strong { text-align:end; font-weight:620; }
-.gauge small { text-align:end; color:var(--ui-secondary); font-size:.75rem; }
+.gauge:not(.dial) small { text-align:end; }
+.gauge small { color:var(--ui-secondary); font-size:.75rem; }
 .meter { height:6px; background:rgba(var(--v-theme-on-surface),.085); overflow:hidden; border-radius:5px; }
 .meter i { display:block; height:100%; background:linear-gradient(90deg,var(--start,var(--ui-link)),var(--end,#37d6d2)); transform-origin:left; border-radius:5px; transition:transform .45s var(--ui-ease); }
 [dir=rtl] .meter i { transform-origin:right; }
 .gauge[data-key=load] { --start:#30ad97; --end:#53ddb7; }
-.gauge[data-key=mem] { --start:#7485ed; --end:#bf99fc; }
-.gauge[data-key=swap], .gauge[data-key=disk] { --start:#5472f1; --end:#61bcff; }
+.gauge[data-key=mem] { --start:var(--violet); --end:#bf99fc; }
+.gauge[data-key=swap], .gauge[data-key=disk] { --start:var(--mint); --end:#61bcff; }
 .gauge.warm { --start:#e99a5a; --end:rgb(var(--v-theme-warning)); }
 .gauge.hot { --start:#ea675b; --end:rgb(var(--v-theme-error)); }
 @container (max-width:370px) {
-  .gauge { grid-template-columns:1fr auto auto; }
+  .gauge:not(.dial) { grid-template-columns:1fr auto auto; }
   .meter { grid-column:1/-1; grid-row:2; }
 }
 .dash-tabs { background:var(--ui-control); border-radius:var(--ui-radius-control); padding:3px; gap:2px; }
@@ -577,18 +611,20 @@ const shortText = (text?: string) => {
 .dash-info dd { min-width:0; margin:0; overflow:hidden; text-align:end; text-overflow:ellipsis; white-space:nowrap; }
 .service-warning { overflow-wrap:anywhere; }
 @media (hover:hover) and (pointer:fine) {
-  .dash-stat:hover .dash-stat__value,.dash-tab:hover { color:var(--ui-link); }
+  .dash-stat:hover { border-color:var(--tone); }
+  .dash-stat:hover .dash-stat__value,.dash-tab:hover { color:var(--tone,var(--ui-link)); }
 }
 @media(max-width:1170px) and (min-width:960px), (max-width:860px) {
   .dash-panels,.dash-grid { grid-template-columns:minmax(0,1fr); }
   .dash-gauges { row-gap:16px; }
 }
 @media(max-width:700px) {
-  .dash-overview { grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 0; }
-  .dash-stat:nth-child(4) { border-inline-start:none; }
+  .dash-overview { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .dash-stat .quick-arrow { display:none; }
   .dash-stat:nth-child(5) { grid-column:span 2; }
   .dash-stat__label { font-size:.74rem; gap:4px; }
-  .dash-overview .dash-stat { padding-inline:12px; }
+  .dash-overview .dash-stat { padding:10px 8px; gap:5px; }
+  .dash-stat__value { font-size:1.2rem; }
   .dash-card__head { gap:7px; }
   .dash-heading .dash-card__tools { justify-content:flex-start; }
   .dash-info { font-size:.78rem; }

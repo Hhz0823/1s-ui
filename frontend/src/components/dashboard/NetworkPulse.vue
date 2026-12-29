@@ -1,6 +1,10 @@
 <template>
   <section class="network-pulse" :aria-label="t('fleet.pulse.network')">
-    <div class="signal-art"><SpectrumWave /></div>
+    <div v-if="trend" class="signal-trend">
+      <slot v-if="sampled" />
+      <small v-else>{{ t(paused ? 'fleet.pulse.paused' : 'fleet.pulse.connecting') }}</small>
+    </div>
+    <div v-else class="signal-art"><SpectrumWave /></div>
     <div class="pulse-title">
       <span class="beacon" :class="{paused}" />
       <h2>{{ t('fleet.pulse.network') }}</h2>
@@ -13,15 +17,21 @@
         <small v-if="item.total != null">{{ item.totalLabel }} <bdi>{{bytes(item.total)}}</bdi></small>
       </div>
     </div>
-    <button type="button" class="motion" :aria-label="motionLabel" :title="motionLabel"
-      @click="setAppearance('motion', stopped ? 'auto' : 'static')">
-      <v-icon :icon="stopped ? 'mdi-play' : 'mdi-pause'" size="17"/>
-    </button>
+    <div class="pulse-tools">
+      <button type="button" :aria-pressed="trend" :aria-label="t('fleet.trend')" :title="t(trend ? 'fleet.motion.title' : 'fleet.trend')"
+        @click="trend = !trend">
+        <v-icon :icon="trend ? 'mdi-waveform' : 'mdi-chart-line'" size="18"/>
+      </button>
+      <button v-if="!trend" type="button" class="motion" :aria-label="motionLabel" :title="motionLabel"
+        @click="setAppearance('motion', stopped ? 'auto' : 'static')">
+        <v-icon :icon="stopped ? 'mdi-play' : 'mdi-pause'" size="17"/>
+      </button>
+    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { HumanReadable } from '@/plugins/utils'
 import { appearance, setAppearance } from '@/plugins/themes'
@@ -29,6 +39,7 @@ import SpectrumWave from '@/components/SpectrumWave.vue'
 
 const props = defineProps<{ up?: number, down?: number, sent?: number, recv?: number, paused?: boolean, interval?: string }>()
 const { t } = useI18n()
+const trend = ref(false)
 const stopped = computed(() => appearance.motion === 'static')
 const motionLabel = computed(() => t(stopped.value ? 'fleet.motion.play' : 'fleet.motion.pause'))
 const sampled = computed(() => Number.isFinite(props.up) && Number.isFinite(props.down))
@@ -56,7 +67,7 @@ const directions = computed(() => [
   background-size:38px 38px; mask-image:radial-gradient(ellipse,black 12%,transparent 80%); }
 [dir="rtl"] .signal-art { left:0; right:auto; transform:scaleX(-1); }
 .pulse-title,.rates,.direction>span,.speed { display:flex; align-items:center; }
-.pulse-title { gap:10px; padding-inline-end:32px; flex-wrap:wrap; }
+.pulse-title { gap:10px; padding-inline-end:72px; flex-wrap:wrap; }
 .pulse-title h2 { font-size:.98rem; font-weight:620; color:inherit; letter-spacing:.02em; }
 .beacon { position:relative; width:7px; height:7px; border-radius:100%; background:#53efc4; box-shadow:0 0 12px #21edc891; }
 .beacon.paused { background:#ffcb86; box-shadow:none; }
@@ -74,11 +85,20 @@ small { color:#a4b7d1; font-size:.76rem; line-height:1.45; }
 .speed strong { font-size:clamp(2rem,3.8cqw,2.8rem); letter-spacing:-.046em; font-weight:610; }
 .speed span { font-size:.9rem; color:#c4d2e7; }
 bdi { color:#d6e3fa; margin-inline-start:4px; }
-.motion { position:absolute; inset-block-start:10px; inset-inline-end:12px; border-radius:50%; width:34px; height:34px; display:grid; place-items:center; color:#c9dcff; background:#0d173042; border:1px solid #acc7f42b; }
-@media (hover:hover) and (pointer:fine) { .motion:hover { color:white; background:#bed4ff25; } }
+.signal-trend { position:absolute; inset:48px 24px 15px auto; width:calc(100% - 440px); display:grid; place-items:center; }
+[dir=rtl] .signal-trend { left:24px; right:auto; }
+.signal-trend :deep(.monitor-chart) { height:100%; }
+.signal-trend :deep(.svg-chart) { color:#ccdbf6; }
+.pulse-tools { position:absolute; inset-block-start:10px; inset-inline-end:12px; display:flex; gap:6px; }
+.pulse-tools button { border-radius:50%; width:34px; height:34px; display:grid; place-items:center; color:#c9dcff; background:#0d173042; border:1px solid #acc7f42b; }
+@media (hover:hover) and (pointer:fine) { .pulse-tools button:hover { color:white; background:#bed4ff25; } }
 @media (prefers-reduced-motion:reduce) { .motion { display:none; } }
 @container (max-width:760px) {
   .signal-art { width:62%; mask-image:linear-gradient(90deg,transparent 5%,#000 56%); }
+}
+@container (max-width:740px) {
+  .signal-trend { width:auto; height:126px; inset:auto 12px 12px!important; }
+  .signal-trend ~ .rates { margin-bottom:142px; }
 }
 @container (max-width:570px) {
   .signal-art { width:110%; height:100px; top:auto; bottom:-8px; mask-image:linear-gradient(transparent,#000 35%); }

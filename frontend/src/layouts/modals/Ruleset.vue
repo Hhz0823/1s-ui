@@ -78,7 +78,7 @@
 import RandomUtil from '@/plugins/randomUtil'
 import { ruleset } from '@/types/rules'
 export default {
-  props: ['visible', 'data', 'index', 'outTags'],
+  props: ['data', 'index', 'outTags'],
   emits: ['close', 'save'],
   data() {
     return {
@@ -122,12 +122,8 @@ export default {
       set(v:number) { this.rule_set.update_interval = v>0 ?  v + 'd' : undefined }
     },
   },
-  watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.updateData()
-      }
-    },
+  created() {
+    this.updateData()
   },
 }
 </script>

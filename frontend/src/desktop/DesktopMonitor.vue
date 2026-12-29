@@ -1,7 +1,7 @@
 <template>
-  <section v-show="active" class="desktop-monitor">
+  <section v-if="active" class="desktop-monitor">
     <header class="topline">
-      <div><h1>服务器监控</h1><p>{{source.id?source.name:'本机资源'}}<span v-if="version"> · v{{version}}</span><span v-if="updated">　<i class="signal" :class="{on:!error}"/>{{ error?'上次成功':prefs.limits.refresh?'实时':'手动' }} {{new Date(updated).toLocaleTimeString([], {hourCycle:'h23'})}}</span></p></div>
+      <div><h1><v-icon icon="mdi-monitor-dashboard"/>服务器监控</h1><p>{{source.id?source.name:'本机资源'}}<span v-if="version"> · v{{version}}</span><span v-if="updated">　<i class="signal" :class="{on:!error}"/>{{ error?'上次成功':prefs.limits.refresh?'实时':'手动' }} {{new Date(updated).toLocaleTimeString([], {hourCycle:'h23'})}}</span></p></div>
       <div class="top-tools">
         <v-btn variant="tonal" size="small" icon="mdi-refresh" aria-label="刷新" title="刷新" @click="refresh" :loading="loading"/>
         <v-btn variant="tonal" size="small" icon="mdi-monitor-dashboard" aria-label="值守大屏" title="值守大屏" :disabled="!nodes.length" @click="wall=true"/>
@@ -30,9 +30,25 @@
       <button type="button" class="chip" v-if="region" @click="region=''">{{regionName(region,'zhHans')}} ×</button>
       <v-spacer/>
       <button class="book-link" v-if="prefs.visible.upkeep===false" type="button" @click="book?.open()"><v-icon size="17" icon="mdi-calendar-clock-outline"/>续费管理</button>
+      <v-btn :icon="compact?'mdi-view-grid-outline':'mdi-view-list-outline'" size="small" variant="tonal"
+        :title="compact?'卡片视图':'精简列表'" :aria-label="compact?'卡片视图':'精简列表'" @click="compact=!compact"/>
       <v-text-field v-model="query" placeholder="搜索服务器、地区或分组" aria-label="搜索服务器" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="search"/>
     </div>
-    <div class="machines" :style="columnStyle" :class="{single:shown.length===1}">
+    <div v-if="source.id && compact && shown.length" role="region" aria-label="精简服务器列表" class="metrics-table" tabindex="0">
+      <table>
+        <thead><tr><th>服务器</th><th>状态</th><th>CPU</th><th>内存</th><th v-if="prefs.visible.speed!==false">实时速率</th><th>线路</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="n in shown" :key="n.id">
+          <td><button type="button" class="jump" :title="n.name" @click="detail=n.id"><RegionFlag :region="regionCode(n)" decorative/> {{ n.name }}</button></td>
+          <td><span class="health" :class="{live:n.online}"><i class="signal" :class="{on:n.online}"/>{{n.online?'在线':'离线'}}</span></td>
+          <td><UsageBar label="CPU" :value="n.online?n.report.cpu_percent:undefined"/></td>
+          <td><UsageBar label="内存" metric="memory" :value="n.online?usagePercent(n.report.memory):undefined"/></td>
+          <td v-if="prefs.visible.speed!==false" class="rates"><bdi>↓ {{n.online?rate(n.report.net_rate?.recv):'—'}}</bdi><bdi>↑ {{n.online?rate(n.report.net_rate?.sent):'—'}}</bdi></td>
+          <td><button v-if="nodePaths.has(n.id)" type="button" @click="map={server:n.id}">{{nodePaths.get(n.id)!.length}} 条</button><span v-else>—</span></td>
+          <td><button type="button" @click="emit('tuning',n.id)">测试调优</button></td>
+        </tr></tbody>
+      </table>
+    </div>
+    <div v-else class="machines" :style="columnStyle" :class="{single:shown.length===1}">
       <article class="machine" v-for="n in shown" :key="n.id" :class="{'is-offline':!n.online}">
         <header>
           <RegionFlag v-if="regionCode(n)" :region="regionCode(n)" decorative/>
@@ -41,6 +57,7 @@
           <span class="health" :class="{live:n.online}"><i class="signal" :class="{on:n.online}"/>{{n.online?'在线':'离线'}}</span>
         </header>
         <ServerLocation :node="n" hide-flag :hide-address="prefs.visible.address===false || !source.id"/>
+        <PathPreview v-if="nodePaths.has(n.id)" :rows="nodePaths.get(n.id)!" @open="map={server:n.id}"/>
         <div class="callouts" v-if="issues.has(n.id)">
           <button type="button" v-for="i in issues.get(n.id)" :key="i.label" @click="i.kind==='billing'?book?.open(n):detail=n.id">{{t(i.label)}} {{i.value}}</button>
         </div>
@@ -49,6 +66,8 @@
           <UsageBar label="内存" metric="memory" :value="n.online?usagePercent(n.report.memory):undefined" :detail="usageText(n.report.memory)"/>
           <UsageBar label="磁盘" metric="disk" :value="n.online?usagePercent(n.report.disk):undefined" :detail="usageText(n.report.disk)"/>
         </div>
+        <button v-if="source.id && prefs.visible.speed!==false && sparks.has(n.id)" type="button" class="spark"
+          :aria-label="'流量回放 · '+n.name" @click="openReplay()"><Line spark :data="sparks.get(n.id)!"/></button>
         <div v-if="prefs.visible.speed!==false" class="machine-rate">
           <bdi>↓ {{n.online?rate(n.report.net_rate?.recv):'—'}}</bdi>
           <bdi>↑ {{n.online?rate(n.report.net_rate?.sent):'—'}}</bdi>
@@ -57,7 +76,6 @@
         <UsageBar v-if="n.traffic_limit" :label="t('topo.monthUse')" :value="trafficPercent(n)" :text="bytes(trafficUsed(n))+' / '+bytes(n.traffic_limit)"/>
         <PriceTags v-if="source.id&&prefs.visible.charges!==false" :node="n" :lead="prefs.limits.lead" :visit="website"/>
         <footer>
-          <button v-if="paths.some(p=>p.server===n.id)" type="button" @click="map={server:n.id}"><v-icon icon="mdi-transit-connection-variant" size="16"/>落地线路</button>
           <button v-if="source.id" type="button" @click="emit('tuning',n.id)">测试调优</button>
           <button v-if="source.id" type="button" @click="book?.open(n)">{{n.renewal_url?'编辑账单':'绑定续费网站'}}</button>
           <button type="button" @click="detail=n.id">详情 ↗</button>
@@ -81,7 +99,8 @@
           <span>内存</span><b>{{usageText(focused.report.memory)}}</b>
           <span>磁盘</span><b>{{usageText(focused.report.disk)}}</b>
           <span>累计流量</span><b>↓ {{bytes(focused.report.network?.recv)}}　↑ {{bytes(focused.report.network?.sent)}}</b>
-          <span>代理内核</span><b>sing-box {{focused.report.cores?.singbox_running?'运行中':'未运行'}}　Xray {{focused.report.cores?.xray_running?'运行中':'未运行'}}</b>
+          <span>代理内核</span><b>{{!focused.online || !focused.report.cores ? '—' :
+            'sing-box '+(focused.report.cores.singbox_running?'运行中':'未运行')+'　Xray '+(focused.report.cores.xray_running?'运行中':'未运行')}}</b>
           <span>采样时间</span><b>{{new Date(focused.last_seen*1000).toLocaleString()}}</b>
         </div>
         <div class="check" v-for="r in checks.filter(c=>c.server_id===focused?.id)" :key="r.id">
@@ -98,7 +117,7 @@
   </v-dialog>
 </template>
 <script setup lang="ts">
-import {computed,onMounted,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
+import {computed,defineAsyncComponent,onMounted,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {useRouter} from 'vue-router'
 import {desk,message,website,sessionBills,type Panel} from './native'
@@ -107,22 +126,27 @@ import {regionCode,regionName,monitorRegions,usageText,usagePercent,uptimeText,s
   type Billing,type Monitor,type ServerIssue} from '@/utils/monitor'
 import {useFleetPreferences} from '@/utils/fleetPreferences'
 import {buildTimeline,sparkSeries,type FleetTimeline,type Minute} from '@/utils/fleetTimeline'
-import {fleetPaths,type MapFilter} from '@/utils/fleetRoutes'
+import PathPreview from '@/components/monitor/PathPreview.vue'
+import {fleetPaths,pathsByServer,type MapFilter} from '@/utils/fleetRoutes'
 import RegionFlag from '@/components/RegionFlag.vue'
+import Line from '@/components/dashboard/SvgLineChart.vue'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
-import FleetRoutes from '@/components/monitor/FleetRoutes.vue'
-import FleetPreferences from '@/components/monitor/FleetPreferences.vue'
-import FleetReplay from '@/components/monitor/FleetReplay.vue'
-import FleetWall from '@/components/monitor/FleetWall.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
 import RenewalBook from '@/components/monitor/RenewalBook.vue'
 
+const FleetRoutes = defineAsyncComponent(() => import('@/components/monitor/FleetRoutes.vue'))
+const FleetPreferences = defineAsyncComponent(() => import('@/components/monitor/FleetPreferences.vue'))
+const FleetReplay = defineAsyncComponent(() => import('@/components/monitor/FleetReplay.vue'))
+const FleetWall = defineAsyncComponent(() => import('@/components/monitor/FleetWall.vue'))
+
+
 const {t}=useI18n()
 const props=defineProps<{source:Panel,active:boolean}>()
 const emit=defineEmits<{bind:[],adjust:[],tuning:[id:number]}>()
 const raw=shallowRef<AgentNode[]>([]),checks=shallowRef<Monitor[]>([])
+const compact=ref(false)
 const prefs=useFleetPreferences(),tune=ref(false),wall=ref(false),map=ref<MapFilter>()
 const error=ref(''),version=ref(''),checksError=ref(false),updated=ref(0),loading=ref(false)
 const book=ref<InstanceType<typeof RenewalBook>>()
@@ -166,6 +190,7 @@ const nodes=computed(()=>raw.value.map(n=>{
 const focused=computed(()=>nodes.value.find(n=>n.id===detail.value))
 const regions=computed(()=>monitorRegions(nodes.value))
 const paths=computed(()=>fleetPaths(nodes.value,checks.value,Math.floor(sampleTime.value/1000)))
+const nodePaths=computed(()=>pathsByServer(paths.value))
 const sampleTime=ref(Date.now())
 const issues=computed(()=>{
  const out=new Map<number,ServerIssue[]>()
@@ -247,28 +272,28 @@ function visible(){if(props.active&&!document.hidden)void refresh()}
 function schedule(){
  clearInterval(timer)
  const seconds=prefs.value.limits.refresh
- if(seconds)timer=window.setInterval(visible,seconds*1000)
+ if(seconds&&props.active&&!document.hidden)timer=window.setInterval(visible,seconds*1000)
 }
 const off=useRouter().afterEach(to=>{
  const id=/^\/agents\/(\d+)$/.exec(to.path)?.[1]
  if(id)detail.value=Number(id)
 })
+function resume(){schedule();visible()}
 watch(()=>prefs.value.limits.refresh,schedule)
 watch(()=>props.active,active=>{
- if(active)visible()
- else {detail.value=undefined;map.value=undefined;replay.value=undefined;tune.value=false;wall.value=false}
+ if(active)resume()
+ else {clearInterval(timer);detail.value=undefined;map.value=undefined;replay.value=undefined;tune.value=false;wall.value=false}
 })
 onMounted(()=>{
- schedule()
- void refresh()
- document.addEventListener('visibilitychange',visible)
+ resume()
+ document.addEventListener('visibilitychange',resume)
  window.addEventListener('panel-connected',visible)
 })
 onBeforeUnmount(()=>{
  off()
  closed=true
  clearInterval(timer)
- document.removeEventListener('visibilitychange',visible)
+ document.removeEventListener('visibilitychange',resume)
  window.removeEventListener('panel-connected',visible)
 })
 </script>

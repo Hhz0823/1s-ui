@@ -4,10 +4,17 @@
       <header class="setup-header">
         <SpectrumWave class="setup-art" />
         <div class="brand"><PanelBrand />1S-UI</div>
+        <ol class="setup-steps">
+          <li v-for="(title,i) in ['workspace.choose','workspace.admin']" :key="title"
+            :aria-current="step===i+1 ? 'step' : undefined" :class="{complete:step>i+1}">
+            <span><v-icon v-if="step>i+1" icon="mdi-check" size="16"/><template v-else>{{ i+1 }}</template></span>
+            {{ $t(title) }}
+          </li>
+        </ol>
         <v-select :model-value="$i18n.locale" :items="languages" :aria-label="$t('ops.language')" class="language" density="compact" hide-details @update:model-value="changeLocale" />
       </header>
-      <v-progress-linear :model-value="step === 1 ? 50 : 100" height="3" color="primary" />
-      <div class="setup-body">
+      <v-progress-linear class="setup-progress" :aria-label="$t(step===1?'workspace.choose':'workspace.admin')" :model-value="step === 1 ? 50 : 100" height="3" color="primary" />
+      <div class="setup-body" :key="step">
         <template v-if="step === 1">
           <h1>{{ $t('workspace.choose') }}</h1>
           <fieldset class="mode-list" :aria-label="$t('workspace.choose')" :disabled="checking">
@@ -142,7 +149,8 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.setup-card { width:min(100%,640px); overflow:hidden; }
+.setup-card { width:min(100%,660px); overflow:hidden; }
+.setup-steps { display:none; }
 .setup-header,.brand,.actions { display:flex; align-items:center; gap:12px; }
 .setup-art { position:absolute; inset:0; z-index:-1; opacity:.85; mask-image:linear-gradient(90deg,transparent 12%,black 40%,black 65%,transparent 86%); }
 .setup-header { position:relative; isolation:isolate; background:linear-gradient(120deg,#102339,#11162d); color:white; justify-content:space-between; padding:19px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
@@ -156,7 +164,15 @@ h1 { margin:0 0 18px; font-size:clamp(1.45rem,4vw,1.9rem); line-height:1.4; font
 .mode-option:has(:checked),.mode-option:focus-within { border-color:rgb(var(--v-theme-primary)); background:rgba(var(--v-theme-primary),.055); }
 .mode-option:has(:disabled) { opacity:.55; cursor:default; }
 .mode-option input { width:18px; height:18px; accent-color:rgb(var(--v-theme-primary)); }
-.mode-icon { color:rgb(var(--v-theme-primary)); }
+.mode-icon {
+  background:rgba(var(--v-theme-primary),.1); color:rgb(var(--v-theme-primary));
+  display:grid; place-items:center; width:42px; height:42px; border-radius:13px;
+}
+.mode-option:nth-child(2) .mode-icon { color:var(--violet); background:rgba(var(--v-theme-info),.1); }
+.mode-option:nth-child(3) .mode-icon { color:var(--mint); background:rgba(var(--v-theme-success),.1); }
+.mode-option:has(:checked) .mode-icon { color:rgb(var(--v-theme-on-primary)); background:var(--ui-link); }
+.mode-option:focus-within { outline:2px solid var(--ui-link); outline-offset:2px; }
+.actions .v-btn { min-height:43px; }
 .mode-option strong,.mode-option small { display:block; }
 .mode-option small,.hint,.role-detail,.ssh-help { color:rgba(var(--v-theme-on-surface),.72); line-height:1.5; }
 .mode-option small { margin-top:3px; }
@@ -165,4 +181,28 @@ h1 { margin:0 0 18px; font-size:clamp(1.45rem,4vw,1.9rem); line-height:1.4; font
 .hint { margin:0 0 16px; }
 .ssh-help { padding:14px; margin-bottom:16px; border-radius:12px; background:rgba(var(--v-theme-on-surface),.045); }
 .ssh-help code { display:block; margin-top:6px; overflow-wrap:anywhere; }
+@media(min-width:930px) {
+  .setup-card { width:min(100%,960px); display:grid; grid-template-columns:minmax(260px,33%) minmax(0,1fr); }
+  .setup-card .setup-header { padding:34px; display:flex; flex-direction:column; justify-content:flex-start; align-items:flex-start;
+    gap:46px; background:radial-gradient(ellipse at 90% 84%,#182e56,transparent 60%),linear-gradient(150deg,#11243e,#0c1628); }
+  .setup-steps { display:grid; list-style:none; gap:24px; padding:0; margin:0; }
+  .setup-steps li { display:flex; gap:12px; align-items:center; color:#a4b6ca; font-size:.94rem; }
+  .setup-steps li[aria-current] { color:white; font-weight:610; }
+  .setup-steps span { display:grid; place-items:center; width:32px; height:32px; flex:none; border:1px solid #9cbce243; border-radius:50%; font-size:.87rem; }
+  .setup-steps li[aria-current] span { color:#0b2033; background:#65e3ff; border:0; }
+  .setup-steps li.complete span { color:#66f4ce; border-color:currentColor; }
+  .setup-header .language { margin-top:auto; width:160px; flex:0; }
+  .setup-header .setup-art { inset:auto 0 14%; height:34%; width:100%; opacity:.92; mask-image:linear-gradient(transparent,#000 37%,#000 76%,transparent); }
+  .setup-progress { display:none; }
+  .setup-body { align-self:center; min-height:524px; padding:38px 42px; }
+  .brand { font-size:1.42rem; letter-spacing:-.036em; }
+  .mode-option { padding:17px; }
+}
+@media(max-width:500px) {
+  .mode-option { gap:10px; padding:12px; }
+  .mode-icon { width:32px; height:32px; border-radius:10px; font-size:.85rem; }
+}
+@media(prefers-reduced-motion:no-preference) {
+  :root:not([data-motion=static]) .setup-body { animation:panel-arrive .2s var(--ui-ease) backwards; }
+}
 </style>

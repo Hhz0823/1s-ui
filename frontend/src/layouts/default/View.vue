@@ -1,6 +1,6 @@
 <template>
   <v-main class="app-main">
-    <div class="app-page">
+    <div class="app-page" :data-area="nav.trail.group?.label" :data-page="nav.active">
       <v-alert
         v-if="showHostWarning"
         type="error"
@@ -38,7 +38,7 @@
       </v-alert>
       <v-alert v-if="Data().saveWarning" type="warning" closable @click:close="Data().saveWarning = ''">{{ Data().saveWarning }}</v-alert>
       <header v-if="pageTitle" class="page-heading">
-        <h1>{{ $t(pageTitle) }}</h1>
+        <h1><v-icon v-if="nav.trail.item" class="heading-icon" :icon="nav.trail.item.icon"/>{{ $t(pageTitle) }}</h1>
         <v-btn v-if="resource && Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-routes" to="/sdwan/landings">
           {{ $t('net.routingDesk') }}
         </v-btn>

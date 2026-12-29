@@ -1,7 +1,6 @@
 <template>
-  <DnsVue
+  <DnsVue v-if="dnsModal.visible"
     v-model="dnsModal.visible"
-    :visible="dnsModal.visible"
     :index="dnsModal.index"
     :data="dnsModal.data"
     :tsTags="tsTags"
@@ -9,9 +8,8 @@
     @close="closeDnsModal"
     @save="saveDnsModal"
   />
-  <DnsRuleVue
+  <DnsRuleVue v-if="dnsRuleModal.visible"
     v-model="dnsRuleModal.visible"
-    :visible="dnsRuleModal.visible"
     :index="dnsRuleModal.index"
     :data="dnsRuleModal.data"
     :clients="clients"
@@ -25,13 +23,13 @@
   <ListToolbar v-model="query">
     <v-btn color="primary" prepend-icon="mdi-plus" @click="showDnsModal(-1)">{{ $t('dns.add') }}</v-btn>
     <v-btn color="primary" variant="outlined" prepend-icon="mdi-plus" @click="showDnsRuleModal(-1)">{{ $t('dns.rule.add') }}</v-btn>
-    <v-btn color="warning" :variant="unchanged ? 'outlined' : 'flat'" prepend-icon="mdi-content-save-outline" :loading="loading" :disabled="unchanged" @click="saveConfig">
+    <v-btn color="primary" :variant="!dirty ? 'outlined' : 'flat'" prepend-icon="mdi-content-save-outline" :loading="loading" :disabled="!dirty" @click="saveConfig">
       {{ $t('actions.save') }}
     </v-btn>
-    <span v-if="!unchanged" class="list-unsaved">{{ $t('list.unsaved') }}</span>
+    <span v-if="dirty" class="list-unsaved">{{ $t('list.unsaved') }}</span>
   </ListToolbar>
   <section class="list-panel">
-    <header class="list-panel__head">{{ $t('pages.basics') }}</header>
+    <header class="list-panel__head"><v-icon icon="mdi-tune-variant" size="18"/> {{ $t('pages.basics') }}</header>
     <div class="list-panel__body">
       <v-row dense>
         <v-col cols="12" sm="6" lg="3">
@@ -75,7 +73,7 @@
     </div>
   </section>
   <div class="list-section-title">
-    {{ $t('dns.title') }}
+    <v-icon icon="mdi-dns-outline" size="19"/> {{ $t('dns.title') }}
     <span class="list-count">{{ dns.servers.length }}</span>
   </div>
   <v-data-table
@@ -96,7 +94,7 @@
         @clear="query = ''" @create="showDnsModal(-1)"/>
     </template>
     <template #item.tag="{ item }">
-      <span class="list-main">{{ item.server.tag }}</span>
+      <ResourceName :name="item.server.tag || '#'+(item.index+1)" icon="mdi-dns-outline" @click="showDnsModal(item.index)"/>
       <v-chip v-if="item.server.tag && item.server.tag == dns.final" size="x-small" label variant="tonal" color="primary" class="ms-2">{{ $t('dns.final') }}</v-chip>
     </template>
     <template #item.type="{ item }">
@@ -117,7 +115,7 @@
     </template>
   </v-data-table>
   <div class="list-section-title">
-    {{ $t('dns.rule.title') }}
+    <v-icon icon="mdi-source-branch" size="19"/> {{ $t('dns.rule.title') }}
     <span class="list-count">{{ dnsRules.length }}</span>
     <span class="list-hint">{{ $t('list.orderHint') }}</span>
   </div>
@@ -175,18 +173,20 @@
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
-import { computed, ref } from 'vue'
-import DnsVue from '@/layouts/modals/Dns.vue'
-import DnsRuleVue from '@/layouts/modals/DnsRule.vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { useConfigDraft } from '@/utils/configDraft'
-import { actionDnsRuleKeys, dnsRule } from '@/types/dns'
-import { FindDiff } from '@/plugins/utils'
+import { actionDnsRuleKeys, dnsReference, type dnsRule } from '@/types/dns'
+import ResourceName from '@/components/ResourceName.vue'
+import { push } from 'notivue'
 import { i18n } from '@/locales'
 import { hostPort, matchesQuery, useListTable, useRowReorder } from '@/utils/listTable'
 import { conditionKeys, ruleSummary } from '@/utils/ruleSummary'
 
-const { appConfig, oldConfig, loading, saveConfig } = useConfigDraft()
+const DnsVue = defineAsyncComponent(() => import('@/layouts/modals/Dns.vue'))
+const DnsRuleVue = defineAsyncComponent(() => import('@/layouts/modals/DnsRule.vue'))
+
+const { appConfig, dirty, loading, saveConfig } = useConfigDraft()
 
 const tsTags = computed((): string[] => {
   return Data().endpoints?.filter((e:any) => e.type == "tailscale").map((e:any) => e.tag)
@@ -199,11 +199,6 @@ const rslvdTags = computed((): string[] => {
 const clients = computed((): string[] => {
   return Data().clients.map((c:any) => c.name)
 })
-
-const unchanged = computed(() => {
-  return FindDiff.deepCompare(appConfig.value.dns,oldConfig.value.dns)
-})
-
 
 const inboundTags = computed((): string[] => {
   return [...Data().inbounds?.map((o:any) => o.tag), ...Data().endpoints?.filter((e:any) => e.listen_port > 0).map((e:any) => e.tag)]
@@ -270,8 +265,20 @@ const ruleRows = computed(() => dnsRules.value
   .map((rule: any, index: number) => ({ rule, index }))
   .filter(row => matchesQuery(query.value, row.rule.action, row.rule.server, row.rule.mode, summary(row.rule))))
 
+const linkedServer = (index:number) => {
+  const tag = dns.value.servers[index]?.tag
+  const store = Data()
+  const source = dnsReference(tag, dns.value, appConfig.value.route, {
+    'pages.basics':[appConfig.value.ntp],
+    'pages.outbounds':store.outbounds, 'pages.inbounds':store.inbounds,
+    'pages.endpoints':store.endpoints, 'pages.services':store.services,
+  })
+  if (source) push.warning({message:t('fleet.dnsLinked', {tag, source:t(source)})})
+  return !!source
+}
 const deleteDialog = ref({ visible: false, kind: 'rule', index: -1, target: '' })
 const requestDelete = (kind: 'server' | 'rule', index: number) => {
+  if (kind === 'server' && linkedServer(index)) return
   const target = kind == 'server'
     ? dns.value.servers[index]?.tag ?? ''
     : `#${index + 1} ${dnsRules.value[index]?.server ?? dnsRules.value[index]?.action ?? ''}`.trim()
@@ -301,11 +308,16 @@ const closeDnsModal = () => {
 }
 
 const saveDnsModal = (data:any) => {
-  // New or Edit
-  if (dnsModal.value.index == -1) {
+  const index = dnsModal.value.index
+  if (data.tag && dns.value.servers.some((server:any,i:number) => i !== index && server.tag === data.tag)) {
+    push.error({message:t('fleet.dnsDuplicate')})
+    return
+  }
+  if (index >= 0 && dns.value.servers[index]?.tag !== data.tag && linkedServer(index)) return
+  if (index == -1) {
     dns.value.servers.push(data)
   } else {
-    dns.value.servers[dnsModal.value.index] = data
+    dns.value.servers[index] = data
   }
   dnsModal.value.visible = false
 }

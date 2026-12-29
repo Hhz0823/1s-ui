@@ -186,7 +186,7 @@
   <section class="monitor-page">
     <header class="page-heading monitor-heading">
       <div class="monitor-title">
-        <h1>{{ $t(commerce ? 'workspace.commerce' : controllerMode.monitor_only ? 'workspace.fleet' : 'pages.agents') }}</h1>
+        <h1><v-icon icon="mdi-server-network" class="heading-icon"/>{{ $t(commerce ? 'workspace.commerce' : controllerMode.monitor_only ? 'workspace.fleet' : 'pages.agents') }}</h1>
         <time v-if="controllerMode.enabled && statVisible.time !== false && updated" :class="{stale:loadError}" :title="$t('atlas.updated')">
           <i />{{ $t(loadError?'atlas.stale':prefs.limits.refresh?'atlas.live':'fleet.manual') }} · {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}
         </time>
@@ -409,10 +409,7 @@
           </div>
         </header>
         <ServerLocation :node="node" :hide-address="statVisible.address===false" hide-flag />
-        <button v-if="pathCount.has(node.id)" class="path-count" type="button" @click.stop="mapFilter={server:node.id}">
-          <v-icon icon="mdi-transit-connection-variant" size="15"/>
-          {{ t('routes.paths',{n:pathCount.get(node.id)}) }} <v-icon icon="mdi-chevron-right" size="14"/>
-        </button>
+        <PathPreview v-if="nodePaths.has(node.id)" :rows="nodePaths.get(node.id)!" @open="mapFilter={server:node.id}"/>
         <div v-if="issues.has(node.id)" class="reasons">
           <button v-for="reason in issues.get(node.id)" :key="reason.label" type="button" @click.stop="inspectReason(node,reason)">
             <v-icon icon="mdi-alert-circle-outline" size="14"/>{{ t(reason.label) }} {{ reason.value }} <v-icon icon="mdi-chevron-right" size="13"/>
@@ -502,9 +499,9 @@
                 <div class="table-name">
                   <router-link :to="'/agents/' + node.id" @click.stop :title="node.name">{{ node.name }}</router-link>
                   <ServerLocation :node="node" :hide-address="statVisible.address===false" />
-        <button v-if="pathCount.has(node.id)" class="path-count" type="button" @click.stop="mapFilter={server:node.id}">
+        <button v-if="nodePaths.has(node.id)" class="path-count" type="button" @click.stop="mapFilter={server:node.id}">
           <v-icon icon="mdi-transit-connection-variant" size="15"/>
-          {{ t('routes.paths',{n:pathCount.get(node.id)}) }} <v-icon icon="mdi-chevron-right" size="14"/>
+          {{ t('routes.paths',{n:nodePaths.get(node.id)?.length}) }} <v-icon icon="mdi-chevron-right" size="14"/>
         </button>
                   <div v-if="issues.has(node.id)" class="reasons">
                     <button v-for="reason in issues.get(node.id)" :key="reason.label" type="button" @click.stop="inspectReason(node,reason)">
@@ -580,7 +577,6 @@ import type { AgentNode, AgentNodeMeta } from '@/types/agents'
 import { copyText } from '@/utils/clipboard'
 import { fetchBackendObject as api, resolveFrontendUrl, publicPanelUrl } from '@/utils/backend'
 import RenewalBook from '@/components/monitor/RenewalBook.vue'
-import FleetPreferences from '@/components/monitor/FleetPreferences.vue'
 import {useFleetPreferences} from '@/utils/fleetPreferences'
 import FleetSummary from '@/components/monitor/FleetSummary.vue'
 import FleetGlobe from '@/components/monitor/FleetGlobe.vue'
@@ -589,10 +585,14 @@ import { buildTimeline, sparkSeries, type FleetTimeline, type Timeline } from '@
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
-import { fleetPaths, type MapFilter } from '@/utils/fleetRoutes'
+import PathPreview from '@/components/monitor/PathPreview.vue'
+import { fleetPaths, pathsByServer, type MapFilter } from '@/utils/fleetRoutes'
 import { useSocksChecks } from '@/utils/inboundChecks'
 import MonthlyFields from '@/components/monitor/MonthlyFields.vue'
 import PriceTags from '@/components/monitor/PriceTags.vue'
+
+const FleetPreferences = defineAsyncComponent(() => import('@/components/monitor/FleetPreferences.vue'))
+
 import {
   billingCycles, bytes, cycleKey, flagEmoji, latencyClass, maskedAddress, monitorAddresses, type Billing, dateInput,
   currentLatency, issueKinds, type IssueKind, type ServerIssue, serverIssues,
@@ -623,11 +623,7 @@ const views = [
 const updated = ref(0)
 const sampledAt = ref(Date.now())
 const paths=computed(()=>fleetPaths(nodes.value,checks.value,sampledAt.value/1000))
-const pathCount=computed(()=>{
-  const counts=new Map<number,number>()
-  for(const p of paths.value)counts.set(p.server,(counts.get(p.server) || 0)+1)
-  return counts
-})
+const nodePaths=computed(()=>pathsByServer(paths.value))
 const mapFilter=shallowRef<MapFilter>()
 function saveAnnotation(node:AgentNode){
   nodes.value=nodes.value.map(n=>n.id===node.id?{...n,landing_notes:node.landing_notes}:n)
@@ -1308,10 +1304,12 @@ onBeforeUnmount(() => {
   container-type: inline-size;
   min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 12px;
   border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface);
-  cursor: pointer; transition: border-color var(--ui-duration) var(--ui-ease);
+  background-image:linear-gradient(145deg,rgba(var(--v-theme-primary),.045),transparent 42%);
+  cursor:pointer; transition:border-color var(--ui-duration) var(--ui-ease);
 }
 .node-card:hover, .node-card:focus-within { border-color: rgba(var(--v-theme-primary), .38); }
 .node-card--selected { border-color: var(--ui-accent); }
+.node-card--offline { background-image:linear-gradient(145deg,rgba(var(--v-theme-warning),.055),transparent 44%); }
 .node-card--offline .node-card__body { opacity: .78; }
 .node-card__head, .node-card__identity, .node-card__status, .info-row, .network-rates, .node-footer {
   display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 6px;
@@ -1336,19 +1334,19 @@ onBeforeUnmount(() => {
 .node-card :deep(.server-location) { flex-wrap: nowrap; color: var(--caption); font-size: .775rem; }
 .node-runtime { display: grid; gap: 10px; min-width: 0; align-content: start; }
 .node-card__body { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
-.usage-stack { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:5px; }
+.usage-stack { border-top:1px solid var(--line); padding-top:12px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; margin-top:5px; }
 .usage-stack :deep(.usage-bar__head) { flex-wrap:wrap; gap:1px 3px; font-size:.775rem; }
 .usage-stack :deep(.usage-bar__head span), .usage-stack :deep(.usage-bar__detail) { color:var(--caption); }
 .usage-stack :deep(.usage-bar__head strong) { font-weight:600; }
 .usage-stack :deep(.usage-bar__detail) { font-size:.69rem; line-height:1.45; }
 .node-card :deep(.usage-bar__track) { height:5px; }
-.node-runtime .spark { min-width:0; height:40px; margin-block:-2px -5px; border-radius:5px; }
+.node-runtime .spark { min-width:0; height:50px; margin-block:-2px -5px; border-radius:5px; }
 .node-runtime .spark:hover { background:rgba(var(--v-theme-primary),.04); }
 .node-runtime :deep(.usage-bar__head) { font-size:.75rem; }
 .info-row, .network-rates { color: var(--caption); font-size: .765rem; flex-wrap: wrap; }
 .info-row strong { font-weight: 500; color: var(--ui-label); }
 .info-row--sub { margin-top: -5px; }
-.network-rates { padding-bottom:10px; border-bottom:1px solid var(--line); font-size:.81rem; font-weight:550; color:var(--ui-label); }
+.network-rates { font-variant-numeric:tabular-nums; padding-bottom:10px; border-bottom:1px solid var(--line); font-size:.81rem; font-weight:550; color:var(--ui-label); }
 .network-rates bdi, .specs span { display: inline-flex; align-items: center; gap: 3px; }
 .network-rates bdi:first-child .v-icon { color: var(--ui-accent); }
 .network-rates bdi:nth-child(2) .v-icon { color: #13ae86; }

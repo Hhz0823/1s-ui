@@ -118,10 +118,13 @@ export default {
     }
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.load()
-      }
+    visible: {
+      immediate: true,
+      handler(v) {
+        if (v) {
+          this.load()
+        }
+      },
     },
   },
   components: { QrcodeVue }

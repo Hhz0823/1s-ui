@@ -1,19 +1,19 @@
 <template>
-  <AdminModal 
+  <AdminModal v-if="editModal.visible"
     v-model="editModal.visible"
     :visible="editModal.visible"
     :user="editModal.user"
     @close="closeEditModal"
     @save="saveEditModal"
   />
-  <ChangeModal 
+  <ChangeModal v-if="changesModal.visible"
     v-model="changesModal.visible"
     :visible="changesModal.visible"
     :admins="users.map((u:any) => u.username)"
     :actor="changesModal.actor"
     @close="closeChangesModal"
   />
-  <TokenModal 
+  <TokenModal v-if="tokenModal.visible"
     v-model="tokenModal.visible"
     :visible="tokenModal.visible"
     @close="closeTokenModal"
@@ -37,7 +37,7 @@
     hover
   >
     <template #item.username="{ item }">
-      <span class="list-main">{{ item.username }}</span>
+      <ResourceName :name="item.username" icon="mdi-account-key-outline" @click="showEditModal(item)" />
     </template>
     <template #item.lastLogin="{ item }">
       {{ item.loginDate == '-' ? '-' : `${item.loginDate} ${item.loginTime}` }}
@@ -55,13 +55,17 @@
 </template>
 
 <script lang="ts" setup>
-import AdminModal from '@/layouts/modals/Admin.vue'
-import ChangeModal  from '@/layouts/modals/Changes.vue'
-import TokenModal from '@/layouts/modals/Token.vue'
+import ResourceName from '@/components/ResourceName.vue'
+import { defineAsyncComponent } from 'vue'
 import { i18n } from '@/locales'
 import HttpUtils from '@/plugins/httputil'
 import { Ref, computed, ref, inject, onMounted } from 'vue'
 import { useDisplay } from 'vuetify'
+
+const AdminModal = defineAsyncComponent(() => import('@/layouts/modals/Admin.vue'))
+const ChangeModal = defineAsyncComponent(() => import('@/layouts/modals/Changes.vue'))
+const TokenModal = defineAsyncComponent(() => import('@/layouts/modals/Token.vue'))
+
 
 const loading:Ref = inject('loading')?? ref(false)
 

@@ -1,5 +1,5 @@
 <template>
-  <OutboundVue 
+  <OutboundVue v-if="modal.visible"
     v-model="modal.visible"
     :visible="modal.visible"
     :open-settings="openSettings"
@@ -9,14 +9,14 @@
     :initial-type="modal.initialType"
     @close="closeModal"
   />
-  <OutboundBulk
+  <OutboundBulk v-if="bulkModal.visible"
     v-model="bulkModal.visible"
     :visible="bulkModal.visible"
     :outboundTags="outboundTags"
     @close="closeBulkModal"
   />
-  <RelayPool :visible="showSocksImport" socks-import @close="showSocksImport = false" />
-  <EndpointVue
+  <RelayPool v-if="showSocksImport" :visible="showSocksImport" socks-import @close="showSocksImport = false" />
+  <EndpointVue v-if="endpointModal.visible"
     v-model="endpointModal.visible"
     :visible="endpointModal.visible"
     :open-settings="openSettings"
@@ -25,7 +25,7 @@
     :tags="endpointTags"
     @close="closeEndpointModal"
   />
-  <Stats
+  <Stats v-if="stats.visible"
     v-model="stats.visible"
     :visible="stats.visible"
     :resource="stats.resource"
@@ -107,7 +107,7 @@
         @clear="query = '';exitFilter=''" @create="showBulkModal"/>
     </template>
     <template #item.tag="{ item }">
-      <span class="list-main">{{ item.tag }}</span>
+      <ResourceName :name="item.tag" icon="mdi-arrow-top-right" @click="item.kind === 'warp' ? showEndpointModal(item.id) : showModal(item.id)" />
       <span v-if="item.isDefault" class="list-sub d-block">{{t('flow.fallback')}}</span>
       <span v-if="item.detour" class="list-sub d-block">{{t('flow.via')}} {{item.detour}}</span>
     </template>
@@ -169,6 +169,8 @@
 </template>
 
 <script lang="ts" setup>
+import ResourceName from '@/components/ResourceName.vue'
+import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
@@ -176,11 +178,6 @@ import Data from '@/store/modules/data'
 import IpCheckTarget from '@/components/IpCheckTarget.vue'
 import HttpUtils from '@/plugins/httputil'
 import RandomUtil from '@/plugins/randomUtil'
-import OutboundVue from '@/layouts/modals/Outbound.vue'
-import RelayPool from '@/layouts/modals/RelayPool.vue'
-import OutboundBulk from '@/layouts/modals/OutboundBulk.vue'
-import EndpointVue from '@/layouts/modals/Endpoint.vue'
-import Stats from '@/layouts/modals/Stats.vue'
 import { Outbound } from '@/types/outbounds'
 import { Endpoint, EpTypes, createEndpoint } from '@/types/endpoints'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -191,6 +188,13 @@ import {fetchBackendObject} from '@/utils/backend'
 import {ruleLinks,values} from '@/utils/routing'
 import { hostPort, matchesQuery, useStackedList, useListTable, useListFocus } from '@/utils/listTable'
 import { i18n } from '@/locales'
+
+const OutboundVue = defineAsyncComponent(() => import('@/layouts/modals/Outbound.vue'))
+const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
+const OutboundBulk = defineAsyncComponent(() => import('@/layouts/modals/OutboundBulk.vue'))
+const EndpointVue = defineAsyncComponent(() => import('@/layouts/modals/Endpoint.vue'))
+const Stats = defineAsyncComponent(() => import('@/layouts/modals/Stats.vue'))
+
 
 interface CheckResult {
   loading?: boolean

@@ -75,7 +75,7 @@ onBeforeUnmount(()=>{closed=true;reset()})
 <template>
   <section class="line-page">
     <header class="topline">
-      <div><h1>线路与调优</h1><p>{{source.id?source.name+' · 从此电脑直测目标服务器':'连接主控，检测电脑到服务器的实际线路'}}</p></div>
+      <div><h1><v-icon icon="mdi-tune-variant"/>线路与调优</h1><p>{{source.id?source.name+' · 从此电脑直测目标服务器':'连接主控，检测电脑到服务器的实际线路'}}</p></div>
       <v-btn v-if="source.id" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy" @click="load">刷新列表</v-btn>
     </header>
     <div v-if="!source.id" class="line-card setup">
@@ -86,7 +86,13 @@ onBeforeUnmount(()=>{closed=true;reset()})
     </div>
     <v-alert v-else-if="error" type="warning" variant="tonal">{{error}} <v-btn variant="text" size="small" @click="emit('adjust')">更新密钥</v-btn></v-alert>
     <template v-else-if="overview">
-      <section class="line-card">
+      <section class="line-card line-target">
+        <div class="line-path">
+          <span><v-icon icon="mdi-laptop" size="19"/>本机</span>
+          <i :class="{testing:checking}"/>
+          <span><v-icon icon="mdi-server-outline" size="19"/>{{node ? (node.id===0 ? source.name : node.name) : '未选择'}}</span>
+          <b v-if="node" :class="{online:node.online}">{{node.online?'在线':'离线'}}</b>
+        </div>
         <div class="line-controls">
           <v-select :model-value="node?.id" label="目标服务器" :disabled="busy" hide-details
             :items="nodes.map(n=>({value:n.id,title:(n.id===0?source.name+' · 主控本机':n.name)+(n.online?'':' · 离线')}))" @update:model-value="target=$event"/>
@@ -129,7 +135,7 @@ onBeforeUnmount(()=>{closed=true;reset()})
         <HostTuning :key="target" ref="host" :servers="[tuner]" :can-write="authorized" :request="request" :locked="checking||loading"
           @busy="working=$event" @applied="measure(true)"/>
       </template>
-      <p v-else-if="node" class="line-card">{{overview.features?.host_tuning?'子服务器需在线、已受管、使用加密连接，并支持网络调优。':'当前主控未提供桌面调优，请更新至 1.8.9 或兼容版本。'}}</p>
+      <p v-else-if="node" class="line-card">{{overview.features?.host_tuning?'子服务器需在线、已受管、使用加密连接，并支持网络调优。':'该主控未提供桌面调优。请检查版本和主控授权。'}}</p>
     </template>
   </section>
 </template>
@@ -137,6 +143,18 @@ onBeforeUnmount(()=>{closed=true;reset()})
 .line-page{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-inline:auto;max-width:1200px}
 .line-page .topline{margin:0}
 .line-card{padding:19px 21px;background:var(--ui-surface);border:1px solid var(--panel-edge);border-radius:16px;display:grid;gap:10px;min-width:0}
+.line-target { background:linear-gradient(110deg,rgba(var(--v-theme-primary),.065),transparent 65%),var(--ui-surface); }
+.line-path,.line-path span { display:flex; align-items:center; gap:9px; min-width:0; }
+.line-path { margin-bottom:17px; gap:15px; font-size:.88rem; }
+.line-path span { overflow-wrap:anywhere; }
+.line-path span .v-icon { color:var(--ui-link); }
+.line-path > i { flex:1; min-width:42px; height:2px; background:linear-gradient(90deg,rgba(var(--v-theme-primary),.5),rgba(var(--v-theme-info),.6)); position:relative; }
+.line-path b { font-size:.75rem; font-weight:550; flex:none; }
+.line-path .online { color:var(--mint); }
+@media(prefers-reduced-motion:no-preference) {
+ :root:not([data-motion=static]) .line-path .testing::after { content:''; position:absolute; top:-2px; width:6px; height:6px; background:var(--ui-link); box-shadow:0 0 12px currentColor; border-radius:50%; animation:travel 1s ease-in-out infinite alternate; }
+}
+@keyframes travel { from{left:0} to{left:calc(100% - 6px)} }
 .line-card h2{font-size:1rem;font-weight:630;line-height:1.5}
 .line-card p,.line-table>div:first-child,.report-title span,.line-table small{font-size:.8rem;line-height:1.65;color:var(--ui-secondary);margin:0;overflow-wrap:anywhere}
 .setup{justify-items:center;text-align:center;padding:56px 22px;gap:14px}

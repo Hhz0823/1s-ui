@@ -61,5 +61,5 @@ export function useConfigDraft() {
       }
     } finally { loading.value = false }
   }
-  return { appConfig, oldConfig, loading, saveConfig }
+  return { appConfig, dirty, loading, saveConfig }
 }

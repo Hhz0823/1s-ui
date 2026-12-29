@@ -2,12 +2,13 @@
   <section class="user-traffic-page">
     <header class="page-heading page-header">
       <div>
-        <h1>{{ $t('userTraffic.title') }}</h1>
+        <h1><v-icon icon="mdi-chart-bar" class="heading-icon"/>{{ $t('userTraffic.title') }}</h1>
         <p>{{ $t('userTraffic.hint') }}</p>
       </div>
       <v-btn icon="mdi-refresh" variant="tonal" :loading="refreshing" :title="$t('actions.update')" @click="load" />
     </header>
 
+    <div class="traffic-controls">
     <div class="range-toolbar">
       <v-btn-toggle v-model="range" mandatory divided color="primary" density="comfortable" @update:model-value="rangeChanged">
         <v-btn v-for="option in rangeOptions" :key="option.value" :value="option.value">{{ option.title }}</v-btn>
@@ -23,6 +24,7 @@
       </v-btn-toggle>
     </div>
 
+    </div>
     <div v-if="range === 'custom'" class="custom-range">
       <v-text-field v-model="customStart" type="datetime-local" :label="$t('stats.from')" density="compact" variant="outlined" hide-details />
       <v-text-field v-model="customEnd" type="datetime-local" :label="$t('stats.to')" density="compact" variant="outlined" hide-details />
@@ -38,22 +40,22 @@
     <template v-if="!loading && result.enabled">
       <section class="summary-grid">
         <div>
-          <span>{{ $t('userTraffic.totalTraffic') }}</span>
+          <span><v-icon icon="mdi-swap-vertical-bold" size="17"/> {{ $t('userTraffic.totalTraffic') }}</span>
           <strong dir="ltr">{{ bytes(result.summary.total_bytes) }}</strong>
           <small dir="ltr">↑ {{ bytes(result.summary.upload_bytes) }} · ↓ {{ bytes(result.summary.download_bytes) }}</small>
         </div>
         <div>
-          <span>{{ $t('userTraffic.averageBandwidth') }}</span>
+          <span><v-icon icon="mdi-chart-line" size="17"/> {{ $t('userTraffic.averageBandwidth') }}</span>
           <strong dir="ltr">{{ rate(result.summary.average_upload_bytes_per_sec + result.summary.average_download_bytes_per_sec) }}</strong>
           <small dir="ltr">↑ {{ rate(result.summary.average_upload_bytes_per_sec) }} · ↓ {{ rate(result.summary.average_download_bytes_per_sec) }}</small>
         </div>
         <div>
-          <span>{{ $t('userTraffic.peakBandwidth') }}</span>
+          <span><v-icon icon="mdi-speedometer" size="17"/> {{ $t('userTraffic.peakBandwidth') }}</span>
           <strong dir="ltr">{{ rate(result.summary.peak_upload_bytes_per_sec + result.summary.peak_download_bytes_per_sec) }}</strong>
           <small dir="ltr">↑ {{ rate(result.summary.peak_upload_bytes_per_sec) }} · ↓ {{ rate(result.summary.peak_download_bytes_per_sec) }}</small>
         </div>
         <div>
-          <span>{{ $t('userTraffic.activeUsers') }}</span>
+          <span><v-icon icon="mdi-account-group-outline" size="17"/> {{ $t('userTraffic.activeUsers') }}</span>
           <strong>{{ result.summary.active_users }}</strong>
           <small>{{ $t('userTraffic.retention', { days: result.retention_days, seconds: result.bucket_seconds }) }}</small>
         </div>
@@ -164,6 +166,7 @@
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Line from '@/components/dashboard/SvgLineChart.vue'
+import { localDateInput } from '@/utils/configEdit'
 import { useDisplay, useTheme } from 'vuetify'
 import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
@@ -389,10 +392,6 @@ const rangeChanged = () => {
 }
 const viewChanged = () => { if (viewMode.value !== 'ranking') void loadTrend() }
 const applyCustomRange = () => { page.value = 1; void load() }
-const localDateInput = (value: Date) => {
-  const offset = value.getTimezoneOffset() * 60000
-  return new Date(value.getTime() - offset).toISOString().slice(0, 16)
-}
 const displayRank = (index: number) => (page.value - 1) * pageSize + index + 1
 const rankColor = (rank: number) => rank === 1 ? 'warning' : rank === 2 ? 'secondary' : rank === 3 ? 'info' : 'default'
 const statusColor = (item: TrafficItem) => !item.exists ? 'error' : item.online ? 'success' : item.enabled ? 'default' : 'warning'
@@ -434,13 +433,19 @@ onBeforeUnmount(() => {
 .view-toolbar { display: flex; justify-content: center; }
 .view-toolbar :deep(.v-btn-toggle) { height: auto; }
 .custom-range { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; overflow: hidden; background: rgb(var(--v-theme-surface)); }
-.summary-grid > div { min-width: 0; padding: 14px 16px; border-right: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.summary-grid > div:last-child { border-right: 0; }
-.summary-grid span, .summary-grid strong, .summary-grid small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.summary-grid span { color: rgba(var(--v-theme-on-surface), .58); font-size: .74rem; }
-.summary-grid strong { margin-top: 5px; font-size: 1.05rem; }
-.summary-grid small { margin-top: 4px; color: rgba(var(--v-theme-on-surface), .58); font-size: .72rem; }
+.traffic-controls { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; min-width:0; }
+.traffic-controls .range-toolbar { flex-wrap:wrap; gap:10px; }
+.range-toolbar,.view-toolbar { min-width:0; max-width:100%; }
+.summary-grid { display:grid; gap:12px; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.summary-grid > div { min-width:0; padding:15px var(--ui-inset); border:1px solid var(--ui-separator); border-radius:var(--ui-radius-card);
+  background:linear-gradient(115deg,color-mix(in srgb,var(--tone,var(--ui-link)) 8%,transparent),transparent 80%),var(--ui-surface); }
+.summary-grid > div:nth-child(2) { --tone:var(--mint); }
+.summary-grid > div:nth-child(3) { --tone:var(--violet); }
+.summary-grid > div:nth-child(4) { --tone:rgb(var(--v-theme-info)); }
+.summary-grid span,.summary-grid small { display:block; font-size:.8rem; color:var(--ui-secondary); overflow-wrap:anywhere; }
+.summary-grid .v-icon { color:var(--tone,var(--ui-link)); margin-inline-end:4px; }
+.summary-grid strong { display:block; margin-block:6px; font-size:clamp(1.15rem,1.8vw,1.48rem); letter-spacing:-.025em; overflow-wrap:anywhere; }
+.summary-grid small { font-size:.75rem; }
 .trend-panel, .ranking-section { display: grid; gap: 14px; }
 .trend-panel { min-width: 0; padding: 14px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
 .trend-controls { display: flex; align-items: center; gap: 10px; }
@@ -463,10 +468,8 @@ onBeforeUnmount(() => {
 .ranking-cards dl > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px; }
 .ranking-cards dt { color: rgba(var(--v-theme-on-surface), .58); }
 .ranking-cards dd { min-width: 0; margin: 0; text-align: end; overflow-wrap: anywhere; }
-@media (max-width: 900px) {
+@media (max-width: 900px), (min-width:960px) and (max-width:1120px) {
   .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .summary-grid > div:nth-child(2) { border-right: 0; }
-  .summary-grid > div:nth-child(-n+2) { border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
   .ranking-toolbar { align-items: stretch; flex-wrap: wrap; }
   .ranking-toolbar > :first-child { flex: 1 1 100%; }
   .ranking-toolbar > .v-input { flex: 1 1 220px; max-width: none; }
@@ -481,6 +484,8 @@ onBeforeUnmount(() => {
   .view-toolbar :deep(.v-btn-toggle) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .view-toolbar :deep(.v-btn) { min-width: 0; padding-inline: 6px; }
   .custom-range { grid-template-columns: minmax(0, 1fr); }
+  .summary-grid { gap:8px; }
+  .summary-grid > div { padding:12px; }
   .summary-grid small { min-height: 2em; white-space: normal; line-height: 1.35; }
   .trend-panel { padding: 12px; }
   .trend-controls { align-items: stretch; flex-direction: column; }

@@ -1,7 +1,7 @@
 <template>
   <v-navigation-drawer
     id="panel-navigation" :model-value="displayDrawer" :temporary="isMobile" :permanent="!isMobile"
-    :width="isMobile ? 298 : 224" :rail="rail" :rail-width="66"
+    :width="isMobile ? 298 : 230" :rail="rail" :rail-width="66"
     :inert="isMobile && !displayDrawer" :aria-hidden="isMobile && !displayDrawer ? true : undefined"
     :retain-focus="isMobile" :tag="isMobile ? 'div' : 'nav'" :role="isMobile ? 'dialog' : undefined"
     :aria-modal="isMobile && displayDrawer ? 'true' : undefined" :aria-label="$t('ops.navigation')"
@@ -15,10 +15,10 @@
       </router-link>
       <v-btn v-if="isMobile" ref="dismiss" icon="mdi-close" size="small" variant="text" :aria-label="$t('actions.close')" @click="close"/>
     </div>
-    <section v-for="group in sections" :key="group.label" class="rail-group">
+    <section v-for="group in sections" :key="group.label" class="rail-group" :data-area="group.label">
       <button v-if="!rail" type="button" class="rail-group-title" :aria-expanded="isOpen(group.label)"
         :aria-controls="'section-'+group.label" @click="open[group.label] = !isOpen(group.label)">
-        {{ $t(group.label) }} <v-icon :icon="isOpen(group.label)?'mdi-chevron-down':'mdi-chevron-right'" size="15"/>
+        {{ $t(group.label) }} <v-icon icon="mdi-chevron-down" size="16"/>
       </button>
       <div :id="'section-'+group.label" v-show="rail || isOpen(group.label)">
         <router-link v-for="item in group.items" :key="item.path" :to="item.path" class="rail-link"
@@ -80,22 +80,26 @@ watch(() => props.isMobile && props.displayDrawer, shown => {
 .brand bdi { white-space:nowrap; font-size:.675rem; font-weight:550; color:var(--ui-link); padding:2px 5px; background:rgba(var(--v-theme-primary),.085); border-radius:5px; vertical-align:middle; letter-spacing:0; }
 .brand span { min-width:0; }
 .brand small { display:block; margin-top:2px; font-size:.73rem; line-height:1.4; font-weight:450; letter-spacing:0; color:var(--ops-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.rail-group { padding-top:6px; }
-.rail-group + .rail-group { margin-top:10px; border-top:1px solid var(--ops-chrome-edge); }
-.rail-group-title { width:100%; padding:8px 11px; justify-content:space-between; color:var(--ops-muted); font-weight:550; font-size:.76rem; border-radius:8px; }
+.rail-group { padding-top:5px; }
+.rail-group + .rail-group { margin-top:8px; }
+.rail-group-title { width:100%; padding:8px 11px; justify-content:space-between; color:var(--ops-muted); font-weight:590; font-size:.76rem; border-radius:8px; }
+.rail-group-title::after { content:''; height:1px; flex:1; background:var(--ops-chrome-edge); }
+.rail-group-title .v-icon { order:2; transition:transform var(--ui-duration) var(--ui-ease); }
+.rail-group-title[aria-expanded=false] .v-icon { transform:rotate(-90deg); }
+:dir(rtl) .rail-group-title[aria-expanded=false] .v-icon { transform:rotate(90deg); }
 .rail-group-title:hover { background:var(--ops-control-fill); }
-.rail-group-title[aria-expanded=false] { min-height:38px; font-size:.85rem; color:var(--ui-label); }
+.rail-group-title[aria-expanded=false] { min-height:38px; }
 .rail-link { text-decoration:none; min-height:40px; margin:2px 0; padding:7px 11px; line-height:1.4; font-size:.875rem; font-weight:500; border-radius:var(--ui-radius-control); color:color-mix(in srgb,var(--ui-label) 84%,var(--ui-surface)); transition:background-color var(--ui-duration) ease,color var(--ui-duration) ease; overflow-wrap:anywhere; }
 .rail-link :deep(.v-icon) { color:var(--ops-muted); }
 .rail-link:hover { background:var(--ops-control-fill); }
-.rail-link.chosen { position:relative; color:var(--ui-link); background:linear-gradient(100deg,rgba(var(--v-theme-primary),.13),rgba(var(--v-theme-primary),.042)); font-weight:610; }
-.workspace-rail:not(.compact) .rail-link.chosen::before { content:"";height:18px;width:3px;position:absolute;inset-inline-start:-5px;background:var(--ui-link);border-radius:5px; }
+.rail-link.chosen { position:relative; color:var(--area-color,var(--ui-link)); background:linear-gradient(99deg,color-mix(in srgb,currentColor 16%,transparent),color-mix(in srgb,currentColor 6%,transparent)); font-weight:620; box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 11%,transparent); }
+.workspace-rail:not(.compact) .rail-link.chosen::before { content:""; height:17px; width:3px; position:absolute; inset-inline-start:0; background:currentColor; border-radius:5px; box-shadow:0 0 10px color-mix(in srgb,currentColor 45%,transparent); }
 .rail-link:focus-visible,.rail-group-title:focus-visible{outline:2px solid var(--ui-link);outline-offset:1px}
 .rail-link.chosen :deep(.v-icon) { color:inherit; }
 .workspace-rail :deep(.v-navigation-drawer__append) { border-top:1px solid var(--ops-chrome-edge); padding:9px 12px max(12px, env(safe-area-inset-bottom)); }
 .rail-logout { width:100%; }
 .rail-logout:hover { color:rgb(var(--v-theme-error)); }
 .compact .rail-link,.compact .rail-top { justify-content:center; padding-inline:0; }
-.compact .rail-group+.rail-group { margin-top:5px; }
+.compact .rail-group+.rail-group { margin-top:5px; border-top:1px solid var(--ops-chrome-edge); }
 @media(max-width:959px),(pointer:coarse) { .rail-link,.rail-group-title {min-height:44px;} }
 </style>

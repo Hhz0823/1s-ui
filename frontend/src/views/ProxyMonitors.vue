@@ -2,7 +2,7 @@
   <section class="proxy-monitors">
     <header class="page-heading pm-header">
       <div>
-        <h1>{{ $t('proxyMonitor.title') }}</h1>
+        <h1><v-icon icon="mdi-pulse" class="heading-icon"/>{{ $t('proxyMonitor.title') }}</h1>
         <v-menu :close-on-content-click="false" max-width="360">
           <template #activator="{ props }">
             <v-btn v-bind="props" variant="text" icon="mdi-information-outline" size="small" :aria-label="$t('proxyMonitor.title') + ' · ' + $t('ops.more')" />
@@ -17,9 +17,10 @@
     </header>
 
     <router-link v-if="server || inbound" to="/proxy-monitors">{{ $t('review.allChecks') }}</router-link>
-    <div v-if="items.length" class="pm-summary" role="group" :aria-label="$t('agent.status')">
-      <button v-for="status in statuses" :key="status" type="button" :aria-pressed="statusFilter === status"
+    <div v-if="items.length" class="status-filters" role="group" :aria-label="$t('agent.status')">
+      <button v-for="status in statuses" :key="status" :data-state="status" type="button" :aria-pressed="statusFilter === status"
         @click="statusFilter = statusFilter === status ? 'all' : status">
+        <v-icon :icon="statusIcons[status]" size="19"/>
         <span>{{ $t(status === 'all' ? 'proxyMonitor.total' : 'proxyMonitor.status.' + status) }}</span>
         <strong :class="status === 'all' ? '' : 'text-' + statusColor(status)">{{ status === 'all' ? items.length : count(status) }}</strong>
       </button>
@@ -41,7 +42,7 @@
       {{ $t('panelUX.noMatch') }} · {{ $t('panelUX.clear') }}
     </v-btn>
     <div class="pm-grid">
-      <article v-for="item in filteredItems" :key="item.id" class="pm-card" @click="openDetail(item)">
+      <article v-for="item in filteredItems" :key="item.id" :data-state="item.status" class="pm-card" @click="openDetail(item)">
         <header>
           <span class="pm-dot" :class="'pm-dot--' + item.status" />
           <button type="button" class="pm-name" :title="item.name" @click.stop="openDetail(item)">{{ item.name }}</button>
@@ -289,8 +290,10 @@ const loadServers = async () => {
   }
 }
 
-const statuses = ['all', 'up', 'down', 'unknown', 'paused'] as const
-const statusFilter = ref<typeof statuses[number]>('all')
+const statusIcons = {all:'mdi-radar',up:'mdi-check-circle-outline',down:'mdi-alert-circle-outline',unknown:'mdi-help-circle-outline',pending:'mdi-clock-outline',paused:'mdi-pause-circle-outline'}
+type Status = keyof typeof statusIcons
+const statuses = computed(() => (Object.keys(statusIcons) as Status[]).filter(k=>k!=='pending' || count(k)>0 || statusFilter.value===k))
+const statusFilter = ref<Status>('all')
 const filteredItems = computed(() => statusFilter.value === 'all' ? items.value : items.value.filter(item => item.status === statusFilter.value))
 watch([server, inbound, source], () => { statusFilter.value = 'all' })
 const count = (status: string) => items.value.filter(item => item.status === status).length
@@ -568,6 +571,8 @@ onBeforeUnmount(() => {
 .pm-empty p{margin:0 0 14px;font-size:.91rem;color:var(--ui-secondary);line-height:1.6}
 .pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .pm-card { position:relative; display:flex; flex-direction:column; min-width:0; padding:16px 17px 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; }
+.pm-card[data-state=down] { border-color:rgba(var(--v-theme-error),.48); background-image:linear-gradient(120deg,rgba(var(--v-theme-error),.06),transparent); }
+.pm-card[data-state=up] { background-image:linear-gradient(120deg,rgba(var(--v-theme-success),.055),transparent); }
 .pm-card:hover { border-color: rgba(var(--v-theme-primary), .5); }
 .pm-card > header { display: flex; align-items: center; gap: 8px; }
 .pm-name { text-align:start; font-weight:600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -595,13 +600,6 @@ onBeforeUnmount(() => {
 .pm-card footer { justify-content:space-between; }
 .pm-card footer span { overflow-wrap:anywhere; }
 .pm-card footer .pm-exit { color:var(--ui-label); }
-.proxy-monitors > .pm-summary { grid-template-columns:repeat(5,minmax(0,1fr)); background:var(--ui-surface); border-radius:var(--app-surface-radius); box-shadow:var(--ui-shadow); border:1px solid var(--ui-separator); padding:14px 0; gap:0; }
-.proxy-monitors > .pm-summary > button:is(:hover,[aria-pressed=true]) { color:var(--ui-link); }
-.proxy-monitors > .pm-summary > button[aria-pressed=true] span { color:var(--ui-link); font-weight:600; }
-.proxy-monitors > .pm-summary > button { display:flex; min-height:44px; justify-content:center; flex-wrap:wrap; align-items:center; gap:12px; padding:0 20px; border:0; border-radius:0; background:transparent; }
-.proxy-monitors > .pm-summary > button+button { border-inline-start:1px solid var(--ui-separator); }
-.proxy-monitors > .pm-summary > button strong { font-size:1.42rem; font-weight:600; }
-.proxy-monitors > .pm-summary > button span { font-size:.86rem; }
 .pm-editor :deep(.v-messages__message) { line-height: 1.5; overflow-wrap: anywhere; }
 .pm-kind { display:flex; flex-wrap:wrap; height:auto !important; gap:4px; }
 .pm-kind .v-btn { min-height:36px; flex:1 1 auto; }
@@ -621,9 +619,6 @@ h3 { margin: 14px 0 4px; font-size: .95rem; }
   .pm-actions { gap:4px; margin-inline-start:auto; }
   .pm-actions .v-btn:not(.v-btn--icon) { padding-inline:9px !important; }
   .pm-actions :deep(.v-btn__prepend) { display:none; }
-  .proxy-monitors > .pm-summary { padding:10px 0; }
-  .proxy-monitors > .pm-summary > button { flex-direction:column; padding:0 2px; gap:0; }
-  .proxy-monitors > .pm-summary > button span { font-size:.75rem; }
   .pm-grid { grid-template-columns:minmax(0,1fr); }
   .pm-card { padding-inline:13px; }
   .pm-exit { flex-basis:100%; }

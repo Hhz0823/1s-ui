@@ -250,28 +250,22 @@ export default {
       })
     },
   },
+  beforeUnmount() { clearInterval(this.intervalId) },
   watch: {
-    visible(v) {
-      if (v) {
-        this.limit = 1
-        this.rangeStart = 0
-        this.rangeEnd = 0
-        this.loadData()
-        this.intervalId = setInterval(() => {
+    visible: {
+      immediate: true,
+      handler(v) {
+        clearInterval(this.intervalId)
+        if (v) {
+          this.limit = 1
+          this.rangeStart = 0
+          this.rangeEnd = 0
           this.loadData()
-        }, 10000)
-      } else {
-        this.loaded = false
-        this.alert = false
-        this.usage.labels = []
-        if (this.usage.datasets) {
-          this.usage.datasets[0].data = []
-          this.usage.datasets[1].data = []
+          this.intervalId = setInterval(() => {
+            if (!document.hidden) this.loadData()
+          }, 10000)
         }
-        if (this.intervalId && this.intervalId != 0) {
-          clearInterval(this.intervalId)
-        }
-      }
+      },
     },
   },
 }

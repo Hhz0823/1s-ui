@@ -196,7 +196,7 @@ async function save(remove=false){
 <template>
   <section class="topology">
     <header class="page-heading bar">
-      <div><h1>{{tr('title')}}</h1><p>{{tr(monitor?'monitorHint':'hint')}}</p></div>
+      <div><h1><v-icon icon="mdi-lan" class="heading-icon"/>{{tr('title')}}</h1><p>{{tr(monitor?'monitorHint':'hint')}}</p></div>
       <div class="actions">
         <small v-if="snapshot">{{tr('updated')}} {{time(snapshot.sampled_at)}}</small>
         <v-btn variant="outlined" icon="mdi-refresh" size="small" :aria-label="tr('refresh')" :loading="refreshing" @click="refresh"/>
@@ -206,8 +206,8 @@ async function save(remove=false){
     <v-alert v-if="error" type="error" variant="tonal" role="alert">{{snapshot?tr('failedLoad'):''}} {{error}}</v-alert>
     <v-progress-linear v-if="!snapshot && refreshing" indeterminate color="primary"/>
     <template v-if="snapshot">
-      <section class="metrics surface">
-        <button v-for="m in metrics" :key="m.key" @click="changeTab(m.tab)">
+      <section class="metrics">
+        <button v-for="m in metrics" :key="m.key" type="button" :data-status="m.key" @click="changeTab(m.tab)">
           <span><v-icon :icon="m.icon" size="17"/> {{tr(m.key)}}</span>
           <strong :class="{warn:m.key==='warning'&&m.value}">{{m.value}}</strong>
         </button>
@@ -333,12 +333,17 @@ async function save(remove=false){
 h2,h3{font-weight:600;font-size:17px}
 .topology p,.editor p,.topology small,.metrics span,.legend,.check,.pager{color:var(--ui-secondary);font-size:13px}
 .surface{background:var(--ui-surface);border-radius:var(--ui-radius-card,14px);border:1px solid var(--ui-separator)}
-.metrics{gap:0;padding:8px 0}
-.metrics button{flex:1;display:grid;gap:4px;text-align:start;padding:10px 24px;min-width:0}
-.metrics button+button{border-inline-start:1px solid var(--ui-separator)}
-.metrics button:hover span,.metrics button:focus-visible span,.detail a{color:var(--ui-link)}
-.metrics button:hover{background:color-mix(in srgb,var(--ui-accent) 4%,transparent)}
-.metrics strong{font-size:26px;font-weight:500}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px}
+.metrics button{display:grid;gap:7px;text-align:start;padding:15px 18px;min-width:0;--tone:var(--ui-link);
+ background:linear-gradient(120deg,color-mix(in srgb,var(--tone) 8%,transparent),transparent 78%),var(--ui-surface);
+ border:1px solid var(--ui-separator);border-radius:var(--ui-radius-card)}
+.metrics [data-status=exits]{--tone:var(--violet)}
+.metrics [data-status=fleet]{--tone:var(--mint)}
+.metrics [data-status=warning]{--tone:rgb(var(--v-theme-warning))}
+.metrics button .v-icon,.metrics button:hover span,.metrics button:focus-visible span{color:var(--tone)}
+.metrics button:hover{border-color:var(--tone)}
+.detail a{color:var(--ui-link)}
+.metrics strong{font-size:1.58rem;font-weight:610}
 .warn{color:var(--tp-fail,#df3830)!important}
 .segments{padding:4px;background:color-mix(in srgb,var(--ui-label) 6%,var(--ui-bg));border-radius:12px;gap:2px;max-width:100%;overflow:auto}
 .segments button{padding:7px 15px;color:var(--ui-label);font-size:13px;font-weight:500;border-radius:9px;white-space:nowrap;transition:background-color .22s ease-out,transform .2s ease-out}
@@ -382,9 +387,8 @@ h2,h3{font-weight:600;font-size:17px}
  .topology>header p{display:none}
  .topology h1{margin-bottom:4px}
  .bar{gap:8px}
- .metrics button{flex:1 0 50%;padding:6px 16px}
- .metrics button:nth-child(odd){border:none}
- .metrics button:hover{background:color-mix(in srgb,var(--ui-accent) 4%,transparent)}
+ .metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .metrics button{padding:10px 13px}
 .metrics strong{font-size:22px}
  .segments{width:100%;display:grid;grid-template-columns:repeat(3,1fr)}
  .segments button{padding:8px 4px;white-space:normal}

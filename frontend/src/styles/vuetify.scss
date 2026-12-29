@@ -1,0 +1,19 @@
+// Grid and container queries handle responsive layout. Keep base utilities
+// without emitting five unused breakpoint variants for each size and spacing.
+$base: (responsive:false);
+@use 'vuetify/settings' with ($utilities: (
+  'margin':$base, 'margin-x':$base, 'margin-y':$base,
+  'margin-top':$base, 'margin-right':$base, 'margin-bottom':$base,
+  'margin-left':$base, 'margin-start':$base, 'margin-end':$base,
+  'negative-margin':$base, 'negative-margin-x':$base, 'negative-margin-y':$base,
+  'negative-margin-top':$base, 'negative-margin-right':$base, 'negative-margin-bottom':$base,
+  'negative-margin-left':$base, 'negative-margin-start':$base, 'negative-margin-end':$base,
+  'padding':$base, 'padding-x':$base, 'padding-y':$base,
+  'padding-top':$base, 'padding-right':$base, 'padding-bottom':$base,
+  'padding-left':$base, 'padding-start':$base, 'padding-end':$base,
+  'width':$base, 'height':$base, 'flex':$base,
+  'flex-direction':$base, 'flex-grow':$base, 'flex-shrink':$base,
+  'flex-wrap':$base, 'gap':$base, 'gap-column':$base,
+  'gap-row':$base,
+));
+@use 'vuetify/styles';

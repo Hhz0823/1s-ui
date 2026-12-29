@@ -363,11 +363,14 @@ export default {
     percentColor() :string { return (this.client.up+this.client.down) >= this.client.volume ? 'error' : this.percent>90 ? 'warning' : 'success' },
   },
   watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.draftRevision = Data().revision
-        this.updateData(this.$props.id)
-      }
+    visible: {
+      immediate: true,
+      handler(newValue) {
+        if (newValue) {
+          this.draftRevision = Data().revision
+          this.updateData(this.$props.id)
+        }
+      },
     },
   },
   components: { DatePick },

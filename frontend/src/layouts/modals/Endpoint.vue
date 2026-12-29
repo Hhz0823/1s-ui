@@ -245,11 +245,14 @@ export default {
     },
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.draftRevision = Data().revision
-        this.updateData(this.$props.id)
-      }
+    visible: {
+      immediate: true,
+      handler(v) {
+        if (v) {
+          this.draftRevision = Data().revision
+          this.updateData(this.$props.id)
+        }
+      },
     },
   },
   components: { ProtocolAdvanced, Dial, Wireguard, Warp, TailscaleVue }

@@ -247,11 +247,14 @@ export default {
     },
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.resetNewToken()
-        this.loadData()
-      }
+    visible: {
+      immediate: true,
+      handler(v) {
+        if (v) {
+          this.resetNewToken()
+          this.loadData()
+        }
+      },
     },
   },
 }

@@ -1,6 +1,6 @@
 
 <template>
-  <ClientModal 
+  <ClientModal v-if="modal.visible"
     v-model="modal.visible"
     :visible="modal.visible"
     :id="modal.id"
@@ -8,27 +8,27 @@
     :inboundTags="inboundTags"
     @close="closeModal"
   />
-  <ClientAddBulk 
+  <ClientAddBulk v-if="addBulkModal"
     v-model="addBulkModal"
     :visible="addBulkModal"
     :groups="groups"
     :inboundTags="inboundTags"
     @close="closeAddBulk"
   />
-  <ClientEditBulk 
+  <ClientEditBulk v-if="editBulkModal"
     v-model="editBulkModal"
     :visible="editBulkModal"
     :inboundTags="inboundTags"
     :clients="clients"
     @close="closeEditBulk"
   />
-  <QrCode
+  <QrCode v-if="qrcode.visible"
     v-model="qrcode.visible"
     :visible="qrcode.visible"
     :id="qrcode.id"
     @close="closeQrCode"
   />
-  <Stats
+  <Stats v-if="stats.visible"
     v-model="stats.visible"
     :visible="stats.visible"
     :resource="stats.resource"
@@ -46,6 +46,14 @@
     </v-card>
   </v-dialog>
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.name" :loading="deleteDialog.loading" @confirm="confirmDelete" />
+  <div class="status-filters account-filters" role="group" :aria-label="$t('list.status')">
+    <button v-for="item in filterItems" :key="item.value" type="button" :data-state="item.value"
+      :aria-pressed="stateFilter === item.value" @click="stateFilter = stateFilter === item.value ? '' : item.value">
+      <v-icon :icon="item.icon" size="19"/>
+      <span>{{ item.title }}</span>
+      <strong>{{ item.count }}</strong>
+    </button>
+  </div>
   <ListToolbar v-model="query" class="resource-tools clients-tools">
     <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
     <v-btn variant="outlined" prepend-icon="mdi-account-multiple-plus" @click="addBulk">{{ $t('actions.addbulk') }}</v-btn>
@@ -58,18 +66,9 @@
         <v-list-item prepend-icon="mdi-restore" :title="$t('actions.resetTraffic')" class="text-warning" @click="confirmResetTraffic" />
       </v-list>
     </v-menu>
-    <template #filters>
+    <template v-if="groups.length > 1" #filters>
       <v-select
-        v-model="stateFilter"
-        class="list-toolbar__select"
-        :items="filterItems"
-        prepend-inner-icon="mdi-list-status"
-        density="compact"
-        hide-details
-      />
-      <v-select
-        v-if="groups.length > 1"
-        v-model="groupFilter"
+        v-model="groupFilter" :aria-label="$t('client.group')"
         class="list-toolbar__select"
         :items="groupItems"
         prepend-inner-icon="mdi-folder-account-outline"
@@ -96,7 +95,7 @@
         @clear="() => { query = ''; stateFilter = ''; groupFilter = '-' }" @create="showModal(0)"/>
     </template>
     <template v-slot:item.name="{ item }">
-      <div class="list-main" :class="{ 'text-disabled': !item.enable }">{{ item.name }}</div>
+      <ResourceName :name="item.name" :class="{ 'text-disabled':!item.enable }" @click="showModal(item.id)" />
       <div v-if="item.desc" class="list-sub">{{ item.desc }}</div>
     </template>
     <template v-slot:item.group="{ item }">
@@ -147,14 +146,12 @@
   </v-data-table>
 </template>
 <script lang="ts" setup>
+import ResourceName from '@/components/ResourceName.vue'
+import { useRoute } from 'vue-router'
+import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
-import ClientModal from '@/layouts/modals/Client.vue'
-import ClientAddBulk from '@/layouts/modals/ClientAddBulk.vue'
-import ClientEditBulk from '@/layouts/modals/ClientEditBulk.vue'
-import QrCode from '@/layouts/modals/QrCode.vue'
-import Stats from '@/layouts/modals/Stats.vue'
 import { Client } from '@/types/clients'
 import { computed, ref } from 'vue'
 import { HumanReadable } from '@/plugins/utils'
@@ -163,6 +160,13 @@ import HttpUtils from '@/plugins/httputil'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { matchesQuery, useListFocus, useListTable, useStackedList } from '@/utils/listTable'
 
+const ClientModal = defineAsyncComponent(() => import('@/layouts/modals/Client.vue'))
+const ClientAddBulk = defineAsyncComponent(() => import('@/layouts/modals/ClientAddBulk.vue'))
+const ClientEditBulk = defineAsyncComponent(() => import('@/layouts/modals/ClientEditBulk.vue'))
+const QrCode = defineAsyncComponent(() => import('@/layouts/modals/QrCode.vue'))
+const Stats = defineAsyncComponent(() => import('@/layouts/modals/Stats.vue'))
+
+
 const stackedList = useStackedList()
 const { itemsPerPage, pageSizeItems } = useListTable('items-per-page')
 
@@ -170,9 +174,8 @@ const clients = computed((): any[] => {
   return Data().clients
 })
 
-const isOnline = (cname: string): boolean => {
-  return Data().onlines?.user ? Data().onlines.user.includes(cname) : false
-}
+const online = computed(() => new Set(Data().onlines.user ?? []))
+const isOnline = (name: string) => online.value.has(name)
 
 const inbounds = computed((): any[] => {
   return Data().inbounds?? []
@@ -183,8 +186,9 @@ const inboundTags = computed((): any[] => {
   return inbounds.value?.filter(i => i.tag != "" && i.users).map(i => { return { title: i.tag, value: i.id } })
 })
 
+const inboundById = computed(() => new Map(inbounds.value.map(i => [i.id, i.tag])))
 const inboundNames = (ids: number[] | undefined) => {
-  return (ids ?? []).map(id => inbounds.value.find(inb => inb.id == id)?.tag).filter(Boolean).join('\n')
+  return (ids ?? []).map(id => inboundById.value.get(Number(id))).filter(Boolean).join('\n')
 }
 
 const groups = computed((): string[] => {
@@ -193,7 +197,7 @@ const groups = computed((): string[] => {
 })
 
 const query = ref('')
-const stateFilter = ref('')
+const stateFilter = ref(useRoute().query.state === 'online' ? 'online' : '')
 const groupFilter = ref('-')
 const focused = useListFocus(query, () => { stateFilter.value = ''; groupFilter.value = '-' })
 const groupItems = computed(() => [
@@ -201,25 +205,29 @@ const groupItems = computed(() => [
   ...groups.value.map(g => ({ title: g?.length > 0 ? g : i18n.global.t('none'), value: g })),
 ])
 
-const filteredClients = computed(() => clients.value.filter(c => {
-  if (groupFilter.value != '-' && c.group != groupFilter.value) return false
-  if (focused.value ? c.id !== focused.value : !matchesQuery(query.value, c.name, c.desc, c.group)) return false
-  switch (stateFilter.value) {
-    case 'disable': return c.enable == false
-    case 'expired': return c.expiry > 0 && c.expiry < Date.now() / 1000
-    case 'online': return isOnline(c.name)
-  }
-  return true
-}))
+const matching = computed(() => clients.value.filter(c =>
+  (groupFilter.value === '-' || c.group === groupFilter.value) &&
+  (focused.value ? c.id === focused.value : matchesQuery(query.value, c.name, c.desc, c.group))
+))
+// The summary and the filtered table use exactly the same criteria. Recheck
+// expiry on a successful panel sync even when the inventory did not change.
+const filterItems = computed(() => {
+  const now = Math.floor((Data().lastSync || Date.now()) / 1000)
+  const row = (value:string, title:string, icon:string, test:(c:Client)=>boolean) =>
+    ({value, title:i18n.global.t(title), icon, test, count:matching.value.reduce((n,c) => n + Number(test(c)), 0)})
+  return [
+    row('', 'all', 'mdi-account-multiple-outline', () => true),
+    row('online', 'online', 'mdi-pulse', c => c.enable && isOnline(c.name)),
+    row('disable', 'disable', 'mdi-account-off-outline', c => !c.enable),
+    row('expired', 'date.expired', 'mdi-clock-alert-outline', c => c.expiry > 0 && c.expiry <= now),
+  ]
+})
+const filteredClients = computed(() => {
+  const item = stateFilter.value && filterItems.value.find(i => i.value === stateFilter.value)
+  return item ? matching.value.filter(item.test) : matching.value
+})
 
-const filterItems = [
-  { title: i18n.global.t('all'), value: '' },
-  { title: i18n.global.t('disable'), value: 'disable' },
-  { title: i18n.global.t('date.expired'), value: 'expired' },
-  { title: i18n.global.t('online'), value: 'online' },
-]
-
-const headers = [
+const headers = computed(() => [
   { title: i18n.global.t('client.name'), key: 'name' },
   { title: i18n.global.t('client.group'), key: 'group' },
   { title: i18n.global.t('pages.inbounds'), key: 'inbounds', value: (item: any) => item.inbounds?.length ?? 0 },
@@ -229,7 +237,7 @@ const headers = [
   { title: i18n.global.t('date.created'), key: 'createdAt' },
   { title: i18n.global.t('date.lastOnline'), key: 'onlineAt' },
   { title: i18n.global.t('list.actions'), key: 'actions', sortable: false },
-]
+])
 
 const modal = ref({
   visible: false,

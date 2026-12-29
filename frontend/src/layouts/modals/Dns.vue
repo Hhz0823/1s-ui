@@ -110,7 +110,7 @@ import Headers from '@/components/Headers.vue'
 import RandomUtil from '@/plugins/randomUtil'
 import { DnsTypes, createDnsServer } from '@/types/dns'
 export default {
-  props: ['visible', 'data', 'index', 'tsTags', 'rslvdTags'],
+  props: ['data', 'index', 'tsTags', 'rslvdTags'],
   emits: ['close', 'save'],
   data() {
     return {
@@ -198,12 +198,8 @@ export default {
       }
     },
   },
-  watch: {
-    visible(v) {
-      if (v) {
-        this.updateData()
-      }
-    },
+  created() {
+    this.updateData()
   },
   components: { DialVue, oTlsVue, Headers }
 }

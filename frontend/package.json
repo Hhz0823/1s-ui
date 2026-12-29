@@ -1,7 +1,8 @@
 {
   "name": "1s-ui-frontend",
-  "version": "1.9.0-preview.1",
+  "version": "1.9.0-preview.2",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "vite --host",
     "test": "node --test tests/*.test.mjs",

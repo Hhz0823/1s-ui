@@ -1,5 +1,5 @@
 <template>
-    <TlsVue 
+    <TlsVue v-if="modal.visible"
     v-model="modal.visible"
     :visible="modal.visible"
     :id="modal.id"
@@ -29,7 +29,7 @@
         @clear="query = ''" @create="showModal(0)"/>
     </template>
     <template #item.name="{ item }">
-      <span class="list-main">{{ item.name }}</span>
+      <ResourceName :name="item.name" icon="mdi-shield-lock-outline" @click="showModal(item.id)" />
     </template>
     <template #item.sni="{ item }">
       <span class="list-mono">{{ item.server?.server_name?.length > 0 ? item.server.server_name : '-' }}</span>
@@ -56,9 +56,10 @@
 </template>
 
 <script lang="ts" setup>
+import ResourceName from '@/components/ResourceName.vue'
+import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
-import TlsVue from '@/layouts/modals/Tls.vue'
 import Data from '@/store/modules/data'
 import { computed, ref } from 'vue'
 import { Inbound } from '@/types/inbounds'
@@ -66,6 +67,9 @@ import { tls } from '@/types/tls'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { i18n } from '@/locales'
 import { matchesQuery, useListTable } from '@/utils/listTable'
+
+const TlsVue = defineAsyncComponent(() => import('@/layouts/modals/Tls.vue'))
+
 
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 

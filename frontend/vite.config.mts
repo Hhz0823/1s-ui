@@ -8,6 +8,7 @@ import { fileURLToPath, URL } from 'node:url'
 import { readFileSync } from 'node:fs'
 import postcss from 'postcss'
 import panelIcons from './build/panel-icons.mjs'
+import { signInText } from './build/signin.ts'
 
 // npm uses SemVer build metadata for Q revisions. Expose the public panel version in the UI.
 const appVersion: string = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version.replace(/\+(Q[1-9]\d*)$/, '$1')
@@ -89,7 +90,7 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    define: { 'process.env': {}, __APP_VERSION__: JSON.stringify(appVersion) },
+    define: { 'process.env': {}, __APP_VERSION__: JSON.stringify(appVersion), __SIGN_IN_TEXT__: JSON.stringify(signInText) },
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

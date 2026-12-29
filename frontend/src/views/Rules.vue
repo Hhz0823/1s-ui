@@ -1,13 +1,13 @@
 <template>
   <RouteComposer v-if="composer" :shared="store.routing?.shared" :engine="engine" :rules="rules" :entries="inboundTags" :exits="exits"
     :initial="composer.initial" :index="composer.index" @close="composer=null" @apply="applyQuick"/>
-  <RuleVue v-model="ruleModal.visible" :visible="ruleModal.visible" :index="ruleModal.index" :data="ruleModal.data"
+  <RuleVue v-if="ruleModal.visible" v-model="ruleModal.visible" :index="ruleModal.index" :data="ruleModal.data"
     :clients="clients" :inTags="inboundTags" :outTags="outboundTags" :rsTags="rulesetTags" @close="closeRuleModal" @save="saveRuleModal"/>
-  <RulesetVue v-model="rulesetModal.visible" :visible="rulesetModal.visible" :index="rulesetModal.index" :data="rulesetModal.data"
+  <RulesetVue v-if="rulesetModal.visible" v-model="rulesetModal.visible" :index="rulesetModal.index" :data="rulesetModal.data"
     :outTags="outboundTags" @close="closeRulesetModal" @save="saveRulesetModal"/>
-  <RuleImport :engine="engine" v-model="importRulesModal.visible" :visible="importRulesModal.visible" :existingRulesCount="rules.length"
+  <RuleImport v-if="importRulesModal.visible" :engine="engine" v-model="importRulesModal.visible" :existingRulesCount="rules.length"
     :existingRulesetsCount="rulesets.length" :existingRulesetTags="rulesetTags" @save="saveImportRule" @close="closeImportRule"/>
-  <RulesetImport v-model="importRulesetsModal.visible" :visible="importRulesetsModal.visible" :outTags="outboundTags"
+  <RulesetImport v-if="importRulesetsModal.visible" v-model="importRulesetsModal.visible" :outTags="outboundTags"
     :rsTags="rulesetTags" @save="saveImportRulesets" @close="closeImportRulesets"/>
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.target" @confirm="confirmDelete"/>
   <v-dialog v-model="review" max-width="530" :persistent="busy">
@@ -215,25 +215,26 @@
 </template>
 
 <script setup lang="ts">
-import {computed,nextTick,ref,watch} from 'vue'
+import {computed,defineAsyncComponent,nextTick,ref,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {useRoute,useRouter} from 'vue-router'
 import Data from '@/store/modules/data'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
-import RuleVue from '@/layouts/modals/Rule.vue'
-import RulesetVue from '@/layouts/modals/Ruleset.vue'
-import RulesetImport from '@/layouts/modals/RulesetImport.vue'
-import RuleImport from '@/layouts/modals/RuleImport.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
-import RouteComposer from '@/components/routing/RouteComposer.vue'
-import RouteProbe from '@/components/routing/RouteProbe.vue'
 import {actionKeys,type ruleset} from '@/types/rules'
 import {matchesQuery,useListTable,useRowReorder} from '@/utils/listTable'
 import {conditionKeys,ruleSummary} from '@/utils/ruleSummary'
 import {downloadBlob} from '@/utils/backend'
 import {validRule,simpleRule,inspectRules,refs,values,type Engine,type FlowRule} from '@/utils/routing'
 import {useRouteDraft} from '@/utils/routeDraft'
+
+const RuleVue = defineAsyncComponent(() => import('@/layouts/modals/Rule.vue'))
+const RulesetVue = defineAsyncComponent(() => import('@/layouts/modals/Ruleset.vue'))
+const RuleImport = defineAsyncComponent(() => import('@/layouts/modals/RuleImport.vue'))
+const RulesetImport = defineAsyncComponent(() => import('@/layouts/modals/RulesetImport.vue'))
+const RouteComposer = defineAsyncComponent(() => import('@/components/routing/RouteComposer.vue'))
+const RouteProbe = defineAsyncComponent(() => import('@/components/routing/RouteProbe.vue'))
 
 const store=Data(), {t,te}=useI18n(), location=useRoute(), router=useRouter()
 const engine=ref<Engine>('sing-box')

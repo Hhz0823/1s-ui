@@ -127,7 +127,7 @@ const routes = [
       },
       {path:'/sdwan/policy',redirect:(to: import('vue-router').RouteLocation)=>({path:'/sdwan/landings',query:{...to.query,advanced:'1'}})},
       ...['overview','domains','landings','relays','diagnostics'].map(section=>({
-        path: '/sdwan/'+section, name:'net.'+section, meta:{section}, component:()=>import('@/views/Sdwan.vue'),
+        path: '/sdwan/'+section, name:section==='domains'?'dnsSteer.title':section==='landings'?'net.routingDesk':'net.'+section, meta:{section}, component:()=>import('@/views/Sdwan.vue'),
       })),
       {
         path: '/system/overview', name:'net.systemHealth', component:()=>import('@/components/Main.vue'),
@@ -143,10 +143,23 @@ const router = createRouter({
 })
 
 const DATA_REFRESH_MS = 15000
+export type Access = { required: boolean, authenticated: boolean }
+let initialAccess: Access | undefined
+export function setInitialAccess(access: Access) {
+  initialAccess = access
+}
 let intervalId: ReturnType<typeof setInterval> | undefined
+let view: 'overview' | 'shell' | 'editor'
+
+function dataView(path: string): typeof view {
+  if (path === '/' || path === '/system/overview') return 'overview'
+  if (path.startsWith('/sdwan/') || ['/settings','/agents','/topology','/port-traffic','/user-traffic','/proxy-monitors','/proxy-client'].includes(path)
+    || /^\/agents\/\d+$/.test(path)) return 'shell'
+  return 'editor'
+}
 
 const refreshData = () => {
-  if (!document.hidden) void Data().loadData()
+  if (!document.hidden) void Data().loadData(view)
 }
 
 const stopDataInterval = () => {
@@ -161,9 +174,10 @@ router.beforeEach(async (to, from) => {
   const target = to.path === '/settings' && to.query.tab === 't5' ? to.query.target : undefined
   const login = typeof target === 'string' && /^\d{1,10}$/.test(target)
     ? {path:'/login',query:{tune:target}} : '/login'
-  let access: { required: boolean; authenticated: boolean }
+  let access: Access
   try {
-    access = await fetchBackendObject('api/setup-status')
+    access = initialAccess ?? await fetchBackendObject<Access>('api/setup-status')
+    initialAccess = undefined
   } catch {
     stopDataInterval()
     if (to.path !== '/login') return login
@@ -186,18 +200,21 @@ router.beforeEach(async (to, from) => {
 
   const data = Data()
   await data.loadControllerMode()
-  loadDataInterval()
-  if (!data.controllerModeLoaded) return
+  if (!data.controllerModeLoaded) return loadDataInterval(to.path)
   const profile = data.controllerMode.profile
   if (to.path === '/' && homePage(profile) !== '/') {
     return { path: homePage(profile), query: to.query, hash: to.hash }
   }
   if (profile !== 'full' && to.path === '/system/overview') return '/'
   if (!roleAllowsPage(profile,to.path)) return profile === 'monitor' || to.path.startsWith('/agents/') ? '/agents' : {path:'/settings',query:{tab:'t0'}}
+  loadDataInterval(to.path)
 })
 
-const loadDataInterval = () => {
-  if (intervalId) return
+const loadDataInterval = (path: string) => {
+  const next = dataView(path)
+  if (intervalId && view === next) return
+  stopDataInterval()
+  view = next
   refreshData()
   intervalId = setInterval(refreshData, DATA_REFRESH_MS)
 }

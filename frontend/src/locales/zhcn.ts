@@ -750,7 +750,7 @@
     uiStylePanel: "面板（宝塔 / 1Panel）",
     serverPanel: "前端与后端",
     runtimeRoleTitle: "运行角色",
-    runtimeRoleHint: "为此面板选择客户端、完整主控制端或仅监控模式。",
+    runtimeRoleHint: "选择后立即切换。不同角色提供的管理权限和服务不同。",
     roleClient: "客户端",
     roleController: "主控制端",
     roleFull: "完整主控制端",

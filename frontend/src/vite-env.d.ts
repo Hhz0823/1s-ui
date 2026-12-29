@@ -2,6 +2,7 @@
 
 // The version in package.json, fixed at build time.
 declare const __APP_VERSION__: string
+declare const __SIGN_IN_TEXT__: typeof import('../build/signin').signInText
 
 interface ImportMetaEnv {
   readonly VITE_BACKEND_URL?: string
@@ -18,10 +19,6 @@ interface Window {
   }
 }
 
-declare module 'moment/locale/ru'
-declare module 'moment/locale/vi'
-declare module 'moment/locale/zh-cn'
-declare module 'moment/locale/zh-tw'
 
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'

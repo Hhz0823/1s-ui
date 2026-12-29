@@ -208,7 +208,7 @@
 
 <script lang="ts" setup>
 import RegionFlag from '@/components/RegionFlag.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { push } from 'notivue'
@@ -219,7 +219,6 @@ import {remoteTuner} from '@/utils/tuning'
 import type { AgentMetricPoint, AgentNode } from '@/types/agents'
 import { fetchBackendObject as api, resolveBackendWebSocketUrl } from '@/utils/backend'
 import Data from '@/store/modules/data'
-import PortTraffic from '@/components/PortTraffic.vue'
 import RelaySpeedtest from '@/components/RelaySpeedtest.vue'
 import UsageBar from '@/components/monitor/UsageBar.vue'
 import ServerLocation from '@/components/monitor/ServerLocation.vue'
@@ -236,6 +235,7 @@ const { socks, refreshSocks } = useSocksChecks()
 const route = useRoute()
 const router = useRouter()
 const theme = useTheme()
+const PortTraffic = defineAsyncComponent(()=>import('@/components/PortTraffic.vue'))
 const nodeId = computed(() => Number(route.params.id))
 const node = ref<AgentNode | null>(null)
 const allNodes = ref<AgentNode[]>([])
@@ -264,25 +264,29 @@ const ranges = [
   { key: '30d', seconds: 30 * 86400 },
 ]
 const range = ref('live')
-const metrics = ref<AgentMetricPoint[]>([])
+const metrics = shallowRef<AgentMetricPoint[]>([])
 const metricsLoading = ref(false)
 const readSmooth = () => { try { return localStorage.getItem('monitorSmooth') === '1' } catch { return false } }
 const smooth = ref(readSmooth())
 const saveSmooth = () => { try { localStorage.setItem('monitorSmooth', smooth.value ? '1' : '0') } catch { /* private mode */ } }
 
+let nodeRead: AbortController | undefined, metricsRead: AbortController | undefined
 const loadNode = async (silent = true) => {
-  if (loading.value) return
+  if (silent && loading.value) return
+  nodeRead?.abort()
+  const request = nodeRead = new AbortController()
   loading.value = true
-  const id = nodeId.value
   try {
     void refreshSocks()
-    const result = await api(`api/agents/${id}`)
-    if (id === nodeId.value) node.value = result
+    const result = await api<AgentNode>(`api/agents/${nodeId.value}`,{signal:request.signal})
+    if (request.signal.aborted) return
+    node.value = result
     errorMessage.value = ''
   } catch (error: any) {
+    if (request.signal.aborted) return
     errorMessage.value = error?.message || i18n.global.t('agent.loadFailed')
     if (!silent) push.error({ message: errorMessage.value })
-  } finally { loading.value = false }
+  } finally { if (!request.signal.aborted) loading.value = false }
 }
 const loadingList = ref(false)
 const loadList = async () => {
@@ -293,21 +297,23 @@ const loadList = async () => {
   finally { loadingList.value = false }
 }
 const loadMetrics = async () => {
+  metricsRead?.abort()
   const selected = ranges.find(item => item.key === range.value)
-  if (!selected?.seconds) { metrics.value = []; return }
+  if (!selected?.seconds) { metrics.value = []; metricsLoading.value = false; return }
+  const request = metricsRead = new AbortController()
   metricsLoading.value = true
-  const id = nodeId.value
   try {
-    const result = await api(`api/agents/${id}/metrics?range=${selected.seconds}`) || []
-    if (id === nodeId.value) metrics.value = result
+    const result = await api<AgentMetricPoint[]>(`api/agents/${nodeId.value}/metrics?range=${selected.seconds}`,{signal:request.signal})
+    if (!request.signal.aborted) metrics.value = result || []
   } catch (error: any) {
-    push.error({ message: error?.message || i18n.global.t('agent.loadFailed') })
-  } finally { metricsLoading.value = false }
+    if (!request.signal.aborted) push.error({ message: error?.message || i18n.global.t('agent.loadFailed') })
+  } finally { if (!request.signal.aborted) metricsLoading.value = false }
 }
 const refreshAll = () => { void loadNode(false); void loadMetrics() }
 
-watch(range, () => void loadMetrics())
+watch(range, () => { metrics.value = []; void loadMetrics() })
 watch(nodeId, () => {
+  speedtestOpen.value = false
   closeTerminal()
   node.value = null
   metrics.value = []
@@ -590,10 +596,12 @@ onMounted(() => {
     if (document.hidden) return
     void loadNode(true)
     // Stored history gains one point a minute; refresh short ranges only.
-    if (range.value === '1h' || range.value === '6h') void loadMetrics()
+    if (!metricsLoading.value && (range.value === '1h' || range.value === '6h')) void loadMetrics()
   }, 5000)
 })
 onBeforeUnmount(() => {
+  nodeRead?.abort()
+  metricsRead?.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
   closeTerminal()
 })
@@ -621,7 +629,15 @@ onBeforeUnmount(() => {
 .details-item > small { font-size: 0.72rem; color: rgba(var(--v-theme-on-surface), 0.55); }
 
 .detail-socks { padding: 10px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
-.live-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 14px 18px; border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface); }
+.live-strip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+.live-strip > * {
+  display:grid; align-content:center; min-width:0; padding:14px 17px; border:1px solid var(--ops-border);
+  border-radius:var(--ops-radius);
+  background:linear-gradient(125deg,rgba(var(--v-theme-primary),.065),transparent 80%),var(--ops-surface);
+}
+.live-strip > :nth-child(2) { background-image:linear-gradient(125deg,rgba(var(--v-theme-info),.09),transparent 80%); }
+.live-strip > :nth-child(3) { background-image:linear-gradient(125deg,rgba(var(--v-theme-success),.06),transparent 80%); }
+.live-strip :deep(.usage-bar__head strong) { font-size:1.15rem; font-weight:620; }
 .live-fact { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; }
 .live-fact > span { color: rgba(var(--v-theme-on-surface), 0.6); }
 .live-fact > strong { font-weight: 500; }

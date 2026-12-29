@@ -147,11 +147,14 @@ export default {
     }
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.draftRevision = Data().revision
-        this.resetData()
-      }
+    visible: {
+      immediate: true,
+      handler(v) {
+        if (v) {
+          this.draftRevision = Data().revision
+          this.resetData()
+        }
+      },
     },
   },
 }

@@ -157,7 +157,7 @@ import { logicalDnsRule, dnsRule, actionDnsRuleKeys } from '@/types/dns'
 import RuleOptions from '@/components/DnsRule.vue'
 import { i18n } from '@/locales'
 export default {
-  props: ['visible', 'data', 'index', 'clients', 'inTags', 'serverTags', 'ruleSets'],
+  props: ['data', 'index', 'clients', 'inTags', 'serverTags', 'ruleSets'],
   emits: ['close', 'save'],
   data() {
     return {
@@ -300,12 +300,8 @@ export default {
       set(v:string) { this.ruleData.extra = v.length > 0 ? v.split(',') : undefined }
     },
   },
-  watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.updateData()
-      }
-    },
+  created() {
+    this.updateData()
   },
   components: { RuleOptions }
 }

@@ -101,7 +101,7 @@
     </v-card>
   </v-dialog>
 
-  <RelayPool
+  <RelayPool v-if="relayModal.visible"
     :key="String(relayModal.socksImport)"
     :socks-import="relayModal.socksImport"
     :visible="relayModal.visible"
@@ -112,7 +112,7 @@
     @changed="loadAll"
   />
 
-  <InboundVue
+  <InboundVue v-if="modal.visible"
     v-model="modal.visible"
     :xray-missing="xrayMissing"
     :visible="modal.visible"
@@ -204,12 +204,11 @@
 </template>
 
 <script lang="ts" setup>
+import { defineAsyncComponent } from 'vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
-import InboundVue from '@/layouts/modals/Inbound.vue'
-import RelayPool from '@/layouts/modals/RelayPool.vue'
 import RandomUtil from '@/plugins/randomUtil'
 import { CoreTypes } from '@/types/inbounds'
 import { fetchBackendObject as api } from '@/utils/backend'
@@ -219,7 +218,6 @@ import { protocolCores, quickProtocols, preferredCore, compatibleCores, useQuick
 import { useInboundChecks } from '@/utils/inboundChecks'
 import { inboundSocks, regionName } from '@/utils/monitor'
 import type { Graph } from '@/utils/topology'
-import EntryQr from '@/components/EntryQr.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import SocksChecks from '@/components/monitor/SocksChecks.vue'
 import Hy2Transport from '@/components/Hy2Transport.vue'
@@ -228,6 +226,11 @@ import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import VlessQuickAdd from '@/components/VlessQuickAdd.vue'
 import { createNaiveQuickAddOptions, normalizeNaiveServer, parseNaiveExtraHeaders } from '@/types/naive'
 import { createVlessQuickAddOptions, normalizeCdnDomain, normalizeRealityServer, vlessCdnVariants } from '@/types/vless'
+
+const InboundVue = defineAsyncComponent(() => import('@/layouts/modals/Inbound.vue'))
+const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
+const EntryQr = defineAsyncComponent(() => import('@/components/EntryQr.vue'))
+
 
 const route = useRoute()
 const router = useRouter()

@@ -69,71 +69,41 @@
               <div class="text-subtitle-1 font-weight-bold">{{ $t('setting.runtimeRoleTitle') }}</div>
               <div class="text-body-2 text-medium-emphasis">{{ $t('setting.runtimeRoleHint') }}</div>
             </div>
-            <v-chip
-              :color="controllerMode.profile === 'full' ? 'primary' : controllerMode.profile === 'monitor' ? 'info' : 'default'"
-              :prepend-icon="controllerMode.profile === 'monitor' ? 'mdi-monitor-eye' : controllerMode.profile === 'full' ? 'mdi-server-network' : 'mdi-server-outline'"
-            >
-              {{ controllerProfileLabel }}
-            </v-chip>
           </div>
-          <v-alert
-            :type="controllerMode.profile === 'client' ? 'success' : 'info'"
-            variant="tonal"
-            density="compact"
-            class="mt-3"
-          >
-            {{ controllerProfileHint }}
-          </v-alert>
+          <div class="role-profiles" role="group" :aria-label="$t('setting.runtimeRoleTitle')">
+            <button v-for="option in controllerProfileOptions" :key="option.value" type="button"
+              :aria-pressed="selectedProfile === option.value"
+              :disabled="controllerModeLoading || (controllerMode.profile === 'client' && option.value !== 'client' && !controllerMode.can_enable)"
+              @click="setControllerMode(option.value)">
+              <v-icon :icon="option.icon" size="22"/>
+              <v-progress-circular v-if="pendingControllerProfile === option.value" size="17" width="2" indeterminate/>
+              <v-icon v-else-if="selectedProfile === option.value" icon="mdi-check-circle" size="17"/>
+              <span>{{ option.title }}</span>
+            </button>
+          </div>
+          <p class="role-description"><v-icon icon="mdi-information-outline" size="17"/>{{controllerProfileHint}}</p>
           <div class="role-capacity">
-            <span>{{ controllerMode.cpu_cores }} CPU</span>
-            <span>{{ formatMemory(controllerMode.memory_bytes) }}</span>
-            <span>{{ $t('agent.totalServers') }}: {{ controllerMode.agent_count }}</span>
+            <span><v-icon icon="mdi-chip" size="16"/>{{ controllerMode.cpu_cores }} CPU</span>
+            <span><v-icon icon="mdi-memory" size="16"/>{{ formatMemory(controllerMode.memory_bytes) }}</span>
+            <span><v-icon icon="mdi-server-outline" size="16"/>{{ $t('agent.totalServers') }} {{ controllerMode.agent_count }}</span>
+            <span v-if="controllerMode.can_enable" class="text-success"><v-icon icon="mdi-check" size="16"/>{{ $t('setting.roleResourceReady') }}</span>
           </div>
-          <v-alert
-            v-if="controllerMode.profile === 'client' && !controllerMode.can_enable"
-            type="warning"
-            variant="tonal"
-            density="compact"
-            class="mt-3"
-          >
-            {{ $t('setting.roleResourceBlocked') }}
+          <v-alert v-if="controllerMode.profile === 'client' && !controllerMode.can_enable"
+            type="warning" variant="tonal" density="compact" class="mt-3">
+            {{ $t('setting.roleResourceBlocked') }} {{ controllerMinimumLabel }}
           </v-alert>
-          <div class="role-actions">
-            <v-btn-toggle :model-value="selectedProfile" color="primary" mandatory divided class="role-profile-toggle">
-              <v-btn
-                v-for="option in controllerProfileOptions"
-                :key="option.value"
-                :value="option.value"
-                :prepend-icon="option.icon"
-                :loading="controllerModeLoading && pendingControllerProfile === option.value"
-                :disabled="controllerMode.profile === 'client' && option.value !== 'client' && !controllerMode.can_enable"
-                @click="setControllerMode(option.value)"
-              >{{ option.title }}</v-btn>
-            </v-btn-toggle>
-            <span class="text-caption text-medium-emphasis">
-              {{ controllerMode.can_enable ? $t('setting.roleResourceReady') : controllerMinimumLabel }}
-            </span>
-          </div>
         </section>
 
         <section class="panel-endpoints">
         <div class="text-subtitle-2 font-weight-bold mb-3">{{ $t('setting.panelBuiltinServer') }}</div>
-        <v-alert type="info" variant="tonal" density="compact" class="mb-3">
-          {{ $t('setting.frontendAccessHint') }}
-        </v-alert>
+        <p class="endpoint-hint">{{ $t('setting.frontendAccessHint') }}</p>
+        <dl class="endpoint-facts">
+          <div><dt>{{ $t('setting.frontendAddress') }}</dt><dd><bdi>{{ frontendAddress }}</bdi></dd></div>
+          <div><dt>{{ $t('setting.frontendPort') }}</dt><dd><bdi>{{ frontendPort }}</bdi></dd></div>
+          <div><dt>{{ $t('setting.frontendPath') }}</dt><dd><bdi>{{ frontendPath }}</bdi></dd></div>
+          <div><dt>{{ $t('setting.backendApiUrl') }}</dt><dd><bdi>{{ backendApiURL }}</bdi></dd></div>
+        </dl>
         <v-row>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field :model-value="frontendAddress" :label="$t('setting.frontendAddress')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field :model-value="frontendPort" :label="$t('setting.frontendPort')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field :model-value="frontendPath" :label="$t('setting.frontendPath')" readonly hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12">
-            <v-text-field :model-value="backendApiURL" :label="$t('setting.backendApiUrl')" readonly hide-details></v-text-field>
-          </v-col>
           <v-col cols="12" sm="6" md="4">
             <v-text-field
               type="number"
@@ -452,7 +422,7 @@
 
       </v-window-item>
 
-      <v-window-item value="updates" eager>
+      <v-window-item value="updates" :eager="sourceDirty">
         <section class="version-section">
           <div class="version-header">
             <div>
@@ -791,6 +761,7 @@
 </template>
 
 <script lang="ts" setup>
+import { defineAsyncComponent } from 'vue'
 import ChoiceField from '@/components/ChoiceField.vue'
 import ReleaseTrack from '@/components/ReleaseTrack.vue'
 import { readUiPrefs, normalizeUiChoice, uiPrefChoices, uiPrefValue, notifyUiPrefs, type UiPrefs } from '@/utils/uiPreferences'
@@ -798,19 +769,21 @@ import { i18n } from '@/locales'
 import { Ref, computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { setAppearance } from '@/plugins/themes'
-import ThemeSettings from '@/components/ThemeSettings.vue'
 import HttpUtils from '@/plugins/httputil'
 import { integerSettings, validInteger, type NumericSetting } from '@/utils/configEdit'
 import { FindDiff, HumanReadable } from '@/plugins/utils'
-import SubJsonExtVue from '@/components/SubJsonExt.vue'
-import SubClashExtVue from '@/components/SubClashExt.vue'
-import TuningSettings from '@/components/network/TuningSettings.vue'
-import MonitorAppKey from '@/components/MonitorAppKey.vue'
 import { push } from 'notivue'
 import bgAsset from '@/assets/panel-backdrop.svg'
 import { backendBaseUrl, resolveFrontendUrl, runtimeConfig } from '@/utils/backend'
 import Data from '@/store/modules/data'
 import { configurableProtocols, coreSetting, factoryCore } from '@/utils/quickAddDraft'
+
+const ThemeSettings = defineAsyncComponent(() => import('@/components/ThemeSettings.vue'))
+const SubJsonExtVue = defineAsyncComponent(() => import('@/components/SubJsonExt.vue'))
+const SubClashExtVue = defineAsyncComponent(() => import('@/components/SubClashExt.vue'))
+const TuningSettings = defineAsyncComponent(() => import('@/components/network/TuningSettings.vue'))
+const MonitorAppKey = defineAsyncComponent(() => import('@/components/MonitorAppKey.vue'))
+
 
 type ReverseProxyStatus = {
   supported: boolean
@@ -1207,16 +1180,22 @@ const canApplyReverseProxy = computed(() => {
 
 onMounted(async () => {
   window.addEventListener('beforeunload', handleBeforeUnload)
-  loading.value = true
+  refreshSection(tab.value)
   await loadData()
-  await loadControllerMode()
-  await loadXrayInstall()
-  await loadReverseProxy()
-  loading.value = false
-  if(tab.value==='updates' && !versionLoading.value) void loadVersion()
+  if(!disposed && tab.value==='updates' && !versionLoading.value) void loadVersion()
 })
 
+let proxyLoaded = false
+function refreshSection(value:string) {
+  if (value === 't0') {
+    void loadControllerMode()
+    void loadXrayInstall()
+  }
+  // Preserve edits to the reverse proxy form across tab switches.
+  if (value === 't7' && !proxyLoaded && !reverseProxyLoading.value) void loadReverseProxy()
+}
 watch(tab,value=>{
+  refreshSection(value)
   if(value!==queryTab())void router.replace({query:{...route.query,tab:value,target:value==='t5'?route.query.target:undefined}})
 
   if(value==='updates' && !loading.value && !versionLoading.value && !sourceDirty.value && !versionUpdating.value) void loadVersion()
@@ -1238,7 +1217,7 @@ const loadControllerMode = async () => {
 }
 
 const setControllerMode = async (profile: string) => {
-  if (profile === selectedProfile.value) return
+  if (controllerModeLoading.value || profile === selectedProfile.value) return
   if (profile==='monitor' && controllerMode.value.can_control && !window.confirm(i18n.global.t('topo.leaveController'))) return
   if (profile === 'client' && controllerMode.value.agent_count > 0) {
     const confirmed = window.confirm(i18n.global.t('setting.roleDisableConfirm', { count: controllerMode.value.agent_count }))
@@ -1495,6 +1474,7 @@ const loadReverseProxy = async () => {
   const msg = await HttpUtils.get('api/reverse-proxy')
   if (msg.success && msg.obj) {
     reverseProxyStatus.value = { ...emptyReverseProxyStatus(), ...msg.obj }
+    proxyLoaded = true
     reverseProxyConfig.value = {
       engine: reverseProxyStatus.value.engine || 'caddy',
       domain: reverseProxyStatus.value.domain || '',
@@ -1671,7 +1651,7 @@ const stateChange = computed(() => {
   return Object.keys(oldSettings.value).length > 0 && !FindDiff.deepCompare(settings.value, oldSettings.value)
 })
 const hasUnsaved = computed(() => stateChange.value || Boolean(conflict.value))
-const canSave = computed(() => !invalidNumbers.value.length && releaseTrack.value?.valid!==false && stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
+const canSave = computed(() => settingsRevision.value !== null && !invalidNumbers.value.length && releaseTrack.value?.valid!==false && stateChange.value && (!conflict.value || (conflict.value.confirmed && !conflict.value.loadFailed)))
 
 watch(stateChange, changed => {
   if (!changed && conflict.value && !conflict.value.loadFailed) {
@@ -1713,7 +1693,7 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
 .setting-filter:focus-within,.settings-rail button:focus-visible{outline:2px solid var(--ui-link);outline-offset:1px}
 .settings-rail button{width:100%;border-radius:10px;font-weight:500;min-height:44px;overflow-wrap:anywhere}
 .settings-rail button .v-icon{opacity:.76}
-.settings-rail button[aria-current]{color:var(--ui-link);background:rgba(var(--v-theme-primary),.095);font-weight:620}
+.settings-rail button[aria-current]{box-shadow:inset 3px 0 var(--ui-link);color:var(--ui-link);background:rgba(var(--v-theme-primary),.095);font-weight:620}
 @media(hover:hover){.settings-rail button:not([aria-current]):hover{background:var(--ui-control)}}
 .setting-role{margin-top:9px;border-top:var(--edge);padding:14px 10px 4px;color:var(--ui-secondary);font-size:.78rem}
 .settings-rail p{padding:14px 6px;font-size:.84rem;color:var(--ui-secondary)}
@@ -1726,8 +1706,25 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
 .settings-actions .v-tabs{min-width:0;max-width:100%}
 .settings-body .settings-mobile{display:none}
 .panel-endpoints,.xray-install-section{margin-top:24px;padding-top:21px;border-top:var(--edge)}
-.role-profile-toggle{display:flex;flex-wrap:wrap;max-width:100%;height:auto!important}
-.role-profile-toggle :deep(.v-btn){min-height:40px;flex:1 1 auto}
+.role-section,.panel-endpoints{container-type:inline-size}
+.role-profiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:16px}
+.role-profiles button{display:grid;grid-template-columns:1fr auto;justify-items:start;align-items:center;gap:10px;padding:14px 15px;color:var(--ui-secondary);background:var(--ui-control);border:1px solid transparent;border-radius:var(--ui-radius-control);text-align:start;font-size:.88rem;font-weight:550;transition:background-color .16s,border-color .16s}
+.role-profiles span{grid-column:1/-1;overflow-wrap:anywhere}
+.role-profiles button[aria-pressed=true]{color:var(--ui-link);border-color:rgba(var(--v-theme-primary),.56);background:linear-gradient(120deg,rgba(var(--v-theme-primary),.16),rgba(var(--v-theme-primary),.035))}
+.role-profiles button:disabled:not([aria-pressed=true]){opacity:.55}
+.role-profiles button:focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
+@media(hover:hover){.role-profiles button:hover:not(:disabled){border-color:var(--ui-link)}}
+.role-description,.role-capacity span{display:flex;align-items:center;gap:7px}
+.role-description,.endpoint-hint{line-height:1.65;font-size:.86rem;margin:12px 0 0;color:var(--ui-secondary)}
+.role-description{color:var(--ui-label);align-items:flex-start}
+.role-description .v-icon{margin-top:3px;color:var(--ui-link)}
+.endpoint-facts{display:grid;grid-template-columns:1.2fr .7fr 1fr 2fr;gap:14px;padding:16px;margin:14px 0 22px;border:var(--edge);background:var(--ui-control);border-radius:var(--ui-radius-control)}
+.endpoint-facts dt{color:var(--ui-secondary);font-size:.78rem}
+.endpoint-facts dd{margin:5px 0 0;font: .86rem/1.35 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+@container (max-width:650px){
+ .role-profiles,.endpoint-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .role-profiles button{padding:11px;gap:6px}
+}
 @media(max-width:1110px){
  .settings-grid{display:block}
  .settings-rail,.settings-actions h2{display:none}
@@ -1736,7 +1733,7 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
  .settings-actions:has(.v-btn),.settings-actions:has(.v-tabs){margin-bottom:12px}
  .settings-actions.dirty{top:58px}
 }
-@media(max-width:600px){.core-preferences label{font-size:.89rem}.role-profile-toggle :deep(.v-btn){flex-basis:48%}}
+@media(max-width:600px){.core-preferences label{font-size:.89rem}}
 .role-section,
 .xray-install-section,
 .version-section {
@@ -1783,7 +1780,6 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
   gap: 8px;
 }
 
-.role-actions,
 .xray-install-actions,
 .version-actions {
   display: flex;
@@ -1821,7 +1817,6 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
 
 @media (max-width: 600px) {
   .role-header,
-  .role-actions,
   .xray-install-header,
   .xray-install-actions,
   .version-header,
@@ -1831,7 +1826,6 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
   }
 
   .role-header :deep(.v-btn),
-  .role-actions :deep(.v-btn),
   .xray-install-header :deep(.v-btn),
   .xray-install-actions :deep(.v-btn),
   .version-header :deep(.v-btn),

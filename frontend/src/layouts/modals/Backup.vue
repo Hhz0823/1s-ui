@@ -49,7 +49,7 @@ import { push } from 'notivue'
 import { i18n } from '@/locales'
 import { downloadBackendFile } from '@/utils/backend'
 export default {
-  props: ['control', 'visible'],
+  props: ['control'],
   data() {
     return {
       exclude: ["stats", "changes"],
@@ -104,13 +104,6 @@ export default {
 
     fileInput.click()
     }
-  },
-  watch: {
-    visible(v) {
-      if (v) {
-        this.exclude = ["stats", "changes"]
-      }
-    },
   },
 }
 </script>

@@ -173,7 +173,7 @@
 import { logicalRule, rule, actionKeys } from '@/types/rules'
 import RuleOptions from '@/components/Rule.vue'
 export default {
-  props: ['visible', 'data', 'index', 'clients', 'inTags', 'outTags', 'rsTags'],
+  props: ['data', 'index', 'clients', 'inTags', 'outTags', 'rsTags'],
   emits: ['close', 'save'],
   data() {
     return {
@@ -335,12 +335,8 @@ export default {
       }
     }
   },
-  watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.updateData()
-      }
-    },
+  created() {
+    this.updateData()
   },
   components: { RuleOptions }
 }

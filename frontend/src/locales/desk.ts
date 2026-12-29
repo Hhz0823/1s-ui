@@ -1,4 +1,10 @@
 export const deskZh = {
+  syncTime: '面板数据同步耗时',
+  foldOverview: '收起地图和流量趋势', expandOverview: '展开地图和流量趋势',
+  cacheFile: '缓存文件',
+  dnsLinked: 'DNS 服务器 {tag} 仍被 {source} 引用，请先调整引用再改名或删除。',
+  dnsDuplicate: '已有同名 DNS 服务器，请换一个标签。',
+  trend: '实时流量趋势',
   motion: {title:'粒子动效',auto:'自动',vivid:'绚彩',static:'静止',pause:'暂停粒子动效',play:'开启粒子动效'},
   pulse: {network:'实时网络',sample:'每 3 秒采样',connecting:'正在采样',paused:'采样中断',heap:'面板进程堆内存',routines:'协程',assigned:'已配置入站',upload:'上行',download:'下行',runtime:'运行环境',auth:'登录工作台',modes:'在设置中启用监控端或主控模式，即可接入更多服务器，查看各地的在线状态、流量和落地线路。',configure:'选择面板模式',local:'查看本机状态',},
 
@@ -48,6 +54,12 @@ export const deskZh = {
   noRelease:'没有找到匹配的发布包。请检查分支名称和发布历史。',stale:'更新配置已更改，请重新检查。',published:'查看发布说明',offline:'暂时无法获取列表，也可以直接输入分支名。',
 }
 export const deskEn:typeof deskZh = {
+  foldOverview: 'Collapse map and traffic trend', expandOverview: 'Expand map and traffic trend',
+  cacheFile: 'Cache file',
+  dnsLinked: 'DNS server {tag} is used by {source}. Change that reference before renaming or deleting it.',
+  dnsDuplicate: 'A DNS server already uses this tag.',
+  trend: 'Live traffic trend',
+  syncTime: 'Panel data sync time',
   motion: {title:'Particle motion',auto:'Auto',vivid:'Vivid',static:'Still',pause:'Pause particle motion',play:'Enable particle motion'},
   pulse: {network:'Network activity',sample:'Every 3 seconds',connecting:'Sampling',paused:'Sampling interrupted',heap:'Panel process heap',routines:'Goroutines',assigned:'Configured inbounds',upload:'Upload',download:'Download',runtime:'Runtime',auth:'Sign in',modes:'Enable monitor or controller mode in Settings to connect servers and see their status, traffic and exit routes.',configure:'Choose a panel mode',local:'View local status',},
 

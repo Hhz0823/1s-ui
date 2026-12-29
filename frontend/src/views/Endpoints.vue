@@ -1,5 +1,5 @@
 <template>
-  <EndpointVue 
+  <EndpointVue v-if="modal.visible"
     v-model="modal.visible"
     :visible="modal.visible"
     :open-settings="openSettings"
@@ -8,14 +8,14 @@
     :tags="endpointTags"
     @close="closeModal"
   />
-  <Stats
+  <Stats v-if="stats.visible"
     v-model="stats.visible"
     :visible="stats.visible"
     :resource="stats.resource"
     :tag="stats.tag"
     @close="closeStats"
   />
-  <QrCode
+  <QrCode v-if="qrcode.visible"
     v-model="qrcode.visible"
     :visible="qrcode.visible"
     :data="qrcode.data"
@@ -43,7 +43,7 @@
         @clear="query = ''" @create="showModal(0)"/>
     </template>
     <template #item.tag="{ item }">
-      <span class="list-main">{{ item.tag }}</span>
+      <ResourceName :name="item.tag" icon="mdi-access-point-network" @click="showModal(item.id)" />
     </template>
     <template #item.type="{ item }">
       <v-chip size="small" label variant="tonal" color="primary">{{ item.type }}</v-chip>
@@ -73,17 +73,21 @@
 </template>
 
 <script lang="ts" setup>
+import ResourceName from '@/components/ResourceName.vue'
+import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
-import EndpointVue from '@/layouts/modals/Endpoint.vue'
-import Stats from '@/layouts/modals/Stats.vue'
-import QrCode from '@/layouts/modals/WgQrCode.vue'
 import { Endpoint } from '@/types/endpoints'
 import { computed, ref } from 'vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { i18n } from '@/locales'
 import { matchesQuery, useListTable } from '@/utils/listTable'
+
+const EndpointVue = defineAsyncComponent(() => import('@/layouts/modals/Endpoint.vue'))
+const Stats = defineAsyncComponent(() => import('@/layouts/modals/Stats.vue'))
+const QrCode = defineAsyncComponent(() => import('@/layouts/modals/WgQrCode.vue'))
+
 
 const endpoints = computed((): Endpoint[] => {
   return <Endpoint[]> Data().endpoints

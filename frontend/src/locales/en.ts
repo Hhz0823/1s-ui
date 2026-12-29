@@ -750,7 +750,7 @@
     uiStylePanel: "Panel (BaoTa / 1Panel)",
     serverPanel: "Frontend & Backend",
     runtimeRoleTitle: "Runtime role",
-    runtimeRoleHint: "Choose client, full controller, or monitoring-only mode for this panel.",
+    runtimeRoleHint: "Switching roles takes effect immediately and changes the available services and permissions.",
     roleClient: "Client",
     roleController: "Controller",
     roleFull: "Full controller",

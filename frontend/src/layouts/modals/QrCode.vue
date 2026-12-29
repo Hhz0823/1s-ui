@@ -144,11 +144,14 @@ export default {
     }
   },
   watch: {
-    visible(v) {
-      if (v) {
-        this.tab = "sub"
-        this.load()
-      }
+    visible: {
+      immediate: true,
+      handler(v) {
+        if (v) {
+          this.tab = "sub"
+          this.load()
+        }
+      },
     },
   },
   components: { QrcodeVue }

@@ -114,7 +114,7 @@
 interface ImportItem { tag: string; url: string; format: string; exists: boolean }
 
 export default {
-  props: ["visible", "outTags", "rsTags"],
+  props: ["outTags", "rsTags"],
   emits: ['save', 'close'],
   data() {
     return {
@@ -175,13 +175,9 @@ export default {
       this.parseImport()
     },
   },
-  watch: {
-    visible(v) {
-      if (v) {
-        this.tab = 'text'
-        this.tabChanged()
-      }
-    },
+  created() {
+    this.tab = 'text'
+    this.tabChanged()
   },
 }
 </script>

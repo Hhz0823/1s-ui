@@ -1,6 +1,6 @@
 <template>
   <section class="fleet-summary" :aria-label="t('ops.fleet')" v-if="counts.length || transfers.length || visible.speed !== false">
-    <div class="atlas" :class="{'no-map':visible.regions === false,wall}">
+    <div class="atlas" :class="{'no-map':!showMap,compact,wall}">
       <div class="counts" v-if="counts.length">
         <div v-for="stat in counts" :key="stat.key" :data-stat="stat.key">
           <button v-if="stat.key === 'alerts'" class="alert-filter" :aria-pressed="attention" type="button"
@@ -31,31 +31,38 @@
           <button v-else-if="chart" type="button" class="inspect" :title="t('atlas.replayHint')" @click="$emit('inspect')">
             <v-icon icon="mdi-history" size="16" />{{ t('atlas.history') }}<v-icon icon="mdi-chevron-right" size="15" />
           </button>
+          <button v-if="!wall" type="button" class="fold" :aria-expanded="!compact" :aria-label="foldLabel"
+            :title="foldLabel" @click="folded = !folded">
+            <v-icon :icon="compact?'mdi-chevron-down':'mdi-chevron-up'" size="19"/>
+          </button>
         </div>
-        <div class="graph" v-if="chart">
+        <div class="graph" v-if="!compact && chart">
           <Line :data="chart" :options="chartOptions" :inspectable="!wall" @inspect="$emit('inspect',$event)" />
         </div>
-        <div v-else class="waiting" role="status">
+        <div v-else-if="!compact" class="waiting" role="status">
           <v-icon :icon="failed ? 'mdi-alert-circle-outline' : 'mdi-chart-timeline-variant'" size="18" />
           {{ t(failed ? 'atlas.historyError' : timeline ? 'atlas.empty' : 'loading') }}
           <button v-if="failed" type="button" @click="$emit('retry')">{{ t('topo.refresh') }}</button>
         </div>
       </div>
-      <div v-if="transfers.length" class="totals">
+      <div v-if="!compact && transfers.length" class="totals">
         <div v-for="item in transfers" :key="item.key">
           {{ t(item.title) }}
           <bdi dir="ltr">↓ {{ item.download }}</bdi>
           <bdi dir="ltr">↑ {{ item.upload }}</bdi>
         </div>
       </div>
-      <div v-if="local && visible.regions !== false" class="map local-wave"><SpectrumWave/></div>
-      <FleetGlobe v-else-if="visible.regions !== false" v-model:region="region" :regions="regions" :paths="shown" :wall="wall" class="map"
+      <div v-if="local && showMap" class="map local-wave"><SpectrumWave/></div>
+      <FleetGlobe v-else-if="showMap" v-model:region="region" :regions="regions" :paths="shown" :wall="wall" class="map"
         @routes="openMap" />
-      <button v-if="region && visible.regions !== false" type="button" class="region-chip" @click="region = ''">
+      <button v-if="region && showMap" type="button" class="region-chip" @click="region = ''">
         {{ regionName(region,locale) || region }} <v-icon icon="mdi-close" size="15"/>
       </button>
     </div>
     <footer v-if="!wall && !local && visible.regions!==false" class="route-summary">
+      <button v-if="compact && region" type="button" class="route-link" @click="region=''">
+        {{ regionName(region,locale) || region }}<v-icon icon="mdi-close" size="15"/>
+      </button>
       <button type="button" class="route-link" @click="openMap({})">
         <v-icon icon="mdi-transit-connection-variant" size="19"/>
         <b>{{ t('routes.title') }}</b>
@@ -78,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { FleetPath, MapFilter } from '@/utils/fleetRoutes'
 import type { AgentNode } from '@/types/agents'
@@ -104,6 +111,10 @@ const props = defineProps<{
 }>()
 const emit=defineEmits<{attention:[], inspect:[index?:number], retry:[], routes:[filter:MapFilter]}>()
 const region = defineModel<string>('region', { required: true })
+const folded = ref(false)
+const compact = computed(() => folded.value && !props.wall && props.visible.speed !== false)
+const showMap = computed(() => !compact.value && props.visible.regions !== false)
+const foldLabel = computed(() => t(compact.value ? 'fleet.expandOverview' : 'fleet.foldOverview'))
 const shown=computed(()=>props.paths.filter(p=>!region.value || region.value===p.from))
 const active=computed(()=>shown.value.filter(p=>p.active).length)
 const configured=computed(()=>shown.value.filter(p=>p.state==='configured').length)
@@ -177,7 +188,9 @@ const chartOptions = {
   position:relative; display:grid; grid-template-columns:minmax(0,56fr) minmax(0,44fr);
   grid-template-rows:auto auto auto; align-items:center; overflow:hidden;
   border-radius:calc(var(--ops-radius) + 3px); color:#f7fbff;
-  background:radial-gradient(ellipse 45% 175% at 78% 103%,#153e85,transparent),linear-gradient(112deg,#101f34,#0c192d 56%,#11122d);
+  background:radial-gradient(ellipse 35% 100% at 90% 110%,#342560,transparent),
+    radial-gradient(ellipse 44% 115% at 75% 57%,#124675,transparent),linear-gradient(115deg,#102337,#0b1628 56%,#11132c);
+  border:1px solid #8cbcff32;
   box-shadow:inset 0 1px 0 #ffffff13,0 5px 18px #09246010;
   font-variant-numeric:tabular-nums;
   --inset:clamp(18px,2.25cqi,34px);
@@ -192,7 +205,9 @@ const chartOptions = {
 .counts > div + div { border-inline-start:1px solid #bedcff24; padding-inline-start:clamp(12px,2cqi,34px); }
 .label,.flow,.flow span,.inspect,.totals,.totals div,.waiting,.region-chip { display:flex; align-items:center; }
 .label { font-weight:500; color:#c4d5f2; font-size:.805rem; gap:6px; line-height:1.35; }
-.label .v-icon { color:#8bb9ff; }
+.label .v-icon { color:#82c9ff; }
+[data-stat=online] .label .v-icon { color:#4ce3be; }
+[data-stat=cores] .label .v-icon { color:#bbacff; }
 [data-stat="alerts"] .label .v-icon { color:#ffc479; }
 .label .v-icon:last-child:not(:first-child) { margin-inline-start:-4px; }
 .counts strong { display:block; margin-top:5px; font-size:clamp(1.6rem,2.95cqi,2.25rem); line-height:1.1; font-weight:600; letter-spacing:-.035em; width:fit-content; }
@@ -206,6 +221,12 @@ const chartOptions = {
 .bandwidth:first-child { padding-block-start:var(--inset); }
 .bandwidth:not(:has(+ .totals)) { padding-block-end:var(--inset); }
 .flow { gap:clamp(12px,2cqi,30px); flex-wrap:wrap; font-size:1.02rem; line-height:1.5; font-weight:550; }
+.fold { width:32px; height:32px; display:grid; place-items:center; border-radius:9px; color:#dae6ff; background:#c0dcff12; }
+.fold:hover,.fold:focus-visible { background:#c0dcff24; }
+.flow .fold:first-of-type:not(.inspect) { margin-inline-start:auto; }
+.atlas.compact .counts { padding-block:14px; }
+.atlas.compact .bandwidth { padding-block:8px; }
+.atlas.compact .counts strong { font-size:1.5rem; }
 .flow span { gap:4px; }
 .flow span:first-child .v-icon { color:#61baff; }
 .flow span + span .v-icon { color:#4ce3be; }

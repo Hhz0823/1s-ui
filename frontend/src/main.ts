@@ -1,60 +1,28 @@
-/**
- * main.ts
- *
- * Bootstraps Vuetify and other plugins then mounts the App`
- */
-
-// Composables
-import { createApp, ref } from 'vue'
+import { createApp } from 'vue'
+import { fetchBackendObject, resolveFrontendUrl } from '@/utils/backend'
 import { reloadForNewChunks } from '@/utils/chunkReload'
+import type { Access } from '@/router'
 
-// Components
-import App from './App.vue'
-
-// Use router
-import router from './router'
-
-// Store
-import store from './store'
-
-// Plugins
-import { registerPlugins } from '@/plugins'
-
-// Locale
-import { i18n, initialLocaleReady } from '@/locales'
-
-// Notivue
-import { createNotivue } from 'notivue'
-import 'notivue/notification.css'
-import 'notivue/animations.css'
-import '@/styles/settings.scss'
-import '@/styles/appearance.scss'
-import '@/styles/orbit.scss'
-const notivue = createNotivue({
-  position: 'bottom-center',
-  limit: 4,
-  enqueue: false,
-  avoidDuplicates: true,
-  notifications: {
-    global: {
-      duration: 3000
-    }
-  },
-})
-
-// Page chunks missing after a UI update: the router reloads into the page the
-// user was opening; this catches any other lazily loaded chunk.
 window.addEventListener('vite:preloadError', () => {
   window.setTimeout(() => reloadForNewChunks(), 200)
 })
 
-const loading = ref(false)
-
-const app = createApp(App)
-app.provide('loading', loading)
-
-registerPlugins(app)
-
-void initialLocaleReady.then(() => {
-  app.use(store).use(router).use(i18n).use(notivue).mount('#app')
-})
+async function start() {
+  const access = await fetchBackendObject<Access>('api/setup-status').catch(() => null)
+  if (access?.required || access?.authenticated) {
+    const { mountPanel } = await import('./panel')
+    return mountPanel(access)
+  }
+  // A signed-out browser never loads the panel store, editors or component library.
+  const url = new URL(location.href)
+  const login = new URL(resolveFrontendUrl('login'))
+  if (url.pathname !== login.pathname) {
+    const target = url.searchParams.get('target') || ''
+    if (url.pathname === new URL(resolveFrontendUrl('settings')).pathname &&
+      url.searchParams.get('tab') === 't5' && /^\d{1,10}$/.test(target)) login.searchParams.set('tune', target)
+    history.replaceState(null, '', login)
+  }
+  const { default: Login } = await import('./views/Login.vue')
+  createApp(Login).mount('#app')
+}
+void start()

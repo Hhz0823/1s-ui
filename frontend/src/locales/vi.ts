@@ -562,7 +562,7 @@
     uiStylePanel: "Bảng điều khiển (BaoTa / 1Panel)",
     serverPanel: "Frontend và Backend",
     runtimeRoleTitle: "Vai trò vận hành",
-    runtimeRoleHint: "Chọn chế độ máy khách, bộ điều khiển đầy đủ hoặc chỉ giám sát.",
+    runtimeRoleHint: "Chuyển vai trò có hiệu lực ngay và thay đổi dịch vụ cũng như quyền quản lý.",
     roleClient: "Máy khách",
     roleController: "Bộ điều khiển",
     roleFull: "Bộ điều khiển đầy đủ",

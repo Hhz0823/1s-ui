@@ -1,17 +1,20 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute,useRouter } from 'vue-router'
 import CoreAudit, { type Audit } from '@/components/network/CoreAudit.vue'
-import CloudflareProxy from '@/components/network/CloudflareProxy.vue'
-import OneCore from '@/components/network/OneCore.vue'
-import Tsubasa from '@/components/network/Tsubasa.vue'
 import {remoteTuner} from '@/utils/tuning'
-import HostTuning from '@/components/network/HostTuning.vue'
 import type {CFEntry} from '@/utils/cloudflare'
 import { useI18n } from 'vue-i18n'
 import Data from '@/store/modules/data'
 import type { AgentNode } from '@/types/agents'
 import { fetchBackendObject } from '@/utils/backend'
+
+const CloudflareProxy = defineAsyncComponent(() => import('@/components/network/CloudflareProxy.vue'))
+const OneCore = defineAsyncComponent(() => import('@/components/network/OneCore.vue'))
+const Tsubasa = defineAsyncComponent(() => import('@/components/network/Tsubasa.vue'))
+const HostTuning = defineAsyncComponent(() => import('@/components/network/HostTuning.vue'))
+
 
 type Policy = { web_rps:number, udp_ports:number[] | null, per_source:number, total:number }
 type Guard = { policy:Policy, revision:number, blocked:number, nft:boolean, udp_error?:string, preview?:string }
@@ -219,7 +222,7 @@ onBeforeUnmount(()=>{controller.abort();window.clearInterval(timer)})
 <template>
   <section class="network-center" :class="{extended,withCore:showCore,withTsubasa:writable}">
     <header class="page-heading heading">
-      <h1>{{ tr('title') }}</h1>
+      <h1><v-icon icon="mdi-shield-check-outline" class="heading-icon"/>{{ tr('title') }}</h1>
       <v-btn variant="outlined" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy||checking" @click="load">{{ tr('refresh') }}</v-btn>
     </header>
     <v-alert v-if="error" type="error" variant="tonal" role="alert">{{ error }}</v-alert>

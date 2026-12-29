@@ -1,5 +1,5 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800" @after-enter="updateData(id)">
+  <v-dialog transition="dialog-bottom-transition" width="800">
     <v-card class="rounded-lg" :loading="loading">
       <v-card-title>
         {{ $t('actions.' + title) + " " + $t('objects.inbound') }}
@@ -596,11 +596,15 @@ export default {
     },
   },
   watch: {
-    visible(newValue) {
-      if (newValue) {
-        this.draftRevision = Data().revision
-        this.loading = true
-      } else this.drafts.clear()
+    visible: {
+      immediate: true,
+      handler(newValue) {
+        if (newValue) {
+          this.draftRevision = Data().revision
+          this.loading = true
+          this.updateData(this.id)
+        } else this.drafts.clear()
+      },
     },
     targetCores() {
       if (!this.visible || this.id > 0) return
