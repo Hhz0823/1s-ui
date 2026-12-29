@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { effectScope, nextTick, reactive } from 'vue'
-import { quickProtocols, manualProtocols, switchInboundCore, protocolCores, hyDraft, hyPayload, compatibleCores, configurableProtocols, preferredCore, quickAddPartialInfo, useQuickAddDraft } from '../src/utils/quickAddDraft.ts'
+import { createVlessQuickAddOptions } from '../src/types/vless.ts'
+import { createNaiveQuickAddOptions } from '../src/types/naive.ts'
+import { quickInputError, quickNaiveOptions, quickVlessOptions, quickProtocols, manualProtocols, switchInboundCore, protocolCores, hyDraft, hyPayload, compatibleCores, configurableProtocols, preferredCore, quickAddPartialInfo, useQuickAddDraft } from '../src/utils/quickAddDraft.ts'
 
 test('the editor and quick form cover the full catalog without overlap', () => {
   const names = [...quickProtocols,...manualProtocols].map(p=>p.value)
@@ -106,4 +108,45 @@ test('core switches refuse to discard unsupported settings or limits', () => {
   const available=['sing-box','xray']
   assert.deepEqual(protocolCores(available,['hysteria2'],'hysteria2'),['sing-box'])
   assert.deepEqual(protocolCores(available,['hysteria2'],'vmess'),available)
+})
+
+test('basic creation checks whole ports and counts without rounding or truncating', () => {
+  assert.equal(quickInputError(65535,100,'星'.repeat(100)),'')
+  assert.equal(quickInputError(1,1,''),'')
+  for(const n of [0,1.1,65536,NaN,'']) assert.equal(quickInputError(n,1,''),'networkCenter.checkPort')
+  for(const n of [0,2.5,101,NaN,'']) assert.equal(quickInputError(2222,n,''),'networkCenter.checkCount')
+  for(const name of ['bad\nname','星'.repeat(101)]) assert.equal(quickInputError(22,1,name),'networkCenter.checkName')
+})
+
+test('hidden VLESS options never leak into other variants or unsupported panels', () => {
+  const v={...createVlessQuickAddOptions(),variant:'tls',reality_server:'bad!',cdn_enabled:true,cdn_domain:'bad!'}
+  const resolve=(supported=true,n=1)=>quickVlessOptions(v,supported,443,n)
+  assert.deepEqual(resolve().options,{vless_variant:'tls'})
+  v.variant='reality-xhttp'
+  assert.equal(resolve().error,'quickAdd.invalidRealityServer')
+  v.reality_server='Target.Example'
+  assert.equal(resolve().error,'quickAdd.invalidCdnDomain')
+  assert.deepEqual(resolve(false).options,{vless_variant:v.variant,reality_server:'target.example'})
+  v.cdn_domain='edge.example'
+  v.cdn_port=443
+  assert.equal(resolve().error,'networkCenter.cdnPortConflict')
+  v.cdn_port=8443
+  assert.equal(resolve().options.cdn_port,8443)
+  assert.equal(resolve(true,2).error,'networkCenter.cdnPortConflict')
+  v.cdn_port=0
+  assert.equal(resolve(true,7).error,'networkCenter.cdnBatchLimit')
+})
+
+test('Naive mode and credentials are checked before saving even after collapsing options', () => {
+  const data={...createNaiveQuickAddOptions(),username:'lab',password:'sample',insecure_concurrency:1.2}
+  const resolve=()=>quickNaiveOptions(data,'example.org')
+  assert.equal(resolve().error,'networkCenter.naiveConcurrencyRange')
+  data.mode='quic'
+  assert.equal(resolve().options.naive_insecure_concurrency,0)
+  data.username=' '
+  assert.equal(resolve().error,'types.naive.identityRequired')
+  data.username='x'.repeat(101)
+  assert.equal(resolve().error,'networkCenter.checkName')
+  data.server='https://bad.example/'
+  assert.equal(resolve().basic,true)
 })

@@ -1,21 +1,10 @@
 <template>
   <v-card subtitle="SSH">
+    <v-switch v-model="optionKey" color="primary" label="SSH Key" hide-details />
     <template v-if="optionKey">
         <v-row>
           <v-col cols="auto">
-            <v-btn-toggle v-model="usePath"
-            class="rounded-xl"
-            density="compact"
-            variant="outlined"
-            shaped
-            mandatory>
-              <v-btn
-                @click="data.private_key=undefined; data.private_key_path=''"
-              >{{ $t('tls.usePath') }}</v-btn>
-              <v-btn
-                @click="data.private_key_path=undefined; data.private_key=''"
-              >{{ $t('tls.useText') }}</v-btn>
-            </v-btn-toggle>
+            <FileSource v-model="usePath" :data="data" field="private_key" />
           </v-col>
         </v-row>
         <v-row v-if="usePath == 0">
@@ -41,18 +30,8 @@
             <v-text-field
               :label="$t('types.ssh.passphrase')"
               hide-details
-              v-model="data.private_key_passphrase">
+              type="password" autocomplete="new-password" v-model="data.private_key_passphrase">
             </v-text-field>
-          </v-col>
-        </v-row>
-      </template>
-      <template v-else>
-        <v-row>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="data.user" :label="$t('types.un')" hide-details></v-text-field>
-          </v-col>
-          <v-col cols="12" sm="6" md="4">
-            <v-text-field v-model="data.password" :label="$t('types.pw')" hide-details></v-text-field>
           </v-col>
         </v-row>
       </template>
@@ -82,9 +61,6 @@
           <v-card>
             <v-list>
               <v-list-item>
-                <v-switch v-model="optionKey" color="primary" label="SSH Key" hide-details></v-switch>
-              </v-list-item>
-              <v-list-item>
                 <v-switch v-model="optionHostKey" color="primary" :label="$t('types.ssh.hostKey')" hide-details></v-switch>
               </v-list-item>
               <v-list-item>
@@ -101,34 +77,42 @@
 </template>
 
 <script lang="ts">
+import FileSource from '@/components/FileSource.vue'
 
 export default {
+  components:{ FileSource },
   props: ['data'],
   data() {
     return {
       menu: false,
-      usePath: 0,
+      savedPassword:undefined as string|undefined,
+      savedKey:{} as Record<string,unknown>,
+      usePath: this.data.private_key != null ? 1 : 0,
     }
   },
   computed: {
     optionKey: {
       get(): boolean { return this.data.private_key != undefined || this.data.private_key_path != undefined },
       set(v:boolean) {
-        this.usePath = 0
-        if (v) {
-          this.$props.data.private_key_path = ""
-          delete this.$props.data.user
-          delete this.$props.data.password
-        } else {
-          delete this.$props.data.private_key_path
-          delete this.$props.data.private_key
-          delete this.$props.data.private_key_passphrase
+        if(v){
+          this.savedPassword=this.data.password
+          delete this.data.password
+          Object.assign(this.data,this.savedKey)
+          this.usePath=this.data.private_key!=null?1:0
+          if(!this.usePath)this.data.private_key_path??=''
+        }else{
+          const {private_key_path,private_key,private_key_passphrase}=this.data
+          this.savedKey={private_key_path,private_key,private_key_passphrase}
+          delete this.data.private_key_path
+          delete this.data.private_key
+          delete this.data.private_key_passphrase
+          this.data.password=this.savedPassword
         }
       }
     },
     optionHostKey: {
       get(): boolean { return this.data.host_key != undefined },
-      set(v:boolean) { this.data.host_key = v ? '' : undefined }
+      set(v:boolean) { this.data.host_key = v ? [] : undefined }
     },
     optionAlgorithms: {
       get(): boolean { return this.data.host_key_algorithms != undefined },

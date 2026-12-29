@@ -1,19 +1,6 @@
 <template>
   <v-card subtitle="URL Test">
     <v-row>
-      <v-col cols="12">
-        <v-autocomplete
-          v-model="data.outbounds"
-          :no-data-text="$t('flow.noExit')"
-          :items="tags"
-          :label="$t('pages.outbounds')"
-          multiple closable-chips
-          chips
-          hide-details
-        ></v-autocomplete>
-      </v-col>
-    </v-row>
-    <v-row>
       <v-col cols="12" sm="6" v-if="optionUrl">
         <v-text-field v-model="data.url" :label="$t('types.lb.testUrl')" hide-details></v-text-field>
       </v-col>
@@ -82,7 +69,7 @@
 <script lang="ts">
 
 export default {
-  props: ['data', 'tags'],
+  props: ['data'],
   data() {
     return {
       menu: false,

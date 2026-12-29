@@ -39,6 +39,7 @@ const Data = defineStore('Data', {
     syncFailed: false,
     overview: null as Overview | null,
     revision: null as number | null,
+    inboundNewUser: false,
     saveWarning: "",
     lastSaveConflict: false,
     nodeCores: {} as Record<string,string>,
@@ -121,6 +122,7 @@ const Data = defineStore('Data', {
       this.syncMs = Math.round(performance.now() - start)
       const data = msg.obj
       if (data.panelVersion) this.checkPanelVersion(data.panelVersion)
+      this.inboundNewUser=data.inboundNewUser===true
       if (data.hostRequirements) this.hostRequirements = data.hostRequirements
       const lastCoreLog = data.lastLog || ''
       if (lastCoreLog && lastCoreLog !== this.lastCoreLog) {
@@ -198,7 +200,7 @@ const Data = defineStore('Data', {
       }
       return <Client>{}
     },
-    async save (object: string, action: string, data: any, initUsers?: number[], draftRevision?: number | null): Promise<boolean> {
+    async save (object: string, action: string, data: any, initUsers?: number[] | 'auto', draftRevision?: number | null): Promise<boolean> {
       const expected = draftRevision === undefined ? this.revision : draftRevision
       this.lastSaveConflict = false
       let postData = {
@@ -206,7 +208,7 @@ const Data = defineStore('Data', {
         object: object,
         action: action,
         data: JSON.stringify(data),
-        initUsers: initUsers?.join(',') ?? undefined
+        initUsers: initUsers==='auto' ? initUsers : initUsers?.join(',')
       }
       const msg = await HttpUtils.post('api/save', postData)
       this.lastSaveConflict = Boolean(msg.obj?.conflict)

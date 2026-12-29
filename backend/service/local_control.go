@@ -42,6 +42,7 @@ type RemoteInboundSaveRequest struct {
 	Action           string          `json:"action"`
 	Data             json.RawMessage `json:"data"`
 	InitUsers        []uint          `json:"init_users,omitempty"`
+	CreateUser       bool            `json:"create_user,omitempty"`
 	ExpectedRevision uint64          `json:"expected_revision"`
 	Actor            string          `json:"actor"`
 	PublicHost       string          `json:"public_host"`
@@ -74,6 +75,7 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		agent.CapabilityQuickAddV1,
 		agent.CapabilityQuickAddNaiveV1,
 		agent.CapabilityInboundAdvancedV1,
+		agent.CapabilityInboundUserV1,
 		agent.CapabilityQuickAddVlessV2,
 		agent.CapabilityQuickAddVlessXHTTPVision,
 		agent.CapabilityQuickAddVlessCDN,
@@ -232,6 +234,12 @@ func (s *LocalControlService) SaveInbound(request RemoteInboundSaveRequest) (*Re
 		return nil, common.NewError("managed server public host is required before saving an inbound")
 	}
 	initUsers := make([]string, 0, len(request.InitUsers))
+	if request.CreateUser {
+		if request.Action != "new" || len(request.InitUsers) != 0 {
+			return nil, common.NewError("choose either a dedicated user or existing users when adding an inbound")
+		}
+		initUsers = append(initUsers, newInboundUser)
+	}
 	for _, id := range request.InitUsers {
 		if id > 0 {
 			initUsers = append(initUsers, strconv.FormatUint(uint64(id), 10))

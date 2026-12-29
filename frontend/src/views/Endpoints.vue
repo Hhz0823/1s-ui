@@ -62,7 +62,7 @@
     </template>
     <template #item.actions="{ item }">
       <div class="list-ops">
-        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
+        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('networkCenter.advancedFor', {tag:item.tag})" @click="showModal(item.id,true)">{{ $t('advancedConfig.title') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
         <v-btn v-if="item.type == 'wireguard' && item.peers?.length > 0" size="small" variant="text" color="primary" @click="showQrCode(item.id)">{{ $t('list.qrcode') }}</v-btn>
         <v-btn v-if="Data().enableTraffic" size="small" variant="text" color="primary" @click="showStats(item.tag)">{{ $t('list.traffic') }}</v-btn>

@@ -1,7 +1,7 @@
 import { validIP } from './routing.ts'
 
 // Native core option names. Omitting an override lets the core choose its default.
-export type Scope = 'listen' | 'inbound' | 'outbound' | 'endpoint' | 'quick' | 'client'
+export type Scope = 'listen' | 'inbound' | 'outbound' | 'endpoint' | 'quick' | 'client' | 'native'
 type Kind = 'text' | 'password' | 'integer' | 'switch' | 'choice' | 'multi' | 'list' | 'duration'
 export interface Field { path: string; en: string; zh: string; kind: Kind; choices?: string[]; min?: number; max?: number; hint?: string }
 const text = (path:string,en:string,zh:string,hint?:string):Field=>({path,en,zh,hint,kind:'text'})
@@ -121,10 +121,89 @@ const outbound:Record<string,Field[]>={
   selector:[text('default','Default outbound tag','默认出站标签'),flag('interrupt_exist_connections','Interrupt existing connections','切换时中断已有连接')],
   urltest:[text('url','Test URL','测速 URL'),duration('interval','Test interval','测速间隔','3m'),num('tolerance','Tolerance (ms)','延迟容差（毫秒）',0,65535)],
 }
+// The native editor only patches scalar paths supported by this Xray build.
+// Older servers/vnext arrays remain editable as one original JSON object.
+export const nativeProtocols:Record<string,string>={
+  socks:'SOCKS5',http:'HTTP',vless:'VLESS',vmess:'VMess',trojan:'Trojan',shadowsocks:'Shadowsocks',
+  hysteria:'Hysteria 2',masque:'MASQUE',wireguard:'WireGuard',
+}
+export function newNativeExit(protocol:string):Record<string,any> {
+  if(!Object.hasOwn(nativeProtocols,protocol))throw Error('protocol')
+  if(protocol==='wireguard')return {protocol,settings:{secretKey:'',peers:[{publicKey:'',endpoint:''}]}}
+  const settings:Record<string,unknown>={port:protocol==='socks'?1080:protocol==='http'?8080:443}
+  if(protocol==='socks'||protocol==='http')return {protocol,settings}
+  if(protocol==='shadowsocks')return {protocol,settings:{port:8388,method:'aes-256-gcm'}}
+  const streamSettings:Record<string,unknown>={security:'tls'}
+  if(protocol==='vless')settings.encryption='none'
+  if(protocol==='vmess')settings.security='auto'
+  if(protocol==='hysteria' || protocol==='masque'){
+    streamSettings.network=protocol
+    streamSettings.tlsSettings={alpn:['h3']}
+    if(protocol==='hysteria'){
+      settings.version=2
+      streamSettings.hysteriaSettings={version:2}
+    }
+  }
+  return {protocol,settings,streamSettings}
+}
+
+export function nativeForm(config:Record<string,any>|undefined):string {
+  if(!config || !Object.hasOwn(nativeProtocols,config.protocol))return ''
+  const s=config.settings
+  if(!s || typeof s!=='object' || Array.isArray(s))return ''
+  if(s.servers || s.vnext || config.streamSettings?.masqueSettings?.warp)return ''
+  if(config.protocol==='wireguard' && (!Array.isArray(s.peers) || s.peers.some((p:any)=>!p || typeof p!=='object' || Array.isArray(p))))return ''
+  return config.protocol
+}
+const nativeAddress=text('settings.address','Server address','服务器地址')
+const nativePort=num('settings.port','Server port','服务器端口',1,65535)
+const secret=(path:string,label='Password',zh='密码'):Field=>({path,kind:'password',en:label,zh})
+function nativeFields(protocol:string,security:string) {
+  if(protocol==='wireguard')return [list('settings.address','Tunnel addresses (CIDR per line)','隧道地址（每行一个 CIDR）')]
+  const fields=[nativeAddress,nativePort]
+  if(['socks','http','masque'].includes(protocol)){
+    const prefix=protocol==='masque'?'streamSettings.masqueSettings.':'settings.'
+    fields.push(text(prefix+'user','Username','用户名'),secret(prefix+'pass'))
+  }
+  if(protocol==='vless'||protocol==='vmess')fields.push(secret('settings.id','UUID','UUID'))
+  if(protocol==='shadowsocks')fields.push(choice('settings.method','Cipher','加密方式','aes-128-gcm','aes-256-gcm','chacha20-ietf-poly1305','2022-blake3-aes-128-gcm','2022-blake3-aes-256-gcm'))
+  if(protocol==='trojan'||protocol==='shadowsocks')fields.push(secret('settings.password'))
+  if(protocol==='hysteria')fields.push(secret('streamSettings.hysteriaSettings.auth'))
+  if(security==='tls'||security==='reality')fields.push(text('streamSettings.'+security+'Settings.serverName','SNI','SNI'))
+  return fields
+}
+
+export function nativeProblem(c:Record<string,any>):string {
+  const protocol=nativeForm(c),s=c?.settings
+  if(!protocol)return ''
+  if(protocol==='wireguard')return inboundProblem(protocol,s)
+  if(typeof s.address!=='string'||!s.address.trim())return 'needHost'
+  if(!Number.isInteger(s.port)||s.port<1||s.port>65535)return 'checkPort'
+  if((protocol==='vmess'||protocol==='vless')&&!s.id?.trim?.())return 'needId'
+  if((protocol==='trojan'||protocol==='shadowsocks')&&!s.password || protocol==='hysteria'&&!c.streamSettings?.hysteriaSettings?.auth)return 'needPassword'
+  if(protocol==='shadowsocks' && !s.method)return 'needMethod'
+  const account=protocol==='masque'?c.streamSettings?.masqueSettings:s
+  if(['http','socks','masque'].includes(protocol) && !!account?.user!==!!account?.pass)return 'authPair'
+  return ''
+}
+
 const wg=[mtu,num('workers','Worker threads','工作线程',1),udpTime]
 const endpoint:Record<string,Field[]>={wireguard:wg,warp:wg,tailscale:[text('hostname','Hostname','主机名'),flag('accept_routes','Accept routes','接受路由'),flag('ephemeral','Ephemeral device','临时设备')]}
 export function protocolFields(scope:Scope, protocol:string, isXray=false, officialHy=false, variant=''):Field[] {
+  if(scope==='native')return nativeFields(protocol,variant)
+  if(scope==='outbound' && protocol==='xray'){
+    const fields=outbound.xray
+    switch(variant){
+      case 'http':return fields.filter(f=>f.path!=='network')
+      case 'hysteria':return [num('config.streamSettings.hysteriaSettings.udpIdleTimeout','UDP idle timeout (s)','UDP 空闲超时（秒）',2,600),network]
+      case 'masque':return [text('config.streamSettings.masqueSettings.host','Host','主机名'),text('config.streamSettings.masqueSettings.path','Path','路径'),network]
+      case 'wireguard':return [num('config.settings.mtu','MTU','MTU',1,65535),network]
+    }
+    return fields
+  }
   if (scope==='listen') {
+    if(protocol==='stun')return [bind,reuse,udpFragment,udpTime]
+    if(protocol==='service')return [bind,reuse,tfo,...tcpOptions,udpFragment,udpTime]
     if (isXray)return xrayTCP.filter(f=>!xray[protocol]?.includes(f))
     if (officialHy || protocol==='tun') return []
     const primary=inbound[protocol]??[]
@@ -171,6 +250,19 @@ export function optionDefault(field:Field,scope:Scope,protocol:string) {
   if(protocol==='dokodemo-door' && ['sniffing.enabled','sniffing.routeOnly','follow_redirect'].includes(field.path))return scope==='quick'
   return defaults[field.path]
 }
+
+// Only protocol inputs that define a destination, identity or required address
+// belong on the first screen. All controls share the same native draft.
+const basicPaths:Record<string,string[]>={
+  direct:['override_address','override_port'],
+  'dokodemo-door':['follow_redirect','address','port'],
+  hysteria:['up_mbps','down_mbps'],
+  tun:['address'],
+  wireguard:['settings.address'],
+}
+export const basicField=(type:string,path:string)=>basicPaths[type]?.includes(path)??false
+export const basicProblem=(type:string,problem:string)=>problem==='invalidPrefix' ? type==='tun' :
+  ['forwardPair','hyRates','handshakePair','wireguardPeer','wgBadKey','wgBadPeer','ssPassword'].includes(problem)
 
 export const isQuicField=(field:Field)=>singQuic.includes(field)||xrayQuic.includes(field)
 export function listensTCP(protocol:string, node:Record<string,any>, variant='') {
@@ -240,6 +332,17 @@ export function badOverride(fields:Field[], draft:Record<string,any>, original:R
 }
 
 // Cross-field constraints also apply to the JSON and quick-add paths.
+const looksLikeKey=(v:unknown)=>typeof v==='string' && /^(?:[\da-f]{64}|[a-z\d+/]{43}=?|[a-z\d_-]{43}=?)$/i.test(v)
+export function peerTuningError(peers:Record<string,any>[]):string {
+  for(const peer of peers){
+    const psk=peer?.pre_shared_key||peer?.preSharedKey
+    if(psk && !looksLikeKey(psk))return 'wgBadPsk'
+    const interval=peer?.keep_alive??peer?.keepAlive??peer?.persistent_keepalive_interval
+    if(interval!=null && interval!=='' && (!Number.isInteger(interval)||interval<0||interval>4294967295))return 'wgBadInterval'
+  }
+  return ''
+}
+
 export function inboundProblem(type:string, node:Record<string,any>, quick=false, core=node.core_type):string {
   if(type==='hysteria2' && node.masquerade!=null){
     const m=node.masquerade
@@ -280,15 +383,12 @@ export function inboundProblem(type:string, node:Record<string,any>, quick=false
   if(type==='wireguard'){
     const key=node.secret_key||node.secretKey
     if(!key || !Array.isArray(node.peers) || !node.peers.length || node.peers.some(p=>!(p?.public_key||p?.publicKey)))return 'wireguardPeer'
-    const looksLikeKey=(v:unknown)=>typeof v==='string' && /^(?:[\da-f]{64}|[a-z\d+/]{43}=?|[a-z\d_-]{43}=?)$/i.test(v)
     if(!looksLikeKey(key))return 'wgBadKey'
     for(const peer of node.peers){
-      const psk=peer.pre_shared_key||peer.preSharedKey
-      if(!looksLikeKey(peer.public_key||peer.publicKey) || psk && !looksLikeKey(psk))return 'wgBadKey'
-      const interval=peer.keep_alive??peer.keepAlive
-      if(interval!=null && interval!=='' && (!Number.isInteger(interval)||interval<0||interval>4294967295))return 'wgBadPeer'
+      if(!looksLikeKey(peer.public_key||peer.publicKey))return 'wgBadKey'
       if([peer.allowed_ips??peer.allowedIPs??[]].flat().some((ip:unknown)=>typeof ip!=='string'||!validIP(ip)))return 'wgBadPeer'
     }
+    return peerTuningError(node.peers)
   }
   if(type==='shadowsocks' && !quick && node.method!=='none' && !node.password && !node.managed && !node.id)return 'ssPassword'
   if(type==='naive' && readOption(node,'network')!=='tcp' && node.quic_congestion_control && !['bbr','cubic','reno'].includes(node.quic_congestion_control))return 'naiveCongestion'

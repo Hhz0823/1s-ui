@@ -1,14 +1,12 @@
 <template>
   <v-card subtitle="DERP">
-    <v-row>
-      <v-col cols="12" sm="8">
-        <v-text-field
-        :label="$t('types.derp.configPath')"
-        hide-details
-        v-model="data.config_path">
-        </v-text-field>
-      </v-col>
-    </v-row>
+    <div class="derp-options">
+      <v-switch v-model="optionVerifyCE" color="primary" :label="$t('types.derp.verifyClientEndpoint')" hide-details />
+      <v-switch v-model="optionVerifyCU" color="primary" :label="$t('types.derp.verifyClientUrl')" hide-details />
+      <v-switch v-model="optionHome" color="primary" :label="$t('pages.home')" hide-details />
+      <v-switch v-model="optionMesh" color="primary" :label="$t('types.derp.meshWith')" hide-details />
+      <v-switch v-model="optionStun" color="primary" :label="$t('types.derp.stun')" hide-details />
+    </div>
     <v-row v-if="optionHome">
       <v-col cols="12" sm="8">
         <v-text-field
@@ -101,22 +99,10 @@
       </v-card>
       <v-row>
         <v-col cols="auto">
-          <v-btn-toggle v-model="usePskText"
-          class="rounded-xl"
-          density="compact"
-          variant="outlined"
-          shaped
-          mandatory>
-            <v-btn
-              @click="delete data.mesh_psk_file"
-            >{{ $t('types.derp.meshPsk') }}</v-btn>
-            <v-btn
-              @click="delete data.mesh_psk"
-            >{{ $t('types.derp.meshPskFile') }}</v-btn>
-          </v-btn-toggle>
+          <FileSource v-model="usePskText" :data="data" field="mesh_psk" path-field="mesh_psk_file"/>
         </v-col>
       </v-row>
-      <v-row v-if="usePskText == 1">
+      <v-row v-if="usePskText === 0">
         <v-col cols="12">
           <v-text-field
             :label="$t('types.derp.meshPskFile')"
@@ -130,56 +116,31 @@
           <v-text-field
             :label="$t('types.derp.meshPsk')"
             hide-details
-            v-model="data.mesh_psk">
+            type="password" autocomplete="new-password" v-model="data.mesh_psk">
           </v-text-field>
         </v-col>
       </v-row>
     </template>
     <template v-if="optionStun">
       <v-card :title="$t('types.derp.stun')" class="border" style="padding: 8px;" rounded="xl">
-        <Listen :data="data.stun" :inTags="inTags" />
+        <v-text-field v-if="typeof data.stun!=='object'" v-model.number="data.stun" type="number" min="1" max="65535" :label="$t('in.port')" hide-details/>
+        <Listen v-else v-model="data.stun" stun :in-tags="inTags" @valid="$emit('valid',$event)"/>
       </v-card>
     </template>
-    <v-card-actions>
-      <v-spacer></v-spacer>
-      <v-menu v-model="menu" :close-on-content-click="false" location="start">
-        <template v-slot:activator="{ props }">
-          <v-btn v-bind="props" hide-details variant="tonal">{{ $t('types.derp.options') }}</v-btn>
-        </template>
-        <v-card>
-          <v-list>
-            <v-list-item>
-              <v-switch v-model="optionVerifyCE" color="primary" :label="$t('types.derp.verifyClientEndpoint')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionVerifyCU" color="primary" :label="$t('types.derp.verifyClientUrl')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionHome" color="primary" :label="$t('pages.home')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionMesh" color="primary" :label="$t('types.derp.meshWith')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionStun" color="primary" :label="$t('types.derp.stun')" hide-details></v-switch>
-            </v-list-item>
-          </v-list>
-        </v-card>
-      </v-menu>
-    </v-card-actions>
   </v-card>
 </template>
 
 <script lang="ts">
+import FileSource from '../FileSource.vue'
 import Dial from '@/components/Dial.vue'
 import OutTLS from '../tls/OutTLS.vue'
 import Listen from '../Listen.vue'
 export default {
   props: ['data', 'tsTags', 'inTags'],
+  emits: ['valid'],
   data() {
     return {
-      menu: false,
-      usePskText: this.$props.data.mesh_psk == undefined ? 1 : 0,
+      usePskText: this.$props.data.mesh_psk_file != null ? 0 : 1,
     }
   },
   computed: {
@@ -199,6 +160,7 @@ export default {
       get() { return this.$props.data.mesh_with != undefined },
       set(v: boolean) {
         if (v) {
+          this.usePskText=1
           this.$props.data.mesh_with = [{tls: {}}]
           delete this.$props.data.mesh_psk_file
           this.$props.data.mesh_psk = ''
@@ -210,10 +172,18 @@ export default {
       }
     },
     optionStun: {
-      get() { return this.$props.data.stun != undefined },
-      set(v: boolean) { this.$props.data.stun = v ? {enabled: true} : undefined }
+      get() { return this.data.stun!=null && this.data.stun.enabled!==false },
+      set(v:boolean) {
+        if(v && !this.data.stun)this.data.stun={enabled:true}
+        else if(typeof this.data.stun==='object')this.data.stun.enabled=v
+        else this.data.stun=v?{enabled:true}:{enabled:false,listen_port:this.data.stun}
+        this.$emit('valid',true)
+      }
     }
   },
-  components: { Dial, Listen, OutTLS },
+  components: { Dial, Listen, OutTLS, FileSource },
 }
 </script>
+<style scoped>
+.derp-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:4px 12px}
+</style>

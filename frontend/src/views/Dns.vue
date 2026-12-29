@@ -23,7 +23,7 @@
   <ListToolbar v-model="query">
     <v-btn color="primary" prepend-icon="mdi-plus" @click="showDnsModal(-1)">{{ $t('dns.add') }}</v-btn>
     <v-btn color="primary" variant="outlined" prepend-icon="mdi-plus" @click="showDnsRuleModal(-1)">{{ $t('dns.rule.add') }}</v-btn>
-    <v-btn color="primary" :variant="!dirty ? 'outlined' : 'flat'" prepend-icon="mdi-content-save-outline" :loading="loading" :disabled="!dirty" @click="saveConfig">
+    <v-btn color="primary" :variant="!dirty ? 'outlined' : 'flat'" prepend-icon="mdi-content-save-outline" :loading="loading" :disabled="!dirty || badCache" @click="saveConfig">
       {{ $t('actions.save') }}
     </v-btn>
     <span v-if="dirty" class="list-unsaved">{{ $t('list.unsaved') }}</span>
@@ -32,7 +32,7 @@
     <header class="list-panel__head"><v-icon icon="mdi-tune-variant" size="18"/> {{ $t('pages.basics') }}</header>
     <div class="list-panel__body">
       <v-row dense>
-        <v-col cols="12" sm="6" lg="3">
+        <v-col cols="12" sm="6">
           <v-select
             hide-details
             :label="$t('dns.final')"
@@ -40,7 +40,7 @@
             v-model="finalDns">
           </v-select>
         </v-col>
-        <v-col cols="12" sm="6" lg="3">
+        <v-col cols="12" sm="6">
           <v-select
             hide-details
             :label="$t('dns.domainStrategy')"
@@ -50,26 +50,26 @@
             v-model="dns.strategy">
           </v-select>
         </v-col>
-        <v-col cols="12" sm="6" lg="3">
-          <v-text-field
-            v-model="dns.client_subnet" hide-details
-            clearable @click:clear="delete dns.client_subnet"
-            :label="$t('dns.rule.action.clientSubnet')"></v-text-field>
-        </v-col>
-        <v-col cols="12" sm="6" lg="3">
-          <v-text-field
-            v-model.number="dns.cache_capacity"
-            type="number" min="1024" hide-details
-            clearable @click:clear="delete dns.cache_capacity"
-            :label="$t('dns.cacheCapacity')"></v-text-field>
-        </v-col>
       </v-row>
-      <div class="list-panel__checks">
-        <v-checkbox v-model="dns.disable_cache" hide-details :label="$t('dns.disableCache')" />
-        <v-checkbox v-model="dns.disable_expire" hide-details :label="$t('dns.disableExpire')" />
-        <v-checkbox v-model="dns.independent_cache" hide-details :label="$t('dns.independentCache')" />
-        <v-checkbox v-model="dns.reverse_mapping" hide-details :label="$t('dns.reverseMapping')" />
-      </div>
+      <AdvancedOptions :hint="t('networkCenter.dnsMore')" :invalid="badCache">
+        <v-row dense>
+          <v-col cols="12" sm="6">
+            <v-text-field :model-value="dns.client_subnet" hide-details clearable
+              @update:model-value="dns.client_subnet=$event||undefined" :label="$t('dns.rule.action.clientSubnet')"/>
+          </v-col>
+          <v-col cols="12" sm="6">
+            <v-text-field :model-value="dns.cache_capacity" type="number" min="0" max="4294967295" clearable
+              @update:model-value="dns.cache_capacity=$event==null || $event==='' ? undefined : Number($event)"
+              :error-messages="badCache?t('networkCenter.dnsCache'):''" hide-details="auto" :label="$t('dns.cacheCapacity')"/>
+          </v-col>
+        </v-row>
+        <div class="list-panel__checks">
+          <v-checkbox v-model="dns.disable_cache" hide-details :label="$t('dns.disableCache')" />
+          <v-checkbox v-model="dns.disable_expire" hide-details :label="$t('dns.disableExpire')" />
+          <v-checkbox v-model="dns.independent_cache" hide-details :label="$t('dns.independentCache')" />
+          <v-checkbox v-model="dns.reverse_mapping" hide-details :label="$t('dns.reverseMapping')" />
+        </div>
+      </AdvancedOptions>
     </div>
   </section>
   <div class="list-section-title">
@@ -104,8 +104,10 @@
       <span class="list-mono">{{ hostPort(item.server.server, item.server.server_port) }}</span>
     </template>
     <template #item.tls="{ item }">
-      <v-chip v-if="Object.hasOwn(item.server, 'tls')" size="small" label variant="tonal" :color="item.server.tls?.enabled ? 'success' : undefined">{{ $t(item.server.tls?.enabled ? 'enable' : 'disable') }}</v-chip>
-      <span v-else>-</span>
+      <v-chip v-if="dnsUsesTls(item.server.type)" size="small" label variant="tonal" :color="item.server.tls?.insecure?'warning':'success'">
+        {{ $t(item.server.tls?.insecure?'tls.insecure':'enable') }}
+      </v-chip>
+      <span v-else>—</span>
     </template>
     <template #item.actions="{ item }">
       <div class="list-ops">
@@ -170,13 +172,14 @@
 </template>
 
 <script lang="ts" setup>
+import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import ListEmpty from '@/components/ListEmpty.vue'
 import ListToolbar from '@/components/ListToolbar.vue'
 import Data from '@/store/modules/data'
 import { computed, defineAsyncComponent, ref } from 'vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { useConfigDraft } from '@/utils/configDraft'
-import { actionDnsRuleKeys, dnsReference, type dnsRule } from '@/types/dns'
+import { actionDnsRuleKeys, dnsReference, dnsUsesTls, type dnsRule } from '@/types/dns'
 import ResourceName from '@/components/ResourceName.vue'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
@@ -212,6 +215,11 @@ const dns = computed((): any => {
   if (!Array.isArray(config.dns.servers)) config.dns.servers = []
   if (!Array.isArray(config.dns.rules)) config.dns.rules = []
   return config.dns
+})
+
+const badCache = computed(() => {
+  const size=dns.value.cache_capacity
+  return size!=null && (!Number.isInteger(size) || size<0 || size>4294967295)
 })
 
 const dnsServerTags = computed((): string[] => {

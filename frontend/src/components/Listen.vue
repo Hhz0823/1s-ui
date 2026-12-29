@@ -1,149 +1,24 @@
 <template>
-  <v-card :subtitle="$t('objects.listen')">
-    <v-row>
-      <v-col cols="12" sm="6" md="4">
-        <v-text-field
-        :label="$t('in.addr')"
-        hide-details
-        required
-        v-model="data.listen">
-        </v-text-field>
-      </v-col>
-      <v-col cols="12" sm="6" md="4">
-        <v-text-field
-        :label="$t('in.port')"
-        hide-details
-        type="number"
-        min="1"
-        max="65535"
-        required
-        v-model.number="data.listen_port"></v-text-field>
-      </v-col>
-    </v-row>
-    <v-row>
-      <v-col cols="12" sm="6" md="4" v-if="optionDetour">
-        <v-select
-        :label="$t('listen.detourText')"
-        hide-details
-        :items="inTags"
-        v-model="data.detour">
-        </v-select>
-      </v-col>
-    </v-row>
-    <v-row v-if="optionTCP">
-      <v-col cols="12" sm="6" md="4">
-        <v-switch v-model="data.tcp_fast_open" color="primary" label="TCP Fast Open" hide-details></v-switch>
-      </v-col>
-      <v-col cols="12" sm="6" md="4">
-        <v-switch v-model="data.tcp_multi_path" color="primary" label="TCP Multi Path" hide-details></v-switch>
-      </v-col>
-    </v-row>
-    <v-row v-if="optionUDP">
-      <v-col cols="12" sm="6" md="4">
-        <v-switch v-model="data.udp_fragment" color="primary" label="UDP Fragment" hide-details></v-switch>
-      </v-col>
-      <v-col cols="12" sm="6" md="4">
-        <v-text-field
-        label="UDP NAT expiration"
-        hide-details
-        type="number"
-        min="1"
-        :suffix="$t('date.m')"
-        v-model.number="udpTimeout"></v-text-field>
-      </v-col>
-    </v-row>
-    <v-row v-if="optionTcpKeepAlive">
-      <v-col cols="12" sm="6" md="4">
-        <v-switch v-model="data.disable_tcp_keep_alive" color="primary" :label="$t('listen.disableTcpKeepAlive')" hide-details></v-switch>
-      </v-col>
-      <v-col cols="12" sm="6" md="4">
-        <v-text-field v-model="data.tcp_keep_alive" :label="$t('listen.tcpKeepAlive')" hide-details></v-text-field>
-      </v-col>
-      <v-col cols="12" sm="6" md="4">
-        <v-text-field v-model="data.tcp_keep_alive_interval" :label="$t('listen.tcpKeepAliveInterval')" hide-details></v-text-field>
-      </v-col>
-    </v-row>
-    <v-card-actions class="pt-0">
-      <v-spacer></v-spacer>
-      <v-menu v-model="menu" :close-on-content-click="false" location="start">
-        <template v-slot:activator="{ props }">
-          <v-btn v-bind="props" hide-details variant="tonal">{{ $t('listen.options') }}</v-btn>
-        </template>
-        <v-card>
-          <v-list>
-            <v-list-item>
-              <v-switch v-model="optionDetour" color="primary" :label="$t('listen.detour')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionTCP" color="primary" :label="$t('listen.tcpOptions')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionUDP" color="primary" :label="$t('listen.udpOptions')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionTcpKeepAlive" color="primary" :label="$t('listen.tcpKeepAlive')" hide-details></v-switch>
-            </v-list-item>
-          </v-list>
-        </v-card>
-      </v-menu>
-    </v-card-actions>
-  </v-card>
+  <ProtocolFields v-model="data" mode="listen" :protocol="stun?'stun':'service'" @valid="emit('valid',$event)">
+    <div class="listen-fields">
+      <template v-if="stun">
+        <v-text-field v-model="data.listen" :label="$t('in.addr')" hide-details dir="ltr"/>
+        <v-text-field v-model.number="data.listen_port" type="number" min="1" max="65535" :label="$t('in.port')" hide-details dir="ltr"/>
+      </template>
+      <v-select v-if="inTags.length || data.detour" :model-value="data.detour" :items="inTags" clearable
+        :label="$t('listen.detourText')" hide-details @update:model-value="data.detour=$event||undefined"/>
+    </div>
+  </ProtocolFields>
 </template>
 
-<script lang="ts">
-export default {
-  props: ['data', 'inTags'],
-  data() {
-    return {
-      menu: false
-    }
-  },
-  computed: {
-    udpTimeout: {
-      get() { return this.$props.data.udp_timeout ? parseInt(this.$props.data.udp_timeout.replace('m','')) : 5 },
-      set(newValue:number) { this.$props.data.udp_timeout = newValue > 0 ? newValue + 'm' : '5m' }
-    },
-    optionTCP: {
-      get(): boolean { 
-        return this.$props.data.tcp_fast_open != undefined && 
-               this.$props.data.tcp_multi_path != undefined
-      },
-      set(v:boolean) {
-        this.$props.data.tcp_fast_open = v ? false : undefined
-        this.$props.data.tcp_multi_path = v ? false : undefined
-      }
-    },
-    optionUDP: {
-      get(): boolean { 
-        return this.$props.data.udp_fragment != undefined &&
-               this.$props.data.udp_timeout != undefined
-      },
-      set(v:boolean) {
-        this.$props.data.udp_fragment = v ? false : undefined
-        this.$props.data.udp_timeout = v ? '5m' : undefined 
-      }
-    },
-    optionDetour: {
-      get(): boolean { return this.$props.data.detour != undefined },
-      set(v:boolean) { this.$props.data.detour = v ? this.inTags[0]?? '' : undefined }
-    },
-    optionTcpKeepAlive: {
-      get(): boolean {
-        return this.$props.data.disable_tcp_keep_alive != undefined ||
-               this.$props.data.tcp_keep_alive != undefined ||
-               this.$props.data.tcp_keep_alive_interval != undefined
-      },
-      set(v:boolean) {
-        if (v) {
-          this.$props.data.tcp_keep_alive = '5m'
-          this.$props.data.tcp_keep_alive_interval = '75s'
-        } else {
-          delete this.$props.data.disable_tcp_keep_alive
-          delete this.$props.data.tcp_keep_alive
-          delete this.$props.data.tcp_keep_alive_interval
-        }
-      }
-    }
-  }
-}
+<script setup lang="ts">
+import ProtocolFields from './ProtocolFields.vue'
+defineProps<{inTags:string[],stun?:boolean}>()
+const data=defineModel<Record<string,any>>({required:true})
+const emit=defineEmits<{valid:[boolean]}>()
 </script>
+
+<style scoped>
+.listen-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,188px),1fr));gap:12px}
+.listen-fields:empty{display:none}
+</style>

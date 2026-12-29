@@ -17,6 +17,9 @@ async page => {
     const field = page.getByPlaceholder('192.0.2.10:1080:user:password')
     const first = '192.0.2.10:1080:user:p:a:ss'
     const second = 'socks5://user:pass@[2001:db8::11]:1080'
+    const dialog=page.getByRole('dialog')
+    const toggle=dialog.locator('.advanced-toggle')
+    if(await toggle.getAttribute('aria-expanded')!=='false')throw Error('Transport should start collapsed')
     await field.fill(first)
     if (requests.length) throw Error('Typing submitted a batch')
 
@@ -26,6 +29,14 @@ async page => {
     },[first,'','# comment',second].join('\n'))
     const submit=page.getByRole('dialog').getByRole('button',{name:/创建.*2|2.*VLESS/})
     await submit.waitFor()
+    const port=dialog.locator('.import-fields input[type=number]')
+    const start=await port.inputValue()
+    await port.fill('65535')
+    if(!await submit.isDisabled())throw Error('Batch exceeds the highest allowed port')
+    await port.fill(start)
+    await toggle.click()
+    await dialog.locator('.advanced-content .v-select').first().waitFor()
+    await toggle.click()
     if(requests.length) throw Error('Paste submitted a batch')
     await page.evaluate(()=>{window.confirm=()=>false})
     await submit.click()
@@ -36,7 +47,7 @@ async page => {
     await response
     await page.getByRole('dialog').getByText('Paste regression check', { exact: true }).waitFor()
     if (requests.length !== 1 || requests[0].count !== 2 || requests[0].protocol !== 'vless' ||
-        requests[0].mode !== 'upstream' || requests[0].upstream_text !== await field.inputValue()) {
+        requests[0].transport !== 'ws' || requests[0].mode !== 'upstream' || requests[0].upstream_text !== await field.inputValue()) {
       throw Error('Explicit confirmation must submit the edited list exactly once with one node per entry')
     }
   } finally {

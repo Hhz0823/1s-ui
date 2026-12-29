@@ -323,6 +323,56 @@ func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*mod
 	return nil
 }
 
+func inboundAccountKeys(in *model.Inbound) []string {
+	if keys := util.AccountKeys(in.Type, in.RuntimeCore()); len(keys) != 0 {
+		return keys
+	}
+	switch in.Type {
+	case "shadowsocks":
+		opts := mapFromRaw(in.Options)
+		method, _ := opts["method"].(string)
+		if opts["managed"] == true || method == "none" {
+			return nil
+		}
+		return []string{shadowsocksAccountKey(method)}
+	case "shadowtls":
+		if mapFromRaw(in.Options)["version"] != float64(3) {
+			return nil
+		}
+	case "masque":
+		// Existing accounts are provisioned by clientInboundLinks below.
+		return nil
+	case "vmess", "vless", "trojan", "naive", "hysteria", "tuic", "hysteria2", "anytls":
+	default:
+		return nil
+	}
+	return []string{in.Type}
+}
+
+func hasInboundCredentials(raw json.RawMessage, keys []string) bool {
+	config := mapFromRaw(raw)
+	for _, key := range keys {
+		if config[key] == nil {
+			continue
+		}
+		account, _ := config[key].(map[string]any)
+		present := func(k string) bool { value, _ := account[k].(string); return value != "" }
+		switch key {
+		case "http", "mixed", "socks", "naive":
+			return present("username") && present("password")
+		case "vmess", "vless":
+			return present("uuid")
+		case "tuic":
+			return present("uuid") && present("password")
+		case "hysteria":
+			return present("auth_str") || present("auth")
+		default:
+			return present("password")
+		}
+	}
+	return false
+}
+
 func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, inboundId uint, hostname string) error {
 	initIds = strings.TrimSpace(initIds)
 	if initIds == "" {
@@ -352,10 +402,12 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 	if err != nil {
 		return err
 	}
-	isOfficialHy := inbound.RuntimeCore() == model.CoreTypeHysteria
+	// Quick-created accounts can be specific to another protocol. Do not
+	// record a grant which the selected listener cannot actually use.
+	keys := inboundAccountKeys(&inbound)
 	for _, client := range clients {
-		if isOfficialHy && clientHysteria2Password(client.Config) == "" {
-			continue
+		if client.Enable && len(keys) > 0 && !hasInboundCredentials(client.Config, keys) {
+			return common.NewErrorf("所选用户缺少 %s 凭据，请选择兼容用户或新建独立用户 / Select compatible users or create a dedicated user", inbound.Type)
 		}
 		// Add inbounds
 		var clientInbounds []uint

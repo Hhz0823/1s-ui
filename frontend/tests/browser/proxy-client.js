@@ -5,7 +5,7 @@ async page => {
   const devices = /\/api\/proxy-client\/devices$/
   const state = /\/api\/proxy-client(\?|$)/
   const client = (name, size) => ({
-    settings:{enabled:false,mode:'rule',mixed:true,mixed_port:10808,node_id:1},
+    settings:{enabled:false,mode:'rule',mixed:true,mixed_listen:'local',mixed_port:10808,dns_port:5335,auto_tolerance:50,test_url:'',node_id:1},
     platform:{os:'linux'}, subscriptions:[], rule_sets:[],
     nodes:Array.from({length:size},(_,i)=>({id:i+1,name:name+(i+1),protocol:'http',host:'test.invalid',port:8000,subscription_id:0})),
   })
@@ -37,6 +37,21 @@ async page => {
     await page.locator('.pc-search input').fill('Local 999')
     await page.getByText('Local 999',{exact:true}).waitFor()
     if (writes!==0 || await page.locator('.pc-node').count()!==1) throw Error('Filtering did not cover the full inventory')
+    await page.locator('.proxy-client .v-tabs .v-tab').last().click()
+    const settings=page.locator('.pc-settings')
+    const advanced=settings.locator('.advanced-toggle')
+    const port=settings.getByRole('spinbutton',{name:'本地 DNS 端口'})
+    const save=settings.locator('.pc-save button').last()
+    await advanced.waitFor()
+    if(await port.isVisible()||await advanced.getAttribute('aria-expanded')!=='false')throw Error('DNS tuning opened by default')
+    await advanced.click()
+    await port.fill('10808')
+    await advanced.click()
+    if(await save.isEnabled() || !await advanced.locator('[role=status]').isVisible())throw Error('Hidden port conflict')
+    await advanced.click()
+    if(await port.inputValue()!=='10808')throw Error('Lost DNS port')
+    await port.fill('5335')
+    if(await save.isDisabled() || writes)throw Error('Invalid proxy draft state')
     return {switched,inventory:1000,mounted:40,writes}
   } finally {
     await page.unroute(devices,choices)

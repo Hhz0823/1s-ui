@@ -1,19 +1,19 @@
 # 一键创建节点与客户端兼容性
 
-**入站管理 → 一键添加节点** 一次创建 1–100 条节点：端口、标签、用户、证书、REALITY 密钥和分享链接一次生成，已占用的端口自动跳过。主控在 **服务器监控 → 服务器详情 → 管理入站** 里为子服务器创建节点时，用的是同一套后端逻辑。
+P3 中从 **入站管理 → 快速添加** 打开「一键添加节点」。选好协议后核对内核、名称和端口，默认创建 1 条，最多 100 条。需要改变传输方式或其他参数时再展开 **进阶配置**。主控在 **服务器监控 → 服务器详情 → 管理入站** 里为子服务器创建节点时，用的是同一套表单。
 
 ## 从协议表创建
 
 进入[网络中心 → 双内核](network-center.md)，按协议或用途搜索。表格显示本机配置数量和实际可选内核。8 种双核通用协议为 Mixed、SOCKS、HTTP、Shadowsocks、VMess、Trojan、VLESS 和 Hysteria 2。协议相同也可能需要不同的传输参数。
 
 - 快速创建共 14 种。sing-box 另有 TUIC、Naive、AnyTLS、Direct，Xray 另有 MASQUE、Dokodemo-door。Direct 与 Dokodemo-door 用于转发，不生成用户链接。
-- 完整编辑器可配置 sing-box 的 Hysteria v1、ShadowTLS、TUN、Redirect、TProxy，以及 Xray 的 WireGuard。请先核对设备权限、对端或系统转发规则。
+- 「手动添加」可配置 sing-box 的 Hysteria v1、ShadowTLS、TUN、Redirect、TProxy，以及 Xray 的 WireGuard。请先核对设备权限、对端或系统转发规则。
 - 已有节点切换内核前请检查提示。无法无损转换的传输、限速、流量、IP 限额和特殊字段会阻止切换。若 Mixed 与 SOCKS 分别改过密码，请在用户配置中统一两者后再切换。切换可能断开已建立的连接。
 - 通过 CF 反代创建时请使用专用域名。普通节点的 TLS、REALITY、QUIC 或原始 TCP 配置不能直接套用 WebSocket 模板。
 
-## VLESS 的六种模式
+## VLESS 模式与客户端兼容性
 
-VLESS 默认 **REALITY + Vision**。选择只有 Xray-core 支持的模式时，入站自动改用 Xray-core。
+VLESS 默认 **REALITY + Vision**。在「进阶配置」中选择 Xray 专属模式时，入站自动改用可用的 Xray-core。TLS + XHTTP / HTTP/3 还需要可用的 UDP 路径和兼容客户端。
 
 | 模式 | 内核 | v2rayN | v2rayNG | 小火箭（Shadowrocket） | Anywhere | PassWall / PassWall 2 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ REALITY + XHTTP、REALITY + XHTTP + Vision 与 VLESS Encryption + XHTTP 可以�
 - SOCKS / HTTP / Mixed 自动生成用户，不会创建无认证的开放代理，并可生成导入链接。
 - Shadowsocks 默认 `2022-blake3-aes-256-gcm`。
 - sing-box 的 VMess 使用 WebSocket 传输。
-- ShadowTLS 在完整编辑器中配置，需要后置入站和握手目标。v3 创建时至少选择一个已启用且有凭据的用户。全部用户停用时跳过该监听，避免影响其他入站。
+- ShadowTLS 通过「手动添加」配置，需要后置入站和握手目标。v3 可选择「新建独立用户」，或指派至少一个已启用且有对应凭据的用户。全部用户停用时跳过该监听，避免影响其他入站。
 
 ## 批量 SOCKS5 自动中转
 

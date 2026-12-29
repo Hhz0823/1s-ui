@@ -197,6 +197,9 @@ func applySingBoxInboundPlanStandalone(plan *inboundHandoffPlan) error {
 func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.RawMessage, initUserIds string, hostname string) (*inboundHandoffPlan, error) {
 	var err error
 	plan := &inboundHandoffPlan{}
+	if initUserIds == newInboundUser && act != "new" {
+		return nil, common.NewError("a dedicated user can only be requested for a new inbound")
+	}
 
 	switch act {
 	case "new", "edit":
@@ -333,7 +336,11 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 		}
 		switch act {
 		case "new":
-			err = s.ClientService.UpdateClientsOnInboundAdd(tx, initUserIds, inbound.Id, hostname)
+			if initUserIds == newInboundUser {
+				err = s.createInboundUser(tx, &inbound, hostname)
+			} else {
+				err = s.ClientService.UpdateClientsOnInboundAdd(tx, initUserIds, inbound.Id, hostname)
+			}
 		case "edit":
 			err = s.ClientService.UpdateLinksByInboundChange(tx, &[]model.Inbound{inbound}, hostname, plan.oldTag)
 		}
@@ -503,6 +510,26 @@ func (s *InboundService) SyncCoreBandwidthLimits(db *gorm.DB) error {
 	}
 	corePtr.SetInboundLimits(limits)
 	return nil
+}
+
+// The explicit form choice is handled inside the inbound transaction.
+// Never change an existing account to make it compatible with a new protocol.
+const newInboundUser = "auto"
+
+func (s *InboundService) createInboundUser(tx *gorm.DB, inbound *model.Inbound, hostname string) error {
+	opts := mapFromRaw(inbound.Options)
+	if inbound.Type != "masque" && len(inboundAccountKeys(inbound)) == 0 {
+		return common.NewError("this inbound does not support a dedicated user")
+	}
+	method, _ := opts["method"].(string)
+	request := RemoteQuickAddRequest{Protocol: inbound.Type, Method: method, CoreType: inbound.RuntimeCore()}
+	name := "user-" + common.Random(12)
+	raw, err := protocolClient(request, name, quickAddPassword(request, 0), []uint{inbound.Id})
+	if err != nil {
+		return err
+	}
+	_, err = s.ClientService.Save(tx, "new", raw, hostname)
+	return err
 }
 
 func (s *InboundService) hasUser(inboundType string) bool {

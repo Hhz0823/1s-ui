@@ -778,7 +778,9 @@ func buildRemoteQuickAddInbound(request RemoteQuickAddRequest, tag string, port 
 	return inbound, nil
 }
 
-func (s *LocalControlService) createRemoteQuickAddClient(request RemoteQuickAddRequest, name, password string, revision uint64, changeActor, publicHost string) (uint, uint64, error) {
+// Both creation paths use the same protocol credentials. An empty list is
+// used by quick-add, which assigns its users in the following save.
+func protocolClient(request RemoteQuickAddRequest, name, password string, ids []uint) (json.RawMessage, error) {
 	uuidValue := randomUUID()
 	configValue := map[string]interface{}{}
 	switch request.Protocol {
@@ -790,7 +792,7 @@ func (s *LocalControlService) createRemoteQuickAddClient(request RemoteQuickAddR
 		// 2022-blake3-aes-128-gcm users take 16-byte keys, which the inbound
 		// reads from shadowsocks16 (Xray quick adds always use aes-256).
 		key := "shadowsocks"
-		if request.CoreType != model.CoreTypeXray && request.Method == "2022-blake3-aes-128-gcm" {
+		if request.Method == "2022-blake3-aes-128-gcm" {
 			key = "shadowsocks16"
 		}
 		configValue[key] = map[string]interface{}{"name": name, "password": password}
@@ -806,17 +808,23 @@ func (s *LocalControlService) createRemoteQuickAddClient(request RemoteQuickAddR
 		configValue["tuic"] = map[string]interface{}{"name": name, "uuid": uuidValue, "password": password}
 	case "naive", "masque":
 		configValue[request.Protocol] = map[string]interface{}{"username": name, "password": password}
-	case "anytls":
-		configValue["anytls"] = map[string]interface{}{"name": name, "password": password}
+	case "anytls", "shadowtls":
+		configValue[request.Protocol] = map[string]interface{}{"name": name, "password": password}
+	case "hysteria":
+		configValue["hysteria"] = map[string]interface{}{"name": name, "auth_str": password}
 	default:
-		return 0, revision, common.NewErrorf("protocol %q does not use clients", request.Protocol)
+		return nil, common.NewErrorf("protocol %q does not use clients", request.Protocol)
 	}
 	client := map[string]interface{}{
 		"id": 0, "enable": true, "name": name, "config": configValue,
-		"inbounds": []uint{}, "links": []interface{}{}, "volume": 0, "expiry": 0,
+		"inbounds": ids, "links": []interface{}{}, "volume": 0, "expiry": 0,
 		"up": 0, "down": 0, "desc": "", "group": "", "remark": "",
 	}
-	raw, err := json.Marshal(client)
+	return json.Marshal(client)
+}
+
+func (s *LocalControlService) createRemoteQuickAddClient(request RemoteQuickAddRequest, name, password string, revision uint64, changeActor, publicHost string) (uint, uint64, error) {
+	raw, err := protocolClient(request, name, password, []uint{})
 	if err != nil {
 		return 0, revision, err
 	}

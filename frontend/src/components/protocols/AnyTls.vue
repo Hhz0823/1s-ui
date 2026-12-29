@@ -12,13 +12,6 @@
       </v-col>
     </v-row>
     <v-row v-else>
-      <v-col cols="12" sm="8" v-if="direction == 'out'">
-        <v-text-field
-        :label="$t('types.pw')"
-        hide-details
-        v-model="data.password">
-        </v-text-field>
-      </v-col>
       <v-col cols="12" sm="6" md="4">
         <v-text-field
         :label="$t('types.anytls.idleInterval')"

@@ -1,12 +1,6 @@
 <template>
   <v-card subtitle="TUIC">
     <v-row v-if="direction == 'out'">
-      <v-col cols="12" sm="6">
-        <v-text-field v-model="data.uuid" label="UUID" hide-details></v-text-field>
-      </v-col>
-      <v-col cols="12" sm="6" md="4">
-        <v-text-field v-model="data.password" :label="$t('types.pw')" hide-details></v-text-field>
-      </v-col>
       <v-col cols="12" sm="6" md="4">
         <Network :data="data" />
       </v-col>

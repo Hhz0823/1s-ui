@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import { manualProtocols, quickProtocols, switchInboundCore } from '../src/utils/quickAddDraft.ts'
-import {applicable, badOverride, hyTransportProblem, inboundProblem, optionDefault, protocolFields, readOption, writeOption} from '../src/utils/protocolFields.ts'
+import {nativeForm, nativeProtocols, newNativeExit, nativeProblem, basicField, basicProblem, applicable, badOverride, hyTransportProblem, inboundProblem, optionDefault, protocolFields, readOption, writeOption} from '../src/utils/protocolFields.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 test('every editor type and one-click protocol has dedicated fields', () => {
@@ -112,8 +112,8 @@ test('legacy WireGuard peers and Hysteria 2 responses follow the running core',(
   const secretKey='a'.repeat(64),peer={publicKey:'b'.repeat(43)+'=',allowedIPs:['10.1.0.2/32'],keepAlive:20}
   const wg=(value)=>inboundProblem('wireguard',{secretKey,peers:[value]})
   assert.equal(wg(peer),'')
-  assert.equal(wg({...peer,preSharedKey:'incomplete'}),'wgBadKey')
-  assert.equal(wg({...peer,keepAlive:-1}),'wgBadPeer')
+  assert.equal(wg({...peer,preSharedKey:'incomplete'}),'wgBadPsk')
+  assert.equal(wg({...peer,keepAlive:-1}),'wgBadInterval')
   assert.equal(wg({...peer,allowedIPs:['10.1.0.2/33']}),'wgBadPeer')
   assert.equal(wg(null),'wireguardPeer')
   const hy=(core_type,masquerade)=>inboundProblem('hysteria2',{core_type,masquerade})
@@ -136,4 +136,43 @@ test('core changes translate portable TCP options and reject lossy conversions',
   assert.equal(grpc.result.transport.idle_timeout,3909)
   assert.deepEqual(switchInboundCore({...node,tcp_keep_alive:'1500ms'},'xray').blocked,['tcp_keep_alive'])
   assert.deepEqual(switchInboundCore({type:'mixed',core_type:'xray',streamSettings:{sockopt:{tcpFastOpen:256}}},'sing-box').blocked,['streamSettings'])
+})
+
+test('the first screen keeps required inputs and excludes transport settings', () => {
+  const basic=(type,xray=false)=>protocolFields('inbound',type,xray).filter(f=>basicField(type,f.path)).map(f=>f.path).sort()
+  assert.deepEqual(basic('tun'),['address'])
+  assert.deepEqual(basic('wireguard',true),['settings.address'])
+  assert.deepEqual(basic('hysteria'),['down_mbps','up_mbps'])
+  assert.deepEqual(basic('direct'),['override_address','override_port'])
+  assert.deepEqual(basic('dokodemo-door',true),['address','follow_redirect','port'])
+  for(const type of ['vless','vmess','trojan','tuic','hysteria2','naive','socks','mixed']){
+    for(const xray of [false,true])assert.deepEqual(basic(type,xray),[])
+  }
+  assert.ok(basicProblem('tun','invalidPrefix'))
+  assert.ok(!basicProblem('vless','invalidPath'))
+})
+
+test('Xray forms patch one field, preserve stream options, and leave legacy layouts intact',()=>{
+  assert.equal(Object.keys(nativeProtocols).length,9)
+  for(const protocol of Object.keys(nativeProtocols)){
+    const config=newNativeExit(protocol)
+    assert.equal(nativeForm(config),protocol)
+    const fields=protocolFields('native',protocol,false,false,config.streamSettings?.security)
+    assert.ok(fields.length && !fields.some(f=>f.path.includes('Settings.path')))
+    if(protocol==='wireguard')continue
+    assert.equal(nativeProblem(config),'needHost')
+    const updated=writeOption(config,fields[0],'127.0.0.1')
+    assert.equal(updated.settings.address,'127.0.0.1')
+    assert.equal(config.settings.address,undefined)
+    assert.deepEqual(updated.streamSettings,config.streamSettings)
+    assert.throws(()=>writeOption(updated,fields[1],65536))
+    if(['http','socks'].includes(protocol)){
+      assert.equal(nativeProblem(updated),'')
+      assert.equal(nativeProblem(writeOption(updated,fields[2],'user')),'authPair')
+    }
+  }
+  assert.equal(nativeForm({protocol:'socks',settings:{servers:[{}]}}),'')
+  assert.equal(nativeForm({protocol:'vmess',settings:{vnext:[{}]}}),'')
+  assert.equal(nativeForm({protocol:'masque',settings:{},streamSettings:{masqueSettings:{warp:{}}}}),'')
+  assert.throws(()=>newNativeExit('invalid'))
 })

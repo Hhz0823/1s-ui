@@ -1,4 +1,6 @@
 import { watch } from 'vue'
+import { normalizeNaiveServer, parseNaiveExtraHeaders, type NaiveQuickAddOptions } from '../types/naive.ts'
+import { cloudflareHttpsPorts, normalizeCdnDomain, normalizeRealityServer, vlessCdnVariants, vlessVariantIsReality, type VlessQuickAddOptions } from '../types/vless.ts'
 import catalog from '../../../backend/service/quick_add_protocols.json' with { type: 'json' }
 
 // Derive both selectors from the same catalog the backend validates.
@@ -27,6 +29,50 @@ export function hyDraft(password: string): Record<string,any> {
 
 export function hyPayload(hy: Record<string,any>) {
   return {obfs:hy.obfs ?? {type:'none'}, hop_ports:hy.hop_ports, hop_interval_seconds:hy.hop_interval_seconds}
+}
+
+const invalidName=(value:string)=>[...value.trim()].length>100||/[\x00-\x1f\x7f-\x9f]/.test(value)
+
+export function quickInputError(port:number,count:number,tag:string) {
+  if(!Number.isInteger(port)||port<1||port>65535)return 'networkCenter.checkPort'
+  if(!Number.isInteger(count)||count<1||count>100)return 'networkCenter.checkCount'
+  if(invalidName(tag))return 'networkCenter.checkName'
+  return ''
+}
+
+// A draft for a different protocol or an inactive variant must not affect a save.
+export function quickVlessOptions(data:VlessQuickAddOptions,cdnSupported:boolean,port:number,count:number) {
+  const options:Record<string,unknown>={vless_variant:data.variant}
+  if(vlessVariantIsReality(data.variant)){
+    try{options.reality_server=normalizeRealityServer(data.reality_server)}
+    catch{return {error:'quickAdd.invalidRealityServer'}}
+  }
+  if(cdnSupported && data.cdn_enabled && vlessCdnVariants.includes(data.variant)){
+    try{options.cdn_domain=normalizeCdnDomain(data.cdn_domain)}
+    catch{return {error:'quickAdd.invalidCdnDomain'}}
+    if(data.cdn_port && (data.cdn_port===port || count!==1 || !cloudflareHttpsPorts.includes(data.cdn_port)))return {error:'networkCenter.cdnPortConflict'}
+    if(count>cloudflareHttpsPorts.length)return {error:'networkCenter.cdnBatchLimit'}
+    options.cdn_port=data.cdn_port
+  }
+  return {options}
+}
+
+export function quickNaiveOptions(data:NaiveQuickAddOptions,host:string) {
+  let server:string
+  try{server=normalizeNaiveServer(data.server||host)}
+  catch{return {error:'types.naive.invalidOptions',basic:true}}
+  if(!data.username.trim() || !data.password)return {error:'types.naive.identityRequired'}
+  if(invalidName(data.username))return {error:'networkCenter.checkName'}
+  const concurrency=data.mode==='https'?Number(data.insecure_concurrency):0
+  if(!Number.isInteger(concurrency)||concurrency<0||concurrency>4)return {error:'networkCenter.naiveConcurrencyRange'}
+  try{
+    return {options:{
+      password:data.password,naive_username:data.username.trim(),naive_server:server,
+      naive_mode:data.mode,naive_tls_id:Number(data.tls_id)||0,
+      naive_extra_headers:parseNaiveExtraHeaders(data.extra_headers_text),naive_udp_over_tcp:data.udp_over_tcp,
+      naive_insecure_concurrency:concurrency,naive_quic_congestion_control:data.quic_congestion_control,
+    }}
+  }catch{return {error:'types.naive.invalidOptions'}}
 }
 
 export type QuickAddCreatedItem = {

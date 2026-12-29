@@ -2,6 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch} from 'vue'
 import {onBeforeRouteLeave} from 'vue-router'
 import {useI18n} from 'vue-i18n'
+import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import {downloadBlob,fetchBackendObject} from '@/utils/backend'
 import Data from '@/store/modules/data'
 import {copyText} from '@/utils/clipboard'
@@ -40,8 +41,9 @@ function savedFile(){
   emit('busy',false)
 }
 const shared=computed(()=>form.bind!=='127.0.0.1')
+const sessionLimitOK=computed(()=>Number.isInteger(form.max_sessions) && form.max_sessions>=1 && form.max_sessions<=512)
 const canPair=computed(()=>!!selected.value && selected.value.networks.includes(form.network) && !stale.value && (!editing.value||confirm.value) &&
-  Number.isInteger(form.max_sessions) && form.max_sessions>=1 && form.max_sessions<=512 && [form.port,form.client_port].every(p=>Number.isInteger(p)&&p>=1024&&p<=65535) &&
+  sessionLimitOK.value && [form.port,form.client_port].every(p=>Number.isInteger(p)&&p>=1024&&p<=65535) &&
   (!shared.value || form.expose && !!form.host.trim()) && !clientFile.value && !busy.value)
 const options=computed(()=>entries.value.map(e=>({title:e.tag+' · '+e.engine+' / '+e.type,value:e.id})))
 const codecs=computed(()=>[
@@ -260,17 +262,21 @@ onBeforeUnmount(()=>{window.removeEventListener('beforeunload',unload);controlle
             <div class="core-fields">
               <v-select v-model="form.entry" :readonly="!!editing" :items="options" :label="word('服务端入站','Server entry')" hide-details/>
               <v-select v-model="form.network" :items="selected?.networks??[]" :disabled="(selected?.networks.length??0)<2" :label="word('应用协议','Network')" hide-details/>
-              <v-select v-model="form.carrier" :items="[{title:word('自动 · QUIC 优先','Auto · prefer QUIC'),value:'auto'},{title:'TLS 1.3 / TCP',value:'tls'},{title:'QUIC / UDP',value:'quic'},{title:'WebSocket / TLS',value:'wss'}]" :label="word('加密传输','Carrier')" hide-details/>
-              <v-select v-model="form.compression" :items="codecs" :label="word('按块压缩','Compression')" hide-details/>
               <v-select v-model="form.bind" :items="addresses" :label="word('监听范围','Server bind')" hide-details/>
               <v-text-field v-model.number="form.port" type="number" min="1024" max="65535" :label="word('服务端端口','Server port')" hide-details/>
               <v-text-field v-if="shared" v-model.trim="form.host" class="span" :label="word('客户端连接的域名或 IP','Host reached by the client')" placeholder="example.org" autocomplete="off" hide-details/>
-              <v-select v-model="form.padding" :items="[0,128,512,1024,4096]" :label="word('长度填充 · 字节','Padding · bytes')" hide-details/>
               <v-text-field v-model.number="form.client_port" type="number" min="1024" max="65535" :label="word('客户端本地端口','Client port')" hide-details/>
-              <v-text-field v-model.number="form.max_sessions" type="number" min="1" max="512" :class="{span:!form.padding}" :label="word('并发上限 · 1–512','Session limit · 1–512')" hide-details/>
-              <v-select v-if="form.padding" v-model="form.padding_mode" :label="word('填充方式','Padding mode')"
-                :items="[{value:'bucket',title:word('对齐到指定长度的整数倍','Align to a multiple')},{value:'random',title:word('随机增加小于上限的字节数','Random below the selected limit')}]" hide-details/>
             </div>
+            <AdvancedOptions :invalid="!sessionLimitOK" :hint="word('传输、压缩和并发限制','Transport, compression and session limits')">
+              <div class="core-fields">
+                <v-select v-model="form.carrier" :items="[{title:word('自动 · QUIC 优先','Auto · prefer QUIC'),value:'auto'},{title:'TLS 1.3 / TCP',value:'tls'},{title:'QUIC / UDP',value:'quic'},{title:'WebSocket / TLS',value:'wss'}]" :label="word('加密传输','Carrier')" hide-details/>
+                <v-select v-model="form.compression" :items="codecs" :label="word('按块压缩','Compression')" hide-details/>
+                <v-select v-model="form.padding" :items="[0,128,512,1024,4096]" :label="word('长度填充 · 字节','Padding · bytes')" hide-details/>
+                <v-text-field v-model.number="form.max_sessions" type="number" min="1" max="512" :error-messages="sessionLimitOK?[]:[word('请输入 1 到 512 的整数。','Use a whole number from 1 to 512.')]" :label="word('并发上限 · 1–512','Session limit · 1–512')" hide-details="auto"/>
+                <v-select v-if="form.padding" v-model="form.padding_mode" :label="word('填充方式','Padding mode')"
+                  :items="[{value:'bucket',title:word('对齐到指定长度的整数倍','Align to a multiple')},{value:'random',title:word('随机增加小于上限的字节数','Random below the selected limit')}]" hide-details/>
+              </div>
+            </AdvancedOptions>
             <p v-if="form.carrier==='auto'" class="auto-note">{{word('同时占用同号 UDP 和 TCP 端口。新连接先试 QUIC，网络超时后改用双向 TLS，30 秒后再试 QUIC。不会重放已发送的数据。','Uses UDP and TCP on the same port. New sessions try QUIC, use mutual TLS if unreachable, then retry QUIC after 30 seconds. Sent data is not replayed.')}}</p>
             <v-checkbox v-if="shared" v-model="form.expose" color="warning" :label="word('允许此端口对外监听，只有配对证书才能接入','Allow external listening on this port for paired clients')" hide-details/>
             <p v-else>{{word('默认仅供本机试用。跨设备连接需要选择对外监听地址。','Loopback is for local testing. Select a network listener to connect another device.')}}</p>

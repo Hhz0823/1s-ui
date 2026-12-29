@@ -120,6 +120,7 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
 }
 .v-card .v-card-subtitle { white-space: normal; overflow-wrap: anywhere; }
 .v-card .v-card-actions { gap: 8px; flex-wrap: wrap; }
+.v-dialog:not(.v-dialog--fullscreen) > .v-overlay__content { border-radius: var(--app-dialog-radius); }
 .v-dialog > .v-overlay__content > .v-card {
   border-radius: var(--app-dialog-radius) !important;
   background-color: var(--ui-surface);
@@ -604,7 +605,6 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
 .resource-table .v-data-table__tr--mobile .flow-links a { min-height:34px; }
 .resource-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td { padding-block:8px; }
 @media (max-width: 420px) {
-  .v-row > .inbound-selector { flex: 0 0 100%; max-width: 100%; width: 100%; }
   .v-card-actions.quick-add-dialog-actions .quick-add-relay-action {
     min-width: 36px;
     margin-inline-end: auto;

@@ -28,6 +28,9 @@ export const DnsTypes = {
 
 export type DnsType = typeof DnsTypes[keyof typeof DnsTypes]
 
+// sing-box enables TLS for these transports even without an explicit tls block.
+export const dnsUsesTls=(type:string)=>[DnsTypes.TLS,DnsTypes.QUIC,DnsTypes.HTTPS,DnsTypes.HTTP3].includes(type)
+
 type InterfaceMap = {
   [Key in keyof typeof DnsTypes]: {
     type: string

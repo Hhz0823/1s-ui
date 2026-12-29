@@ -35,6 +35,7 @@ const (
 	CapabilityQuickAddV1        = "inbounds.quick_add.v1"
 	CapabilityQuickAddNaiveV1   = "inbounds.quick_add.naive.v1"
 	CapabilityInboundAdvancedV1 = "inbounds.advanced.v1"
+	CapabilityInboundUserV1     = "inbounds.new_user.v1"
 	// VLESS quick add understands vless_variant (REALITY, XHTTP, Vision and
 	// VLESS Encryption) and reality_server.
 	CapabilityQuickAddVlessV2 = "inbounds.quick_add.vless.v2"

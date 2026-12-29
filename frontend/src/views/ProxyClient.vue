@@ -21,7 +21,7 @@
     <v-progress-linear v-if="loading" indeterminate />
 
     <template v-if="state">
-      <div class="pc-status" :class="{'is-live':state.applied && state.settings.enabled}">
+      <div class="pc-status" :class="{'is-live':state.applied && state.settings.enabled,'is-editing':tab==='settings'}">
         <div class="pc-status__switch">
           <button type="button" class="pc-power" role="switch" :aria-checked="state.settings.enabled"
             :aria-label="$t('proxyClient.title')" :disabled="!!busy" @click="setEnabled(!state.settings.enabled)">
@@ -115,7 +115,7 @@
                 <strong v-else-if="node.tested_at" class="text-error">{{ /timed out|timeout/i.test(node.test_error) ? $t('proxyClient.timeout') : $t('proxyClient.failed') }}</strong>
               </div>
               <div class="pc-node__actions">
-                <v-btn v-if="typeof node.overrides==='string' && !externalNode(node)" size="small" variant="text" icon="mdi-tune-variant" :title="$t('nodeOptions.forNode',{tag:node.name})" :aria-label="$t('nodeOptions.forNode',{tag:node.name})" :disabled="!!busy" @click="editNode(node)" />
+                <v-btn v-if="typeof node.overrides==='string' && !externalNode(node)" size="small" variant="text" icon="mdi-tune-variant" :title="$t('networkCenter.advancedFor',{tag:node.name})" :aria-label="$t('networkCenter.advancedFor',{tag:node.name})" :disabled="!!busy" @click="editNode(node)" />
                 <v-btn size="small" variant="text" icon="mdi-timer-outline" :title="canTest(node)?$t('proxyClient.test'):$t('fleet.nativeTest')" :disabled="!!busy || !canTest(node)" @click="testNodes([node.id])" />
                 <v-btn size="small" :variant="activeId === node.id ? 'flat' : 'tonal'" color="primary" :disabled="!!busy || (!state.settings.auto && state.settings.node_id === node.id)" @click="select(node.id)">
                   {{ $t('proxyClient.use') }}
@@ -166,14 +166,14 @@
             <section>
               <h3>{{ $t('proxyClient.access') }}</h3>
               <template v-if="!desktop">
-              <v-switch v-model="form.tun" color="primary" hide-details :label="$t('proxyClient.tun')" />
-              <div class="pc-help">{{ $t('proxyClient.tunHint') }}</div>
-              <v-alert v-if="form.tun && tunProblem" type="warning" variant="tonal" density="compact" class="mt-2">{{ tunProblem }}</v-alert>
-              <template v-if="state.platform.openwrt">
-                <v-switch v-model="form.dns_hijack" color="primary" hide-details :disabled="!form.tun" :label="$t('proxyClient.dnsHijack')" />
-                <div class="pc-help">{{ $t('proxyClient.dnsHijackHint') }}</div>
-              </template>
-              <v-switch v-model="form.mixed" color="primary" hide-details :label="$t('proxyClient.mixed')" class="mt-2" />
+                <v-switch v-model="form.tun" color="primary" hide-details :label="$t('proxyClient.tun')" />
+                <div v-if="form.tun" class="pc-help">{{ $t('proxyClient.tunHint') }}</div>
+                <v-alert v-if="form.tun && tunProblem" type="warning" variant="tonal" density="compact" class="mt-2">{{ tunProblem }}</v-alert>
+                <template v-if="state.platform.openwrt && form.tun">
+                  <v-switch v-model="form.dns_hijack" color="primary" hide-details :label="$t('proxyClient.dnsHijack')" />
+                  <div class="pc-help">{{ $t('proxyClient.dnsHijackHint') }}</div>
+                </template>
+                <v-switch v-model="form.mixed" color="primary" hide-details :label="$t('proxyClient.mixed')" class="mt-2" />
               </template>
               <p v-else class="pc-help">{{ t('fleet.mixed') }}</p>
               <v-row v-if="form.mixed" dense class="mt-1">
@@ -181,7 +181,7 @@
                   <v-select v-model="form.mixed_listen" :disabled="!!desktop" :items="listenOptions" item-title="title" item-value="value" :label="$t('proxyClient.mixedListen')" density="compact" />
                 </v-col>
                 <v-col cols="12" sm="3">
-                  <v-text-field v-model.number="form.mixed_port" type="number" :label="$t('proxyClient.port')" density="compact" dir="ltr" />
+                  <v-text-field v-model.number="form.mixed_port" type="number" min="1" max="65535" :label="$t('proxyClient.port')" density="compact" dir="ltr" />
                 </v-col>
                 <v-col cols="6" sm="2">
                   <v-text-field v-model="form.mixed_username" :label="$t('proxyMonitor.username')" density="compact" autocomplete="off" />
@@ -192,78 +192,83 @@
               </v-row>
             </section>
 
-            <section>
-              <h3>{{ $t('proxyClient.autoSection') }}</h3>
-              <v-row dense>
-                <v-col cols="12" sm="6">
-                  <v-select v-model="form.auto_subscription" :items="autoSubscriptionOptions" item-title="title" item-value="value" :label="$t('proxyClient.autoFrom')" density="compact" />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field v-model="form.auto_filter" :label="$t('proxyClient.autoFilter')" :placeholder="$t('proxyClient.autoFilterHint')" persistent-placeholder density="compact" />
-                </v-col>
-                <v-col cols="6">
-                  <v-select v-model="form.auto_interval" :items="[60, 180, 300, 600, 1800]" :item-title="(value: number) => $t('proxyMonitor.everyMinutes', { n: value / 60 })" :label="$t('proxyClient.autoInterval')" density="compact" />
-                </v-col>
-                <v-col cols="6">
-                  <v-text-field v-model.number="form.auto_tolerance" type="number" suffix="ms" :label="$t('proxyClient.autoTolerance')" density="compact" />
-                </v-col>
-                <v-col cols="12">
-                  <IpCheckTarget v-model="form.test_url" placeholder="https://www.gstatic.com/generate_204" :label="$t('proxyClient.testUrl')" custom compact/>
-                </v-col>
-              </v-row>
-            </section>
+            <AdvancedOptions :hint="t('networkCenter.clientMore')" :invalid="!!settingsError.advanced">
+              <div class="pc-options">
+                <section>
+                  <h3>{{ $t('proxyClient.autoSection') }}</h3>
+                  <v-row dense>
+                    <v-col cols="12" sm="6">
+                      <v-select v-model="form.auto_subscription" :items="autoSubscriptionOptions" item-title="title" item-value="value" :label="$t('proxyClient.autoFrom')" density="compact" />
+                    </v-col>
+                    <v-col cols="12" sm="6">
+                      <v-text-field v-model="form.auto_filter" :label="$t('proxyClient.autoFilter')" :placeholder="$t('proxyClient.autoFilterHint')" persistent-placeholder density="compact" />
+                    </v-col>
+                    <v-col cols="6">
+                      <v-select v-model="form.auto_interval" :items="[60, 180, 300, 600, 1800]" :item-title="(value: number) => $t('proxyMonitor.everyMinutes', { n: value / 60 })" :label="$t('proxyClient.autoInterval')" density="compact" />
+                    </v-col>
+                    <v-col cols="6">
+                      <v-text-field v-model.number="form.auto_tolerance" type="number" min="0" max="1000" suffix="ms" :label="$t('proxyClient.autoTolerance')" density="compact" />
+                    </v-col>
+                    <v-col cols="12">
+                      <IpCheckTarget v-model="form.test_url" placeholder="https://www.gstatic.com/generate_204" :label="$t('proxyClient.testUrl')" custom compact/>
+                    </v-col>
+                  </v-row>
+                </section>
 
-            <section>
-              <h3>DNS</h3>
-              <v-row dense>
-                <v-col cols="12" sm="6">
-                  <v-text-field v-model="form.direct_dns" :label="$t('proxyClient.directDns')" :hint="$t('proxyClient.directDnsHint')" persistent-hint density="compact" dir="ltr" />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-text-field v-model="form.remote_dns" :label="$t('proxyClient.remoteDns')" :hint="$t('proxyClient.remoteDnsHint')" persistent-hint density="compact" dir="ltr" />
-                </v-col>
-                <v-col cols="6" sm="3">
-                  <v-text-field v-model.number="form.dns_port" type="number" :label="$t('proxyClient.dnsPort')" density="compact" dir="ltr" />
-                </v-col>
-                <v-col cols="6" sm="9">
-                  <v-switch v-model="form.ipv6" color="primary" hide-details :label="$t('proxyClient.ipv6')" density="compact" />
-                </v-col>
-              </v-row>
-            </section>
+                <section>
+                  <h3>DNS</h3>
+                  <v-row dense>
+                    <v-col cols="12" sm="6">
+                      <v-text-field v-model="form.direct_dns" :label="$t('proxyClient.directDns')" :hint="$t('proxyClient.directDnsHint')" persistent-hint density="compact" dir="ltr" />
+                    </v-col>
+                    <v-col cols="12" sm="6">
+                      <v-text-field v-model="form.remote_dns" :label="$t('proxyClient.remoteDns')" :hint="$t('proxyClient.remoteDnsHint')" persistent-hint density="compact" dir="ltr" />
+                    </v-col>
+                    <v-col cols="6" sm="3">
+                      <v-text-field v-model.number="form.dns_port" type="number" min="1" max="65535" :label="$t('proxyClient.dnsPort')" density="compact" dir="ltr" />
+                    </v-col>
+                    <v-col cols="6" sm="9">
+                      <v-switch v-model="form.ipv6" color="primary" hide-details :label="$t('proxyClient.ipv6')" density="compact" />
+                    </v-col>
+                  </v-row>
+                </section>
 
-            <section>
-              <h3>{{ $t('proxyClient.routing') }}</h3>
-              <v-switch v-model="form.block_quic" color="primary" hide-details :label="$t('proxyClient.blockQuic')" />
-              <v-row dense class="mt-1">
-                <v-col cols="12" sm="6">
-                  <v-textarea v-model="lists.bypass_ips" :label="$t('proxyClient.bypassIps')" :hint="$t('proxyClient.ipsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-textarea v-model="lists.proxy_ips" :label="$t('proxyClient.proxyIps')" :hint="$t('proxyClient.proxyIpsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-textarea v-model="lists.direct_domains" :label="$t('proxyClient.directDomains')" :hint="$t('proxyClient.domainsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
-                </v-col>
-                <v-col cols="12" sm="6">
-                  <v-textarea v-model="lists.proxy_domains" :label="$t('proxyClient.proxyDomains')" :hint="$t('proxyClient.domainsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
-                </v-col>
-              </v-row>
-            </section>
+                <section>
+                  <h3>{{ $t('proxyClient.routing') }}</h3>
+                  <v-switch v-model="form.block_quic" color="primary" hide-details :label="$t('proxyClient.blockQuic')" />
+                  <v-row dense class="mt-1">
+                    <v-col cols="12" sm="6">
+                      <v-textarea v-model="lists.bypass_ips" :label="$t('proxyClient.bypassIps')" :hint="$t('proxyClient.ipsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
+                    </v-col>
+                    <v-col cols="12" sm="6">
+                      <v-textarea v-model="lists.proxy_ips" :label="$t('proxyClient.proxyIps')" :hint="$t('proxyClient.proxyIpsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
+                    </v-col>
+                    <v-col cols="12" sm="6">
+                      <v-textarea v-model="lists.direct_domains" :label="$t('proxyClient.directDomains')" :hint="$t('proxyClient.domainsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
+                    </v-col>
+                    <v-col cols="12" sm="6">
+                      <v-textarea v-model="lists.proxy_domains" :label="$t('proxyClient.proxyDomains')" :hint="$t('proxyClient.domainsHint')" persistent-hint rows="3" auto-grow density="compact" dir="ltr" />
+                    </v-col>
+                  </v-row>
+                </section>
 
-            <section>
-              <h3>{{ $t('proxyClient.ruleFiles') }}</h3>
-              <div v-for="rule in state.rule_sets" :key="rule.tag" class="pc-rule">
-                <span>{{ $t('proxyClient.rules.' + rule.tag.replace('client-', '')) }}</span>
-                <small v-if="rule.ready" class="text-medium-emphasis">{{ bytes(rule.size) }} · {{ dateTime(rule.updated_at) }}</small>
-                <small v-else class="text-warning">{{ $t('proxyClient.notDownloaded') }}</small>
+                <section>
+                  <h3>{{ $t('proxyClient.ruleFiles') }}</h3>
+                  <div v-for="rule in state.rule_sets" :key="rule.tag" class="pc-rule">
+                    <span>{{ $t('proxyClient.rules.' + rule.tag.replace('client-', '')) }}</span>
+                    <small v-if="rule.ready" class="text-medium-emphasis">{{ bytes(rule.size) }} · {{ dateTime(rule.updated_at) }}</small>
+                    <small v-else class="text-warning">{{ $t('proxyClient.notDownloaded') }}</small>
+                  </div>
+                  <div class="pc-help">{{ $t('proxyClient.ruleFilesHint') }}</div>
+                  <v-btn variant="tonal" size="small" prepend-icon="mdi-download-outline" class="mt-2" :loading="busy === 'rules'" :disabled="!!busy" @click="updateRules">{{ $t('proxyClient.updateRules') }}</v-btn>
+                </section>
               </div>
-              <div class="pc-help">{{ $t('proxyClient.ruleFilesHint') }}</div>
-              <v-btn variant="tonal" size="small" prepend-icon="mdi-download-outline" class="mt-2" :loading="busy === 'rules'" :disabled="!!busy" @click="updateRules">{{ $t('proxyClient.updateRules') }}</v-btn>
-            </section>
+            </AdvancedOptions>
 
             <div class="pc-save">
+              <span v-if="settingsError.basic || settingsError.advanced" class="text-warning text-body-small" role="status">{{ settingsError.basic || settingsError.advanced }}</span>
               <v-btn variant="text" :disabled="!!busy" @click="resetForm">{{ $t('proxyClient.revert') }}</v-btn>
-              <v-btn color="primary" variant="tonal" :loading="busy === 'settings'" :disabled="!!busy" @click="saveSettings">{{ $t('actions.save') }}</v-btn>
+              <v-btn color="primary" variant="tonal" :loading="busy === 'settings'" :disabled="!!busy || !!settingsError.basic || !!settingsError.advanced" @click="saveSettings">{{ $t('actions.save') }}</v-btn>
             </div>
           </div>
         </v-window-item>
@@ -271,7 +276,7 @@
     </template>
 
     <v-dialog v-model="nodeEdit.visible" max-width="680" scrollable>
-      <v-card><v-card-title>{{ $t('nodeOptions.forNode',{tag:nodeEdit.name}) }}</v-card-title>
+      <v-card><v-card-title>{{ $t('networkCenter.advancedFor',{tag:nodeEdit.name}) }}</v-card-title>
         <v-card-text><ProtocolFields v-if="nodeEdit.visible" :key="nodeEdit.id" v-model="nodeEdit.options" mode="client" :protocol="nodeEdit.protocol" @valid="nodeEdit.valid=$event" /></v-card-text>
         <v-card-actions><v-spacer/><v-btn @click="nodeEdit.visible=false">{{ $t('actions.close') }}</v-btn><v-btn color="primary" :disabled="!nodeEdit.valid || !!busy" @click="saveNode">{{ $t('actions.save') }}</v-btn></v-card-actions>
       </v-card></v-dialog>
@@ -290,22 +295,24 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="subDialog.visible" max-width="620">
+    <v-dialog v-model="subDialog.visible" max-width="620" scrollable>
       <v-card>
         <v-card-title>{{ subDialog.form.id ? $t('proxyClient.editSubscription') : $t('proxyClient.addSubscription') }}</v-card-title>
         <v-card-text>
           <v-text-field v-model="subDialog.form.name" :label="$t('proxyMonitor.name')" />
-          <v-text-field v-model="subDialog.form.url" :label="$t('proxyClient.subscriptionUrl')" :hint="$t('proxyClient.subscriptionUrlHint')" persistent-hint dir="ltr" class="mb-3" />
-          <v-row dense>
-            <v-col cols="6">
-              <v-select v-model="subDialog.form.auto_update" :items="autoUpdateOptions" item-title="title" item-value="value" :label="$t('proxyClient.autoUpdate')" />
+          <v-text-field v-model="subDialog.form.url" autocomplete="off" spellcheck="false" :label="$t('proxyClient.subscriptionUrl')" :hint="$t('proxyClient.subscriptionUrlHint')" persistent-hint dir="ltr" class="mb-3" />
+          <v-row dense align="center">
+            <v-col cols="12" sm="8">
+              <v-select v-model="subDialog.form.auto_update" :items="autoUpdateOptions" item-title="title" item-value="value" :label="$t('proxyClient.autoUpdate')" hide-details />
             </v-col>
-            <v-col cols="6">
-              <v-text-field v-model="subDialog.form.user_agent" :label="$t('proxyClient.userAgent')" placeholder="v2rayN/7.13.8" persistent-placeholder dir="ltr" />
+            <v-col cols="12" sm="4">
+              <v-switch v-model="subDialog.form.enabled" color="primary" hide-details :label="$t('proxyClient.enabled')" />
             </v-col>
           </v-row>
-          <v-switch v-model="subDialog.form.proxy_update" color="primary" hide-details :label="$t('proxyClient.proxyUpdate')" />
-          <v-switch v-model="subDialog.form.enabled" color="primary" hide-details :label="$t('proxyClient.enabled')" />
+          <AdvancedOptions :hint="t('networkCenter.subscriptionMore')">
+            <v-text-field v-model="subDialog.form.user_agent" :label="$t('proxyClient.userAgent')" placeholder="v2rayN/7.13.8" persistent-placeholder dir="ltr" hide-details/>
+            <v-switch v-model="subDialog.form.proxy_update" color="primary" hide-details :label="$t('proxyClient.proxyUpdate')" />
+          </AdvancedOptions>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -318,6 +325,7 @@
 </template>
 
 <script lang="ts" setup>
+import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import IpCheckTarget from '@/components/IpCheckTarget.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
@@ -622,14 +630,30 @@ const deleteSubscription = async (item: Subscription) => {
 
 const splitLines = (value: string) => value.split(/[\n,]/).map(item => item.trim()).filter(Boolean)
 
+const settingsError = computed(() => {
+  const v=form.value
+  let basic='',advanced=''
+  if(v){
+    const validPort=(n:number)=>Number.isInteger(n) && n>=1 && n<=65535
+    if(v.mixed && !validPort(v.mixed_port))basic=t('networkCenter.checkPort')
+    else if(v.mixed && v.mixed_listen==='all' && (!v.mixed_username || !v.mixed_password))basic=t('networkCenter.proxyAuth')
+    else if(v.mixed && v.mixed_password && !v.mixed_username)basic=t('networkCenter.authPair')
+    if(v.dns_port!=null && !validPort(v.dns_port))advanced='DNS · '+t('networkCenter.checkPort')
+    else if(v.mixed && v.dns_port===v.mixed_port)advanced=t('networkCenter.portOverlap')
+    else if(v.auto_tolerance!=null && (!Number.isInteger(v.auto_tolerance)||v.auto_tolerance<0||v.auto_tolerance>1000))advanced=t('networkCenter.badTolerance')
+    else if(v.test_url?.trim() && !/^https?:\/\//.test(v.test_url.trim()))advanced=t('networkCenter.testHttp')
+  }
+  return {basic,advanced}
+})
+
 const saveSettings = async () => {
-  if (!form.value || !state.value) return
+  if (!form.value || !state.value || settingsError.value.basic || settingsError.value.advanced) return
   const settings: Settings = {
     ...form.value,
     // The status bar owns these; keep what the device has now.
     enabled: state.value.settings.enabled, mode: state.value.settings.mode,
     node_id: state.value.settings.node_id, auto: state.value.settings.auto,
-    mixed_port: Number(form.value.mixed_port) || 0, dns_port: Number(form.value.dns_port) || 0,
+    mixed_port: form.value.mixed ? Number(form.value.mixed_port) : state.value.settings.mixed_port, dns_port: Number(form.value.dns_port) || 0,
     auto_tolerance: Number(form.value.auto_tolerance) || 0,
     bypass_ips: splitLines(lists.bypass_ips), proxy_ips: splitLines(lists.proxy_ips),
     direct_domains: splitLines(lists.direct_domains), proxy_domains: splitLines(lists.proxy_domains),
@@ -700,12 +724,15 @@ onBeforeUnmount(() => { cancelRead(); if (timer) window.clearInterval(timer) })
 .pc-sub-card__meta { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .64); overflow-wrap: anywhere; }
 .pc-quota { height: 4px; margin: 6px 0 2px; border-radius: 2px; background: rgba(var(--v-theme-on-surface), .08); overflow: hidden; }
 .pc-quota span { display: block; height: 100%; background: rgb(var(--v-theme-primary)); }
-.pc-settings { display: grid; gap: 14px; margin-top: 12px; }
-.pc-settings section { padding: 12px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius:var(--ui-radius-control); background:var(--ui-surface); }
+.pc-settings,.pc-options { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.pc-settings { margin-top:12px; }
+.pc-settings>.advanced-options { margin:0; border:0; padding:0; }
+.pc-settings>section:first-child,.pc-options>section { padding: 12px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius:var(--ui-radius-control); background:var(--ui-surface); }
 .pc-settings h3 { margin: 0 0 6px; font-size: .98rem; }
 .pc-help { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .62); margin: 0 0 4px 2px; }
 .pc-rule { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
-.pc-save { display: flex; justify-content: flex-end; gap: 10px; }
+.pc-save { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:10px; }
+.pc-save [role=status] {flex:1 0 150px}
 @container (max-width:835px) {
   .proxy-client .pc-status { grid-template-columns:1fr; gap:13px; padding:18px; }
   .pc-status__mode { padding:12px 0; border-inline:0; border-block:1px solid var(--ui-separator); }
@@ -713,6 +740,13 @@ onBeforeUnmount(() => { cancelRead(); if (timer) window.clearInterval(timer) })
   .pc-target { margin-bottom:0; flex:1 1 175px; }
 }
 @container (max-width:600px) {
+  .proxy-client .pc-status { padding:13px; gap:10px; }
+  .pc-power { width:44px; height:44px; }
+  .pc-status__mode :deep(.v-btn) { min-width:0; padding-inline:9px; font-size:.78rem; }
+  .pc-status.is-editing .pc-status__exit { display:none; }
+  .pc-status.is-editing .pc-status__mode { border-bottom:0; padding-block:9px 0; }
+  .pc-status.is-editing .pc-label { display:none }
+  .pc-settings>section:first-child,.pc-options>section { padding:10px 12px; }
   .pc-header { flex-direction: column; align-items: stretch; }
   .pc-filter, .pc-search { flex: 1 1 100%; max-width: none; }
   .pc-header > div:first-child { flex: none; }

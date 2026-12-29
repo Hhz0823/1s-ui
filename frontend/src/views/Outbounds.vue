@@ -154,7 +154,7 @@
       <div class="list-ops">
         <v-btn v-if="Data().controllerMode.can_control && item.type==='socks' && String(item.version || '5')==='5'" size="small" color="primary" variant="tonal"
           :to="{path:'/inbounds',query:{create:'auto',exit:item.id}}" :aria-label="$t('topo.autoVless')+' · '+item.tag">{{ $t('topo.autoVless') }}</v-btn>
-        <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('nodeOptions.forNode', {tag:item.tag})" @click="item.kind === 'warp' ? showEndpointModal(item.id,true) : showModal(item.id,true)">{{ $t('nodeOptions.node') }}</v-btn>
+        <v-btn v-if="item.type!=='tsubasa'" size="small" variant="text" color="primary" prepend-icon="mdi-tune-variant" :aria-label="$t('networkCenter.advancedFor', {tag:item.tag})" @click="item.kind === 'warp' ? showEndpointModal(item.id,true) : showModal(item.id,true)">{{ $t('advancedConfig.title') }}</v-btn>
         <v-btn size="small" variant="text" color="primary" @click="item.kind === 'warp' ? showEndpointModal(item.id) : showModal(item.id)">{{ $t('actions.edit') }}</v-btn>
         <v-menu>
           <template #activator="{props}"><v-btn v-bind="props" icon="mdi-dots-vertical" variant="text" size="small" :aria-label="t('ops.more')+' · '+item.tag"/></template>

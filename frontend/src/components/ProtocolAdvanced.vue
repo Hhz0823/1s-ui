@@ -1,23 +1,24 @@
 <template>
-  <ProtocolFields v-if="mode==='quick'" :key="fieldsKey" :model-value="modelValue" mode="quick"
+  <ProtocolFields v-if="mode==='quick'" :key="fieldsKey" :model-value="modelValue" mode="quick" tier="advanced"
     :protocol="protocol" :xray="xray" :official-hy="officialHy" :variant="variant"
     @update:model-value="emit('update:modelValue',$event)" @valid="emit('valid',$event)" />
   <v-btn
     variant="outlined"
-    prepend-icon="mdi-tune-variant"
+    class="json-trigger"
+    prepend-icon="mdi-code-json"
     :disabled="disabled"
     @click="open"
   >
-    {{ $t('advancedConfig.title') }}
+    {{ $t('networkCenter.editJson') }}
     <span v-if="mode === 'quick' && Object.keys(modelValue).length" class="ms-1">({{ Object.keys(modelValue).length }})</span>
   </v-btn>
   <v-dialog v-model="visible" max-width="720" scrollable persistent>
     <v-card>
-      <v-card-title>{{ $t('advancedConfig.title') }} · {{ modelValue.tag || protocol }}</v-card-title>
+      <v-card-title>{{ $t('networkCenter.editJson') }} · {{ modelValue.tag || protocol }}</v-card-title>
       <v-card-text>
-        <p class="mb-3">{{ $t(direct ? 'nodeOptions.saveHint' : mode === 'quick' ? 'advancedConfig.quickHint' : 'advancedConfig.editHint') }}</p>
+        <p class="mb-3">{{ $t(native?'flow.nativeHint':mode === 'quick' ? 'advancedConfig.quickHint' : 'advancedConfig.editHint') }}</p>
         <p v-if="xray" class="mb-3">{{ $t('advancedConfig.xrayHint') }}</p>
-        <ProtocolFields v-if="draftObject && mode!=='inbound' && mode!=='quick'" :key="fieldsKey" :model-value="draftObject" :mode="mode" :protocol="protocol" :xray="xray" :official-hy="officialHy" @update:model-value="writeDraft" @valid="fieldsValid=$event" />
+        <ProtocolFields v-if="draftObject && !native && mode!=='inbound' && mode!=='quick'" :key="fieldsKey" :model-value="draftObject" :mode="mode" :protocol="protocol" :xray="xray" :official-hy="officialHy" @update:model-value="writeDraft" @valid="fieldsValid=$event" />
         <v-row v-if="mode === 'quick'" dense class="mb-2">
           <v-col cols="12" sm="6"><v-text-field v-model="listen" :disabled="!draftObject" :label="$t('review.listen')" placeholder="127.0.0.1" dir="ltr" hide-details="auto" /></v-col>
           <v-col v-if="listensTCP(protocol,draftObject??{},variant)" cols="12" sm="6"><v-text-field v-model="keepAlive" :disabled="!draftObject" :label="$t('review.keepAlive')" :placeholder="xray ? '45' : '45s'" :suffix="xray ? 's' : undefined" dir="ltr" hide-details="auto" /></v-col>
@@ -44,7 +45,7 @@
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="close">{{ $t('actions.close') }}</v-btn>
-        <v-btn color="primary" variant="tonal" :disabled="!fieldsValid" @click="apply">{{ $t(direct ? 'actions.save' : 'advancedConfig.apply') }}</v-btn>
+        <v-btn color="primary" variant="tonal" :disabled="!fieldsValid" @click="apply">{{ $t('advancedConfig.apply') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -54,7 +55,7 @@
 import { computed, ref } from 'vue'
 import ProtocolFields from './ProtocolFields.vue'
 import { validIP } from '@/utils/routing'
-import { badOverride, listensTCP, protocolFields } from '@/utils/protocolFields'
+import { nativeProtocols, badOverride, listensTCP, protocolFields } from '@/utils/protocolFields'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
@@ -64,11 +65,11 @@ const props = defineProps<{
   xray?: boolean
   officialHy?: boolean
   variant?: string
-  direct?: boolean
   disabled?: boolean
 }>()
-const emit = defineEmits<{ 'update:modelValue': [value: Record<string, any>]; 'close-node': []; valid:[boolean] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: Record<string, any>]; valid:[boolean] }>()
 const { t } = useI18n()
+const native=computed(()=>props.mode==='outbound' && props.protocol==='xray')
 const visible = ref(false)
 const draft = ref('{}')
 const error = ref('')
@@ -134,14 +135,12 @@ function plainObject(v: unknown): v is Record<string, any> {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
 function writeDraft(v: Record<string, any>) { draft.value = JSON.stringify(v, null, 2); error.value = '' }
-defineExpose({open})
 function close() {
   visible.value = false
-  if (props.direct) emit('close-node')
 }
 function open() {
   fieldsValid.value=true
-  draft.value = JSON.stringify(Object.fromEntries(Object.entries(props.modelValue).filter(([key]) => !reserved.value.has(key))), null, 2)
+  draft.value = JSON.stringify(native.value?props.modelValue.config??{}:Object.fromEntries(Object.entries(props.modelValue).filter(([key]) => !reserved.value.has(key))), null, 2)
   error.value = ''
   visible.value = true
 }
@@ -153,7 +152,7 @@ function parse(): Record<string, any> | undefined {
       error.value = t('advancedConfig.invalid')
       return
     }
-    const blocked = Object.keys(parsed).find(key => reserved.value.has(key))
+    const blocked = Object.keys(parsed).find(key => reserved.value.has(key) && !(native.value && key==='tag'))
     if (blocked) {
       error.value = t('advancedConfig.reserved', { key: blocked })
       return
@@ -186,8 +185,8 @@ function insertExample() {
     example = { streamSettings: { sockopt: { tcpKeepAliveIdle: 45 } } }
   } else if (props.mode === 'endpoint') {
     example = { udp_timeout: '5m' }
-  } else if (props.mode==='outbound' && props.protocol==='xray') {
-    example={network:'tcp'}
+  } else if (native.value) {
+    example={streamSettings:{sockopt:{tcpKeepAliveIdle:45}}}
   } else if (props.mode === 'outbound') {
     example = ['selector', 'urltest'].includes(props.protocol)
       ? { interrupt_exist_connections: false } : { connect_timeout: '10s' }
@@ -207,19 +206,31 @@ function apply() {
   if (!fieldsValid.value) return
   const parsed = parse()
   if (!parsed) return
+  if(native.value){
+    if(typeof parsed.protocol!=='string'||!Object.hasOwn(nativeProtocols,parsed.protocol)||!plainObject(parsed.settings) ||
+      (parsed.protocol==='wireguard' && (!Array.isArray(parsed.settings.peers) || !parsed.settings.peers.every(plainObject)))){
+      error.value=t('flow.nativeBad')
+      return
+    }
+    delete parsed.tag
+    emit('update:modelValue',{...props.modelValue,config:parsed,network:parsed.protocol==='http'?'tcp':props.modelValue.network})
+    visible.value=false
+    return
+  }
   if (props.mode === 'quick') {
     if ('listen' in parsed && (typeof parsed.listen!=='string' || parsed.listen.includes('/') || !validIP(parsed.listen))) { error.value = t('review.invalidIP'); return }
     const idle = parsed.streamSettings?.sockopt?.tcpKeepAliveIdle
     if (props.xray && idle != null && !Number.isSafeInteger(idle)) { error.value = t('review.invalidTime'); return }
     if (!props.xray && 'tcp_keep_alive' in parsed && !/^[+-]?(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h|d))+)$/.test(parsed.tcp_keep_alive)) { error.value = t('review.invalidTime'); return }
   }
-  if(props.mode==='quick' || props.mode==='inbound'){
-    if(props.protocol==='wireguard' && parsed.peers!=null && (!Array.isArray(parsed.peers) || !parsed.peers.every(plainObject))){
-      error.value=t('networkCenter.wireguardPeer')
-      return
-    }
+  if(['wireguard','warp'].includes(props.protocol) && parsed.peers!=null && (!Array.isArray(parsed.peers) || !parsed.peers.every(plainObject))){
+    error.value=t('networkCenter.wireguardPeer')
+    return
+  }
+  if(props.mode==='quick' || props.mode==='inbound' || props.mode==='endpoint'){
     const fields=protocolFields(props.mode,props.protocol,props.xray,props.officialHy,props.variant)
-    const invalid=badOverride([...fields,...protocolFields('listen',props.protocol,props.xray,props.officialHy)],parsed,props.modelValue)
+    const applicableFields=props.mode==='endpoint'?fields:[...fields,...protocolFields('listen',props.protocol,props.xray,props.officialHy)]
+    const invalid=badOverride(applicableFields,parsed,props.modelValue)
     if(invalid){
       error.value=t('networkCenter.badField',{field:invalid.path})+(invalid.kind==='integer'?` (${invalid.min} – ${invalid.max})`:'')
       return

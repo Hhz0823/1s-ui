@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDnsServer, dnsReference } from '../src/types/dns.ts'
+import { createDnsServer, dnsReference, dnsUsesTls } from '../src/types/dns.ts'
 import { localDateInput, deepCompare, mergeConfig, validInteger } from '../src/utils/configEdit.ts'
 
 test('retention can only be cleared with an explicit zero', () => {
@@ -29,6 +29,8 @@ test('DNS defaults are independent and references distinguish resolver tags from
   const a = createDnsServer('https')
   a.tls.enabled = true
   assert.deepEqual(createDnsServer('https').tls, {})
+  for(const type of ['https','h3','tls','quic'])assert.ok(dnsUsesTls(type))
+  for(const type of ['udp','tcp','local','hosts'])assert.ok(!dnsUsesTls(type))
   const dns = {servers:[{tag:'a', server:'x'}], rules:[]}
   const ref = (route={}, rows=[]) => dnsReference('x', dns, route, {'pages.outbounds':rows})
   assert.equal(ref(), undefined)

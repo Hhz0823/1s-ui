@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
+import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import Data from '@/store/modules/data'
 import QrcodeVue from 'qrcode.vue'
 import {copyText} from '@/utils/clipboard'
@@ -29,11 +30,15 @@ const bindItems=computed(()=>[
  {title:text('所有 IPv4 · 0.0.0.0','All IPv4 · 0.0.0.0'),value:'0.0.0.0'},
  {title:text('所有 IPv6 · ::','All IPv6 · ::'),value:'::'}
 ])
+const advancedValid=computed(()=>{
+ const f=form.value
+ return !!f && Number.isInteger(f.rate) && f.rate>=0 && f.rate<=100000 && !!f.address?.trim()
+})
 const valid=computed(()=>{
  const f=form.value
- return f && !!f.host.trim() && [f.port,f.count,f.rate].every(v=>Number.isInteger(v))
+ return f && !!f.host.trim() && [f.port,f.count].every(v=>Number.isInteger(v))
   && f.port>=1024 && f.count>=1 && f.count<=64 && f.port+f.count-1<=65535
-  && f.rate>=0 && f.rate<=100000 && !!f.address
+  && advancedValid.value
 })
 const path='api/network-center/tsubasa'
 const readiness=computed(()=>!state.value?.linux?text('托管服务端需要 Linux。这里可以生成配置和分享链接。','Hosting requires Linux. You can export profiles here.')
@@ -137,13 +142,18 @@ onBeforeUnmount(()=>{window.clearInterval(timer);closeFiles();closeAdd()})
       <v-text-field v-model.number="form.port" :disabled="locked" type="number" min="1024" max="65535" :label="text('起始端口','First port')" hide-details/>
       <v-text-field v-model.number="form.count" :disabled="locked" type="number" min="1" max="64" :label="text('连续端口数','Port count')" hide-details/>
      </div>
-     <v-text-field v-model.trim="form.address" :disabled="locked" :label="text('服务器隧道地址 / 前缀','Server address / prefix')" placeholder="10.9.0.1/24" hide-details/>
-     <v-text-field v-model.number="form.rate" :disabled="locked" type="number" min="0" max="100000" :label="text('共享带宽 · 0 不限','Shared bandwidth · 0 unlimited')" suffix="Mbps" hide-details/>
-     <div class="ts-flags">
-      <v-switch v-model="form.fec" @update:model-value="v=>{if(!v && form)form.harq=false}" :disabled="locked" label="FEC" density="compact" hide-details color="primary"/>
-      <v-switch v-model="form.harq" :disabled="locked||!form.fec" label="HARQ" density="compact" hide-details color="primary"/>
-      <v-switch v-model="form.gateway" :disabled="locked" :label="text('网关模式','Gateway')" density="compact" hide-details color="primary"/>
-     </div>
+     <AdvancedOptions :invalid="!advancedValid" :hint="text('隧道、带宽、纠错和网关','Tunnel, bandwidth, recovery and gateway')">
+      <div class="ts-fields">
+       <v-text-field v-model.trim="form.address" :disabled="locked" :label="text('服务器隧道地址 / 前缀','Server address / prefix')" placeholder="10.9.0.1/24" hide-details/>
+       <v-text-field v-model.number="form.rate" :disabled="locked" type="number" min="0" max="100000" :label="text('共享带宽 · 0 不限','Shared bandwidth · 0 unlimited')" suffix="Mbps" hide-details/>
+       <div class="ts-flags">
+        <v-switch v-model="form.fec" @update:model-value="v=>{if(!v && form)form.harq=false}" :disabled="locked" label="FEC" density="compact" hide-details color="primary"/>
+        <v-switch v-model="form.harq" :disabled="locked||!form.fec" label="HARQ" density="compact" hide-details color="primary"/>
+        <v-switch v-model="form.gateway" :disabled="locked" :label="text('网关模式','Gateway')" density="compact" hide-details color="primary"/>
+       </div>
+       <p v-if="!advancedValid" class="ts-warn">{{ text('请填写隧道地址，带宽须为 0 到 100000 的整数。','Enter the tunnel address and a whole bandwidth value from 0 to 100000.') }}</p>
+      </div>
+     </AdvancedOptions>
      <p v-if="form.gateway" class="ts-warn">{{text('启动时会调整主机转发及 NAT，请先检查现有网关规则。','Starting changes forwarding and NAT. Review existing gateway rules first.')}}</p>
      <p v-if="form.bind==='127.0.0.1'">{{text('当前只允许本机连接。远程设备接入时需选择外部监听范围。','Loopback only. Choose an external listener for remote devices.')}}</p>
     </article>

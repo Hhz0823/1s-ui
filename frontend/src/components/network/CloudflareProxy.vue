@@ -7,6 +7,7 @@ import {copyText} from '@/utils/clipboard'
 import {downloadBlob,fetchBackendObject} from '@/utils/backend'
 import {compatibleCores,preferredCore,type QuickAddResponse,type QuickAddCreatedItem} from '@/utils/quickAddDraft'
 import Data from '@/store/modules/data'
+import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import EntryQr from '@/components/EntryQr.vue'
 
 const props=defineProps<{entries:CFEntry[],xray:boolean,canCreate:boolean}>()
@@ -21,6 +22,8 @@ const choices=computed(()=>[
 const selected=ref('panel')
 const form=ref<CFEntry>({kind:'node',domain:'',listen_port:28080,port:443,path:'/ws',proxy:'nginx',transport:'ws',loopback:true,usable:true})
 const fresh=computed(()=>selected.value==='new')
+const advanced=ref(false)
+const transportPaths={grpc:'Stream',ws:'/ws'}
 const node=computed(()=>form.value.kind==='node')
 const proto=ref('vless'),engine=ref('sing-box'),tunnel=ref('')
 const cores=computed(()=>compatibleCores(proto.value,props.xray?['sing-box','xray']:['sing-box']))
@@ -40,6 +43,9 @@ const message=ref(''),error=ref(''),saving=ref(false),created=ref<QuickAddCreate
 const qr=ref(false)
 watch(file,()=>{error.value='';message.value=''})
 function loadEntry(){
+  advanced.value=false
+  transportPaths.grpc='Stream'
+  transportPaths.ws='/ws'
   const item=props.entries.find(e=>String(e.id??e.kind)===selected.value)
   if(item) form.value={...item,proxy:item.proxy||'nginx'}
   else{
@@ -61,12 +67,13 @@ function setProxy(key:ProxyType){
 }
 function setTransport(value:CFEntry['transport']){
   if(!value||form.value.transport===value)return
+  if(form.value.transport)transportPaths[form.value.transport]=form.value.path
   form.value.transport=value
+  form.value.path=transportPaths[value]
   if(value==='grpc'){
     if(form.value.proxy==='tunnel')setProxy('nginx')
     form.value.port=443
-    form.value.path='Stream'
-  }else form.value.path='/ws'
+  }
 }
 onBeforeUnmount(()=>{if(saving.value)emit('busy',false)})
 function download(){if(file.value)downloadBlob(new Blob([file.value],{type:'text/plain'}),label.value)}
@@ -111,11 +118,14 @@ async function create(){
         <v-select v-else v-model="form.port" :label="tr('publicPort')" :items="httpsPorts" :disabled="form.transport==='grpc'||form.proxy==='tunnel'||saving" hide-details/>
         <v-text-field v-model.number="form.listen_port" :label="tr('originPort')" type="number" min="1024" max="65535" :readonly="!fresh||saving||!!created" hide-details/>
       </div>
-      <div class="cf-fields" v-if="node">
-        <v-text-field v-if="!fresh||created" :model-value="form.transport==='grpc'?'gRPC':'WebSocket'" :label="tr('transport')" readonly hide-details/>
-        <v-select v-else :model-value="form.transport" :items="[{title:'WebSocket',value:'ws'},{title:'gRPC',value:'grpc'}]" :label="tr('transport')" :disabled="saving" hide-details @update:model-value="setTransport"/>
-        <v-text-field v-model.trim="form.path" :label="form.transport==='grpc'?tr('serviceName'):tr('wsPath')" :readonly="!fresh||saving||!!created" dir="ltr" hide-details/>
-      </div>
+      <AdvancedOptions v-if="node" v-model="advanced"
+        :hint="tr('cfTransport')" :invalid="['serviceInvalid','pathInvalid','grpcPort'].includes(problem)">
+        <div class="cf-fields">
+          <v-text-field v-if="!fresh||created" :model-value="form.transport==='grpc'?'gRPC':'WebSocket'" :label="tr('transport')" readonly hide-details/>
+          <v-select v-else :model-value="form.transport" :items="[{title:'WebSocket',value:'ws'},{title:'gRPC',value:'grpc'}]" :label="tr('transport')" :disabled="saving" hide-details @update:model-value="setTransport"/>
+          <v-text-field v-model.trim="form.path" :label="form.transport==='grpc'?tr('serviceName'):tr('wsPath')" :readonly="!fresh||saving||!!created" dir="ltr" hide-details/>
+        </div>
+      </AdvancedOptions>
       <v-text-field v-if="form.proxy==='tunnel'" v-model.trim="tunnel" :label="tr('tunnelUUID')" :readonly="saving||!!created" dir="ltr" :hint="tr('noToken')" persistent-hint/>
       <p v-if="!form.loopback" class="nc-warning">{{tr('nonLocalBind')}}</p>
       <p v-if="problem && form.domain" class="nc-warning" role="alert">{{tr(problem)}}</p>
@@ -154,6 +164,7 @@ async function create(){
 
 <style scoped>
 .cf-proxy{display:grid;grid-template-columns:minmax(330px,.87fr) minmax(0,1.35fr);gap:16px;align-items:start}
+.cf-proxy .advanced-options{margin-top:0}
 .cf-fields,.cf-output{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;min-width:0}
 .cf-output{grid-template-columns:minmax(0,1fr);gap:16px}
 .cf-proxy :deep(.v-input){flex:none;min-width:0}

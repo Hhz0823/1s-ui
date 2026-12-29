@@ -3,23 +3,6 @@
     <v-card-subtitle v-if="direction != 'out_json'">Naive</v-card-subtitle>
     <!-- Outbound -->
     <template v-if="['out', 'out_json'].includes(direction)">
-      <v-row v-if="direction === 'out'">
-        <v-col cols="12" sm="6" md="4">
-          <v-text-field
-            :label="$t('types.un')"
-            hide-details
-            v-model="data.username">
-          </v-text-field>
-        </v-col>
-        <v-col cols="12" sm="6" md="4">
-          <v-text-field
-            :label="$t('types.pw')"
-            hide-details
-            type="password"
-            v-model="data.password">
-          </v-text-field>
-        </v-col>
-      </v-row>
       <v-row>
         <v-col cols="12" sm="6" md="4">
           <v-text-field

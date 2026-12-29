@@ -360,6 +360,7 @@ type saveAgentInboundRequest struct {
 	Action           string          `json:"action"`
 	Data             json.RawMessage `json:"data"`
 	InitUsers        []uint          `json:"init_users"`
+	CreateUser       bool            `json:"create_user,omitempty"`
 	ExpectedRevision uint64          `json:"expected_revision"`
 }
 
@@ -380,9 +381,13 @@ func (a *ApiService) SaveAgentInbound(c *gin.Context) {
 		jsonObj(c, nil, err)
 		return
 	}
+	if request.CreateUser && !slices.Contains(node.Report.Panel.Capabilities, agent.CapabilityInboundUserV1) {
+		jsonObj(c, nil, errors.New("upgrade the target panel before creating a dedicated inbound user"))
+		return
+	}
 	publicHost := managedNodePublicHost(node)
 	payload := service.RemoteInboundSaveRequest{
-		Action: request.Action, Data: request.Data, InitUsers: request.InitUsers,
+		Action: request.Action, Data: request.Data, InitUsers: request.InitUsers, CreateUser: request.CreateUser,
 		ExpectedRevision: request.ExpectedRevision, Actor: GetLoginUser(c), PublicHost: publicHost,
 	}
 	response, err := a.AgentService.DispatchRPC(id, agent.RPCMethodInboundSave, payload, GetLoginUser(c))
@@ -972,6 +977,7 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 	data := make(map[string]interface{})
 	serverTime := time.Now().UnixMilli()
 	data["panelVersion"] = config.GetVersion()
+	data["inboundNewUser"] = true
 	data["hostRequirements"] = a.ServerService.GetHostRequirements()
 	controllerMode, err := a.SettingService.GetControllerModeStatus()
 	if err != nil {

@@ -1,5 +1,5 @@
 <template>
-  <v-card subtitle="Talescale">
+  <v-card subtitle="Tailscale">
     <v-row>
       <v-col cols="12" sm="6" md="4">
         <v-switch color="primary" v-model="data.ephemeral" :label="$t('types.ts.ephemeral')"></v-switch>
@@ -13,20 +13,12 @@
         <v-text-field v-model="data.state_directory" :label="$t('types.ts.stateDir')"></v-text-field>
       </v-col>
     </v-row>
-    <v-row v-if="optionAuth">
-      <v-col cols="12" sm="8">
-        <v-text-field v-model="data.auth_key" :label="$t('types.ts.authKey')"></v-text-field>
-      </v-col>
-    </v-row>
     <v-row v-if="optionCtrlUrl">
       <v-col cols="12" sm="8">
         <v-text-field v-model="data.control_url" :label="$t('types.ts.controlUrl')"></v-text-field>
       </v-col>
     </v-row>
     <v-row>
-      <v-col cols="12" sm="6" md="4" v-if="optionHostname">
-        <v-text-field v-model="data.hostname" :label="$t('types.ts.hostname')"></v-text-field>
-      </v-col>
       <v-col cols="12" sm="6" md="4" v-if="optionUdpTimeout">
         <v-text-field type="number" v-model.number="udpTimeout" min="1" :suffix="$t('date.s')" :label="$t('types.ts.udpTimeout')"></v-text-field>
       </v-col>
@@ -78,13 +70,7 @@
               <v-switch v-model="optionStateDir" color="primary" :label="$t('types.ts.stateDir')" hide-details></v-switch>
             </v-list-item>
             <v-list-item>
-              <v-switch v-model="optionAuth" color="primary" :label="$t('types.ts.authKey')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
               <v-switch v-model="optionCtrlUrl" color="primary" :label="$t('types.ts.controlUrl')" hide-details></v-switch>
-            </v-list-item>
-            <v-list-item>
-              <v-switch v-model="optionHostname" color="primary" :label="$t('types.ts.hostname')" hide-details></v-switch>
             </v-list-item>
             <v-list-item>
               <v-switch v-model="optionExitNode" color="primary" :label="$t('types.ts.exitNode')" hide-details></v-switch>
@@ -121,17 +107,9 @@ export default {
       get() { return this.$props.data?.state_directory !== undefined },
       set(v: boolean) { this.$props.data.state_directory = v ? "$HOME/.tailscale" : undefined }
     },
-    optionAuth: {
-      get() { return this.$props.data?.auth_key !== undefined },
-      set(v: boolean) { this.$props.data.auth_key = v ? "" : undefined }
-    },
     optionCtrlUrl: {
       get() { return this.$props.data?.control_url !== undefined },
       set(v: boolean) { this.$props.data.control_url = v ? "https://controlplane.tailscale.com" : undefined }
-    },
-    optionHostname: {
-      get() { return this.$props.data?.hostname !== undefined },
-      set(v: boolean) { this.$props.data.hostname = v ? "localhost" : undefined }
     },
     optionExitNode: {
       get() { return this.$props.data?.exit_node !== undefined },
@@ -185,7 +163,7 @@ export default {
     },
     udpTimeout: {
       get() { return this.$props.data?.udp_timeout? this.$props.data.udp_timeout.replace('s','') : '' },
-      set(v: number) { this.$props.data.udp_timeout = v>1 ? v + 's' : '30s' }
+      set(v: number) { this.$props.data.udp_timeout = v>=1 ? v + 's' : '30s' }
     },
     advertise_routes: {
       get() { return this.$props.data?.advertise_routes?.join(',') ?? "" },

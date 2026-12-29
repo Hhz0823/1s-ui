@@ -1,9 +1,6 @@
 <template>
   <v-card subtitle="VLESS">
     <v-row>
-      <v-col cols="12" sm="6">
-        <v-text-field v-model="data.uuid" label="UUID" hide-details></v-text-field>
-      </v-col>
       <v-col cols="12" sm="6" md="4">
         <v-select
           hide-details

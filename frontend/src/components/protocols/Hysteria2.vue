@@ -27,7 +27,7 @@
       <v-text-field
         :label="$t('types.hy.obfs')"
         hide-details
-        :type="direction==='in'?'password':'text'" autocomplete="new-password" v-model="data.obfs.password">
+        type="password" autocomplete="new-password" v-model="data.obfs.password">
         </v-text-field>
       </v-col>
     </v-row>
@@ -102,13 +102,6 @@
     </template>
     <template v-else>
       <v-row>
-        <v-col cols="12" sm="6" md="4">
-          <v-text-field
-          :label="$t('types.pw')"
-          hide-details
-          v-model="data.password">
-          </v-text-field>
-        </v-col>
         <v-col cols="12" sm="6" md="4">
           <Network :data="data" />
         </v-col>

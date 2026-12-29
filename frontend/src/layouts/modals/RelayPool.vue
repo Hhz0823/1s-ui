@@ -31,7 +31,7 @@
                   <v-text-field v-model.number="form.count" type="number" min="1" max="100" :label="$t('relay.count')" :error-messages="relayCountValid ? [] : [$t('relay.countRange')]" hide-details="auto" />
                 </v-col>
                 <v-col cols="6" sm="3" md="2">
-                  <v-text-field v-model.number="form.port_start" type="number" min="1" max="65535" :label="$t('relay.portStart')" hide-details />
+                  <v-text-field v-model.number="form.port_start" type="number" min="1" max="65535" :label="$t('relay.portStart')" :error-messages="validPorts ? [] : [$t('networkCenter.relayPorts')]" hide-details="auto" />
                 </v-col>
                 <v-col cols="12" sm="6" md="2">
                   <v-text-field v-model="form.username_prefix" :label="$t('relay.usernamePrefix')" dir="ltr" hide-details />
@@ -48,54 +48,49 @@
               </v-alert>
             </section>
 
-            <v-expansion-panels v-model="advancedPanel" variant="accordion" class="relay-advanced mt-3">
-              <v-expansion-panel value="advanced">
-                <v-expansion-panel-title>{{ $t('relay.advancedOptions') }}</v-expansion-panel-title>
-                <v-expansion-panel-text>
-                  <v-row density="compact">
-              <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model="form.name" :label="$t('relay.name')" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model="form.public_host" :readonly="isRemote" :label="$t('relay.publicHost')" dir="ltr" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-select v-model="form.protocol" :items="protocolItems" item-title="title" item-value="value" :label="$t('relay.protocol')" hide-details />
-              </v-col>
-              <v-col v-if="transportItems.length > 0" cols="12" sm="6" md="4">
-                <v-select v-model="form.transport" :items="transportItems" item-title="title" item-value="value" :label="$t('relay.transport')" hide-details />
-              </v-col>
-              <v-col v-if="requiresTls" cols="12" sm="6" md="4">
-                <v-select v-model.number="form.tls_id" :items="tlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
-              </v-col>
-              <v-col v-else-if="supportsOptionalTls" cols="12" sm="6" md="4">
-                <v-select v-model.number="form.tls_id" :items="optionalTlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
-              </v-col>
-              <v-col v-if="form.protocol === 'shadowsocks'" cols="12" sm="6" md="4">
-                <v-select v-model="form.shadowsocks_method" :items="shadowsocksMethods" :label="$t('relay.encryption')" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model.number="form.password_length" type="number" min="8" max="64" :label="$t('relay.passwordLength')" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model="form.base_ipv6" :label="$t('relay.baseIPv6')" placeholder="2001:db8::1/64" dir="ltr" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model.number="form.prefix" type="number" min="1" max="128" :label="$t('relay.prefix')" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-select v-model="form.domain_strategy" :items="domainStrategyItems" item-title="title" item-value="value" :label="$t('relay.addressMode')" hide-details />
-              </v-col>
-              <v-col cols="12">
-                <v-textarea v-model="form.ipv6_text" :label="$t('relay.ipv6List')" :hint="$t('relay.ipv6ListHint')" persistent-hint rows="3" dir="ltr" hide-details="auto" />
-              </v-col>
-              <v-col cols="12">
-                <v-switch v-model="form.add_system_addresses" color="primary" :label="$t('relay.addSystemAddresses')" hide-details />
-              </v-col>
-                  </v-row>
-                </v-expansion-panel-text>
-              </v-expansion-panel>
-            </v-expansion-panels>
+            <AdvancedOptions :hint="$t('networkCenter.relayExtra')" :invalid="!validPassword || !tlsReady">
+              <v-row dense>
+                <v-col cols="12" sm="6" md="4">
+                  <v-text-field v-model="form.name" :label="$t('relay.name')" hide-details />
+                </v-col>
+                <v-col cols="12" sm="6" md="4">
+                  <v-text-field v-model="form.public_host" :readonly="isRemote" :label="$t('relay.publicHost')" dir="ltr" hide-details />
+                </v-col>
+                <v-col cols="12" sm="6" md="4">
+                  <v-select v-model="form.protocol" :items="protocolItems" item-title="title" item-value="value" :label="$t('relay.protocol')" hide-details />
+                </v-col>
+                <v-col v-if="transportItems.length > 0" cols="12" sm="6" md="4">
+                  <v-select v-model="form.transport" :items="transportItems" item-title="title" item-value="value" :label="$t('relay.transport')" hide-details />
+                </v-col>
+                <v-col v-if="requiresTls" cols="12" sm="6" md="4">
+                  <v-select v-model.number="form.tls_id" :items="tlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" :error-messages="tlsReady ? [] : [$t('networkCenter.relayTls')]" hide-details="auto" />
+                </v-col>
+                <v-col v-else-if="supportsOptionalTls" cols="12" sm="6" md="4">
+                  <v-select v-model.number="form.tls_id" :items="optionalTlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
+                </v-col>
+                <v-col v-if="form.protocol === 'shadowsocks'" cols="12" sm="6" md="4">
+                  <v-select v-model="form.shadowsocks_method" :items="shadowsocksMethods" :label="$t('relay.encryption')" hide-details />
+                </v-col>
+                <v-col cols="12" sm="6" md="4">
+                  <v-text-field v-model.number="form.password_length" type="number" min="8" max="64" :label="$t('relay.passwordLength')" :error-messages="validPassword ? [] : [$t('networkCenter.relayPassword')]" hide-details="auto" />
+                </v-col>
+                <v-col cols="12" sm="6" md="4">
+                  <v-text-field v-model="form.base_ipv6" :label="$t('relay.baseIPv6')" placeholder="2001:db8::1/64" dir="ltr" hide-details />
+                </v-col>
+                <v-col cols="12" sm="6" md="4">
+                  <v-text-field v-model.number="form.prefix" type="number" min="1" max="128" :label="$t('relay.prefix')" hide-details />
+                </v-col>
+                <v-col cols="12">
+                  <v-textarea v-model="form.ipv6_text" :label="$t('relay.ipv6List')" :hint="$t('relay.ipv6ListHint')" persistent-hint rows="3" dir="ltr" hide-details="auto" />
+                </v-col>
+                <v-col cols="12">
+                  <v-switch v-model="form.add_system_addresses" color="primary" :label="$t('relay.addSystemAddresses')" hide-details />
+                </v-col>
+              </v-row>
+              <div class="relay-actions">
+                <v-btn color="primary" prepend-icon="mdi-playlist-plus" :loading="loading" :disabled="!canCreateIPv6 || !tlsReady" @click="create('ipv6')">{{ $t('relay.createAdvanced') }}</v-btn>
+              </div>
+            </AdvancedOptions>
             <v-alert v-if="ipv6.length === 0" type="warning" variant="tonal" class="mt-3">
               {{ $t('relay.noIPv6') }}
             </v-alert>
@@ -110,7 +105,6 @@
               </v-list-item>
             </v-list>
             <div class="relay-actions">
-              <v-btn color="primary" prepend-icon="mdi-playlist-plus" :loading="loading" :disabled="!canCreateIPv6" @click="create('ipv6')">{{ $t('relay.createAdvanced') }}</v-btn>
               <v-btn variant="text" prepend-icon="mdi-refresh" :loading="refreshing" @click="loadData">{{ $t('actions.update') }}</v-btn>
             </div>
           </v-window-item>
@@ -124,28 +118,16 @@
                 <v-text-field v-model="form.public_host" :readonly="isRemote" :label="$t('relay.publicHost')" dir="ltr" hide-details />
               </v-col>
               <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model.number="form.port_start" type="number" min="1" max="65535" :label="$t('relay.portStart')" hide-details />
+                <v-text-field v-model.number="form.port_start" type="number" min="1" max="65535" :label="$t('relay.portStart')" :error-messages="validPorts ? [] : [$t('networkCenter.relayPorts')]" hide-details="auto" />
               </v-col>
               <v-col v-if="!socksImport" cols="12" sm="6" md="4">
                 <v-select v-model="form.protocol" :items="protocolItems" item-title="title" item-value="value" :label="$t('relay.protocol')" hide-details />
               </v-col>
-              <v-col v-if="transportItems.length > 0" cols="12" sm="6" md="4">
-                <v-select v-model="form.transport" :items="transportItems" item-title="title" item-value="value" :label="$t('relay.transport')" hide-details />
-              </v-col>
               <v-col v-if="requiresTls" cols="12" sm="6" md="4">
-                <v-select v-model.number="form.tls_id" :items="tlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
+                <v-select v-model.number="form.tls_id" :items="tlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" :error-messages="tlsReady ? [] : [$t('networkCenter.relayTls')]" hide-details="auto" />
               </v-col>
               <v-col v-else-if="supportsOptionalTls" cols="12" sm="6" md="4">
                 <v-select v-model.number="form.tls_id" :items="form.protocol === 'vless' ? autoTlsItems : optionalTlsItems" item-title="title" item-value="value" :label="$t('relay.tls')" hide-details />
-              </v-col>
-              <v-col v-if="form.protocol === 'shadowsocks'" cols="12" sm="6" md="4">
-                <v-select v-model="form.shadowsocks_method" :items="shadowsocksMethods" :label="$t('relay.encryption')" hide-details />
-              </v-col>
-              <v-col cols="12" sm="6" md="4">
-                <v-text-field v-model="form.username_prefix" :label="$t('relay.usernamePrefix')" dir="ltr" hide-details />
-              </v-col>
-              <v-col v-if="!socksImport" cols="12" sm="6" md="4">
-                <v-text-field v-model.number="form.password_length" type="number" min="8" max="64" :label="$t('relay.passwordLength')" hide-details />
               </v-col>
               <v-col cols="12">
                 <v-textarea
@@ -160,8 +142,24 @@
                 />
               </v-col>
             </v-row>
+            <AdvancedOptions :hint="$t('networkCenter.relayOptions')" :invalid="!validPassword">
+              <v-row dense>
+                <v-col v-if="transportItems.length > 0" cols="12" sm="6" md="4">
+                  <v-select v-model="form.transport" :items="transportItems" item-title="title" item-value="value" :label="$t('relay.transport')" hide-details />
+                </v-col>
+                <v-col v-if="form.protocol === 'shadowsocks'" cols="12" sm="6" md="4">
+                  <v-select v-model="form.shadowsocks_method" :items="shadowsocksMethods" :label="$t('relay.encryption')" hide-details />
+                </v-col>
+                <v-col cols="12" sm="6" md="4">
+                  <v-text-field v-model="form.username_prefix" :label="$t('relay.usernamePrefix')" dir="ltr" hide-details />
+                </v-col>
+                <v-col v-if="!socksImport" cols="12" sm="6" md="4">
+                  <v-text-field v-model.number="form.password_length" type="number" min="8" max="64" :label="$t('relay.passwordLength')" :error-messages="validPassword ? [] : [$t('networkCenter.relayPassword')]" hide-details="auto" />
+                </v-col>
+              </v-row>
+            </AdvancedOptions>
             <div class="relay-actions">
-              <v-btn color="primary" prepend-icon="mdi-playlist-plus" :loading="loading" :disabled="upstreamCount < 1 || upstreamCount > 100" @click="create('upstream')">{{ form.protocol === 'vless' ? $t('relay.createVless', { count: upstreamCount }) : $t('relay.create') }}</v-btn>
+              <v-btn color="primary" prepend-icon="mdi-playlist-plus" :loading="loading" :disabled="!canCreateUpstream" @click="create('upstream')">{{ form.protocol === 'vless' ? $t('relay.createVless', { count: upstreamCount }) : $t('relay.create') }}</v-btn>
             </div>
           </v-window-item>
 
@@ -255,6 +253,7 @@
 
 <script lang="ts" setup>
 import { computed, reactive, ref, watch } from 'vue'
+import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import { push } from 'notivue'
 import HttpUtils from '@/plugins/httputil'
 import Data from '@/store/modules/data'
@@ -282,7 +281,6 @@ const emit = defineEmits<{
   (event: 'changed'): void
 }>()
 const tab = ref('ipv6')
-const advancedPanel = ref<string>()
 const loading = ref(false)
 const refreshing = ref(false)
 const deleting = ref(0)
@@ -337,7 +335,12 @@ const checkTime = (id: number) => {
 
 const interfaceItems = computed(() => [...new Set(ipv6.value.map((item) => item.interface))].map((value) => ({ title: value, value })))
 const relayCountValid = computed(() => Number.isInteger(form.count) && form.count >= 1 && form.count <= 100)
-const canCreateIPv6 = computed(() => relayCountValid.value && (ipv6.value.length > 0 || form.base_ipv6.trim().length > 0))
+const validPorts = computed(() => {
+  const count = tab.value === 'upstream' ? upstreamCount.value : form.count
+  return Number.isInteger(form.port_start) && form.port_start > 0 && form.port_start + Math.max(1, count || 1) - 1 <= 65535
+})
+const validPassword = computed(() => Number.isInteger(form.password_length) && form.password_length >= 8 && form.password_length <= 64)
+const canCreateIPv6 = computed(() => relayCountValid.value && validPorts.value && validPassword.value && (ipv6.value.length > 0 || form.base_ipv6.trim().length > 0))
 const canQuickCreateIPv6 = computed(() => canCreateIPv6.value && capabilities.value?.can_add_system_ipv6 === true)
 const capabilityMessage = computed(() => {
   const capability = capabilities.value
@@ -359,6 +362,8 @@ const transportItems = computed(() => ['vless', 'vmess', 'trojan'].includes(form
 const requiresTls = computed(() => ['trojan', 'hysteria2', 'tuic', 'naive', 'anytls'].includes(form.protocol))
 const supportsOptionalTls = computed(() => ['vless', 'vmess'].includes(form.protocol))
 const tlsItems = computed(() => ((isRemote.value ? props.tlsConfigs : Data().tlsConfigs) ?? []).map((tls: any) => ({ title: tls.name, value: tls.id })))
+const tlsReady = computed(() => !requiresTls.value || tlsItems.value.some(item => item.value === form.tls_id))
+const canCreateUpstream = computed(() => upstreamCount.value > 0 && upstreamCount.value <= 100 && validPorts.value && validPassword.value && tlsReady.value)
 const autoTlsItems = computed(() => [{ title: i18n.global.t('types.naive.autoTls'), value: 0 }, ...tlsItems.value])
 const optionalTlsItems = computed(() => [{ title: i18n.global.t('disable'), value: 0 }, ...tlsItems.value])
 const domainStrategyItems = computed(() => [
@@ -369,12 +374,6 @@ const shadowsocksMethods = [
   'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
   '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
 ]
-
-watch(() => form.protocol, (protocol) => {
-  if (!['vless', 'vmess', 'trojan'].includes(protocol)) form.transport = ''
-  else if (!form.transport) form.transport = 'http'
-  if (!requiresTls.value && !supportsOptionalTls.value) form.tls_id = 0
-})
 
 const loadData = async () => {
   refreshing.value = true
@@ -422,16 +421,15 @@ function onUpstreamInput() {
 
 const create = async (mode: 'ipv6' | 'upstream', quick = false) => {
   if (loading.value) return
-  if (mode === 'upstream' && (upstreamCount.value < 1 || upstreamCount.value > 100)) return
+  if (mode === 'upstream' && !canCreateUpstream.value) return
+  if (mode === 'ipv6' && !(quick ? canQuickCreateIPv6.value : canCreateIPv6.value && tlsReady.value)) return
   upstreamError.value = ''
   if (mode==='upstream' && props.socksImport && !window.confirm(i18n.global.t('net.confirmOld',{count:upstreamCount.value}))) return
-  if (mode === 'ipv6' && !relayCountValid.value) {
-    push.error({ message: i18n.global.t('relay.countRange') })
-    return
-  }
   loading.value = true
   try {
     const payload: any = { ...form, mode, count: mode === 'upstream' ? upstreamCount.value : form.count }
+    if (!transportItems.value.length) payload.transport = ''
+    if (!requiresTls.value && !supportsOptionalTls.value) payload.tls_id = 0
     payload.source = quick ? 'help660vip/auto-add-ipv6' : ''
     if (mode === 'upstream' && form.protocol === 'vless' && !form.tls_id) payload.source = 'socks5-vless-tls'
     if (quick) {
@@ -593,7 +591,7 @@ watch(() => props.connectionHost, (host) => {
 .relay-quick-fields { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(74px, .55fr) minmax(100px, .8fr) minmax(110px, 1fr) minmax(180px, 1.45fr) minmax(120px, 1fr); gap: 12px; margin-inline: 0; }
 .relay-quick-fields > :deep(.v-col) { width: auto; max-width: none; flex: none; padding: 0; }
 .relay-quick-button-col { display: flex; align-items: center; }
-.relay-advanced :deep(.v-expansion-panel) { border-radius: 8px !important; box-shadow: none !important; border: 1px solid rgba(var(--v-theme-on-surface), 0.1); }
+
 .relay-pool-card :deep(.v-card-title) { gap: 8px; }
 .relay-actions { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
 .relay-pool-meta { opacity: 0.7; margin-bottom: 10px; overflow-wrap: anywhere; }

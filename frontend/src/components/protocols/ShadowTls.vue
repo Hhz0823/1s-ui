@@ -1,7 +1,7 @@
 <template>
-  <v-card subtitle="ShadowTls">
-    <v-row>
-      <v-col cols="12" sm="6" md="4">
+  <v-card subtitle="ShadowTLS">
+    <v-row v-if="!advanced">
+      <v-col cols="12" sm="6">
         <v-select
           hide-details
           :items="[1,2,3]"
@@ -10,26 +10,23 @@
           v-model="version">
         </v-select>
       </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="data.password != undefined">
+      <v-col cols="12" sm="6" v-if="data.password != undefined">
         <v-text-field
         :label="$t('types.pw')"
         hide-details
         type="password" autocomplete="new-password" v-model="data.password">
         </v-text-field>
       </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="version===3">
-        <v-select :label="$t('networkCenter.wildcardSni')" :items="['off', 'authed', 'all']" clearable v-model="Inbound.wildcard_sni"></v-select>
-      </v-col>
     </v-row>
-    <v-row>
-      <v-col cols="12" sm="6" md="4">
+    <v-row v-if="!advanced">
+      <v-col cols="12" sm="6">
         <v-text-field
         :label="$t('types.shdwTls.hs')"
         hide-details
         v-model="Inbound.handshake.server">
         </v-text-field>
       </v-col>
-      <v-col cols="12" sm="6" md="4">
+      <v-col cols="12" sm="6">
         <v-text-field
         :label="$t('out.port')"
         type="number"
@@ -37,6 +34,12 @@
         hide-details
         v-model.number="server_port">
         </v-text-field>
+      </v-col>
+    </v-row>
+    <template v-if="advanced">
+    <v-row v-if="version===3">
+      <v-col cols="12" sm="6" md="4">
+        <v-select :label="$t('networkCenter.wildcardSni')" :items="['off', 'authed', 'all']" clearable v-model="Inbound.wildcard_sni"></v-select>
       </v-col>
     </v-row>
     <Dial :dial="Inbound.handshake" />
@@ -93,6 +96,7 @@
       </v-row>
       <Dial :dial="value" />
     </v-card>
+    </template>
   </v-card>
 </template>
 
@@ -101,7 +105,7 @@ import { ShadowTLS } from '@/types/inbounds'
 import Dial from '../Dial.vue'
 
 export default {
-  props: ['data'],
+  props: { data:{type:Object,required:true}, advanced:Boolean },
   data() {
     return {
       handshake_server: ''

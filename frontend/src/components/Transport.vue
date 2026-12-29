@@ -26,6 +26,7 @@ export default {
   data() {
     return {
       drafts:new Map<string,Transport>(),
+      lastType:'http',
       trspTypes: TrspTypes
     }
   },
@@ -39,12 +40,14 @@ export default {
     },
     tpEnable: {
       get() { return Object.hasOwn(this.$props.data.transport, 'type') },
-      set(newValue: boolean) { this.$props.data.transport = newValue ? { type: 'http' } : {} }
+      set(enabled:boolean) {
+        if(!enabled)this.lastType=this.Transport.type||'http'
+        this.transportType=enabled?this.lastType:''
+      }
     },
     transportType: {
       get() { return this.Transport.type??'' },
       set(value: string) {
-        if(!this.inbound){ this.data.transport={type:value}; return }
         this.drafts.set(this.Transport.type??'',this.Transport)
         this.data.transport=this.drafts.get(value) ?? (value?{type:value}:{})
       }

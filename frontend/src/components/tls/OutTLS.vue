@@ -1,11 +1,11 @@
 <template>
   <v-card :subtitle="$t('objects.tls')">
-    <v-row v-if="tlsOptional">
+    <v-row v-if="tlsOptional && !detailsOnly">
       <v-col cols="12" sm="6" md="4">
         <v-switch color="primary" :label="$t('tls.enable')" v-model="tlsEnable" hide-details></v-switch>
       </v-col>
     </v-row>
-    <template v-if="tls.enabled">
+    <template v-if="detailsOnly || tls.enabled">
       <v-row>
         <v-col cols="12" sm="6" md="4">
           <v-switch color="primary" :label="$t('tls.disableSni')" v-model="disable_sni" hide-details></v-switch>
@@ -17,19 +17,7 @@
       <template v-if="optionCert">
         <v-row>
           <v-col cols="auto">
-            <v-btn-toggle v-model="usePath"
-            class="rounded-xl"
-            density="compact"
-            variant="outlined"
-            shaped
-            mandatory>
-              <v-btn
-                @click="tls.certificate=undefined; tls.certificate_path=''"
-              >{{ $t('tls.usePath') }}</v-btn>
-              <v-btn
-                @click="tls.certificate_path=undefined; tls.certificate=''"
-              >{{ $t('tls.useText') }}</v-btn>
-            </v-btn-toggle>
+            <FileSource v-model="usePath" :data="tls" field="certificate" />
           </v-col>
         </v-row>
         <v-row v-if="usePath == 0">
@@ -52,7 +40,7 @@
         </v-row>
       </template>
       <v-row>
-        <v-col cols="12" sm="6" md="4" v-if="tls.server_name != undefined">
+        <v-col cols="12" sm="6" md="4" v-if="!detailsOnly && tls.server_name != undefined">
           <v-text-field
             label="SNI"
             hide-details
@@ -130,19 +118,7 @@
         </v-row>
         <v-row>
           <v-col cols="auto">
-            <v-btn-toggle v-model="useEchPath"
-            class="rounded-xl"
-            density="compact"
-            variant="outlined"
-            shaped
-            mandatory>
-              <v-btn
-                @click="delete tls.ech?.config"
-              >{{ $t('tls.usePath') }}</v-btn>
-              <v-btn
-                @click="delete tls.ech?.config_path"
-              >{{ $t('tls.useText') }}</v-btn>
-            </v-btn-toggle>
+            <FileSource v-model="useEchPath" :data="tls.ech" field="config" list />
           </v-col>
         </v-row>
         <v-row v-if="useEchPath == 0">
@@ -216,7 +192,7 @@
         </v-row>
       </template>
     </template>
-    <v-card-actions v-if="tls.enabled">
+    <v-card-actions v-if="detailsOnly || tls.enabled">
       <v-spacer></v-spacer>
       <v-menu v-model="menu" :close-on-content-click="false" location="start">
           <template v-slot:activator="{ props }">
@@ -227,7 +203,7 @@
               <v-list-item>
                 <v-switch v-model="optionCert" color="primary" :label="$t('tls.cert')" hide-details></v-switch>
               </v-list-item>
-              <v-list-item>
+              <v-list-item v-if="!detailsOnly">
                 <v-switch v-model="optionSNI" color="primary" label="SNI" hide-details></v-switch>
               </v-list-item>
               <v-list-item>
@@ -266,14 +242,15 @@
 
 <script lang="ts">
 import { oTls, defaultOutTls } from '@/types/tls'
+import FileSource from '@/components/FileSource.vue'
 export default {
-  props: ['outbound'],
+  components:{ FileSource },
+  props: {outbound:{type:Object,required:true},detailsOnly:Boolean},
   data() {
     return {
       menu: false,
-      usePath: this.$props.outbound?.tls?.certificate? 1:0,
-      useEchPath: this.$props.outbound?.tls.ech?.config? 1:0,
-      defaults: defaultOutTls,
+      usePath: this.$props.outbound?.tls?.certificate!=null?1:0,
+      useEchPath: this.$props.outbound?.tls?.ech?.config!=null?1:0,
       alpn: [
         { title: "H3", value: 'h3' },
         { title: "H2", value: 'h2' },
@@ -315,11 +292,11 @@ export default {
   },
   computed: {
     tls(): oTls {
-      return <oTls> this.$props.outbound.tls
+      return <oTls> (this.$props.outbound.tls??{})
     },
     tlsEnable: {
       get() { return Object.hasOwn(this.tls, 'enabled') ? this.tls.enabled : false },
-      set(newValue: boolean) { this.$props.outbound.tls = newValue ? { enabled: true } : { enabled: false } }
+      set(newValue: boolean) { (this.outbound.tls??={}).enabled=newValue }
     },
     disable_sni: {
       get() { return this.tls.disable_sni ?? false },
@@ -354,7 +331,7 @@ export default {
     },
     optionALPN: {
       get(): boolean { return this.tls.alpn != undefined },
-      set(v:boolean) { this.$props.outbound.tls.alpn = v ? defaultOutTls.alpn : undefined }
+      set(v:boolean) { this.$props.outbound.tls.alpn = v ? structuredClone(defaultOutTls.alpn) : undefined }
     },
     optionMinV: {
       get(): boolean { return this.tls.min_version != undefined },
@@ -366,19 +343,19 @@ export default {
     },
     optionCS: {
       get(): boolean { return this.tls.cipher_suites != undefined },
-      set(v:boolean) { this.$props.outbound.tls.cipher_suites = v ? defaultOutTls.cipher_suites : undefined }
+      set(v:boolean) { this.$props.outbound.tls.cipher_suites = v ? structuredClone(defaultOutTls.cipher_suites) : undefined }
     },
     optionFP: {
       get(): boolean { return this.tls.utls != undefined },
-      set(v:boolean) { this.$props.outbound.tls.utls = v ? defaultOutTls.utls : undefined }
+      set(v:boolean) { this.$props.outbound.tls.utls = v ? structuredClone(defaultOutTls.utls) : undefined }
     },
     optionReality: {
       get(): boolean { return this.tls.reality != undefined },
-      set(v:boolean) { this.$props.outbound.tls.reality = v ? defaultOutTls.reality : undefined }
+      set(v:boolean) { this.$props.outbound.tls.reality = v ? structuredClone(defaultOutTls.reality) : undefined }
     },
     optionEch: {
       get(): boolean { return this.tls.ech != undefined },
-      set(v:boolean) { this.$props.outbound.tls.ech = v ? defaultOutTls.ech : undefined }
+      set(v:boolean) { this.useEchPath=0; this.$props.outbound.tls.ech = v ? structuredClone(defaultOutTls.ech) : undefined }
     },
     optionFragment: {
       get(): boolean { return this.tls.fragment != undefined },

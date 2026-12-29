@@ -8,19 +8,7 @@
     <template v-if="enabled">
       <v-row>
         <v-col cols="auto">
-          <v-btn-toggle v-model="useEchPath"
-          class="rounded-xl"
-          density="compact"
-          variant="outlined"
-          shaped
-          mandatory>
-            <v-btn
-              @click="delete ech.key"
-            >{{ $t('tls.usePath') }}</v-btn>
-            <v-btn
-              @click="delete ech.key_path"
-            >{{ $t('tls.useText') }}</v-btn>
-          </v-btn-toggle>
+          <FileSource v-model="useEchPath" :disabled="loading" :data="ech" field="key" list />
         </v-col>
         <v-spacer></v-spacer>
         <v-col cols="auto">
@@ -84,7 +72,9 @@ import HttpUtils from '@/plugins/httputil'
 import { ech } from '@/types/tls'
 import { push } from 'notivue'
 
+import FileSource from '@/components/FileSource.vue'
 export default {
+  components:{ FileSource },
   props: ['iTls','oTls'],
   data() {
     return {
@@ -148,6 +138,7 @@ export default {
     enabled: {
       get() { return this.ech?.enabled?? false },
       set(v: boolean) { 
+        this.useEchPath = 0
         this.$props.iTls.ech = v ? { enabled: true } : undefined
         this.$props.oTls.ech = v ? {} : undefined
       }

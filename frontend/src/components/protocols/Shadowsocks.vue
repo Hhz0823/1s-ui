@@ -1,7 +1,7 @@
 <template>
   <v-card :subtitle="direction==='in' ? undefined : 'Shadowsocks'" :flat="direction==='in'" :class="{'mb-3 pa-2':direction==='in'}">
     <v-row>
-      <v-col cols="12" :sm="direction==='in'?8:6" :md="direction==='in'?8:4">
+      <v-col cols="12" sm="6">
         <v-select
           hide-details
           :label="$t('in.ssMethod')"
@@ -10,26 +10,10 @@
           v-model="data.method">
         </v-select>
       </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="direction!=='in'">
-        <Network :data="data" />
-      </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="direction == 'out'">
-        <UoT :data="data" />
-      </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="direction == 'in' && data.core_type!=='xray'">
-        <v-switch
-          v-model="data.managed"
-          color="primary"
-          :label="$t('in.ssManageable')"
-          hide-details>
-        </v-switch>
-      </v-col>
-    </v-row>
-    <v-row v-if="data.method != 'none' || direction == 'out'">
-      <v-col cols="12" sm="8">
+      <v-col cols="12" sm="6" v-if="data.method != 'none' || direction == 'out'">
         <v-text-field
-          :type="direction==='in'&&!reveal?'password':'text'"
-          :prepend-inner-icon="direction==='in'?(reveal?'mdi-eye-off':'mdi-eye'):undefined"
+          :type="reveal?'text':'password'"
+          :prepend-inner-icon="reveal?'mdi-eye-off':'mdi-eye'"
           @click:prepend-inner="reveal=!reveal"
           autocomplete="new-password"
           v-model="data.password"
@@ -45,8 +29,6 @@
 
 <script lang="ts">
 import { xrayShadowsocksMethod } from '@/utils/quickAddDraft'
-import Network from '@/components/Network.vue'
-import UoT from '@/components/UoT.vue'
 import RandomUtil from '@/plugins/randomUtil'
 
 export default {
@@ -84,6 +66,5 @@ export default {
       }
     }
   },
-  components: { Network, UoT }
 }
 </script>

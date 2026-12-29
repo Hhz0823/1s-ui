@@ -26,14 +26,7 @@
        <v-text-field
        :label="$t('types.hy.obfs')"
         hide-details
-        v-model="data.obfs">
-        </v-text-field>
-      </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="direction=='out'">
-        <v-text-field
-        :label="$t('types.hy.auth')"
-        hide-details
-        v-model="data.auth_str">
+        type="password" autocomplete="new-password" v-model="data.obfs">
         </v-text-field>
       </v-col>
     </v-row>
