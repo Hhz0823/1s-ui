@@ -184,6 +184,21 @@ func TestFirstRunSetupAPI(t *testing.T) {
 	if secondResult.Success {
 		t.Fatal("second setup request was accepted")
 	}
+
+	// A broken cookie store must not report a successful sign-in and send the
+	// lightweight login page into a redirect loop.
+	broken := gin.New()
+	broken.Use(sessions.Sessions("s-ui", cookie.NewStore(nil)))
+	broken.POST("/login", new(ApiService).Login)
+	form := url.Values{"user": crossSite["username"], "pass": crossSite["password"]}
+	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res := httptest.NewRecorder()
+	broken.ServeHTTP(res, req)
+	var failed Msg
+	if err := json.Unmarshal(res.Body.Bytes(), &failed); err != nil || failed.Success || !strings.Contains(failed.Msg, "save login session") {
+		t.Fatal("login did not report the session persistence error")
+	}
 }
 
 func TestManagedLoginAcceptsOnlyOneTimeGrant(t *testing.T) {
@@ -229,5 +244,43 @@ func TestManagedLoginAcceptsOnlyOneTimeGrant(t *testing.T) {
 	engine.ServeHTTP(replayRecorder, replay)
 	if replayRecorder.Code != http.StatusSeeOther || !strings.Contains(replayRecorder.Header().Get("Location"), "managed=failed") {
 		t.Fatalf("replayed managed login token was not rejected: status=%d location=%q", replayRecorder.Code, replayRecorder.Header().Get("Location"))
+	}
+}
+func TestReadOnlyViewsDoNotFetchEditorData(t *testing.T) {
+	logger.InitLogger(logging.ERROR)
+	if err := database.InitDB(filepath.Join(t.TempDir(), "overview.db")); err != nil {
+		t.Fatal(err)
+	}
+	a := new(ApiService)
+	load := func(view string) map[string]any {
+		t.Helper()
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/load?view="+view, nil)
+		value, err := a.getData(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := value.(map[string]any)
+		for _, field := range []string{"config", "clients", "tls", "outbounds", "inbounds", "routing", "subURI", "onlines", "revision", "lastUpdate"} {
+			if _, ok := result[field]; ok {
+				t.Fatalf("unexpected %s in view %q", field, view)
+			}
+		}
+		return result
+	}
+	if _, ok := load("shell")["overview"]; ok {
+		t.Fatal("shell was given totals")
+	}
+	before := load("overview")["overview"].(service.PanelOverview)
+	db := database.GetDB()
+	if err := db.Exec("INSERT INTO inbounds(tag,core_type) VALUES ('legacy',''),('box','sing-box'),('x','xray'),('h','hysteria2')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO clients(name,up,down,enable) VALUES ('private',123,17,1),('paused',2,3,0)").Error; err != nil {
+		t.Fatal(err)
+	}
+	after := load("overview")["overview"].(service.PanelOverview)
+	if after.Sing-before.Sing != 2 || after.Xray-before.Xray != 1 || after.Inbounds-before.Inbounds != 4 || after.Clients-before.Clients != 2 || after.Traffic-before.Traffic != 145 {
+		t.Fatalf("incorrect overview: %+v -> %+v", before, after)
 	}
 }

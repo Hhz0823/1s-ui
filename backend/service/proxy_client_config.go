@@ -42,7 +42,7 @@ func applyProxyClientConfig(db *gorm.DB, config *SingBoxConfig) {
 		return
 	}
 	platform := proxyClientPlatform()
-	tun := settings.Tun && proxyClientProblem(db, settings, platform) == ""
+	tun := settings.Tun && proxyClientProblem(settings, platform, nodes) == ""
 
 	taken := configTags(config.Inbounds)
 	for tag, kind := range configTags(config.Outbounds) {

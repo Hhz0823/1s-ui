@@ -114,12 +114,23 @@ func defaultProxyClientSettings() ProxyClientSettings {
 }
 
 func loadProxyClientSettings(db *gorm.DB) ProxyClientSettings {
+	settings, err := readProxyClientSettings(db)
+	if err != nil {
+		logger.Warning("unable to read proxy client settings, using defaults: ", err)
+		return defaultProxyClientSettings()
+	}
+	return settings
+}
+
+func readProxyClientSettings(db *gorm.DB) (ProxyClientSettings, error) {
 	settings := defaultProxyClientSettings()
 	var row model.Setting
-	if err := db.Where("key = ?", proxyClientSettingsKey).First(&row).Error; err == nil && row.Value != "" {
+	if err := db.Where("key = ?", proxyClientSettingsKey).Limit(1).Find(&row).Error; err != nil {
+		return settings, err
+	}
+	if row.Value != "" {
 		if err := json.Unmarshal([]byte(row.Value), &settings); err != nil {
-			logger.Warning("proxy client settings are invalid, using defaults: ", err)
-			settings = defaultProxyClientSettings()
+			return settings, err
 		}
 	}
 	for _, list := range []*[]string{&settings.BypassIPs, &settings.ProxyIPs, &settings.DirectDomains, &settings.ProxyDomains} {
@@ -127,7 +138,7 @@ func loadProxyClientSettings(db *gorm.DB) ProxyClientSettings {
 			*list = []string{}
 		}
 	}
-	return settings
+	return settings, nil
 }
 
 func tsubasaClientProblem(settings ProxyClientSettings, nodes []model.ProxyClientNode) string {
@@ -393,7 +404,7 @@ func detectProxyClientPlatform() ProxyClientPlatform {
 // ProxyClientNodeView is a node without its link.
 type ProxyClientNodeView struct {
 	model.ProxyClientNode
-	Subscription string `json:"subscription,omitempty"`
+	Subscription string `json:"subscription,omitempty" gorm:"-"`
 }
 
 // ProxyClientState is everything the client page shows.
@@ -430,34 +441,66 @@ func (s *ProxyClientService) lifetime() context.Context {
 // node selection or a settings save.
 var proxyClientMu sync.Mutex
 
+// Runtime is for local lifecycle decisions. Avoid reading subscription data or
+// resolving individual nodes when checking a port or restoring system settings.
+func (s *ProxyClientService) Runtime() (*ProxyClientState, error) {
+	settings, err := readProxyClientSettings(database.GetDB())
+	if err != nil {
+		return nil, err
+	}
+	running := corePtr != nil && corePtr.IsRunning()
+	return &ProxyClientState{
+		Settings: settings, Running: running, Applied: running && corePtr.HasOutbound(proxyClientProxyTag),
+	}, nil
+}
+
 // State reports the client's settings, nodes and runtime status.
 func (s *ProxyClientService) State() (*ProxyClientState, error) {
+	return s.clientState(false)
+}
+
+func (s *ProxyClientService) clientState(forUI bool) (*ProxyClientState, error) {
 	db := database.GetDB()
-	state := &ProxyClientState{
-		Settings: loadProxyClientSettings(db), Platform: proxyClientPlatform(),
-		RuleSets: proxyClientRuleSetStatus(), UpdatedAt: time.Now().Unix(),
+	state, err := s.Runtime()
+	if err != nil {
+		return nil, err
 	}
+	state.Platform = proxyClientPlatform()
+	state.RuleSets = proxyClientRuleSetStatus()
+	state.UpdatedAt = time.Now().Unix()
 	if err := db.Order("sort_order ASC, id ASC").Find(&state.Subscriptions).Error; err != nil {
 		return nil, err
 	}
-	names := map[uint]string{}
-	for _, subscription := range state.Subscriptions {
-		names[subscription.Id] = subscription.Name
+	names := make(map[uint]string, len(state.Subscriptions))
+	for _, sub := range state.Subscriptions {
+		names[sub.Id] = sub.Name
 	}
-	var nodes []model.ProxyClientNode
-	if err := db.Order("subscription_id ASC, sort_order ASC, id ASC").Find(&nodes).Error; err != nil {
+	// Go callers may use the original node for outbound creation. Browser and
+	// desktop polls never serialize Link or Outbound, so omit them in SQL.
+	query := db.Model(&model.ProxyClientNode{}).Order("subscription_id ASC, sort_order ASC, id ASC")
+	if forUI {
+		query = query.Omit("Link", "Outbound")
+	}
+	if err := query.Find(&state.Nodes).Error; err != nil {
 		return nil, err
 	}
-	state.Nodes = make([]ProxyClientNodeView, len(nodes))
-	for i, node := range nodes {
-		state.Nodes[i] = ProxyClientNodeView{ProxyClientNode: node, Subscription: names[node.SubscriptionId]}
+	for i := range state.Nodes {
+		state.Nodes[i].Subscription = names[state.Nodes[i].SubscriptionId]
 	}
-	state.Running = corePtr != nil && corePtr.IsRunning()
-	state.Applied = state.Running && corePtr.HasOutbound(proxyClientProxyTag)
 	state.DNSHijacked = proxyClientDNSHijacked()
 	state.Testing = proxyClientTesting()
 	if state.Settings.Enabled {
-		state.Problem = proxyClientProblem(db, state.Settings, state.Platform)
+		// For the status message, only the existence and protocol of the first
+		// eligible node matter. Reuse the list instead of querying it again.
+		match := proxyClientMatcher(state.Settings)
+		var selected []model.ProxyClientNode
+		for i := range state.Nodes {
+			if match(&state.Nodes[i].ProxyClientNode) {
+				selected = append(selected, state.Nodes[i].ProxyClientNode)
+				break
+			}
+		}
+		state.Problem = proxyClientProblem(state.Settings, state.Platform, selected)
 		if state.Applied {
 			if status, err := corePtr.GroupStatus(proxyClientProxyTag); err == nil {
 				state.Current = status.Now
@@ -473,8 +516,7 @@ func (s *ProxyClientService) State() (*ProxyClientState, error) {
 }
 
 // proxyClientProblem explains why an enabled client cannot run as set.
-func proxyClientProblem(db *gorm.DB, settings ProxyClientSettings, platform ProxyClientPlatform) string {
-	nodes := proxyClientSelectedNodes(db, settings)
+func proxyClientProblem(settings ProxyClientSettings, platform ProxyClientPlatform, nodes []model.ProxyClientNode) string {
 	if problem := tsubasaClientProblem(settings, nodes); problem != "" {
 		return problem
 	}
@@ -497,6 +539,25 @@ func proxyClientProblem(db *gorm.DB, settings ProxyClientSettings, platform Prox
 	return ""
 }
 
+// Share eligibility between runtime selection and the status displayed in the UI.
+func proxyClientMatcher(settings ProxyClientSettings) func(*model.ProxyClientNode) bool {
+	if !settings.Auto {
+		return func(node *model.ProxyClientNode) bool { return settings.NodeId != 0 && node.Id == settings.NodeId }
+	}
+	keywords := strings.FieldsFunc(strings.ToLower(settings.AutoFilter), func(r rune) bool { return r == '|' || r == ',' || r == ' ' })
+	return func(node *model.ProxyClientNode) bool {
+		// External clients cannot be started once per auto-test candidate.
+		if node.Protocol == tsubasa.Scheme || settings.AutoSubscription != 0 && node.SubscriptionId != settings.AutoSubscription {
+			return false
+		}
+		if len(keywords) == 0 {
+			return true
+		}
+		name := strings.ToLower(node.Name)
+		return slices.ContainsFunc(keywords, func(word string) bool { return strings.Contains(name, word) })
+	}
+}
+
 // proxyClientSelectedNodes returns the nodes the client routes through: the
 // chosen node, or the automatic candidates.
 func proxyClientSelectedNodes(db *gorm.DB, settings ProxyClientSettings) []model.ProxyClientNode {
@@ -507,27 +568,24 @@ func proxyClientSelectedNodes(db *gorm.DB, settings ProxyClientSettings) []model
 		}
 		return nodes
 	}
-	query := db.Order("delay_ms = 0 ASC, delay_ms ASC, id ASC")
+	query := db.Order("delay_ms = 0 ASC, delay_ms ASC, id ASC").Where("protocol <> ?", tsubasa.Scheme)
 	if settings.AutoSubscription != 0 {
 		query = query.Where("subscription_id = ?", settings.AutoSubscription)
 	}
+	// No name filter: let SQLite stop after the first eligible candidates.
+	if strings.Trim(settings.AutoFilter, " ,|") == "" {
+		query.Limit(proxyClientMaxAutoNodes).Find(&nodes)
+		return nodes
+	}
+	match := proxyClientMatcher(settings)
 	var candidates []model.ProxyClientNode
 	query.Find(&candidates)
-	keywords := strings.FieldsFunc(strings.ToLower(settings.AutoFilter), func(r rune) bool { return r == '|' || r == ',' || r == ' ' })
-	for _, node := range candidates {
-		// Auto testing a remote subscription must not spawn one external program per node.
-		if node.Protocol == tsubasa.Scheme {
-			continue
-		}
-		if len(keywords) > 0 && !slices.ContainsFunc(keywords, func(keyword string) bool {
-			return strings.Contains(strings.ToLower(node.Name), keyword)
-		}) {
-			continue
-		}
-		// Nodes whose last real test failed come last but stay eligible.
-		nodes = append(nodes, node)
-		if len(nodes) >= proxyClientMaxAutoNodes {
-			break
+	for i := range candidates {
+		if match(&candidates[i]) {
+			nodes = append(nodes, candidates[i])
+			if len(nodes) == proxyClientMaxAutoNodes {
+				break
+			}
 		}
 	}
 	return nodes
@@ -649,7 +707,7 @@ func (s *ProxyClientService) Call(call ProxyClientCall) (interface{}, error) {
 	}
 	switch call.Action {
 	case "state":
-		return s.State()
+		return s.clientState(true)
 	case "exit":
 		var query struct {
 			Target string `json:"target"`

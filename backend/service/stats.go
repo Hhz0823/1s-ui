@@ -28,6 +28,35 @@ var statsPersistenceMu sync.Mutex
 type StatsService struct {
 }
 
+// PanelOverview deliberately contains no credentials, addresses or client names.
+type PanelOverview struct {
+	Inbounds  int64   `json:"inbounds"`
+	Sing      int64   `json:"sing"`
+	Xray      int64   `json:"xray"`
+	Outbounds int64   `json:"outbounds"`
+	Clients   int64   `json:"clients"`
+	Traffic   float64 `json:"traffic"`
+	Online    int     `json:"online"`
+}
+
+func (s *StatsService) Overview() (PanelOverview, error) {
+	var result PanelOverview
+	// One SQLite snapshot. TOTAL also handles an empty table and avoids integer
+	// overflow when adding counters from many accounts for display.
+	err := database.GetDB().Raw(`
+		SELECT count(*) AS inbounds,
+			count(CASE WHEN coalesce(core_type, '') IN ('', ?) THEN 1 END) AS sing,
+			count(CASE WHEN core_type = ? THEN 1 END) AS xray,
+			(SELECT count(*) FROM outbounds) AS outbounds,
+			(SELECT count(*) FROM clients) AS clients,
+			(SELECT total(up) + total(down) FROM clients) AS traffic
+		FROM inbounds`, model.CoreTypeSingBox, model.CoreTypeXray).Scan(&result).Error
+	onlineResources.RLock()
+	result.Online = len(onlineResources.value.User)
+	onlineResources.RUnlock()
+	return result, err
+}
+
 const maxUserTrafficRange = 90 * 24 * time.Hour
 
 type UserTrafficRankingItem struct {

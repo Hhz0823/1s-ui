@@ -89,7 +89,7 @@ func (d *Desk) start(ctx context.Context) {
 	defer d.mu.Unlock()
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.client.Lifetime = d.ctx
-	state, err := d.client.State()
+	state, err := d.client.Runtime()
 	if err != nil {
 		d.notice = err.Error()
 		return
@@ -120,8 +120,10 @@ func (d *Desk) background() {
 			}
 			if d.ctx.Err() == nil {
 				d.client.UpdateDueSubscriptions(now)
-				if state, e := d.client.State(); e == nil && !state.Applied && d.system.owned {
-					d.releaseSystem()
+				if d.system.owned {
+					if state, e := d.client.Runtime(); e == nil && !state.Applied {
+						d.releaseSystem()
+					}
 				}
 			}
 			d.mu.Unlock()
@@ -217,7 +219,7 @@ func (d *Desk) launchV2rayN(file string) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	state, err := d.client.State()
+	state, err := d.client.Runtime()
 	if err != nil {
 		return err
 	}
@@ -245,11 +247,18 @@ func (d *Desk) Client(action, raw string) (any, error) {
 		return nil, errors.New("导入内容过大")
 	}
 	if action == "state" {
-		return d.client.State()
+		return d.client.Call(service.ProxyClientCall{Action: action})
 	}
-	old, err := d.client.State()
+	old, err := d.client.Runtime()
 	if err != nil {
 		return nil, err
+	}
+	if action == "summary" {
+		return map[string]any{
+			"enabled": old.Settings.Enabled && old.Applied,
+			"port":    old.Settings.MixedPort,
+			"auth":    old.Settings.MixedUsername != "" || old.Settings.MixedPassword != "",
+		}, nil
 	}
 	call := service.ProxyClientCall{Action: action, Data: json.RawMessage(raw)}
 	if action == "settings" {
@@ -276,12 +285,12 @@ func (d *Desk) Client(action, raw string) (any, error) {
 	state, ok := result.(*service.ProxyClientState)
 	if err != nil || (ok && state != nil && state.Settings.Enabled && !state.Applied && (action == "mode" || action == "select" || action == "settings")) {
 		if action == "mode" || action == "select" || action == "settings" {
-			if current, e := d.client.State(); e == nil && (!current.Applied || current.Settings.Enabled != old.Settings.Enabled) {
+			if current, e := d.client.Runtime(); e == nil && (!current.Applied || current.Settings.Enabled != old.Settings.Enabled) {
 				_, _ = d.client.SaveSettings(old.Settings)
 			}
 		}
 		if d.system.owned {
-			if current, e := d.client.State(); e != nil || !current.Applied {
+			if current, e := d.client.Runtime(); e != nil || !current.Applied {
 				d.releaseSystem()
 			}
 		}

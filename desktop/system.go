@@ -153,7 +153,7 @@ func (d *Desk) SystemProxy(action string) (SystemState, error) {
 	var err error
 	switch action {
 	case "enable":
-		state, e := d.client.State()
+		state, e := d.client.Runtime()
 		if e != nil {
 			return SystemState{}, e
 		}

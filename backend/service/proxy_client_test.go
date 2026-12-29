@@ -140,7 +140,7 @@ func writeRuleSet(t *testing.T, tag string, rule map[string]interface{}) {
 	}
 }
 
-func initProxyClientDB(t *testing.T) {
+func initProxyClientDB(t testing.TB) {
 	t.Helper()
 	logger.InitLogger(logging.CRITICAL)
 	dir := t.TempDir()
@@ -532,5 +532,71 @@ func TestProxyClientPerNodeSettings(t *testing.T) {
 	out, err = clientNodeOutbound(a)
 	if err != nil || out["connect_timeout"] != nil || a.Overrides != "" {
 		t.Fatal("clear did not restore source values", err)
+	}
+}
+
+func TestClientViewsAndCandidateOrder(t *testing.T) {
+	initProxyClientDB(t)
+	db := database.GetDB()
+	rows := []model.ProxyClientNode{
+		{Name: "external", Protocol: "tsubasa", DelayMs: 1},
+		{Name: "快线", Protocol: "http", DelayMs: 4, SubscriptionId: 2},
+		{Name: "Selected", Protocol: "socks", DelayMs: 5, SubscriptionId: 3, Link: "private", Outbound: "private"},
+		{Name: "not measured", Protocol: "http"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	got := proxyClientSelectedNodes(db, ProxyClientSettings{Auto: true})
+	if len(got) != 3 || got[0].Name != "快线" || got[2].Name != "not measured" {
+		t.Fatal("automatic selection order changed")
+	}
+	filtered := proxyClientSelectedNodes(db, ProxyClientSettings{Auto: true, AutoFilter: "快线 | SELECT", AutoSubscription: 3})
+	if len(filtered) != 1 || filtered[0].Name != "Selected" {
+		t.Fatal("subscription or name filter was lost")
+	}
+	client := new(ProxyClientService)
+	full, err := client.State()
+	if err != nil || len(full.Nodes) != 4 || full.Nodes[3].Link == "" {
+		t.Fatal("missing original node")
+	}
+	list, err := client.clientState(true)
+	if err != nil || len(list.Nodes) != 4 || list.Nodes[3].Link != "" || list.Nodes[3].Outbound != "" {
+		t.Fatal("unneeded credentials in UI query")
+	}
+	full.UpdatedAt, list.UpdatedAt = 0, 0
+	a, _ := json.Marshal(full)
+	b, _ := json.Marshal(list)
+	if string(a) != string(b) {
+		t.Fatal("profile projection changed the UI response")
+	}
+	brief, err := client.Runtime()
+	if err != nil || len(brief.Nodes)+len(brief.Subscriptions)+len(brief.RuleSets) != 0 || brief.Applied != full.Applied {
+		t.Fatal("unexpected runtime summary")
+	}
+}
+
+func BenchmarkProxyClientViews(b *testing.B) {
+	initProxyClientDB(b)
+	rows := make([]model.ProxyClientNode, 1000)
+	for i := range rows {
+		rows[i] = model.ProxyClientNode{Name: fmt.Sprintf("sample-%04d", i), Protocol: "http", Link: strings.Repeat("x", 256)}
+	}
+	if err := database.GetDB().CreateInBatches(rows, 50).Error; err != nil {
+		b.Fatal(err)
+	}
+	client := new(ProxyClientService)
+	for _, v := range []struct {
+		name string
+		read func() (*ProxyClientState, error)
+	}{{"full", client.State}, {"list", func() (*ProxyClientState, error) { return client.clientState(true) }}, {"summary", client.Runtime}} {
+		b.Run(v.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := v.read(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

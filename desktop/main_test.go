@@ -172,6 +172,10 @@ func TestLocalProxyAndRecovery(t *testing.T) {
 	if !state.Applied || !state.Running {
 		t.Fatal("inactive")
 	}
+	brief, err := d.Client("summary", "{}")
+	if err != nil || !reflect.DeepEqual(brief, map[string]any{"enabled": true, "port": s.MixedPort, "auth": false}) {
+		t.Fatal("unexpected desktop summary or extra profile fields")
+	}
 	if status, err := d.SystemProxy("enable"); err != nil || !status.Active {
 		t.Fatal("system", err)
 	}

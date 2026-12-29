@@ -9,16 +9,21 @@ import (
 	"github.com/op/go-logging"
 )
 
+const maxLogLines = 10240
+
+type logLine struct {
+	time  string
+	level logging.Level
+	log   string
+}
+
 var (
 	logger *logging.Logger
 	// bufferMu guards logBuffer: the cores and the agent hub log from many
 	// goroutines at once.
 	bufferMu  sync.Mutex
-	logBuffer []struct {
-		time  string
-		level logging.Level
-		log   string
-	}
+	logBuffer []logLine
+	oldest    int
 )
 
 func InitLogger(level logging.Level) {
@@ -107,23 +112,18 @@ func Record(level, message string) {
 }
 
 func addToBuffer(level string, newLog string) {
-	t := time.Now()
+	logLevel, _ := logging.LogLevel(level)
+	line := logLine{time.Now().Format("2006/01/02 15:04:05"), logLevel, newLog}
 	bufferMu.Lock()
 	defer bufferMu.Unlock()
-	if len(logBuffer) >= 10240 {
-		logBuffer = logBuffer[1:]
+	if len(logBuffer) < maxLogLines {
+		logBuffer = append(logBuffer, line)
+		return
 	}
-
-	logLevel, _ := logging.LogLevel(level)
-	logBuffer = append(logBuffer, struct {
-		time  string
-		level logging.Level
-		log   string
-	}{
-		time:  t.Format("2006/01/02 15:04:05"),
-		level: logLevel,
-		log:   newLog,
-	})
+	// Overwrite the oldest line without retaining discarded messages or
+	// periodically reallocating and copying the whole buffer.
+	logBuffer[oldest] = line
+	oldest = (oldest + 1) % maxLogLines
 }
 
 func GetLogs(c int, level string) []string {
@@ -132,9 +132,10 @@ func GetLogs(c int, level string) []string {
 	bufferMu.Lock()
 	defer bufferMu.Unlock()
 
-	for i := len(logBuffer) - 1; i >= 0 && len(output) <= c; i-- {
-		if logBuffer[i].level <= logLevel {
-			output = append(output, fmt.Sprintf("%s %s - %s", logBuffer[i].time, logBuffer[i].level, logBuffer[i].log))
+	for i := len(logBuffer) - 1; i >= 0 && len(output) < c; i-- {
+		line := &logBuffer[(oldest+i)%maxLogLines]
+		if line.level <= logLevel {
+			output = append(output, fmt.Sprintf("%s %s - %s", line.time, line.level, line.log))
 		}
 	}
 	return output

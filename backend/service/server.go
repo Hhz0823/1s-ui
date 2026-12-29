@@ -230,6 +230,18 @@ func runtimeBytes(name string) uint64 {
 	return sample[0].Value.Uint64()
 }
 
+// Polling pages only need the failure message. Avoid sampling the Go heap or
+// building the full status tree for every open panel tab.
+func (s *ServerService) LastCoreError() string {
+	if corePtr != nil && corePtr.IsRunning() {
+		return ""
+	}
+	if logs := logger.GetLogs(1, "error"); len(logs) > 0 {
+		return logs[0]
+	}
+	return ""
+}
+
 func (s *ServerService) GetSingboxInfo() map[string]interface{} {
 	instance := corePtr.GetInstance()
 	uptime := uint32(0)

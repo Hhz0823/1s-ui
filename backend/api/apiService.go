@@ -969,8 +969,27 @@ func (a *ApiService) LoadData(c *gin.Context) {
 }
 
 func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
-	data := make(map[string]interface{}, 0)
+	data := make(map[string]interface{})
 	serverTime := time.Now().UnixMilli()
+	data["panelVersion"] = config.GetVersion()
+	data["hostRequirements"] = a.ServerService.GetHostRequirements()
+	controllerMode, err := a.SettingService.GetControllerModeStatus()
+	if err != nil {
+		return nil, err
+	}
+	data["controllerMode"] = controllerMode
+	if message := a.ServerService.LastCoreError(); message != "" {
+		data["lastLog"] = message
+	}
+	// A summary must never advance an editor's configuration cursor.
+	switch c.Query("view") {
+	case "shell":
+		return data, nil
+	case "overview":
+		data["overview"], err = a.StatsService.Overview()
+		return data, err
+	}
+
 	lu := c.Query("lu")
 	revision, err := a.ConfigService.CurrentRevision()
 	if err != nil {
@@ -984,29 +1003,11 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 	if err != nil {
 		return "", err
 	}
-	onlines, err := a.StatsService.GetOnlines()
-
-	sysInfo := a.ServerService.GetSingboxInfo()
-	if sysInfo["running"] == false {
-		logs := a.ServerService.GetLogs("1", "error")
-		if len(logs) > 0 {
-			data["lastLog"] = logs[0]
-		}
-	}
-
+	data["onlines"], err = a.StatsService.GetOnlines()
 	if err != nil {
 		return "", err
 	}
 	data["lastUpdate"] = serverTime
-	// The web UI compares it with its own version to notice a stale page.
-	data["panelVersion"] = config.GetVersion()
-	// Always expose host capacity check for the web UI banner.
-	data["hostRequirements"] = a.ServerService.GetHostRequirements()
-	controllerMode, err := a.SettingService.GetControllerModeStatus()
-	if err != nil {
-		return "", err
-	}
-	data["controllerMode"] = controllerMode
 	if isUpdated {
 		config, err := a.SettingService.GetConfig()
 		if err != nil {
@@ -1061,9 +1062,6 @@ func (a *ApiService) getData(c *gin.Context) (interface{}, error) {
 		data["services"] = services
 		data["subURI"] = subURI
 		data["enableTraffic"] = trafficAge > 0
-		data["onlines"] = onlines
-	} else {
-		data["onlines"] = onlines
 	}
 
 	return data, nil
@@ -1277,6 +1275,8 @@ func (a *ApiService) Login(c *gin.Context) {
 		logger.Info("user ", loginUser, " login success")
 	} else {
 		logger.Warning("login failed: ", err)
+		jsonMsg(c, "", common.NewError("could not save login session"))
+		return
 	}
 
 	jsonMsg(c, "", nil)
