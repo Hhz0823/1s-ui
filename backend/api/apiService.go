@@ -1413,7 +1413,7 @@ func (a *ApiService) RestartApp(c *gin.Context) {
 }
 
 func (a *ApiService) RestartSb(c *gin.Context) {
-	err := a.ConfigService.RestartCore()
+	err := a.ConfigService.RestartSingBoxCore()
 	jsonMsg(c, "restartSb", err)
 }
 
@@ -1506,7 +1506,7 @@ func (a *ApiService) GetSingboxConfig(c *gin.Context) {
 	}
 	c.Header("Content-Type", "application/json")
 	c.Header("Content-Disposition", "attachment; filename=config_"+time.Now().Format("20060102-150405")+".json")
-	c.Writer.Write(*rawConfig)
+	c.IndentedJSON(http.StatusOK, json.RawMessage(*rawConfig))
 }
 
 func (a *ApiService) GetXrayConfig(c *gin.Context) {
@@ -1518,7 +1518,7 @@ func (a *ApiService) GetXrayConfig(c *gin.Context) {
 	}
 	c.Header("Content-Type", "application/json")
 	c.Header("Content-Disposition", "attachment; filename=xray_config_"+time.Now().Format("20060102-150405")+".json")
-	c.Writer.Write(*rawConfig)
+	c.IndentedJSON(http.StatusOK, json.RawMessage(*rawConfig))
 }
 
 func (a *ApiService) GetCheckXray(c *gin.Context) {

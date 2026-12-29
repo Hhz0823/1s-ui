@@ -77,9 +77,9 @@ func (s *PortTrafficService) GetPortTraffic() (*PortTrafficResponse, error) {
 	sampledAt := time.Now().Unix()
 	traffic := make(map[string]core.InboundTrafficSnapshot)
 	activeIPs := make(map[string]int)
-	if corePtr != nil && corePtr.IsRunning() && corePtr.GetInstance() != nil && corePtr.GetInstance().StatsTracker() != nil {
-		sampledAt, traffic = corePtr.GetInstance().StatsTracker().InboundTrafficSnapshot()
-		activeIPs = corePtr.GetInstance().StatsTracker().InboundActiveIPs()
+	if instance := corePtr.GetInstance(); instance != nil && instance.StatsTracker() != nil {
+		sampledAt, traffic = instance.StatsTracker().InboundTrafficSnapshot()
+		activeIPs = instance.StatsTracker().InboundActiveIPs()
 	}
 	now := time.Now().In(trafficLocation())
 	persisted := make(map[string]trafficTotalsByDirection)

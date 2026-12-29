@@ -69,27 +69,34 @@ type UserTrafficRankingResponse struct {
 	Items         []UserTrafficRankingItem `json:"items"`
 }
 
-func (s *StatsService) SaveStats(enableTraffic bool, bucketSeconds int64) (err error) {
+func (s *StatsService) SaveStats() (err error) {
 	statsPersistenceMu.Lock()
 	defer statsPersistenceMu.Unlock()
 
-	singBoxRunning := false
+	// Read before draining counters, under the same lock used when clearing
+	// history. A job created before a settings change must not revive old data.
+	settings := SettingService{}
+	days, err := settings.GetTrafficAge()
+	if err != nil {
+		return err
+	}
+	enableTraffic := days > 0
+	bucketSeconds, err := settings.GetStatsBucketSeconds()
+	if err != nil {
+		return err
+	}
+
 	var collected []model.Stats
 	if corePtr != nil && corePtr.IsRunning() {
 		if box := corePtr.GetInstance(); box != nil {
 			if st := box.StatsTracker(); st != nil {
-				singBoxRunning = true
 				if sbStats := st.GetStats(); sbStats != nil {
-					collected = append(collected, *sbStats...)
+					collected = *sbStats
 				}
 			}
 		}
 	}
-	hyCollected := hyStats()
-	collected = append(collected, hyCollected...)
-	if !singBoxRunning && len(hyCollected) == 0 && !hyHasTracked() {
-		return nil
-	}
+	collected = append(collected, hyStats()...)
 
 	nextOnlines := onlines{}
 	if len(collected) == 0 {
@@ -508,9 +515,13 @@ func cloneOnlines(value onlines) onlines {
 		Outbound: append([]string(nil), value.Outbound...),
 	}
 }
-func (s *StatsService) DelOldStats(days int) error {
+func (s *StatsService) DelOldStats() error {
 	statsPersistenceMu.Lock()
 	defer statsPersistenceMu.Unlock()
+	days, err := (&SettingService{}).GetTrafficAge()
+	if err != nil || days <= 0 {
+		return err
+	}
 	oldTime := time.Now().AddDate(0, 0, -(days)).Unix()
 	db := database.GetDB()
 	if err := db.Where("date_time < ?", oldTime).Delete(model.Stats{}).Error; err != nil {

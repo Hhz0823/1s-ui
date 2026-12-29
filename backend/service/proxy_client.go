@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/internal/ipecho"
@@ -624,7 +623,7 @@ func (s *ProxyClientService) Exit(target string) *ProxyClientExit {
 	if corePtr == nil || !corePtr.HasOutbound(proxyClientProxyTag) {
 		return &ProxyClientExit{Error: "the proxy client is not running"}
 	}
-	result := core.CheckWarp(corePtr.GetCtx(), proxyClientProxyTag, target)
+	result := corePtr.CheckWarp(corePtr.GetCtx(), proxyClientProxyTag, target)
 	return &ProxyClientExit{OK: result.OK, DelayMs: int(result.Delay), IP: result.IP, Country: result.Loc, Error: result.Error}
 }
 

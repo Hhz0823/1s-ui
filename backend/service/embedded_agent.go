@@ -106,6 +106,6 @@ func embeddedAgentConfig(values map[string]string) (agent.ClientConfig, error) {
 		PanelURL: panelURL, Token: values["SUI_AGENT_TOKEN"], Interval: interval, Insecure: insecure,
 		LocalSocket: envOrDefault("SUI_CONTROL_SOCKET", defaultLocalControlSocket),
 		PublicURL:   strings.TrimSpace(values["SUI_AGENT_PUBLIC_URL"]), PreferWS: true, Embedded: true,
-		RestartCore: (&ConfigService{}).RestartCore,
+		RestartCore: (&ConfigService{}).RestartSingBoxCore,
 	}, nil
 }

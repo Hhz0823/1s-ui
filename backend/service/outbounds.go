@@ -77,7 +77,7 @@ func (o *OutboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 
 // Defer hot replacement until references and both candidate configurations
 // have been checked. Groups cache member objects and require a full reload.
-type outboundEdit struct {
+type runtimeEdit struct {
 	remove  string
 	config  []byte
 	reload  bool
@@ -86,19 +86,29 @@ type outboundEdit struct {
 	tsubasa bool
 }
 
-func (op *outboundEdit) apply() error {
+func (op *runtimeEdit) apply(kind string) error {
+	remove, add := corePtr.RemoveOutbound, corePtr.AddOutbound
+	switch kind {
+	case "services":
+		remove, add = corePtr.RemoveService, corePtr.AddService
+	case "endpoints":
+		remove, add = corePtr.RemoveEndpoint, corePtr.AddEndpoint
+	case "outbounds":
+	default:
+		return common.NewError("invalid runtime operation")
+	}
 	if op.remove != "" {
-		if err := corePtr.RemoveOutbound(op.remove); err != nil && err != os.ErrInvalid {
+		if err := remove(op.remove); err != nil && err != os.ErrInvalid {
 			return err
 		}
 	}
 	if op.config != nil {
-		return corePtr.AddOutbound(op.config)
+		return add(op.config)
 	}
 	return nil
 }
 
-func (s *OutboundService) prepareSave(tx *gorm.DB, act string, data json.RawMessage, op *outboundEdit) error {
+func (s *OutboundService) prepareSave(tx *gorm.DB, act string, data json.RawMessage, op *runtimeEdit) error {
 	var err error
 
 	switch act {

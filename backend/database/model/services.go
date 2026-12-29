@@ -24,8 +24,8 @@ func (i *Service) UnmarshalJSON(data []byte) error {
 	}
 
 	// Extract fixed fields and store the rest in Options
-	if val, exists := raw["id"].(float64); exists {
-		i.Id = uint(val)
+	if i.Id, err = resourceID(raw["id"], "id"); err != nil {
+		return err
 	}
 	delete(raw, "id")
 	i.Type, _ = raw["type"].(string)
@@ -34,8 +34,8 @@ func (i *Service) UnmarshalJSON(data []byte) error {
 	delete(raw, "tag")
 
 	// TlsId
-	if val, exists := raw["tls_id"].(float64); exists {
-		i.TlsId = uint(val)
+	if i.TlsId, err = resourceID(raw["tls_id"], "tls_id"); err != nil {
+		return err
 	}
 	delete(raw, "tls_id")
 	delete(raw, "tls")

@@ -24,11 +24,11 @@ type OutboundGroupStatus struct {
 	Delays  map[string]OutboundDelay
 }
 
-func (c *Core) runningGroup(tag string) (adapter.OutboundGroup, error) {
-	if c == nil || !c.IsRunning() || outbound_manager == nil {
+func (b *Box) runningGroup(tag string) (adapter.OutboundGroup, error) {
+	if b == nil {
 		return nil, errors.New("sing-box is not running")
 	}
-	outbound, found := outbound_manager.Outbound(tag)
+	outbound, found := b.outbound.Outbound(tag)
 	if !found {
 		return nil, errors.New("outbound group not found")
 	}
@@ -51,7 +51,8 @@ func selectedGroupTag(group adapter.OutboundGroup) string {
 // GroupStatus returns the member currently selected by a group outbound and
 // the latest delay sing-box measured for each member.
 func (c *Core) GroupStatus(tag string) (*OutboundGroupStatus, error) {
-	group, err := c.runningGroup(tag)
+	b := c.GetInstance()
+	group, err := b.runningGroup(tag)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +68,7 @@ func (c *Core) GroupStatus(tag string) (*OutboundGroupStatus, error) {
 		status.Now = status.UDP
 	}
 	for _, member := range status.Members {
-		if history := c.urlHistory.LoadURLTestHistory(member); history != nil {
+		if history := b.urlHistory.LoadURLTestHistory(member); history != nil {
 			status.Delays[member] = OutboundDelay{Delay: history.Delay, Time: history.Time}
 		}
 	}
@@ -83,7 +84,8 @@ type groupChecker interface {
 // GroupCheckNow re-tests every member of a urltest group immediately and lets
 // the group switch to the best one.
 func (c *Core) GroupCheckNow(tag string) error {
-	group, err := c.runningGroup(tag)
+	b := c.GetInstance()
+	group, err := b.runningGroup(tag)
 	if err != nil {
 		return err
 	}
@@ -99,11 +101,12 @@ func (c *Core) GroupCheckNow(tag string) error {
 // member when a connection through it fails, but only re-selects on its next
 // periodic test. When the active member has no history, re-test right away.
 func (c *Core) GroupHeal(tag string) (bool, error) {
-	group, err := c.runningGroup(tag)
+	b := c.GetInstance()
+	group, err := b.runningGroup(tag)
 	if err != nil {
 		return false, err
 	}
-	if now := selectedGroupTag(group); now != "" && c.urlHistory.LoadURLTestHistory(now) != nil {
+	if now := selectedGroupTag(group); now != "" && b.urlHistory.LoadURLTestHistory(now) != nil {
 		return false, nil
 	}
 	checker, ok := group.(groupChecker)
@@ -117,7 +120,8 @@ func (c *Core) GroupHeal(tag string) (bool, error) {
 // GroupURLTest runs a URL test for the members of a urltest group whose last
 // result is older than the group interval.
 func (c *Core) GroupURLTest(ctx context.Context, tag string) (map[string]uint16, error) {
-	group, err := c.runningGroup(tag)
+	b := c.GetInstance()
+	group, err := b.runningGroup(tag)
 	if err != nil {
 		return nil, err
 	}
@@ -151,21 +155,25 @@ func ValidateEndpointJSON(raw []byte) error {
 	return endpoint.UnmarshalJSONContext(globalCtx, raw)
 }
 
+func ValidateServiceJSON(raw []byte) error {
+	ensureGlobalCtx()
+	var service option.Service
+	return service.UnmarshalJSONContext(globalCtx, raw)
+}
+
 // HasInbound reports whether the running core serves an inbound with tag.
 func (c *Core) HasInbound(tag string) bool {
-	if c == nil || !c.IsRunning() || inbound_manager == nil {
+	b := c.GetInstance()
+	if b == nil {
 		return false
 	}
-	_, found := inbound_manager.Get(tag)
+	_, found := b.inbound.Get(tag)
 	return found
 }
 
 // HasOutbound reports whether the running core has an outbound or endpoint
 // with tag, i.e. whether it can be measured.
 func (c *Core) HasOutbound(tag string) bool {
-	if c == nil || !c.IsRunning() {
-		return false
-	}
-	_, err := checkDialer(tag)
+	_, err := c.OutboundDialer(tag)
 	return err == nil
 }

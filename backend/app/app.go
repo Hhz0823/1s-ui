@@ -66,22 +66,12 @@ func (a *APP) Start() error {
 		return err
 	}
 
-	trafficAge, err := a.SettingService.GetTrafficAge()
-	if err != nil {
-		return err
-	}
-
-	statsBucketSeconds, err := a.SettingService.GetStatsBucketSeconds()
-	if err != nil {
-		return err
-	}
-
 	globalReset, err := a.SettingService.GetGlobalReset()
 	if err != nil {
 		return err
 	}
 
-	err = a.cronJob.Start(loc, trafficAge, statsBucketSeconds, globalReset)
+	err = a.cronJob.Start(loc, globalReset)
 	if err != nil {
 		return err
 	}

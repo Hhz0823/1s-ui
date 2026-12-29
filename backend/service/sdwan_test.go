@@ -384,7 +384,7 @@ func TestSdwanPathsCarryTraffic(t *testing.T) {
 	defer instance.Stop()
 	waitGroupReady(t, instance)
 	for _, tag := range want {
-		if result := core.CheckOutbound(context.Background(), tag, probe.URL); !result.OK {
+		if result := instance.CheckOutbound(context.Background(), tag, probe.URL); !result.OK {
 			t.Fatalf("no traffic through %s: %s", tag, result.Error)
 		}
 	}
@@ -557,7 +557,7 @@ func TestSdwanFailsOverWhenExitBreaks(t *testing.T) {
 	}
 	// A user connection through the group fails and sing-box drops the history
 	// of the broken exit; the heal job must then switch without waiting.
-	if result := core.CheckOutbound(context.Background(), SdwanGroupTag, probe.URL); result.OK {
+	if result := instance.CheckOutbound(context.Background(), SdwanGroupTag, probe.URL); result.OK {
 		t.Fatal("connection through the broken exit unexpectedly succeeded")
 	}
 	switched, err := instance.GroupHeal(SdwanGroupTag)
@@ -568,7 +568,7 @@ func TestSdwanFailsOverWhenExitBreaks(t *testing.T) {
 	if err != nil || status.Now != backupTag {
 		t.Fatalf("SD-WAN did not fail over to the backup exit: %#v (%v)", status, err)
 	}
-	if result := core.CheckOutbound(context.Background(), SdwanGroupTag, probe.URL); !result.OK {
+	if result := instance.CheckOutbound(context.Background(), SdwanGroupTag, probe.URL); !result.OK {
 		t.Fatalf("traffic still fails after failover: %s", result.Error)
 	}
 	if switched, _ = instance.GroupHeal(SdwanGroupTag); switched {

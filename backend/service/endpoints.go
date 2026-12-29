@@ -2,7 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/core"
@@ -63,7 +62,7 @@ func (o *EndpointService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 	return endpointsJson, nil
 }
 
-func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) error {
+func (s *EndpointService) prepareSave(tx *gorm.DB, act string, data json.RawMessage, op *runtimeEdit) error {
 	var err error
 
 	switch act {
@@ -87,6 +86,19 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 		if duplicate > 0 {
 			return common.NewError("tag is already used by an outbound")
 		}
+		var oldTag string
+		if act == "edit" {
+			var existing model.Endpoint
+			if err := tx.Select("tag").First(&existing, endpoint.Id).Error; err != nil {
+				return err
+			}
+			oldTag = existing.Tag
+			if oldTag != endpoint.Tag {
+				if err := checkRouteReferences(tx, "endpoint", oldTag); err != nil {
+					return err
+				}
+			}
+		}
 		if endpoint.Type == "warp" {
 			if act == "new" {
 				err = s.WarpService.RegisterWarp(&endpoint)
@@ -106,19 +118,6 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 			}
 		}
 
-		var oldTag string
-		if act == "edit" {
-			var existing model.Endpoint
-			if err := tx.Select("tag").First(&existing, endpoint.Id).Error; err != nil {
-				return err
-			}
-			oldTag = existing.Tag
-			if oldTag != endpoint.Tag {
-				if err := checkRouteReferences(tx, "endpoint", oldTag); err != nil {
-					return err
-				}
-			}
-		}
 		configData, err := endpoint.MarshalJSON()
 		if err != nil {
 			return err
@@ -136,34 +135,21 @@ func (s *EndpointService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 		if err = validateExitLinks(graph, endpoint.Tag); err != nil {
 			return err
 		}
-		if corePtr != nil && corePtr.IsRunning() {
-			if act == "edit" {
-				err = corePtr.RemoveEndpoint(oldTag)
-				if err != nil && err != os.ErrInvalid {
-					return err
-				}
-			}
-			err = corePtr.AddEndpoint(configData)
-			if err != nil {
-				return err
-			}
-		}
-
+		op.remove, op.config = oldTag, configData
+		op.reload = act == "edit" && len(dependents(graph, endpoint.Tag)) > 0
 	case "del":
 		var tag string
 		err = json.Unmarshal(data, &tag)
 		if err != nil {
 			return err
 		}
+		if err := tx.Select("id").Where("tag = ?", tag).First(&model.Endpoint{}).Error; err != nil {
+			return err
+		}
 		if err := checkRouteReferences(tx, "endpoint", tag); err != nil {
 			return err
 		}
-		if corePtr != nil && corePtr.IsRunning() {
-			err = corePtr.RemoveEndpoint(tag)
-			if err != nil && err != os.ErrInvalid {
-				return err
-			}
-		}
+		op.remove = tag
 		err = tx.Where("tag = ?", tag).Delete(model.Endpoint{}).Error
 		if err != nil {
 			return err

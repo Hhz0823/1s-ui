@@ -18,6 +18,7 @@ import (
 
 type InboundService struct {
 	ClientService
+	accounts map[uint]*inboundAccounts // local to one render (value receiver)
 }
 
 func (s *InboundService) Get(ids string) (*[]map[string]interface{}, error) {
@@ -52,7 +53,8 @@ func (s *InboundService) GetAll() (*[]map[string]interface{}, error) {
 	if err != nil {
 		return nil, err
 	}
-	var data []map[string]interface{}
+	data := make([]map[string]interface{}, 0, len(inbounds))
+	var usersByID map[uint][]string
 	for _, inbound := range inbounds {
 		var shadowtls_version uint
 		ss_managed := false
@@ -101,10 +103,15 @@ func (s *InboundService) GetAll() (*[]map[string]interface{}, error) {
 		if s.hasUser(inbound.Type) &&
 			!(inbound.Type == "shadowtls" && shadowtls_version < 3) &&
 			!(inbound.Type == "shadowsocks" && ss_managed) {
-			users := []string{}
-			err = db.Raw("SELECT clients.name FROM clients, json_each(clients.inbounds) as je WHERE je.value = ?", inbound.Id).Scan(&users).Error
-			if err != nil {
-				return nil, err
+			if usersByID == nil {
+				usersByID, err = inboundUserNames(db)
+				if err != nil {
+					return nil, err
+				}
+			}
+			users := usersByID[inbound.Id]
+			if users == nil {
+				users = []string{}
 			}
 			inbData["users"] = users
 		}
@@ -112,6 +119,27 @@ func (s *InboundService) GetAll() (*[]map[string]interface{}, error) {
 		data = append(data, inbData)
 	}
 	return &data, nil
+}
+
+// Only names are needed in the list view, including disabled clients.
+func inboundUserNames(db *gorm.DB) (map[uint][]string, error) {
+	rows, err := db.Raw(`SELECT link.value,clients.name
+		FROM clients, json_each(clients.inbounds) AS link
+		WHERE link.type='integer' GROUP BY clients.id,link.value ORDER BY clients.id`).Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[uint][]string)
+	for rows.Next() {
+		var id uint
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		result[id] = append(result[id], name)
+	}
+	return result, rows.Err()
 }
 
 func (s *InboundService) FromIds(ids []uint) ([]*model.Inbound, error) {
@@ -176,6 +204,9 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 		if err != nil {
 			return nil, err
 		}
+		if inbound.Tag == "" || strings.TrimSpace(inbound.Tag) != inbound.Tag || (act == "new") != (inbound.Id == 0) {
+			return nil, common.NewError("invalid inbound tag or ID")
+		}
 		if err = verifyCFOrigin(tx, &inbound); err != nil {
 			return nil, err
 		}
@@ -220,7 +251,7 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 
 		if act == "edit" {
 			var oldInbound model.Inbound
-			err = tx.Model(model.Inbound{}).Preload("Tls").Where("id = ?", inbound.Id).Find(&oldInbound).Error
+			err = tx.Model(model.Inbound{}).Preload("Tls").Where("id = ?", inbound.Id).First(&oldInbound).Error
 			if err != nil {
 				return nil, err
 			}
@@ -233,49 +264,47 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 					return nil, err
 				}
 			}
-			if oldInbound.Id > 0 {
-				plan.hadOld = true
-				plan.oldID = oldInbound.Id
-				plan.oldTag = oldInbound.Tag
-				plan.oldCore = oldInbound.RuntimeCore()
-				plan.oldLimit = inboundCoreLimit(oldInbound)
-				if plan.oldTag != inbound.Tag || plan.oldCore != inbound.RuntimeCore() {
-					if err = checkInboundReferences(tx, plan.oldTag); err != nil {
-						return nil, err
-					}
-					bound, e := usesLanding(tx, inbound.Id, true)
-					if e != nil {
-						return nil, e
-					}
-					if bound {
-						return nil, common.NewError("remove the SD-WAN landing binding before renaming the entry or changing its core")
-					}
+			plan.hadOld = true
+			plan.oldID = oldInbound.Id
+			plan.oldTag = oldInbound.Tag
+			plan.oldCore = oldInbound.RuntimeCore()
+			plan.oldLimit = inboundCoreLimit(oldInbound)
+			if plan.oldTag != inbound.Tag || plan.oldCore != inbound.RuntimeCore() {
+				if err = checkInboundReferences(tx, plan.oldTag); err != nil {
+					return nil, err
 				}
-				if plan.oldCore != inbound.RuntimeCore() && oldInbound.Type == "mixed" && inbound.Type == "mixed" {
-					var different bool
-					err = tx.Raw(`SELECT EXISTS(SELECT 1 FROM clients WHERE enable AND ? IN (SELECT value FROM json_each(inbounds))
-						AND json_extract(config,'$.mixed') IS NOT NULL AND json_extract(config,'$.socks') IS NOT NULL
-						AND (json_extract(config,'$.mixed.username') IS NOT json_extract(config,'$.socks.username')
-						OR json_extract(config,'$.mixed.password') IS NOT json_extract(config,'$.socks.password')))`, inbound.Id).Scan(&different).Error
-					if err != nil {
-						return nil, err
-					}
-					if different {
-						return nil, common.NewError("请先统一该入口用户的 Mixed 和 SOCKS 账号密码 / Match Mixed and SOCKS credentials before changing cores")
-					}
+				bound, e := usesLanding(tx, inbound.Id, true)
+				if e != nil {
+					return nil, e
 				}
-				// Usage is counted by the stats job; the editor never sets it.
-				inbound.TrafficUsed = oldInbound.TrafficUsed
-				inbound.TrafficPeriodStart = oldInbound.TrafficPeriodStart
-				if plan.oldCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
-					oldRaw, marshalErr := oldInbound.MarshalJSON()
-					if marshalErr != nil {
-						return nil, marshalErr
-					}
-					plan.oldSingBoxCfg, err = s.addUsers(tx, oldRaw, oldInbound.Id, oldInbound.Type)
-					if err != nil {
-						return nil, err
-					}
+				if bound {
+					return nil, common.NewError("remove the SD-WAN landing binding before renaming the entry or changing its core")
+				}
+			}
+			if plan.oldCore != inbound.RuntimeCore() && oldInbound.Type == "mixed" && inbound.Type == "mixed" {
+				var different bool
+				err = tx.Raw(`SELECT EXISTS(SELECT 1 FROM clients WHERE enable AND ? IN (SELECT value FROM json_each(inbounds))
+					AND json_extract(config,'$.mixed') IS NOT NULL AND json_extract(config,'$.socks') IS NOT NULL
+					AND (json_extract(config,'$.mixed.username') IS NOT json_extract(config,'$.socks.username')
+					OR json_extract(config,'$.mixed.password') IS NOT json_extract(config,'$.socks.password')))`, inbound.Id).Scan(&different).Error
+				if err != nil {
+					return nil, err
+				}
+				if different {
+					return nil, common.NewError("请先统一该入口用户的 Mixed 和 SOCKS 账号密码 / Match Mixed and SOCKS credentials before changing cores")
+				}
+			}
+			// Usage is counted by the stats job; the editor never sets it.
+			inbound.TrafficUsed = oldInbound.TrafficUsed
+			inbound.TrafficPeriodStart = oldInbound.TrafficPeriodStart
+			if plan.oldCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
+				oldRaw, marshalErr := oldInbound.MarshalJSON()
+				if marshalErr != nil {
+					return nil, marshalErr
+				}
+				plan.oldSingBoxCfg, err = s.addUsers(tx, oldRaw, oldInbound.Id, oldInbound.Type)
+				if err != nil {
+					return nil, err
 				}
 			}
 		} else {
@@ -338,36 +367,34 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 			return nil, err
 		}
 		var oldInbound model.Inbound
-		err = tx.Model(model.Inbound{}).Preload("Tls").Where("tag = ?", tag).Find(&oldInbound).Error
+		err = tx.Model(model.Inbound{}).Preload("Tls").Where("tag = ?", tag).First(&oldInbound).Error
 		if err != nil {
 			return nil, err
 		}
-		if oldInbound.Id > 0 {
-			if err = checkLinkReferences(tx, oldInbound, true); err != nil {
+		if err = checkLinkReferences(tx, oldInbound, true); err != nil {
+			return nil, err
+		}
+		if err = checkInboundReferences(tx, oldInbound.Tag); err != nil {
+			return nil, err
+		}
+		if bound, e := usesLanding(tx, oldInbound.Id, true); e != nil {
+			return nil, e
+		} else if bound {
+			return nil, common.NewError("请先解除固定落地绑定 / Unbind the fixed exit before deleting this entry")
+		}
+		plan.hadOld = true
+		plan.oldID = oldInbound.Id
+		plan.oldTag = oldInbound.Tag
+		plan.oldCore = oldInbound.RuntimeCore()
+		plan.oldLimit = inboundCoreLimit(oldInbound)
+		if plan.oldCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
+			oldRaw, marshalErr := oldInbound.MarshalJSON()
+			if marshalErr != nil {
+				return nil, marshalErr
+			}
+			plan.oldSingBoxCfg, err = s.addUsers(tx, oldRaw, oldInbound.Id, oldInbound.Type)
+			if err != nil {
 				return nil, err
-			}
-			if err = checkInboundReferences(tx, oldInbound.Tag); err != nil {
-				return nil, err
-			}
-			if bound, e := usesLanding(tx, oldInbound.Id, true); e != nil {
-				return nil, e
-			} else if bound {
-				return nil, common.NewError("请先解除固定落地绑定 / Unbind the fixed exit before deleting this entry")
-			}
-			plan.hadOld = true
-			plan.oldID = oldInbound.Id
-			plan.oldTag = oldInbound.Tag
-			plan.oldCore = oldInbound.RuntimeCore()
-			plan.oldLimit = inboundCoreLimit(oldInbound)
-			if plan.oldCore == model.CoreTypeSingBox && corePtr != nil && corePtr.IsRunning() {
-				oldRaw, marshalErr := oldInbound.MarshalJSON()
-				if marshalErr != nil {
-					return nil, marshalErr
-				}
-				plan.oldSingBoxCfg, err = s.addUsers(tx, oldRaw, oldInbound.Id, oldInbound.Type)
-				if err != nil {
-					return nil, err
-				}
 			}
 		}
 		err = s.ClientService.UpdateClientsOnInboundDelete(tx, oldInbound.Id, tag)
@@ -404,13 +431,16 @@ func (s *InboundService) UpdateOutJsons(tx *gorm.DB, inboundIds []uint, hostname
 	return nil
 }
 
-func (s *InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
+func (s InboundService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 	var inboundsJson []json.RawMessage
 	var inbounds []*model.Inbound
 	err := db.Model(model.Inbound{}).Preload("Tls").
 		Where("core_type = ? OR core_type = '' OR core_type IS NULL", model.CoreTypeSingBox).
 		Find(&inbounds).Error
 	if err != nil {
+		return nil, err
+	}
+	if err = s.loadAccounts(db, inbounds); err != nil {
 		return nil, err
 	}
 	for _, inbound := range inbounds {
@@ -479,42 +509,152 @@ func clientConfigExpr(protocol, coreType string) string {
 	return "COALESCE(" + strings.Join(fields, ",") + ", '{}')"
 }
 
-func (s *InboundService) fetchUsers(db *gorm.DB, inboundType string, condition string, inbound map[string]interface{}) ([]json.RawMessage, error) {
+type clientCredential struct {
+	Name   string
+	Config []byte
+}
+
+type inboundAccounts struct {
+	assigned, enabled bool
+	users             []clientCredential
+}
+
+// Group the IDs before expanding the client arrays. Only the required protocol
+// is read. No credentials survive the current transaction or render.
+func (s *InboundService) loadAccounts(db *gorm.DB, inbounds []*model.Inbound) error {
+	s.accounts = make(map[uint]*inboundAccounts, len(inbounds))
+	groups := make(map[string][]uint)
+	for _, in := range inbounds {
+		if !s.hasUser(in.Type) {
+			continue
+		}
+		kind := in.Type
+		if kind == "shadowsocks" {
+			var opts struct{ Method string }
+			if len(in.Options) > 0 {
+				if err := json.Unmarshal(in.Options, &opts); err != nil {
+					return err
+				}
+			}
+			kind = shadowsocksAccountKey(opts.Method)
+		}
+		groups[kind] = append(groups[kind], in.Id)
+	}
+	for kind, ids := range groups {
+		if err := s.readAccounts(db, ids, kind, inbounds[0].RuntimeCore()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func shadowsocksAccountKey(method string) string {
+	if method == "2022-blake3-aes-128-gcm" {
+		return "shadowsocks16"
+	}
+	return "shadowsocks"
+}
+
+func (s *InboundService) readAccounts(db *gorm.DB, ids []uint, kind, engine string) error {
+	for _, id := range ids {
+		s.accounts[id] = &inboundAccounts{}
+	}
+	// Bind a single JSON array so large installations do not hit SQLite's
+	// parameter limit. A duplicate ID in one client's list is a single grant.
+	filter, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := db.Raw(`SELECT link.value, clients.id, clients.name, clients.enable,
+		CASE WHEN clients.enable THEN `+clientConfigExpr(kind, engine)+` END
+		FROM clients, json_each(clients.inbounds) AS link
+		WHERE link.value IN (SELECT value FROM json_each(?))
+		ORDER BY clients.id`, string(filter)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	last := make(map[uint]uint, len(ids))
+	for rows.Next() {
+		var id, clientID uint
+		var user clientCredential
+		var enabled bool
+		if err := rows.Scan(&id, &clientID, &user.Name, &enabled, &user.Config); err != nil {
+			return err
+		}
+		a := s.accounts[id]
+		if a.assigned && last[id] == clientID {
+			continue
+		}
+		last[id] = clientID
+		a.assigned = true
+		if enabled {
+			a.enabled = true
+			if user.Config != nil {
+				a.users = append(a.users, user)
+			}
+		}
+	}
+	return rows.Err()
+}
+
+func (s InboundService) accountsFor(db *gorm.DB, id uint, kind, engine string) (*inboundAccounts, error) {
+	if a := s.accounts[id]; a != nil {
+		return a, nil
+	}
+	s.accounts = make(map[uint]*inboundAccounts, 1)
+	if err := s.readAccounts(db, []uint{id}, kind, engine); err != nil {
+		return nil, err
+	}
+	return s.accounts[id], nil
+}
+
+func (s *InboundService) fetchUsers(db *gorm.DB, inboundType string, id uint, inbound map[string]interface{}) ([]json.RawMessage, error) {
 	if inboundType == "shadowtls" {
 		version, _ := inbound["version"].(float64)
 		if int(version) < 3 {
 			return nil, nil
 		}
 	}
-	if inboundType == "shadowsocks" {
+	kind := inboundType
+	if kind == "shadowsocks" {
 		method, _ := inbound["method"].(string)
-		if method == "2022-blake3-aes-128-gcm" {
-			inboundType = "shadowsocks16"
-		}
+		kind = shadowsocksAccountKey(method)
 	}
-
-	var users []string
-	expr := clientConfigExpr(inboundType, model.CoreTypeSingBox)
-	err := db.Raw(fmt.Sprintf("SELECT %s FROM clients WHERE enable = true AND %s IS NOT NULL AND %s",
-		expr, expr, condition)).Scan(&users).Error
+	a, err := s.accountsFor(db, id, kind, model.CoreTypeSingBox)
 	if err != nil {
 		return nil, err
 	}
-	var usersJson []json.RawMessage
+	if a.inactive(inboundType) {
+		return nil, nil
+	}
+	users := make([]json.RawMessage, 0, len(a.users))
 	account := len(util.AccountKeys(inboundType, model.CoreTypeSingBox)) > 0
-	for _, user := range users {
+	stripVision := inboundType == "vless" && !vlessInboundSupportsVision(inbound)
+	for _, row := range a.users {
+		user := row.Config
 		if account {
 			var cred struct{ Username, Password string }
-			if json.Unmarshal([]byte(user), &cred) != nil || cred.Username == "" || cred.Password == "" {
+			if json.Unmarshal(user, &cred) != nil || cred.Username == "" || cred.Password == "" {
 				return nil, common.NewError("missing username or password on an assigned proxy account")
 			}
 		}
-		if inboundType == "vless" && !vlessInboundSupportsVision(inbound) {
-			user = strings.Replace(user, "xtls-rprx-vision", "", -1)
+		if stripVision {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(user, &fields); err != nil {
+				return nil, err
+			}
+			if string(fields["flow"]) == `"xtls-rprx-vision"` {
+				delete(fields, "flow")
+				user, err = json.Marshal(fields)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
-		usersJson = append(usersJson, json.RawMessage(user))
+		users = append(users, user)
 	}
-	return usersJson, nil
+	return users, nil
 }
 
 // vlessInboundSupportsVision mirrors the client link rules: XTLS Vision needs
@@ -537,15 +677,12 @@ func vlessInboundSupportsVision(inbound map[string]interface{}) bool {
 
 // An empty account list means anonymous access to HTTP/SOCKS. Never publish
 // such a listener just because the last account expired or was disabled.
-func inactiveAccounts(db *gorm.DB, inboundID uint, kind string) (bool, error) {
+func (a *inboundAccounts) inactive(kind string) bool {
 	switch kind {
 	case "mixed", "socks", "http", "shadowsocks":
-	default:
-		return false, nil
+		return a.assigned && !a.enabled
 	}
-	var inactive bool
-	err := db.Raw(`SELECT COUNT(*)>0 AND COALESCE(MAX(enable),0)=0 FROM clients WHERE ? IN (SELECT value FROM json_each(inbounds))`, inboundID).Scan(&inactive).Error
-	return inactive, err
+	return false
 }
 
 func (s *InboundService) addUsers(db *gorm.DB, inboundJson []byte, inboundId uint, inboundType string) ([]byte, error) {
@@ -559,12 +696,8 @@ func (s *InboundService) addUsers(db *gorm.DB, inboundJson []byte, inboundId uin
 		return nil, err
 	}
 
-	if inactive, err := inactiveAccounts(db, inboundId, inboundType); err != nil || inactive {
-		return nil, err
-	}
-	condition := fmt.Sprintf("%d IN (SELECT json_each.value FROM json_each(clients.inbounds))", inboundId)
-	users, err := s.fetchUsers(db, inboundType, condition, inbound)
-	if err != nil {
+	users, err := s.fetchUsers(db, inboundType, inboundId, inbound)
+	if err != nil || (users == nil && inboundType != "shadowtls") {
 		return nil, err
 	}
 	// A ShadowTLS v3 listener with no users prevents the entire core starting.
@@ -575,35 +708,43 @@ func (s *InboundService) addUsers(db *gorm.DB, inboundJson []byte, inboundId uin
 	return json.Marshal(inbound)
 }
 
-func (s *InboundService) RestartInbounds(tx *gorm.DB, ids []uint) error {
+func (s InboundService) RestartInbounds(tx *gorm.DB, ids []uint) error {
 	if corePtr == nil || !corePtr.IsRunning() {
 		return nil
 	}
 	var inbounds []*model.Inbound
-	err := tx.Model(model.Inbound{}).Preload("Tls").Where("id in ?", ids).Find(&inbounds).Error
+	err := tx.Model(model.Inbound{}).Preload("Tls").Where("id in ?", ids).
+		Where("core_type = ? OR core_type = '' OR core_type IS NULL", model.CoreTypeSingBox).Find(&inbounds).Error
 	if err != nil {
 		return err
 	}
-	for _, inbound := range inbounds {
-		if inbound.RuntimeCore() != model.CoreTypeSingBox {
-			continue
+	if err = s.loadAccounts(tx, inbounds); err != nil {
+		return err
+	}
+	// Resolve all credentials before dropping any live listeners.
+	configs := make([][]byte, len(inbounds))
+	for i, inbound := range inbounds {
+		cfg, err := inbound.MarshalJSON()
+		if err != nil {
+			return err
 		}
+		configs[i], err = s.addUsers(tx, cfg, inbound.Id, inbound.Type)
+		if err != nil {
+			return err
+		}
+	}
+	for i, inbound := range inbounds {
 		err = corePtr.RemoveInbound(inbound.Tag)
 		if err != nil && err != os.ErrInvalid {
 			return err
 		}
 		// Close all existing connections
-		corePtr.GetInstance().ConnTracker().CloseConnByInbound(inbound.Tag)
+		if box := corePtr.GetInstance(); box != nil {
+			box.ConnTracker().CloseConnByInbound(inbound.Tag)
+		}
 		corePtr.SetInboundLimit(inbound.Tag, inboundCoreLimit(*inbound))
 
-		inboundConfig, err := inbound.MarshalJSON()
-		if err != nil {
-			return err
-		}
-		inboundConfig, err = s.addUsers(tx, inboundConfig, inbound.Id, inbound.Type)
-		if err != nil {
-			return err
-		}
+		inboundConfig := configs[i]
 		if inboundConfig == nil {
 			continue
 		}

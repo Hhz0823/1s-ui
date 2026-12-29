@@ -4,6 +4,7 @@ package service
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -117,6 +118,29 @@ func TestDualCoreCatalog(t *testing.T) {
 	for _, item := range pair {
 		check(item)
 	}
+	// A sing-box-only restart must not close accepted Xray sockets.
+	held, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(pair[1].Port)), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	_ = held.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err = held.Write([]byte{5, 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err = control.ConfigService.RestartSingBoxCore(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = held.Write([]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	var method [2]byte
+	if _, err = io.ReadFull(held, method[:]); err != nil || method != [2]byte{5, 2} {
+		t.Fatalf("lost Xray session during sing-box restart: %v", err)
+	}
+	for _, item := range pair {
+		check(item)
+	}
 	for _, engine := range []string{model.CoreTypeXray, model.CoreTypeSingBox} {
 		editor, err := control.InboundEditor(pair[0].ID)
 		if err != nil {
@@ -164,7 +188,7 @@ func TestMixedLegacyCredentials(t *testing.T) {
 				t.Fatal("Xray legacy credential changed")
 			}
 		} else {
-			users, err := control.InboundService.fetchUsers(db, "mixed", "1=1", nil)
+			users, err := control.InboundService.fetchUsers(db, "mixed", in.Id, nil)
 			var cfg struct{ Password string }
 			if err != nil || len(users) != 1 || json.Unmarshal(users[0], &cfg) != nil || cfg.Password != want {
 				t.Fatal("sing-box legacy credential changed")

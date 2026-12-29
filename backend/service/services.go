@@ -3,6 +3,9 @@ package service
 import (
 	"encoding/json"
 	"os"
+	"strings"
+
+	"github.com/Hhz0823/1s-ui/core"
 
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -60,7 +63,7 @@ func (s *ServicesService) GetAllConfig(db *gorm.DB) ([]json.RawMessage, error) {
 	return servicesJson, nil
 }
 
-func (s *ServicesService) Save(tx *gorm.DB, act string, data json.RawMessage) error {
+func (s *ServicesService) prepareSave(tx *gorm.DB, act string, data json.RawMessage, op *runtimeEdit) error {
 	var err error
 
 	switch act {
@@ -71,51 +74,41 @@ func (s *ServicesService) Save(tx *gorm.DB, act string, data json.RawMessage) er
 			return err
 		}
 
+		if srv.Tag == "" || strings.TrimSpace(srv.Tag) != srv.Tag || (act == "new") != (srv.Id == 0) {
+			return common.NewError("invalid service tag or ID")
+		}
+		var old model.Service
+		if act == "edit" {
+			if err := tx.Select("tag").First(&old, srv.Id).Error; err != nil {
+				return err
+			}
+		}
 		if srv.TlsId > 0 {
-			err = tx.Model(model.Tls{}).Where("id = ?", srv.TlsId).Find(&srv.Tls).Error
-			if err != nil {
+			if err := tx.Where("id = ?", srv.TlsId).First(&srv.Tls).Error; err != nil {
 				return err
 			}
 		}
-
-		if corePtr.IsRunning() {
-			configData, err := srv.MarshalJSON()
-			if err != nil {
-				return err
-			}
-			if act == "edit" {
-				var oldTag string
-				err = tx.Model(model.Service{}).Select("tag").Where("id = ?", srv.Id).Find(&oldTag).Error
-				if err != nil {
-					return err
-				}
-				err = corePtr.RemoveService(oldTag)
-				if err != nil && err != os.ErrInvalid {
-					return err
-				}
-			}
-			err = corePtr.AddService(configData)
-			if err != nil {
-				return err
-			}
-		}
-
-		err = tx.Save(&srv).Error
+		configData, err := srv.MarshalJSON()
 		if err != nil {
 			return err
 		}
+		if err = core.ValidateServiceJSON(configData); err != nil {
+			return err
+		}
+		if err = tx.Save(&srv).Error; err != nil {
+			return err
+		}
+		op.remove, op.config = old.Tag, configData
 	case "del":
 		var tag string
 		err = json.Unmarshal(data, &tag)
 		if err != nil {
 			return err
 		}
-		if corePtr.IsRunning() {
-			err = corePtr.RemoveService(tag)
-			if err != nil && err != os.ErrInvalid {
-				return err
-			}
+		if err := tx.Select("id").Where("tag = ?", tag).First(&model.Service{}).Error; err != nil {
+			return err
 		}
+		op.remove = tag
 		err = tx.Where("tag = ?", tag).Delete(model.Service{}).Error
 		if err != nil {
 			return err

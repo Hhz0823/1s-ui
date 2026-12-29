@@ -69,6 +69,9 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 		if err != nil {
 			return nil, err
 		}
+		if (act == "new") != (client.Id == 0) || strings.TrimSpace(client.Name) == "" {
+			return nil, common.NewError("invalid client name or ID")
+		}
 		if err = setConfigIdentity(&client); err != nil {
 			return nil, err
 		}
@@ -82,7 +85,6 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 			if err != nil {
 				return nil, err
 			}
-			s.preserveTimestamps(tx, &client)
 		} else {
 			client.CreatedAt = time.Now().Unix()
 			err = json.Unmarshal(client.Inbounds, &inboundIds)
@@ -102,6 +104,9 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 		}
 		now := time.Now().Unix()
 		for _, client := range clients {
+			if client == nil || client.Id != 0 || strings.TrimSpace(client.Name) == "" {
+				return nil, common.NewError("invalid client in batch")
+			}
 			if err = setConfigIdentity(client); err != nil {
 				return nil, err
 			}
@@ -126,7 +131,12 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 		if err != nil {
 			return nil, err
 		}
+		seen := make(map[uint]bool, len(clients))
 		for _, client := range clients {
+			if client == nil || client.Id == 0 || seen[client.Id] || strings.TrimSpace(client.Name) == "" {
+				return nil, common.NewError("invalid or duplicate client in batch")
+			}
+			seen[client.Id] = true
 			changedInboundIds, err := s.findInboundsChanges(tx, client, true)
 			if err != nil {
 				return nil, err
@@ -134,7 +144,6 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 			if err = setConfigIdentity(client); err != nil {
 				return nil, err
 			}
-			s.preserveTimestamps(tx, client)
 			if len(changedInboundIds) > 0 {
 				inboundIds = common.UnionUintArray(inboundIds, changedInboundIds)
 			}
@@ -154,6 +163,9 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 		err = json.Unmarshal(data, &ids)
 		if err != nil {
 			return nil, err
+		}
+		if len(ids) == 0 {
+			return nil, common.NewError("empty client selection")
 		}
 		for _, id := range ids {
 			var client model.Client
@@ -198,16 +210,6 @@ func (s *ClientService) Save(tx *gorm.DB, act string, data json.RawMessage, host
 	return inboundIds, nil
 }
 
-func (s *ClientService) preserveTimestamps(tx *gorm.DB, client *model.Client) {
-	var existing model.Client
-	if err := tx.Model(model.Client{}).Select("created_at", "online_at").
-		Where("id = ?", client.Id).First(&existing).Error; err != nil {
-		return
-	}
-	client.CreatedAt = existing.CreatedAt
-	client.OnlineAt = existing.OnlineAt
-}
-
 // Existing accounts predate MASQUE. Provision an independent password only
 // when the account is assigned to a MASQUE inbound.
 func clientInboundLinks(client *model.Client, inbound *model.Inbound, hostname string) ([]string, error) {
@@ -243,26 +245,38 @@ func clientInboundLinks(client *model.Client, inbound *model.Inbound, hostname s
 func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*model.Client, hostname string) error {
 	clientInboundIds := make([][]uint, len(clients))
 	var allIds []uint
+	seen := make(map[uint]bool)
 	for i, client := range clients {
 		var ids []uint
 		if err := json.Unmarshal(client.Inbounds, &ids); err != nil {
 			return err
 		}
 		clientInboundIds[i] = ids
-		allIds = common.UnionUintArray(allIds, ids)
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				allIds = append(allIds, id)
+			}
+		}
 	}
 
 	// Zero inbounds means removing local links only
 	var inbounds []model.Inbound
 	if len(allIds) > 0 {
-		err := tx.Model(model.Inbound{}).Preload("Tls").Where("id in ? and type in ?", allIds, util.InboundTypeWithLink).Find(&inbounds).Error
+		err := tx.Model(model.Inbound{}).Preload("Tls").Where("id in ?", allIds).Find(&inbounds).Error
 		if err != nil {
 			return err
 		}
+		if len(inbounds) != len(allIds) {
+			return common.NewError("selected inbound no longer exists")
+		}
+
 	}
 	inboundById := make(map[uint]*model.Inbound, len(inbounds))
 	for i := range inbounds {
-		inboundById[inbounds[i].Id] = &inbounds[i]
+		if slices.Contains(util.InboundTypeWithLink, inbounds[i].Type) {
+			inboundById[inbounds[i].Id] = &inbounds[i]
+		}
 	}
 
 	for index, client := range clients {
@@ -330,7 +344,7 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 	if err != nil {
 		return err
 	}
-	if len(clients) == 0 {
+	if len(clients) != len(clientIds) {
 		return common.NewError("selected users no longer exist; reload before creating the listener")
 	}
 	var inbound model.Inbound
@@ -706,6 +720,19 @@ func (s *ClientService) findInboundsChanges(tx *gorm.DB, client *model.Client, f
 	err = tx.Model(model.Client{}).Where("id = ?", client.Id).First(&oldClient).Error
 	if err != nil {
 		return nil, err
+	}
+	client.CreatedAt, client.OnlineAt = oldClient.CreatedAt, oldClient.OnlineAt
+	// The editor can have an older sample than the accounting job. Older
+	// clients signal a reset by moving the displayed counters into totals.
+	reset := client.ResetUsage || (!fillOmitted && client.Up == 0 && client.Down == 0 &&
+		(client.TotalUp > oldClient.TotalUp || client.TotalDown > oldClient.TotalDown))
+	client.TotalUp, client.TotalDown = oldClient.TotalUp, oldClient.TotalDown
+	if reset {
+		client.TotalUp += oldClient.Up
+		client.TotalDown += oldClient.Down
+		client.Up, client.Down = 0, 0
+	} else {
+		client.Up, client.Down = oldClient.Up, oldClient.Down
 	}
 	if fillOmitted {
 		client.Links = oldClient.Links

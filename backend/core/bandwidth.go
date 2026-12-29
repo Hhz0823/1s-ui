@@ -36,8 +36,8 @@ const minimumSpeedSample = 256 * 1024
 // endpoint named tag. Only the transfer phase is timed, so connection setup
 // latency (measured separately) does not distort the throughput. Hitting the
 // context deadline after enough data still yields a valid result.
-func SpeedTest(ctx context.Context, tag string, link string, maxBytes int64) (SpeedTestResult, error) {
-	detour, err := checkDialer(tag)
+func (c *Core) SpeedTest(ctx context.Context, tag string, link string, maxBytes int64) (SpeedTestResult, error) {
+	detour, err := c.OutboundDialer(tag)
 	if err != nil {
 		return SpeedTestResult{}, err
 	}

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/Hhz0823/1s-ui/agent"
-	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
@@ -53,14 +52,14 @@ const (
 // Path measurements go through the running sing-box; replaceable in tests.
 var (
 	sdwanCheckPath = func(ctx context.Context, tag, link string) (uint16, error) {
-		result := core.CheckOutbound(ctx, tag, link)
+		result := corePtr.CheckOutbound(ctx, tag, link)
 		if !result.OK {
 			return 0, errors.New(result.Error)
 		}
 		return result.Delay, nil
 	}
 	sdwanSpeedPath = func(ctx context.Context, tag, link string) (float64, error) {
-		result, err := core.SpeedTest(ctx, tag, link, sdwanSpeedTestBytes)
+		result, err := corePtr.SpeedTest(ctx, tag, link, sdwanSpeedTestBytes)
 		if err != nil {
 			return 0, err
 		}

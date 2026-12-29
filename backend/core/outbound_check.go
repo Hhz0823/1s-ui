@@ -40,8 +40,8 @@ type CheckWarpResult struct {
 	Error string
 }
 
-func CheckOutbound(ctx context.Context, tag string, link string) (result CheckOutboundResult) {
-	ob, err := checkDialer(tag)
+func (c *Core) CheckOutbound(ctx context.Context, tag string, link string) (result CheckOutboundResult) {
+	ob, err := c.OutboundDialer(tag)
 	if err != nil {
 		result.Error = err.Error()
 		return
@@ -60,8 +60,8 @@ func CheckOutbound(ctx context.Context, tag string, link string) (result CheckOu
 	return result
 }
 
-func CheckWarp(ctx context.Context, tag string, link string) (result CheckWarpResult) {
-	ob, err := checkDialer(tag)
+func (c *Core) CheckWarp(ctx context.Context, tag string, link string) (result CheckWarpResult) {
+	ob, err := c.OutboundDialer(tag)
 	if err != nil {
 		result.Error = err.Error()
 		return
@@ -89,22 +89,19 @@ func CheckWarp(ctx context.Context, tag string, link string) (result CheckWarpRe
 
 // OutboundDialer returns a running outbound or endpoint, for requests that
 // must leave through it (such as a subscription fetched through the proxy).
-func OutboundDialer(tag string) (N.Dialer, error) {
-	return checkDialer(tag)
-}
-
-func checkDialer(tag string) (N.Dialer, error) {
-	if outbound_manager == nil {
+func (c *Core) OutboundDialer(tag string) (N.Dialer, error) {
+	instance := c.GetInstance()
+	if instance == nil {
 		return nil, errors.New("core not running")
 	}
-	ob, ok := outbound_manager.Outbound(tag)
+	ob, ok := instance.outbound.Outbound(tag)
 	if ok {
 		return ob, nil
 	}
-	if endpoint_manager == nil {
+	if instance.endpoint == nil {
 		return nil, errors.New("outbound or endpoint not found")
 	}
-	ep, epOk := endpoint_manager.Get(tag)
+	ep, epOk := instance.endpoint.Get(tag)
 	if !epOk {
 		return nil, errors.New("outbound or endpoint not found")
 	}

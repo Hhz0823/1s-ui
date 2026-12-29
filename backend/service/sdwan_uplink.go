@@ -220,6 +220,7 @@ func (s *LocalControlService) ProvisionSdwanUplink(request SdwanProvisionRequest
 	for _, protocol := range protocols {
 		requested[protocol] = true
 	}
+	beforeRemoval := revision
 	// Drop uplinks that were not requested, are broken, use another Reality
 	// target or must be rotated; everything else is reused as is.
 	for protocol, inbound := range state.inbounds {
@@ -245,6 +246,14 @@ func (s *LocalControlService) ProvisionSdwanUplink(request SdwanProvisionRequest
 			return nil, err
 		}
 		state.client = nil
+	}
+
+	// Removing an old listener also updates the client in the database.
+	// Do not write the pre-removal bindings back when adding a new protocol.
+	if state.client != nil && revision != beforeRemoval {
+		if err := database.GetDB().First(state.client, state.client.Id).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	client, revision, err := s.ensureSdwanClient(state.client, protocols, revision, actor, publicHost)

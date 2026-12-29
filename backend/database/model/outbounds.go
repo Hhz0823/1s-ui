@@ -17,8 +17,8 @@ func (o *Outbound) UnmarshalJSON(data []byte) error {
 	}
 
 	// Extract fixed fields and store the rest in Options
-	if val, exists := raw["id"].(float64); exists {
-		o.Id = uint(val)
+	if o.Id, err = resourceID(raw["id"], "id"); err != nil {
+		return err
 	}
 	delete(raw, "id")
 	o.Type, _ = raw["type"].(string)

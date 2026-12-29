@@ -2,39 +2,29 @@ package core
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 
-	"github.com/Hhz0823/1s-ui/core/manager"
 	"github.com/Hhz0823/1s-ui/internal/xengine"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/urltest"
 	_ "github.com/sagernet/sing-box/experimental/clashapi"
 	_ "github.com/sagernet/sing-box/experimental/v2rayapi"
-	"github.com/sagernet/sing-box/log"
 	_ "github.com/sagernet/sing-box/transport/v2rayquic"
 	"github.com/sagernet/sing/service"
 )
 
 var (
-	globalCtx        context.Context
-	globalCtxOnce    sync.Once
-	inbound_manager  *manager.InboundManager
-	outbound_manager *manager.OutboundManager
-	service_manager  *manager.ServiceManager
-	endpoint_manager *manager.EndpointManager
-	router           adapter.Router
-	factory          log.Factory
+	globalCtx     context.Context
+	globalCtxOnce sync.Once
 )
 
 type Core struct {
 	xray          xengine.Slot
 	activeBox     atomic.Pointer[Box]
-	instance      *Box
-	runtimeCtx    context.Context
-	urlHistory    *urltest.HistoryStorage
-	limitsAccess  sync.RWMutex
+	lifecycle     sync.Mutex
 	inboundLimits map[string]InboundBandwidthLimit
 }
 
@@ -42,7 +32,6 @@ type Core struct {
 // initialized lazily on first Start/GetCtx so safe-mode panel boots use less RAM.
 func NewCore() *Core {
 	return &Core{
-		instance:      nil,
 		inboundLimits: make(map[string]InboundBandwidthLimit),
 	}
 }
@@ -52,45 +41,32 @@ func (c *Core) SetInboundLimits(limits map[string]InboundBandwidthLimit) {
 	for tag, limit := range limits {
 		copyLimits[tag] = limit
 	}
-	c.limitsAccess.Lock()
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
 	c.inboundLimits = copyLimits
-	instance := c.instance
-	c.limitsAccess.Unlock()
+	instance := c.GetInstance()
 	if instance != nil && instance.StatsTracker() != nil {
 		instance.StatsTracker().SyncInboundLimits(copyLimits)
 	}
 }
 
 func (c *Core) SetInboundLimit(tag string, limit InboundBandwidthLimit) {
-	c.limitsAccess.Lock()
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
 	c.inboundLimits[tag] = limit
-	instance := c.instance
-	c.limitsAccess.Unlock()
+	instance := c.GetInstance()
 	if instance != nil && instance.StatsTracker() != nil {
 		instance.StatsTracker().SetInboundLimit(tag, limit)
 	}
 }
 
 func (c *Core) RemoveInboundLimit(tag string) {
-	c.limitsAccess.Lock()
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
 	delete(c.inboundLimits, tag)
-	instance := c.instance
-	c.limitsAccess.Unlock()
+	instance := c.GetInstance()
 	if instance != nil && instance.StatsTracker() != nil {
 		instance.StatsTracker().RemoveInboundLimit(tag)
-	}
-}
-
-func (c *Core) applyInboundLimits() {
-	c.limitsAccess.RLock()
-	limits := make(map[string]InboundBandwidthLimit, len(c.inboundLimits))
-	for tag, limit := range c.inboundLimits {
-		limits[tag] = limit
-	}
-	instance := c.instance
-	c.limitsAccess.RUnlock()
-	if instance != nil && instance.StatsTracker() != nil {
-		instance.StatsTracker().SyncInboundLimits(limits)
 	}
 }
 
@@ -102,15 +78,18 @@ func ensureGlobalCtx() {
 }
 
 func (c *Core) GetCtx() context.Context {
-	if c.runtimeCtx != nil {
-		return c.runtimeCtx
+	if instance := c.GetInstance(); instance != nil {
+		return instance.runtimeCtx
 	}
 	ensureGlobalCtx()
 	return globalCtx
 }
 
 func (c *Core) GetInstance() *Box {
-	return c.instance
+	if c == nil {
+		return nil
+	}
+	return c.activeBox.Load()
 }
 
 // ValidateConfig builds the configured components without binding ports.
@@ -125,35 +104,26 @@ func ValidateConfig(raw []byte) error {
 }
 
 func (c *Core) Start(sbConfig []byte) error {
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
+	if c.IsRunning() {
+		return errors.New("sing-box is already running")
+	}
 	ensureGlobalCtx()
-
 	history := urltest.NewHistoryStorage()
 	ctx := service.ContextWithPtr(service.ExtendContext(globalCtx), history)
 	ctx = service.ContextWithPtr(ctx, &c.xray)
-	var err error
-	c.instance, err = newBox(ctx, sbConfig)
+	instance, err := newBox(ctx, sbConfig)
 	if err != nil {
 		return err
 	}
-	c.applyInboundLimits()
-
-	err = c.instance.Start()
-	if err != nil {
-		_ = c.instance.Close()
-		c.instance = nil
+	instance.runtimeCtx, instance.urlHistory = ctx, history
+	instance.StatsTracker().SyncInboundLimits(c.inboundLimits)
+	// Publish the complete set of managers together, only after ports are bound.
+	if err = instance.Start(); err != nil {
 		return err
 	}
-
-	c.runtimeCtx = ctx
-	c.urlHistory = history
-	inbound_manager = c.instance.Inbound()
-	outbound_manager = c.instance.Outbound()
-	service_manager = c.instance.service
-	endpoint_manager = c.instance.Endpoint()
-	router = c.instance.Router()
-	factory = c.instance.LogFactory()
-
-	c.activeBox.Store(c.instance)
+	c.activeBox.Store(instance)
 	return nil
 }
 
@@ -186,16 +156,12 @@ func (c *Core) resolveExit(tag string) (adapter.Outbound, bool) {
 }
 
 func (c *Core) Stop() error {
-	c.activeBox.Store(nil)
-	c.runtimeCtx = nil
-	if c.instance == nil {
-		return nil
+	c.lifecycle.Lock()
+	defer c.lifecycle.Unlock()
+	if old := c.activeBox.Swap(nil); old != nil {
+		return old.Close()
 	}
-	err := c.instance.Close()
-	c.instance = nil
-	return err
+	return nil
 }
 
-func (c *Core) IsRunning() bool {
-	return c != nil && c.activeBox.Load() != nil
-}
+func (c *Core) IsRunning() bool { return c.GetInstance() != nil }

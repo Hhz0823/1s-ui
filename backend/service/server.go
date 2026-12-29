@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,9 +79,11 @@ func (s *ServerService) GetCpuPercent() float64 {
 	if err != nil {
 		logger.Warning("get cpu percent failed:", err)
 		return 0
-	} else {
-		return percents[0]
 	}
+	if len(percents) == 0 {
+		return 0
+	}
+	return percents[0]
 }
 
 // GetLoadInfo returns the 1/5/15-minute load averages with the logical CPU
@@ -219,19 +222,25 @@ func (s *ServerService) GetSubInfo() map[string]interface{} {
 	}
 }
 
+// Sample just the requested memory class. Reading the entire allocator
+// snapshot on each dashboard poll would stop every worker in both engines.
+func runtimeBytes(name string) uint64 {
+	sample := [1]metrics.Sample{{Name: name}}
+	metrics.Read(sample[:])
+	return sample[0].Value.Uint64()
+}
+
 func (s *ServerService) GetSingboxInfo() map[string]interface{} {
-	var rtm runtime.MemStats
-	runtime.ReadMemStats(&rtm)
-	isRunning := corePtr.IsRunning()
+	instance := corePtr.GetInstance()
 	uptime := uint32(0)
-	if isRunning {
-		uptime = corePtr.GetInstance().Uptime()
+	if instance != nil {
+		uptime = instance.Uptime()
 	}
 	return map[string]interface{}{
-		"running": isRunning,
+		"running": instance != nil,
 		"stats": map[string]interface{}{
 			"NumGoroutine": uint32(runtime.NumGoroutine()),
-			"Alloc":        rtm.Alloc,
+			"Alloc":        runtimeBytes("/memory/classes/heap/objects:bytes"),
 			"Uptime":       uptime,
 		},
 	}
@@ -458,13 +467,10 @@ func (s *ServerService) GetHostRequirements() map[string]interface{} {
 
 func (s *ServerService) GetSystemInfo() map[string]interface{} {
 	info := make(map[string]interface{}, 0)
-	var rtm runtime.MemStats
-	runtime.ReadMemStats(&rtm)
-
-	info["appMem"] = rtm.Sys
+	info["appMem"] = runtimeBytes("/memory/classes/total:bytes")
 	info["appThreads"] = uint32(runtime.NumGoroutine())
 	cpuInfo, err := cpu.Info()
-	if err == nil {
+	if err == nil && len(cpuInfo) > 0 {
 		info["cpuType"] = cpuInfo[0].ModelName
 	}
 	info["cpuCount"] = runtime.NumCPU()
@@ -486,7 +492,7 @@ func (s *ServerService) GetSystemInfo() map[string]interface{} {
 			for _, address := range addrs {
 				if strings.Contains(address.Addr, ".") {
 					ipv4 = append(ipv4, address.Addr)
-				} else if address.Addr[0:6] != "fe80::" {
+				} else if address.Addr != "" && !strings.HasPrefix(address.Addr, "fe80::") {
 					ipv6 = append(ipv6, address.Addr)
 				}
 			}

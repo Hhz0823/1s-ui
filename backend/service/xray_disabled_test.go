@@ -23,7 +23,7 @@ func TestLowResourceProfileRejectsXrayInbound(t *testing.T) {
 	if err := db.Create(&model.Inbound{Type: "vless", Tag: "disabled-xray", CoreType: model.CoreTypeXray}).Error; err != nil {
 		t.Fatal(err)
 	}
-	err := (&ConfigService{}).validateXrayConfig(db)
+	_, err := (&ConfigService{}).validatedXrayConfig(db)
 	if err == nil || !strings.Contains(err.Error(), "disabled") {
 		t.Fatalf("Xray inbound validation did not report the low-resource guard: %v", err)
 	}

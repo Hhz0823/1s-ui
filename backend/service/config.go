@@ -140,7 +140,7 @@ func (s *ConfigService) GetConfigWithDB(data string, db *gorm.DB) (*[]byte, erro
 	if err = applyLandingRoutes(db, &singboxConfig); err != nil {
 		return nil, err
 	}
-	rawConfig, err := json.MarshalIndent(singboxConfig, "", "  ")
+	rawConfig, err := json.Marshal(singboxConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (s *ConfigService) startCoreWithOpHeld() error {
 
 func (s *ConfigService) RestartCore() error {
 	if xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning()) {
-		return s.restartSingBoxCore()
+		return s.RestartSingBoxCore()
 	}
 	startCoreMu.Lock()
 	defer startCoreMu.Unlock()
@@ -203,7 +203,8 @@ func (s *ConfigService) RestartCore() error {
 	return s.startCoreWithOpHeld()
 }
 
-func (s *ConfigService) restartSingBoxCore() error {
+// RestartSingBoxCore leaves concurrent Xray and Hysteria sessions intact.
+func (s *ConfigService) RestartSingBoxCore() error {
 	if !startCoreMu.TryLock() {
 		return common.NewError("core operation already in progress")
 	}
@@ -219,7 +220,10 @@ func (s *ConfigService) restartSingBoxCoreWithOpHeld() error {
 	xrayWasRunning := lowResourceExclusiveCoreMode() && xrayPtr != nil && xrayPtr.IsRunning()
 	var xrayConfig *[]byte
 	if xrayWasRunning {
-		xrayConfig, _ = s.GetXrayConfig()
+		xrayConfig, err = s.GetXrayConfig()
+		if err != nil {
+			return err
+		}
 		if err := xrayPtr.Stop(); err != nil {
 			return err
 		}
@@ -316,6 +320,11 @@ func (s *ConfigService) ensureXrayCore(restart bool, manual bool) error {
 	if xrayPtr == nil {
 		xrayPtr = core.NewXrayRuntime(corePtr)
 	}
+	// The watchdog runs every five seconds. A healthy concurrent instance
+	// already holds the validated configuration applied by the editor.
+	if !restart && xrayPtr.IsRunning() && !config.IsXrayOnDemand() && !isSingboxOnlyRuntime() {
+		return nil
+	}
 	hasXray, err := dbNeedsXray(database.GetDB())
 	if err != nil {
 		return err
@@ -328,6 +337,9 @@ func (s *ConfigService) ensureXrayCore(restart bool, manual bool) error {
 		if manual {
 			return common.NewError("no Xray-core inbound configured; create an inbound with Core = Xray-core first")
 		}
+		return nil
+	}
+	if !restart && xrayPtr.IsRunning() {
 		return nil
 	}
 	rawConfig, err := s.GetXrayConfig()
@@ -405,7 +417,9 @@ func (s *ConfigService) stopXrayCoreAndRestoreSingBox() error {
 		if err != nil {
 			return common.NewErrorf("cannot switch from Xray-core to sing-box: %v", err)
 		}
-		xrayConfig, _ = s.GetXrayConfig()
+		if xrayConfig, err = s.GetXrayConfig(); err != nil {
+			return common.NewErrorf("cannot prepare Xray-core rollback: %v", err)
+		}
 	}
 	if err := xrayPtr.Stop(); err != nil {
 		return err
@@ -433,7 +447,7 @@ func (s *ConfigService) CheckOutbound(tag string, link string) core.CheckOutboun
 	if corePtr == nil || !corePtr.IsRunning() {
 		return core.CheckOutboundResult{Error: "core not running"}
 	}
-	return core.CheckOutbound(corePtr.GetCtx(), tag, link)
+	return corePtr.CheckOutbound(corePtr.GetCtx(), tag, link)
 }
 
 func (s *ConfigService) CheckWarp(tag string, link string) core.CheckWarpResult {
@@ -443,7 +457,7 @@ func (s *ConfigService) CheckWarp(tag string, link string) core.CheckWarpResult 
 	if corePtr == nil || !corePtr.IsRunning() {
 		return core.CheckWarpResult{Error: "core not running"}
 	}
-	return core.CheckWarp(corePtr.GetCtx(), tag, link)
+	return corePtr.CheckWarp(corePtr.GetCtx(), tag, link)
 }
 
 // RefreshClientAccess applies expiry and quota changes committed outside the editor.
@@ -582,13 +596,13 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	frontendEntryChanged := false
 	clearTrafficStats := false
 	statsPersistenceLocked := false
-	var oldSingBoxConfig, oldXrayConfig *[]byte
+	var oldSingBoxConfig, oldXrayConfig, candidateXrayConfig *[]byte
 	xrayApplied := false
 	handoffXrayApplied := false
 	handoffXrayStopped := false
 	singBoxChanged := false
 	var inboundPlan *inboundHandoffPlan
-	var outboundPlan outboundEdit
+	var editPlan runtimeEdit
 	var undoHandoff func() error
 	var undoHy func() error
 	var applyHy func() (func() error, error)
@@ -729,14 +743,13 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		err = saveXrayRoutes(tx, act, data)
 		restartXray = err == nil
 	case "outbounds":
-		err = s.OutboundService.prepareSave(tx, act, data, &outboundPlan)
-		restartWithConfig, restartXray = outboundPlan.reload, outboundPlan.xray
+		err = s.OutboundService.prepareSave(tx, act, data, &editPlan)
+		restartWithConfig, restartXray = editPlan.reload, editPlan.xray
 	case "services":
-		runtimeMayHaveChanged = true
-		err = s.ServicesService.Save(tx, act, data)
+		err = s.ServicesService.prepareSave(tx, act, data, &editPlan)
 	case "endpoints":
-		runtimeMayHaveChanged = true
-		err = s.EndpointService.Save(tx, act, data)
+		err = s.EndpointService.prepareSave(tx, act, data, &editPlan)
+		restartWithConfig = editPlan.reload
 	case "config":
 		err = s.SettingService.SaveConfig(tx, data)
 		if err != nil {
@@ -767,7 +780,7 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 
 	if obj != "inbounds" {
 		if restartXray {
-			if err = s.validateXrayConfig(tx); err != nil {
+			if candidateXrayConfig, err = s.validatedXrayConfig(tx); err != nil {
 				return nil, err
 			}
 		}
@@ -779,9 +792,9 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	}
 
 	history := data
-	if outboundPlan.native {
+	if editPlan.native {
 		history = json.RawMessage(`{"type":"xray"}`)
-	} else if outboundPlan.tsubasa {
+	} else if editPlan.tsubasa {
 		history = json.RawMessage(`{"type":"tsubasa"}`)
 	}
 	dt := time.Now().Unix()
@@ -803,9 +816,9 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 		}
 	}
 
-	if obj == "outbounds" && !restartWithConfig && corePtr != nil && corePtr.IsRunning() {
+	if (editPlan.remove != "" || editPlan.config != nil) && !restartWithConfig && corePtr.IsRunning() {
 		runtimeMayHaveChanged = true
-		if err = outboundPlan.apply(); err != nil {
+		if err = editPlan.apply(obj); err != nil {
 			return nil, err
 		}
 	}
@@ -853,10 +866,7 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 	// Xray -test checks syntax but never binds ports. Apply the candidate
 	// before committing so an external listener cannot leave a broken DB.
 	if obj != "inbounds" && restartXray {
-		hasNewXray, countErr := dbNeedsXray(tx)
-		if countErr != nil {
-			return nil, countErr
-		}
+		hasNewXray := candidateXrayConfig != nil
 		xrayRunning := xrayPtr != nil && xrayPtr.IsRunning()
 		if xrayShouldApplyLive(xrayRunning, hasNewXray) {
 			if xrayRunning {
@@ -871,12 +881,14 @@ func (s *ConfigService) saveLocked(obj string, act string, data json.RawMessage,
 					return nil, err
 				}
 			} else {
-				candidate, buildErr := s.getXrayConfig(tx)
-				if buildErr != nil {
-					return nil, buildErr
+				if !hasNewXray {
+					// Keep a resident core running after deleting its last listener.
+					if candidateXrayConfig, err = s.getXrayConfig(tx); err != nil {
+						return nil, err
+					}
 				}
 				xrayApplied = true
-				if err = xrayPtr.Restart(*candidate); err != nil {
+				if err = xrayPtr.Restart(*candidateXrayConfig); err != nil {
 					return nil, err
 				}
 			}

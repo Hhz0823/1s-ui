@@ -24,10 +24,12 @@ import (
 const limiterBurst = 64 * 1024
 
 type Counter struct {
-	read       *SAtomic.Int64
-	write      *SAtomic.Int64
-	totalRead  *SAtomic.Int64
-	totalWrite *SAtomic.Int64
+	read, write SAtomic.Int64
+}
+
+type inboundCounter struct {
+	Counter
+	totalRead, totalWrite SAtomic.Int64
 }
 
 // InboundBandwidthLimit holds every per-inbound limit the tracker enforces.
@@ -181,9 +183,9 @@ func waitForLimit(ctx context.Context, limiter *stdAtomic.Pointer[rate.Limiter],
 
 type StatsTracker struct {
 	access    sync.RWMutex
-	inbounds  map[string]Counter
-	outbounds map[string]Counter
-	users     map[string]Counter
+	inbounds  map[string]*inboundCounter
+	outbounds map[string]*Counter
+	users     map[string]*Counter
 	limiters  map[string]*inboundLimiter
 
 	snapshotAccess sync.Mutex
@@ -195,9 +197,9 @@ type StatsTracker struct {
 func NewStatsTracker() *StatsTracker {
 	now := time.Now()
 	return &StatsTracker{
-		inbounds:   make(map[string]Counter),
-		outbounds:  make(map[string]Counter),
-		users:      make(map[string]Counter),
+		inbounds:   make(map[string]*inboundCounter),
+		outbounds:  make(map[string]*Counter),
+		users:      make(map[string]*Counter),
 		limiters:   make(map[string]*inboundLimiter),
 		lastSample: now,
 		lastTotals: make(map[string]trafficTotals),
@@ -206,19 +208,18 @@ func NewStatsTracker() *StatsTracker {
 }
 
 func (c *StatsTracker) Reset() {
+	c.snapshotAccess.Lock()
+	defer c.snapshotAccess.Unlock()
 	c.access.Lock()
-	c.inbounds = make(map[string]Counter)
-	c.outbounds = make(map[string]Counter)
-	c.users = make(map[string]Counter)
+	c.inbounds = make(map[string]*inboundCounter)
+	c.outbounds = make(map[string]*Counter)
+	c.users = make(map[string]*Counter)
 	c.limiters = make(map[string]*inboundLimiter)
 	c.access.Unlock()
 
-	now := time.Now()
-	c.snapshotAccess.Lock()
-	c.lastSample = now
+	c.lastSample = time.Now()
 	c.lastTotals = make(map[string]trafficTotals)
 	c.cachedBPS = make(map[string]trafficTotals)
-	c.snapshotAccess.Unlock()
 }
 
 func (c *StatsTracker) SetInboundLimit(tag string, limit InboundBandwidthLimit) {
@@ -295,42 +296,49 @@ func (c *StatsTracker) loadOrCreateLimiter(tag string) *inboundLimiter {
 }
 
 func (c *StatsTracker) tracking(inbound, outbound, user string) ([]*SAtomic.Int64, []*SAtomic.Int64, *inboundLimiter) {
-	var readCounter []*SAtomic.Int64
-	var writeCounter []*SAtomic.Int64
-	var limiter *inboundLimiter
-	c.access.Lock()
-	defer c.access.Unlock()
-
-	if inbound != "" {
-		counter := c.loadOrCreateCounter(&c.inbounds, inbound, true)
-		readCounter = append(readCounter, counter.read, counter.totalRead)
-		writeCounter = append(writeCounter, counter.write, counter.totalWrite)
+	// Most connections reuse an existing tuple. Only insertion needs the write lock.
+	c.access.RLock()
+	in, out, client, limiter := c.inbounds[inbound], c.outbounds[outbound], c.users[user], c.limiters[inbound]
+	c.access.RUnlock()
+	if (in == nil && inbound != "") || (out == nil && outbound != "") || (client == nil && user != "") {
+		c.access.Lock()
+		in = ensureCounter(c.inbounds, inbound)
+		out = ensureCounter(c.outbounds, outbound)
+		client = ensureCounter(c.users, user)
 		limiter = c.limiters[inbound]
+		c.access.Unlock()
 	}
-	if outbound != "" {
-		counter := c.loadOrCreateCounter(&c.outbounds, outbound, false)
-		readCounter = append(readCounter, counter.read)
-		writeCounter = append(writeCounter, counter.write)
+	if in == nil && out == nil && client == nil {
+		return nil, nil, nil
 	}
-	if user != "" {
-		counter := c.loadOrCreateCounter(&c.users, user, false)
-		readCounter = append(readCounter, counter.read)
-		writeCounter = append(writeCounter, counter.write)
+	// Two disjoint slices, one allocation. Up to two inbound counters, one
+	// outbound and one client per direction. Restrict capacity to avoid aliasing.
+	var refs [8]*SAtomic.Int64
+	reads, writes := refs[:0:4], refs[4:4:8]
+	if in != nil {
+		reads = append(reads, &in.read, &in.totalRead)
+		writes = append(writes, &in.write, &in.totalWrite)
 	}
-	return readCounter, writeCounter, limiter
+	if out != nil {
+		reads = append(reads, &out.read)
+		writes = append(writes, &out.write)
+	}
+	if client != nil {
+		reads = append(reads, &client.read)
+		writes = append(writes, &client.write)
+	}
+	return reads, writes, limiter
 }
 
-func (c *StatsTracker) loadOrCreateCounter(obj *map[string]Counter, name string, cumulative bool) Counter {
-	counter, loaded := (*obj)[name]
-	if loaded {
-		return counter
+func ensureCounter[T any](counters map[string]*T, name string) *T {
+	if name == "" {
+		return nil
 	}
-	counter = Counter{read: &SAtomic.Int64{}, write: &SAtomic.Int64{}}
-	if cumulative {
-		counter.totalRead = &SAtomic.Int64{}
-		counter.totalWrite = &SAtomic.Int64{}
+	counter := counters[name]
+	if counter == nil {
+		counter = new(T)
+		counters[name] = counter
 	}
-	(*obj)[name] = counter
 	return counter
 }
 
@@ -546,21 +554,14 @@ func (c *StatsTracker) InboundTrafficSnapshot() (int64, map[string]InboundTraffi
 }
 
 func (c *StatsTracker) inboundTrafficSnapshotAt(now time.Time) (int64, map[string]InboundTrafficSnapshot) {
-	c.access.RLock()
-	counters := make(map[string]Counter, len(c.inbounds))
-	limiters := make(map[string]*inboundLimiter, len(c.limiters))
-	for tag, counter := range c.inbounds {
-		counters[tag] = counter
-		limiters[tag] = c.limiters[tag]
-	}
-	c.access.RUnlock()
-
 	c.snapshotAccess.Lock()
 	defer c.snapshotAccess.Unlock()
+	c.access.RLock()
+	defer c.access.RUnlock()
 	elapsed := now.Sub(c.lastSample)
 	recompute := elapsed >= time.Second
-	result := make(map[string]InboundTrafficSnapshot, len(counters))
-	for tag, counter := range counters {
+	result := make(map[string]InboundTrafficSnapshot, len(c.inbounds))
+	for tag, counter := range c.inbounds {
 		totals := trafficTotals{upload: counter.totalRead.Load(), download: counter.totalWrite.Load()}
 		if recompute {
 			previous := c.lastTotals[tag]
@@ -576,7 +577,7 @@ func (c *StatsTracker) inboundTrafficSnapshotAt(now time.Time) (int64, map[strin
 			UploadPending: counter.read.Load(), DownloadPending: counter.write.Load(),
 			UploadSession: totals.upload, DownloadSession: totals.download,
 		}
-		if limiter := limiters[tag]; limiter != nil {
+		if limiter := c.limiters[tag]; limiter != nil {
 			item.UploadLimit = limiter.uploadLimit.Load()
 			item.DownloadLimit = limiter.downloadLimit.Load()
 		}

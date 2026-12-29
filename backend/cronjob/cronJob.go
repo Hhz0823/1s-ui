@@ -9,12 +9,6 @@ import (
 	"github.com/robfig/cron/v3"
 )
 
-// cronParser accepts standard 5-field cron, optional leading seconds, and
-// descriptors such as @daily or @every 10s.
-var cronParser = cron.NewParser(
-	cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor,
-)
-
 type CronJob struct {
 	cron *cron.Cron
 }
@@ -23,18 +17,18 @@ func NewCronJob() *CronJob {
 	return &CronJob{}
 }
 
-func (c *CronJob) Start(loc *time.Location, trafficAge int, statsBucketSeconds int64, globalReset string) error {
-	c.cron = cron.New(cron.WithLocation(loc), cron.WithParser(cronParser))
+func (c *CronJob) Start(loc *time.Location, globalReset string) error {
+	c.cron = cron.New(cron.WithLocation(loc), cron.WithParser(service.ResetCronParser))
 	c.cron.Start()
 
 	go func() {
 		// Start stats job
-		c.cron.AddJob("@every 10s", NewStatsJob(trafficAge > 0, statsBucketSeconds))
+		c.cron.AddJob("@every 10s", cron.NewChain(cron.SkipIfStillRunning(cron.DiscardLogger)).Then(&StatsJob{}))
 		// Start expiry job
 		c.cron.AddJob("@every 1m", NewDepleteJob())
 		// Periodic global traffic reset, only when a valid cron spec is configured
 		if globalReset != "" && globalReset != "off" {
-			schedule, err := cronParser.Parse(globalReset)
+			schedule, err := service.ResetCronParser.Parse(globalReset)
 			if err != nil {
 				logger.Warning("invalid globalReset cron spec <", globalReset, ">: ", err)
 			} else {
@@ -42,9 +36,7 @@ func (c *CronJob) Start(loc *time.Location, trafficAge int, statsBucketSeconds i
 			}
 		}
 		// Start deleting old stats
-		if trafficAge > 0 {
-			c.cron.AddJob("@daily", NewDelStatsJob(trafficAge))
-		}
+		c.cron.AddJob("@daily", &DelStatsJob{})
 		// Start core if it is not running
 		c.cron.AddJob("@every 5s", NewCheckCoreJob())
 		// Fail SD-WAN traffic over as soon as the active exit breaks

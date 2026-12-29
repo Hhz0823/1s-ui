@@ -83,32 +83,32 @@ func (s *ConfigService) getXrayConfig(db *gorm.DB) (*[]byte, error) {
 	}
 	xrayConfig.Outbounds = append(xrayConfig.Outbounds, exits...)
 	xrayConfig.Outbounds = append(xrayConfig.Outbounds, clientExits...)
-	rawConfig, err := json.MarshalIndent(xrayConfig, "", "  ")
+	rawConfig, err := json.Marshal(xrayConfig)
 	if err != nil {
 		return nil, err
 	}
 	return &rawConfig, nil
 }
 
-func (s *ConfigService) validateXrayConfig(db *gorm.DB) error {
+func (s *ConfigService) validatedXrayConfig(db *gorm.DB) (*[]byte, error) {
 	hasXray, err := dbNeedsXray(db)
 	if err != nil || !hasXray {
-		return err
+		return nil, err
 	}
 	if config.IsXrayDisabled() {
-		return common.NewError("Xray-core is disabled on this low-resource server; choose sing-box for the inbound")
+		return nil, common.NewError("Xray-core is disabled on this low-resource server; choose sing-box for the inbound")
 	}
 	rawConfig, err := s.getXrayConfig(db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if xrayPtr == nil {
 		xrayPtr = core.NewXrayRuntime(corePtr)
 	}
-	return xrayPtr.Validate(*rawConfig)
+	return rawConfig, xrayPtr.Validate(*rawConfig)
 }
 
-func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}, error) {
+func (s InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}, error) {
 	var inbounds []*model.Inbound
 	err := db.Model(model.Inbound{}).Preload("Tls").
 		Where("core_type = ?", model.CoreTypeXray).
@@ -117,13 +117,12 @@ func (s *InboundService) GetAllXrayConfig(db *gorm.DB) ([]map[string]interface{}
 		return nil, err
 	}
 
+	if err = s.loadAccounts(db, inbounds); err != nil {
+		return nil, err
+	}
 	result := make([]map[string]interface{}, 0, len(inbounds))
 	for _, inbound := range inbounds {
-		inactive, err := inactiveAccounts(db, inbound.Id, inbound.Type)
-		if err != nil {
-			return nil, err
-		}
-		if inactive {
+		if a := s.accounts[inbound.Id]; a != nil && a.inactive(inbound.Type) {
 			continue
 		}
 		if inbound.Type == "vless" {
@@ -771,15 +770,7 @@ func boolValueDefault(value interface{}, fallback bool) bool {
 // fetchXrayVlessClients returns the users of a VLESS inbound; vision keeps
 // their XTLS Vision flow (see util.XrayVlessVisionAllowed).
 func (s *InboundService) fetchXrayVlessClients(db *gorm.DB, inboundId uint, vision bool) ([]map[string]interface{}, error) {
-	var users []struct {
-		Name   string
-		Config string
-	}
-	err := db.Raw(`SELECT name, json_extract(config, "$.vless") AS config
-		FROM clients
-		WHERE enable = true
-			AND json_extract(config, "$.vless") IS NOT NULL
-			AND ? IN (SELECT json_each.value FROM json_each(clients.inbounds))`, inboundId).Scan(&users).Error
+	users, err := s.fetchXrayClientConfigs(db, inboundId, "vless")
 	if err != nil {
 		return nil, err
 	}
@@ -787,7 +778,7 @@ func (s *InboundService) fetchXrayVlessClients(db *gorm.DB, inboundId uint, visi
 	clients := make([]map[string]interface{}, 0, len(users))
 	for _, user := range users {
 		var cfg map[string]interface{}
-		if err := json.Unmarshal([]byte(user.Config), &cfg); err != nil {
+		if err := json.Unmarshal(user.Config, &cfg); err != nil {
 			return nil, err
 		}
 		uuid, _ := cfg["uuid"].(string)
@@ -807,7 +798,7 @@ func (s *InboundService) fetchXrayVlessClients(db *gorm.DB, inboundId uint, visi
 }
 
 func (s *InboundService) fetchXrayVMessClients(db *gorm.DB, inboundId uint) ([]map[string]interface{}, error) {
-	users, err := fetchXrayClientConfigs(db, inboundId, "vmess")
+	users, err := s.fetchXrayClientConfigs(db, inboundId, "vmess")
 	if err != nil {
 		return nil, err
 	}
@@ -815,7 +806,7 @@ func (s *InboundService) fetchXrayVMessClients(db *gorm.DB, inboundId uint) ([]m
 	clients := make([]map[string]interface{}, 0, len(users))
 	for _, user := range users {
 		var cfg map[string]interface{}
-		if err := json.Unmarshal([]byte(user.Config), &cfg); err != nil {
+		if err := json.Unmarshal(user.Config, &cfg); err != nil {
 			return nil, err
 		}
 		uuid, _ := cfg["uuid"].(string)
@@ -840,7 +831,7 @@ func (s *InboundService) fetchXrayVMessClients(db *gorm.DB, inboundId uint) ([]m
 }
 
 func (s *InboundService) fetchXrayPasswordClients(db *gorm.DB, inboundId uint, protocol string) ([]map[string]interface{}, error) {
-	users, err := fetchXrayClientConfigs(db, inboundId, protocol)
+	users, err := s.fetchXrayClientConfigs(db, inboundId, protocol)
 	if err != nil {
 		return nil, err
 	}
@@ -848,7 +839,7 @@ func (s *InboundService) fetchXrayPasswordClients(db *gorm.DB, inboundId uint, p
 	clients := make([]map[string]interface{}, 0, len(users))
 	for _, user := range users {
 		var cfg map[string]interface{}
-		if err := json.Unmarshal([]byte(user.Config), &cfg); err != nil {
+		if err := json.Unmarshal(user.Config, &cfg); err != nil {
 			return nil, err
 		}
 		password, _ := cfg["password"].(string)
@@ -864,11 +855,7 @@ func (s *InboundService) fetchXrayPasswordClients(db *gorm.DB, inboundId uint, p
 }
 
 func (s *InboundService) fetchXrayShadowsocksClients(db *gorm.DB, inboundId uint, method string) ([]map[string]interface{}, error) {
-	protocol := "shadowsocks"
-	if method == "2022-blake3-aes-128-gcm" {
-		protocol = "shadowsocks16"
-	}
-	users, err := fetchXrayClientConfigs(db, inboundId, protocol)
+	users, err := s.fetchXrayClientConfigs(db, inboundId, shadowsocksAccountKey(method))
 	if err != nil {
 		return nil, err
 	}
@@ -876,7 +863,7 @@ func (s *InboundService) fetchXrayShadowsocksClients(db *gorm.DB, inboundId uint
 	clients := make([]map[string]interface{}, 0, len(users))
 	for _, user := range users {
 		var cfg map[string]interface{}
-		if err := json.Unmarshal([]byte(user.Config), &cfg); err != nil {
+		if err := json.Unmarshal(user.Config, &cfg); err != nil {
 			return nil, err
 		}
 		password, _ := cfg["password"].(string)
@@ -896,7 +883,7 @@ func (s *InboundService) fetchXrayShadowsocksClients(db *gorm.DB, inboundId uint
 }
 
 func (s *InboundService) fetchXrayAccountClients(db *gorm.DB, inboundId uint, protocol string) ([]map[string]interface{}, error) {
-	users, err := fetchXrayClientConfigs(db, inboundId, protocol)
+	users, err := s.fetchXrayClientConfigs(db, inboundId, protocol)
 	if err != nil {
 		return nil, err
 	}
@@ -904,7 +891,7 @@ func (s *InboundService) fetchXrayAccountClients(db *gorm.DB, inboundId uint, pr
 	accounts := make([]map[string]interface{}, 0, len(users))
 	for _, user := range users {
 		var cfg map[string]interface{}
-		if err := json.Unmarshal([]byte(user.Config), &cfg); err != nil {
+		if err := json.Unmarshal(user.Config, &cfg); err != nil {
 			return nil, err
 		}
 		username, _ := cfg["username"].(string)
@@ -924,14 +911,14 @@ func (s *InboundService) fetchXrayAccountClients(db *gorm.DB, inboundId uint, pr
 }
 
 func (s *InboundService) fetchXrayHysteria2Users(db *gorm.DB, inboundId uint) ([]map[string]interface{}, error) {
-	users, err := fetchXrayClientConfigs(db, inboundId, "hysteria2")
+	users, err := s.fetchXrayClientConfigs(db, inboundId, "hysteria2")
 	if err != nil {
 		return nil, err
 	}
 	accounts := make([]map[string]interface{}, 0, len(users))
 	for _, user := range users {
 		var cfg map[string]interface{}
-		if err := json.Unmarshal([]byte(user.Config), &cfg); err != nil {
+		if err := json.Unmarshal(user.Config, &cfg); err != nil {
 			return nil, err
 		}
 		password, _ := cfg["password"].(string)
@@ -943,20 +930,12 @@ func (s *InboundService) fetchXrayHysteria2Users(db *gorm.DB, inboundId uint) ([
 	return accounts, nil
 }
 
-type xrayClientConfigRow struct {
-	Name   string
-	Config string
-}
-
-func fetchXrayClientConfigs(db *gorm.DB, inboundId uint, protocol string) ([]xrayClientConfigRow, error) {
-	var users []xrayClientConfigRow
-	expr := clientConfigExpr(protocol, model.CoreTypeXray)
-	err := db.Raw(fmt.Sprintf(`SELECT name, %s AS config
-		FROM clients
-		WHERE enable = true
-			AND %s IS NOT NULL
-			AND ? IN (SELECT json_each.value FROM json_each(clients.inbounds))`, expr, expr), inboundId).Scan(&users).Error
-	return users, err
+func (s *InboundService) fetchXrayClientConfigs(db *gorm.DB, inboundId uint, protocol string) ([]clientCredential, error) {
+	a, err := s.accountsFor(db, inboundId, protocol, model.CoreTypeXray)
+	if err != nil {
+		return nil, err
+	}
+	return a.users, nil
 }
 
 func buildXrayStreamSettings(inbound *model.Inbound, transport map[string]interface{}, network string) (map[string]interface{}, error) {

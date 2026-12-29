@@ -19,6 +19,7 @@ import (
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/util/common"
 
+	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
 )
 
@@ -607,18 +608,79 @@ func (s *SettingService) SetConfig(config string) error {
 }
 
 func (s *SettingService) SaveConfig(tx *gorm.DB, config json.RawMessage) error {
-	configs, err := json.MarshalIndent(config, "", "  ")
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(config, &fields); err != nil || len(fields) == 0 {
+		return common.NewError("core configuration must be a non-empty object")
+	}
+	for key, value := range fields {
+		switch key {
+		case "log", "dns", "ntp", "route", "experimental", "certificate":
+			if value[0] != '{' && string(value) != "null" {
+				return common.NewErrorf("%s must be an object", key)
+			}
+		case "certificate_providers", "http_clients", "network_namespaces":
+			if value[0] != '[' && string(value) != "null" {
+				return common.NewErrorf("%s must be an array", key)
+			}
+		case "inbounds", "outbounds", "endpoints", "services":
+			var resources []json.RawMessage
+			if err := json.Unmarshal(value, &resources); err != nil || len(resources) > 0 {
+				return common.NewErrorf("edit %s in its own resource editor", key)
+			}
+		default:
+			return common.NewErrorf("unsupported core configuration field %q", key)
+		}
+	}
+	configs, err := json.Marshal(config)
 	if err != nil {
 		return err
 	}
 	return tx.Where(model.Setting{Key: "config"}).Assign(model.Setting{Value: string(configs)}).FirstOrCreate(&model.Setting{}).Error
 }
 
+// The editor and scheduler must accept the same five/six-field cron syntax.
+var ResetCronParser = cron.NewParser(cron.SecondOptional | cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+
 func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
+	var raw map[string]*string
+	if err := json.Unmarshal(data, &raw); err != nil || len(raw) == 0 {
+		return common.NewError("settings must be a non-empty object of strings")
+	}
+	settings := make(map[string]string, len(raw))
+	for key, value := range raw {
+		if value == nil {
+			return common.NewErrorf("missing setting value for %s", key)
+		}
+		v := *value
+		switch key {
+		case "secret", "config", "version", "globalResetLast":
+			return common.NewErrorf("read-only setting %s", key)
+		case "sessionMaxAge", "trafficAge", "statsBucketSeconds", "subUpdates":
+			n, err := strconv.ParseInt(v, 10, 32)
+			if err != nil || n < 0 || strconv.FormatInt(n, 10) != v || (key == "statsBucketSeconds" && n == 0) || (key == "sessionMaxAge" && n > 2147483647/60) {
+				return common.NewErrorf("invalid integer for %s", key)
+			}
+		case "subEncode", "subShowInfo", "subClashNoDefGrp", "subClashSprtAll":
+			if v != "true" && v != "false" {
+				return common.NewErrorf("%s requires true or false", key)
+			}
+		case "globalReset":
+			v = strings.TrimSpace(v)
+			if v != "" && v != "off" {
+				if _, err := ResetCronParser.Parse(v); err != nil {
+					return common.NewErrorf("invalid traffic reset schedule: %v", err)
+				}
+			}
+		case "timeLocation":
+			v = strings.TrimSpace(v)
+			if _, err := time.LoadLocation(v); err != nil || v == "" {
+				return common.NewError("invalid time zone")
+			}
+		}
+		settings[key] = v
+	}
 	var err error
-	var settings map[string]string
-	err = json.Unmarshal(data, &settings)
-	if err != nil {
+	if err = validatePanelTLS(tx, settings); err != nil {
 		return err
 	}
 	if err = validateBuiltInSubSettings(tx, settings); err != nil {
@@ -640,22 +702,14 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 				continue
 			}
 		}
-		if strings.HasPrefix(key, "deployment") || strings.HasPrefix(key, "frontendApply") ||
-			key == "apiListen" || key == "frontendEntryManagedBy" || key == "frontendGatewayConfigPath" || key == "frontendRuntimeConfigPath" ||
-			key == controllerModeKey || key == agentEnrollmentKey || key == monitorKeyHash || key == sdwanConfigKey || key == dnsRoutesKey || strings.HasPrefix(key, topologyKey) ||
-			key == networkGuardKey || key == networkEdgeKey || key == hostTuneKey || key == xrayRoutesKey || key == linkKey || key == tsubasaKey ||
-			key == monitorAppProxiesKey || key == monitorAppSpeedtestKey || key == speedtestPortKey ||
-			key == proxyClientSettingsKey || key == monitorAppClientKey {
+		// Do not let the generic form update internal or plugin-owned rows.
+		if _, ok := defaultValueMap[key]; !ok {
 			continue
 		}
-		// Secure file existence check (subCertFile/subKeyFile are validated on change above)
-		if obj != "" && (key == "webCertFile" || key == "webKeyFile") {
-			err = s.fileExists(obj)
-			if err != nil {
-				return common.NewError(" -> ", obj, " is not exists")
-			}
+		switch key {
+		case controllerModeKey, agentEnrollmentKey, monitorKeyHash, monitorAppProxiesKey, monitorAppSpeedtestKey, speedtestPortKey, monitorAppClientKey:
+			continue
 		}
-
 		// Correct Pathes start and ends with `/`
 		if key == "webPath" {
 			obj, err = validateFrontendPanelPath(obj)
@@ -699,7 +753,7 @@ func (s *SettingService) Save(tx *gorm.DB, data json.RawMessage) error {
 				return err
 			}
 		}
-		err = tx.Model(model.Setting{}).Where("key = ?", key).Update("value", obj).Error
+		err = tx.Where(&model.Setting{Key: key}).Assign(map[string]any{"value": obj}).FirstOrCreate(&model.Setting{}).Error
 		if err != nil {
 			return err
 		}
@@ -781,9 +835,37 @@ func (s *SettingService) GetSubClashSprtAll() (bool, error) {
 	return s.getBool("subClashSprtAll")
 }
 
-func (s *SettingService) fileExists(path string) error {
-	_, err := os.Stat(path)
-	return err
+func validatePanelTLS(tx *gorm.DB, settings map[string]string) error {
+	_, certChanged := settings["webCertFile"]
+	_, keyChanged := settings["webKeyFile"]
+	if !certChanged && !keyChanged {
+		return nil
+	}
+	var rows []model.Setting
+	if err := tx.Where("key IN ?", []string{"webCertFile", "webKeyFile"}).Find(&rows).Error; err != nil {
+		return err
+	}
+	current := map[string]string{}
+	for _, row := range rows {
+		current[row.Key] = row.Value
+	}
+	cert, key := current["webCertFile"], current["webKeyFile"]
+	if certChanged {
+		cert = settings["webCertFile"]
+	}
+	if keyChanged {
+		key = settings["webKeyFile"]
+	}
+	if cert == current["webCertFile"] && key == current["webKeyFile"] || cert == "" && key == "" {
+		return nil
+	}
+	if cert == "" || key == "" {
+		return common.NewError("panel TLS requires both certificate and key")
+	}
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return common.NewError("invalid panel TLS certificate/key pair")
+	}
+	return nil
 }
 
 // Validate only changes to the built-in listener. A stale certificate on

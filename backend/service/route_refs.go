@@ -56,21 +56,23 @@ func configReferences(db *gorm.DB, tag string, entry bool) ([]string, error) {
 		case map[string]any:
 			for key, item := range val {
 				next := path + "." + key
-				target := key == "inbound"
+				target := key == "inbound" || next == "experimental.v2ray_api.stats.inbounds"
 				if !entry {
-					target = key == "outbound" || key == "download_detour" || key == "detour" || key == "preferred_by" || next == "route.final"
+					target = key == "outbound" || key == "download_detour" || key == "detour" || key == "preferred_by" || next == "route.final" ||
+						next == "experimental.clash_api.external_ui_download_detour" ||
+						next == "experimental.v2ray_api.stats.outbounds"
 				}
 				if target && slices.Contains(routeNames(item), tag) {
 					refs = append(refs, next)
 				}
 				switch key {
-				case "rules", "rule_set", "servers", "clients", "dial_fields":
+				case "rules", "rule_set", "servers", "clients", "dial_fields", "clash_api", "v2ray_api", "stats":
 					visit(item, next, depth+1)
 				}
 			}
 		}
 	}
-	for _, k := range []string{"route", "dns", "ntp", "http_clients"} {
+	for _, k := range []string{"route", "dns", "ntp", "http_clients", "experimental"} {
 		visit(config[k], k, 0)
 	}
 	xr, err := readXrayRoutes(db)
@@ -175,6 +177,22 @@ func checkRouteReferences(tx *gorm.DB, kind string, tag string) error {
 	refs, err := configReferences(tx, tag, false)
 	if err != nil {
 		return err
+	}
+	if kind == "endpoint" {
+		// A listening endpoint is both a route entry and an exit.
+		var entries int64
+		if err := tx.Model(&model.Inbound{}).Where("tag = ?", tag).Count(&entries).Error; err != nil {
+			return err
+		}
+		if entries == 0 {
+			used, err := configReferences(tx, tag, true)
+			if err != nil {
+				return err
+			}
+			if len(used) > 0 {
+				return fmt.Errorf("endpoint [%s] is used by %s", tag, strings.Join(used, ", "))
+			}
+		}
 	}
 	nodes, err := exitGraph(tx)
 	if err != nil {

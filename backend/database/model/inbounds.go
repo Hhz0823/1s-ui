@@ -76,8 +76,8 @@ func (i *Inbound) UnmarshalJSON(data []byte) error {
 	}
 
 	// Extract fixed fields and store the rest in Options
-	if val, exists := raw["id"].(float64); exists {
-		i.Id = uint(val)
+	if i.Id, err = resourceID(raw["id"], "id"); err != nil {
+		return err
 	}
 	delete(raw, "id")
 	i.Type, _ = raw["type"].(string)
@@ -134,8 +134,8 @@ func (i *Inbound) UnmarshalJSON(data []byte) error {
 	delete(raw, "hop_interval_seconds")
 
 	// TlsId
-	if val, exists := raw["tls_id"].(float64); exists {
-		i.TlsId = uint(val)
+	if i.TlsId, err = resourceID(raw["tls_id"], "tls_id"); err != nil {
+		return err
 	}
 	delete(raw, "tls_id")
 	delete(raw, "tls")
@@ -152,6 +152,12 @@ func (i *Inbound) UnmarshalJSON(data []byte) error {
 	// Remaining fields
 	i.Options, err = json.MarshalIndent(raw, "", "  ")
 	return err
+}
+
+// IDs are decoded through JSON numbers and must also fit 32-bit targets.
+func resourceID(value any, field string) (uint, error) {
+	n, err := inboundIntegerField(value, field, int64(min(uint64(^uint(0)), 1<<53-1)))
+	return uint(n), err
 }
 
 func inboundIntegerField(value interface{}, name string, max int64) (int64, error) {

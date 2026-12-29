@@ -37,6 +37,14 @@ func (s *TlsService) Save(tx *gorm.DB, action string, data json.RawMessage, host
 		if err != nil {
 			return err
 		}
+		if (action == "new") != (tls.Id == 0) {
+			return common.NewError("invalid TLS ID")
+		}
+		if action == "edit" {
+			if err := tx.Select("id").First(&model.Tls{}, tls.Id).Error; err != nil {
+				return err
+			}
+		}
 		if err = validateTlsLiteFeature(&tls); err != nil {
 			return err
 		}
@@ -102,9 +110,12 @@ func (s *TlsService) Save(tx *gorm.DB, action string, data json.RawMessage, host
 		if inboundCount > 0 || serviceCount > 0 {
 			return common.NewError("tls in use")
 		}
-		err = tx.Where("id = ?", id).Delete(model.Tls{}).Error
-		if err != nil {
-			return err
+		result := tx.Where("id = ?", id).Delete(model.Tls{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return common.NewError("TLS configuration does not exist")
 		}
 		err = tx.Where("tls_id = ?", id).Delete(model.TlsAuthority{}).Error
 		if err != nil {
@@ -137,6 +148,8 @@ func (s *TlsService) Save(tx *gorm.DB, action string, data json.RawMessage, host
 				return err
 			}
 		}
+	default:
+		return common.NewErrorf("unknown action: %s", action)
 	}
 
 	return nil

@@ -39,6 +39,8 @@ import (
 var _ adapter.SimpleLifecycle = (*Box)(nil)
 
 type Box struct {
+	runtimeCtx          context.Context
+	urlHistory          *urltest.HistoryStorage
 	createdAt           time.Time
 	logFactory          log.Factory
 	logger              log.ContextLogger

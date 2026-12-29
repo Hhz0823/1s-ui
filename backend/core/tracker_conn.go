@@ -7,7 +7,6 @@ import (
 	"net"
 	"sync"
 
-	"github.com/gofrs/uuid/v5"
 	"github.com/sagernet/sing-box/adapter"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
@@ -16,24 +15,22 @@ import (
 )
 
 type ConnectionInfo struct {
-	ID         string
 	Conn       net.Conn
 	PacketConn network.PacketConn
 	Inbound    string
 	Outbound   string
 	Landing    string // actual selected member when a group owns the route
-	Type       string // "tcp" or "udp"
 }
 
 type ConnTracker struct {
 	access      sync.Mutex
-	connections map[string]*ConnectionInfo
+	connections map[*ConnectionInfo]struct{}
 	health      *ConnTracker // Only set before starting an isolated, dual-credential DNS relay.
 }
 
 func NewConnTracker() *ConnTracker {
 	return &ConnTracker{
-		connections: make(map[string]*ConnectionInfo),
+		connections: make(map[*ConnectionInfo]struct{}),
 	}
 }
 
@@ -61,7 +58,7 @@ func (c *ConnTracker) RouteCounts() map[RouteTags]int {
 	counts := make(map[RouteTags]int)
 	c.access.Lock()
 	defer c.access.Unlock()
-	for _, v := range c.connections {
+	for v := range c.connections {
 		counts[RouteTags{v.Inbound, v.Outbound}]++
 	}
 	return counts
@@ -71,7 +68,7 @@ func (c *ConnTracker) LandingCounts() map[string]int {
 	c.access.Lock()
 	defer c.access.Unlock()
 	counts := map[string]int{}
-	for _, v := range c.connections {
+	for v := range c.connections {
 		tag := v.Outbound
 		if v.Landing != "" {
 			tag = v.Landing
@@ -81,22 +78,24 @@ func (c *ConnTracker) LandingCounts() map[string]int {
 	return counts
 }
 
-func (c *ConnTracker) Reset() {
-	c.access.Lock()
-	defer c.access.Unlock()
-	for _, connInfo := range c.connections {
-		if connInfo.Conn != nil {
-			_ = connInfo.Conn.Close()
-		}
-		if connInfo.PacketConn != nil {
-			_ = connInfo.PacketConn.Close()
-		}
+func (info *ConnectionInfo) close() {
+	if info.Conn != nil {
+		_ = info.Conn.Close()
 	}
-	c.connections = make(map[string]*ConnectionInfo)
+	if info.PacketConn != nil {
+		_ = info.PacketConn.Close()
+	}
 }
 
-func (c *ConnTracker) generateConnectionID() string {
-	return uuid.Must(uuid.NewV4()).String()
+func (c *ConnTracker) Reset() {
+	c.access.Lock()
+	old := c.connections
+	c.connections = make(map[*ConnectionInfo]struct{})
+	c.access.Unlock()
+	// Closing a socket can block or re-enter the tracker.
+	for info := range old {
+		info.close()
+	}
 }
 
 func (c *ConnTracker) RoutedConnection(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) net.Conn {
@@ -104,23 +103,10 @@ func (c *ConnTracker) RoutedConnection(ctx context.Context, conn net.Conn, metad
 	if c.health != nil && metadata.User == "health" {
 		c = c.health
 	}
-	connID := c.generateConnectionID()
-	connInfo := &ConnectionInfo{
-		ID:      connID,
-		Conn:    conn,
-		Inbound: metadata.Inbound,
-		Type:    "tcp",
-	}
-
-	if matchOutbound != nil {
-		connInfo.Outbound = matchOutbound.Tag()
-	}
-	if chain := metadata.OutboundChain; len(chain) > 0 && chain[len(chain)-1] != nil {
-		connInfo.Landing = chain[len(chain)-1].Tag()
-	}
-	c.trackConnection(connID, connInfo)
-
-	return c.createWrappedConn(conn, connID)
+	w := &wrappedConn{Conn: conn, tracker: c}
+	w.info.Conn = conn
+	c.trackConnection(&w.info, metadata, matchOutbound)
+	return w
 }
 
 func (c *ConnTracker) RoutedPacketConnection(ctx context.Context, conn network.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) network.PacketConn {
@@ -128,23 +114,10 @@ func (c *ConnTracker) RoutedPacketConnection(ctx context.Context, conn network.P
 	if c.health != nil && metadata.User == "health" {
 		c = c.health
 	}
-	connID := c.generateConnectionID()
-	connInfo := &ConnectionInfo{
-		ID:         connID,
-		PacketConn: conn,
-		Inbound:    metadata.Inbound,
-		Type:       "udp",
-	}
-
-	if matchOutbound != nil {
-		connInfo.Outbound = matchOutbound.Tag()
-	}
-	if chain := metadata.OutboundChain; len(chain) > 0 && chain[len(chain)-1] != nil {
-		connInfo.Landing = chain[len(chain)-1].Tag()
-	}
-	c.trackConnection(connID, connInfo)
-
-	return c.createWrappedPacketConn(conn, connID)
+	w := &wrappedPacketConn{PacketConn: conn, tracker: c}
+	w.info.PacketConn = conn
+	c.trackConnection(&w.info, metadata, matchOutbound)
+	return w
 }
 
 // Raw TUN flows are managed by the core; the panel tracks socket connections.
@@ -153,35 +126,40 @@ func (c *ConnTracker) RoutedFlow(context.Context, adapter.InboundContext, adapte
 }
 
 func (c *ConnTracker) CloseConnByInbound(inbound string) int {
+	var closing []*ConnectionInfo
 	c.access.Lock()
-	defer c.access.Unlock()
-
-	closedCount := 0
-	for connID, connInfo := range c.connections {
-		if connInfo.Inbound == inbound {
-			if connInfo.Conn != nil {
-				connInfo.Conn.Close()
-			}
-			if connInfo.PacketConn != nil {
-				connInfo.PacketConn.Close()
-			}
-			delete(c.connections, connID)
-			closedCount++
+	for info := range c.connections {
+		if info.Inbound == inbound {
+			delete(c.connections, info)
+			closing = append(closing, info)
 		}
 	}
-	return closedCount
+	c.access.Unlock()
+	for _, info := range closing {
+		info.close()
+	}
+	return len(closing)
 }
 
-func (c *ConnTracker) trackConnection(connID string, connInfo *ConnectionInfo) {
+// A connection is identified only inside this tracker. Its wrapper already
+// owns a stable address for both registration and removal.
+func (c *ConnTracker) trackConnection(info *ConnectionInfo, meta adapter.InboundContext, out adapter.Outbound) {
+	info.Inbound = meta.Inbound
+	if out != nil {
+		info.Outbound = out.Tag()
+	}
+	if chain := meta.OutboundChain; len(chain) > 0 && chain[len(chain)-1] != nil {
+		info.Landing = chain[len(chain)-1].Tag()
+	}
 	c.access.Lock()
-	defer c.access.Unlock()
-	c.connections[connID] = connInfo
+	c.connections[info] = struct{}{}
+	c.access.Unlock()
 }
 
-func (c *ConnTracker) untrackConnection(connID string) {
+func (c *ConnTracker) untrackConnection(info *ConnectionInfo) {
 	c.access.Lock()
-	defer c.access.Unlock()
-	delete(c.connections, connID)
+	delete(c.connections, info)
+	c.access.Unlock()
 }
 
 // shouldUntrackIOErr reports whether err indicates the connection is done (peer closed, reset, etc.).
@@ -199,32 +177,16 @@ func shouldUntrackIOErr(err error) bool {
 	return true
 }
 
-func (c *ConnTracker) createWrappedConn(conn net.Conn, connID string) *wrappedConn {
-	return &wrappedConn{
-		Conn:    conn,
-		tracker: c,
-		connID:  connID,
-	}
-}
-
-func (c *ConnTracker) createWrappedPacketConn(conn network.PacketConn, connID string) *wrappedPacketConn {
-	return &wrappedPacketConn{
-		PacketConn: conn,
-		tracker:    c,
-		connID:     connID,
-	}
-}
-
 type wrappedConn struct {
 	net.Conn
 	tracker     *ConnTracker
-	connID      string
+	info        ConnectionInfo
 	untrackOnce sync.Once
 }
 
 func (w *wrappedConn) doUntrack() {
 	w.untrackOnce.Do(func() {
-		w.tracker.untrackConnection(w.connID)
+		w.tracker.untrackConnection(&w.info)
 	})
 }
 
@@ -256,13 +218,13 @@ func (w *wrappedConn) Upstream() any {
 type wrappedPacketConn struct {
 	network.PacketConn
 	tracker     *ConnTracker
-	connID      string
+	info        ConnectionInfo
 	untrackOnce sync.Once
 }
 
 func (w *wrappedPacketConn) doUntrack() {
 	w.untrackOnce.Do(func() {
-		w.tracker.untrackConnection(w.connID)
+		w.tracker.untrackConnection(&w.info)
 	})
 }
 

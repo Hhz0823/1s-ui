@@ -68,6 +68,25 @@ func TestRoutingReferences(t *testing.T) {
 	if err := checkInboundReferences(db, "spare"); err != nil {
 		t.Fatal(err)
 	}
+	if err := checkRouteReferences(db, "endpoint", "edge"); err == nil {
+		t.Fatal("missed endpoint used as route entry")
+	}
+	if err := c.SettingService.SaveConfig(db, json.RawMessage(`{"experimental":{
+		"clash_api":{"external_ui_download_detour":"speed","secret":"ignore"},
+		"v2ray_api":{"stats":{"inbounds":["tracked-entry"],"outbounds":["tracked-exit"]}}
+	}}`)); err != nil {
+		t.Fatal(err)
+	}
+	write("del", "speed", "external_ui_download_detour")
+	if err := checkInboundReferences(db, "tracked-entry"); err == nil {
+		t.Fatal("inbound used by API statistics")
+	}
+	if err := checkRouteReferences(db, "outbound", "tracked-exit"); err == nil {
+		t.Fatal("outbound used by API statistics")
+	}
+	if err := checkRouteReferences(db, "outbound", "ignore"); err != nil {
+		t.Fatal("treated arbitrary setting as tag")
+	}
 }
 
 func TestRoutingPreview(t *testing.T) {
@@ -307,4 +326,25 @@ func TestRoutingLiveHandoff(t *testing.T) {
 	native["settings"].(map[string]any)["pass"] = p
 	save("outbounds", "edit", newExit)
 	check(true)
+}
+
+func TestBadServiceEditKeepsLiveListeners(t *testing.T) {
+	s := setupQuickAddTest(t)
+	raw, err := s.ConfigService.GetConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := corePtr.Start(*raw); err != nil {
+		t.Fatal(err)
+	}
+	defer corePtr.Stop()
+	active := corePtr.GetInstance()
+	for _, kind := range []string{"endpoints", "services"} {
+		if _, err := s.ConfigService.Save(kind, "del", mustJSON("gone"), "", "test", "localhost"); err == nil {
+			t.Fatalf("accepted missing %s", kind)
+		}
+		if corePtr.GetInstance() != active {
+			t.Fatal("validation error interrupted unrelated connections")
+		}
+	}
 }

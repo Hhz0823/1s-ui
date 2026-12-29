@@ -237,11 +237,7 @@ func linkTargetRunning(engine, tag string) bool {
 	if engine == model.CoreTypeXray {
 		return xrayPtr != nil && xrayPtr.HasInbound(tag)
 	}
-	if corePtr == nil || !corePtr.IsRunning() || corePtr.GetInstance() == nil {
-		return false
-	}
-	_, active := corePtr.GetInstance().Inbound().Get(tag)
-	return active
+	return corePtr.HasInbound(tag)
 }
 
 func startLink(db *gorm.DB, row savedLink, in model.Inbound) (*transport.Link, error) {

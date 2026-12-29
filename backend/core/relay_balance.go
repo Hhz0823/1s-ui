@@ -410,10 +410,11 @@ func (b *relayBalance) ListenPacket(ctx context.Context, d M.Socksaddr) (net.Pac
 	return relayDial(ctx, b, trafficKind(ctx, N.NetworkUDP), func(o adapter.Outbound) (net.PacketConn, error) { return o.ListenPacket(ctx, d) }, func(c net.PacketConn, r func()) net.PacketConn { return &relayPacket{c, r} })
 }
 func (c *Core) RelayPaths(tag string) []RelayPathStatus {
-	if c == nil || !c.IsRunning() || outbound_manager == nil {
+	instance := c.GetInstance()
+	if instance == nil {
 		return nil
 	}
-	o, _ := outbound_manager.Outbound(tag)
+	o, _ := instance.outbound.Outbound(tag)
 	b, ok := o.(*relayBalance)
 	if !ok {
 		return nil
@@ -438,10 +439,11 @@ func (c *Core) RelayPaths(tag string) []RelayPathStatus {
 }
 
 func (c *Core) RequestRelayTest(tag string) bool {
-	if c == nil || !c.IsRunning() || outbound_manager == nil {
+	instance := c.GetInstance()
+	if instance == nil {
 		return false
 	}
-	o, _ := outbound_manager.Outbound(tag)
+	o, _ := instance.outbound.Outbound(tag)
 	if b, ok := o.(*relayBalance); ok {
 		select {
 		case b.check <- struct{}{}:

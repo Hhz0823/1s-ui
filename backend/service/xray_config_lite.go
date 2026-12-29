@@ -15,6 +15,6 @@ func (s *ConfigService) GetXrayConfig() (*[]byte, error) {
 
 func (s *ConfigService) getXrayConfig(_ *gorm.DB) (*[]byte, error) { return s.GetXrayConfig() }
 
-func (s *ConfigService) validateXrayConfig(db *gorm.DB) error {
-	return nil
+func (s *ConfigService) validatedXrayConfig(db *gorm.DB) (*[]byte, error) {
+	return nil, nil
 }

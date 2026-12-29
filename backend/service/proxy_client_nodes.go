@@ -228,7 +228,7 @@ func fetchProxyClientSubscription(ctx context.Context, subscription model.ProxyC
 		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	if subscription.ProxyUpdate && corePtr != nil && corePtr.HasOutbound(proxyClientProxyTag) {
-		dialer, err := core.OutboundDialer(proxyClientProxyTag)
+		dialer, err := corePtr.OutboundDialer(proxyClientProxyTag)
 		if err == nil {
 			transport.Proxy = nil
 			transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {

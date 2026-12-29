@@ -181,13 +181,10 @@ func (s *ConfigService) executeInboundHandoff(tx *gorm.DB, plan *inboundHandoffP
 
 	// Pre-flight validation before releasing any live listener.
 	if affectsXray {
-		if err = s.validateXrayConfig(tx); err != nil {
+		if newXrayConfig, err = s.validatedXrayConfig(tx); err != nil {
 			return nil, false, false, err
 		}
-		hasNewXray, countErr := dbNeedsXray(tx)
-		if countErr != nil {
-			return nil, false, false, countErr
-		}
+		hasNewXray := newXrayConfig != nil
 		if newCore == model.CoreTypeXray {
 			applyXray = xrayShouldApplyLive(xrayRunning, hasNewXray)
 		} else {
@@ -201,7 +198,7 @@ func (s *ConfigService) executeInboundHandoff(tx *gorm.DB, plan *inboundHandoffP
 				}
 			}
 			stopXray = !hasNewXray && (isSingboxOnlyRuntime() || config.IsXrayOnDemand())
-			if !stopXray {
+			if !stopXray && !hasNewXray {
 				newXrayConfig, err = s.getXrayConfig(tx)
 				if err != nil {
 					return nil, false, false, err
