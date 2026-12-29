@@ -423,6 +423,12 @@ fi
 CONNECT_URL=""
 
 # --panel URL --key KEY binds a full client (fnOS, home Linux) like install-agent.sh.
+dash_code='-0123456789abcdefghijklmnopqrstuvwxyz_01234'
+(parse_args --panel https://panel.example.com --key "$dash_code" && validate_agent_connection &&
+    [[ "$CONNECT_URL" == *"#$dash_code" ]]) || fail 'leading hyphen in enrollment key'
+(parse_args --controller https://panel.example.com --agent-token "$dash_code" && validate_agent_connection &&
+    [[ "$AGENT_TOKEN" == "$dash_code" ]]) || fail 'leading hyphen in agent token'
+if (parse_args --key --check); then fail 'flag instead of enrollment key'; fi
 INSTALL_KIND=""
 CONFIGURE_AGENT=0
 parse_args --panel 'https://panel.example.com:2095/app/' --key 'abcdefghijklmnopqrstuvwxyzABCDEFGH12345678' --name 'fnOS NAS'
@@ -715,6 +721,11 @@ SSH
     printf 'local test fixture' >s-ui-agent-linux-arm64.tar.gz
     sha256sum s-ui-agent-linux-arm64.tar.gz >>SHA256SUMS
     bash "$repo_root/install-agent.sh" --bundle . --check
+    for option in --key --token; do
+        bash "$repo_root/install-agent.sh" --bundle . --check --panel https://panel.example.com "$option" "$dash_code" ||
+            fail "$option rejected a URL-safe value starting with a hyphen"
+        if bash "$repo_root/install-agent.sh" --check "$option" --help; then fail "flag instead of $option"; fi
+    done
     printf 'corrupted' >>s-ui-agent-linux-arm64.tar.gz
     if bash "$repo_root/install-agent.sh" --bundle . --check; then fail "bad agent checksum"; fi
     if bash "$repo_root/install-agent.sh" --check --token; then fail "missing agent token"; fi

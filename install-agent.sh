@@ -32,7 +32,10 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --panel|--token|--key|--name|--connect|--version|--mirror|--bundle)
+        # Base64url credentials may start with a hyphen, unlike other arguments.
+        --token|--key)
+            [[ "${2:-}" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || { echo "Missing or invalid value for $1" >&2; exit 2; } ;;
+        --panel|--name|--connect|--version|--mirror|--bundle)
             [[ -n "${2:-}" && "$2" != -* ]] || { echo "Missing value for $1" >&2; exit 2; } ;;
     esac
     case "$1" in

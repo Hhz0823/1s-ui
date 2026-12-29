@@ -171,7 +171,10 @@ parse_args() {
     local args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-        --bundle|--domain|--email|--controller|--agent-token|--connect|--join|--panel|--key|--name|--mirror|--tune)
+        # Base64url credentials may start with a hyphen, unlike other arguments.
+        --agent-token|--key)
+            [[ "${2:-}" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || { echo "$1 缺少参数或格式无效" >&2; return 1; } ;;
+        --bundle|--domain|--email|--controller|--connect|--join|--panel|--name|--mirror|--tune)
             if [[ -z "${2:-}" || "$2" == -* ]]; then
                 echo "$1 缺少参数" >&2
                 return 1
