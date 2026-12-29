@@ -5,7 +5,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 data class AppSettings(
     val refreshSeconds: Int = 3,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val alertsEnabled: Boolean = false,
     val alertIntervalSeconds: Int = 60,
     val alertOffline: Boolean = true,

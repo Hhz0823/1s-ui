@@ -58,7 +58,7 @@ class Store(context: Context) : AppStore {
     override fun settings(): AppSettings = AppSettings(
         refreshSeconds = prefs.getInt("refresh_seconds", 3),
         themeMode = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", null) ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
-        dynamicColor = prefs.getBoolean("dynamic_color", true),
+        dynamicColor = prefs.getBoolean("dynamic_color", false),
         particleMotion = prefs.getBoolean("particle_motion", true),
         alertsEnabled = prefs.getBoolean("alerts_enabled", false),
         alertIntervalSeconds = prefs.getInt("alert_interval", 60),

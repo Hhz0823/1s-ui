@@ -1,5 +1,6 @@
 package com.onesui.monitor.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -41,6 +44,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,7 +80,15 @@ fun nodeLatency(node: ClientNode): Pair<String, Color> = when {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClientsScreen(state: UiState, vm: MonitorController) {
-    val devices = state.clientDevices
+    val devices = remember(state.data, state.panelId, state.panels) { state.clientDevices }
+    var query by rememberSaveable(state.panelId) { mutableStateOf("") }
+    val shown = remember(devices, query) {
+        val q = query.trim()
+        if (q.isBlank()) devices else devices.filter {
+            it.server.name.contains(q, ignoreCase = true) || it.panel.name.contains(q, ignoreCase = true) ||
+                it.server.hostname.contains(q, ignoreCase = true)
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -89,18 +101,25 @@ fun ClientsScreen(state: UiState, vm: MonitorController) {
         },
         bottomBar = { HomeBar(state, vm) },
     ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item {
-                Text(
-                    "飞牛 NAS、OpenWrt 软路由等安装了 1S-UI 的设备可以当代理客户端（类似 v2rayN / PassWall）。在这里查看它们走哪个节点、是否可用，并切换节点和分流模式。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+        HomeGrid(padding) {
+            fullRow {
+                SignalBanner(state.settings.particleMotion) {
+                    Text("在线 ${devices.count { it.server.online }} / ${devices.size}",
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(10.dp))
+                    Row {
+                        val enabled = devices.count { it.server.online && state.clientStates[it.key]?.state?.applied == true }
+                        BannerFact("代理运行", enabled.toString(), Modifier.weight(1f))
+                        BannerFact("可管理", devices.count { it.manage }.toString(), Modifier.weight(1f))
+                        BannerFact("只读", devices.count { !it.manage }.toString(), Modifier.weight(1f))
+                    }
+                }
+            }
+            if (devices.size > 4 || query.isNotEmpty()) {
+                fullRow {
+                    OutlinedTextField(value = query, onValueChange = { query = it },
+                        singleLine = true, placeholder = { Text("搜索设备、主机或面板") }, modifier = Modifier.fillMaxWidth())
+                }
             }
             state.scopedPanels.forEach { panel ->
                 val data = state.data[panel.id]
@@ -110,25 +129,26 @@ fun ClientsScreen(state: UiState, vm: MonitorController) {
                     else -> null
                 }
                 if (note != null) {
-                    item(key = "note-${panel.id}") {
+                    fullRow(key = "note-${panel.id}") {
                         Text(note, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
                     }
                 }
             }
             val loaded = state.scopedPanels.any { state.data[it.id]?.overview != null }
             if (!loaded && state.panelErrors.isEmpty()) {
-                item { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                fullRow { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             } else if (devices.isEmpty() && loaded) {
-                item {
-                    Text(
-                        "还没有可以管理的客户端设备。在飞牛 NAS 或 OpenWrt 上安装 1S-UI 并绑定主控（面板「服务器监控 → 添加子服务器 → 密钥接入」），设备上线后会出现在这里。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(8.dp),
-                    )
+                fullRow {
+                    Section("连接客户端设备") {
+                        Text("在 NAS 或 OpenWrt 上安装 1S-UI，再通过主控「服务器监控 → 添加子服务器」接入。设备上线后即可查看节点和分流模式。",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            items(devices, key = { it.key }) { device ->
+            if (devices.isNotEmpty() && shown.isEmpty()) fullRow {
+                TextButton(onClick = { query = "" }) { Text("没有匹配的设备，清除搜索") }
+            }
+            items(shown, key = { it.key }) { device ->
                 ClientCard(device, state, showPanel = state.allPanels) { vm.openClient(device) }
             }
         }
@@ -142,7 +162,7 @@ private fun ClientCard(device: ClientDevice, state: UiState, showPanel: Boolean,
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -426,7 +446,7 @@ private fun NodeRow(node: ClientNode, current: Boolean, enabled: Boolean, onSele
 private fun SubscriptionCard(subscription: ClientSubscription, canUpdate: Boolean, onUpdate: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

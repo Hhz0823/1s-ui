@@ -9,6 +9,19 @@ import java.util.Base64
 
 class DataTest {
     @Test
+    fun landingUsesPanelClockAndNeverShowsOldSessionsAsLive() {
+        val node = JSONObject("""{"online":true,"last_seen":100,"geo_region":"JP",
+            "landing_notes":{"2":{"region":"us"}},"report":{"panel":{"landings":{"at":98,"omitted":1,
+            "exits":[{"id":1,"region":"DE","protocol":"http"},{"id":2,"region":"CA","protocol":"socks5","active":4}]}}}}""")
+        val parsed = MonitorJson.parseServer(node)
+        assertEquals("JP", parsed.region)
+        assertEquals(LandingSummary("US","SOCKS5",3,4), parsed.landing)
+        assertNull(MonitorJson.parseServer(node, 190).landing?.active)
+        assertNull(MonitorJson.parseServer(node.put("online", false)).landing?.active)
+        assertNull(MonitorJson.parseServer(JSONObject()).landing)
+    }
+
+    @Test
     fun liveVerdictRequiresAllWindowsAndDoesNotLeakErrors() {
         val plan = LivePlan()
         assertEquals(270.0, plan.estimatedMB, 0.001)

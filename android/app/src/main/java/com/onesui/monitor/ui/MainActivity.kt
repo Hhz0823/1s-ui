@@ -9,8 +9,10 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.onesui.monitor.data.HOME_SCREENS
 import com.onesui.monitor.data.Screen
@@ -27,6 +29,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
             MonitorTheme(state.settings) {
+                // An explicit app theme can differ from the system edge-to-edge default.
+                val lightBars = lightSurface
+                LaunchedEffect(lightBars) {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightBars
+                        isAppearanceLightNavigationBars = lightBars
+                    }
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     val home = state.screen in HOME_SCREENS
                     val canGoBack = !home && !(state.screen == Screen.BIND && state.panels.isEmpty())

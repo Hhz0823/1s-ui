@@ -28,6 +28,14 @@ data class MetricSample(
     val netRecvRate: Long,
 )
 
+/** The first busy exit, plus the count, is enough to identify a route in the list. */
+data class LandingSummary(
+    val region: String,
+    val protocol: String,
+    val count: Int,
+    val active: Int?,
+)
+
 data class Server(
     val id: Long,
     val name: String,
@@ -75,6 +83,7 @@ data class Server(
     val currency: String,
     /** What the server's panel can do ([Capability]); empty for the panel host and old panels. */
     val capabilities: List<String> = emptyList(),
+    val landing: LandingSummary? = null,
 ) {
     /** The panel host has every feature its panel reports; a managed server lists its own. */
     fun can(capability: String): Boolean = local || capability in capabilities
@@ -325,11 +334,12 @@ data class SpeedtestTarget(
 object MonitorJson {
     fun parseOverview(obj: JSONObject): Overview {
         val servers = obj.optJSONArray("servers")
+        val serverTime = obj.optLong("server_time")
         val features = obj.optJSONObject("features")
         return Overview(
             panelVersion = obj.optString("panel_version"),
-            serverTime = obj.optLong("server_time"),
-            servers = servers.objects().map(::parseServer),
+            serverTime = serverTime,
+            servers = servers.objects().map { parseServer(it, serverTime) },
             features = if (features == null) Features() else Features(
                 nodes = features.optBoolean("nodes"),
                 proxyMonitors = features.optBoolean("proxy_monitors"),
@@ -500,7 +510,30 @@ object MonitorJson {
         reversePing = if (obj.has("reverse_ping")) obj.optBoolean("reverse_ping") else null,
     )
 
-    fun parseServer(obj: JSONObject): Server {
+    private fun landing(obj: JSONObject, panel: JSONObject, serverTime: Long): LandingSummary? {
+        val report = panel.optJSONObject("landings") ?: return null
+        val exits = report.optJSONArray("exits") ?: return null
+        val age = serverTime - report.optLong("at")
+        val live = obj.optBoolean("online") && serverTime > 0 && report.optLong("at") > 0 && age in -15L..75L
+        var best: JSONObject? = null
+        var count = 0
+        for (i in 0 until minOf(256, exits.length())) {
+            val row = exits.optJSONObject(i) ?: continue
+            count++
+            if (best == null || (live && row.optInt("active") > best.optInt("active"))) best = row
+        }
+        val first = best ?: return null
+        val region = obj.optJSONObject("landing_notes")?.optJSONObject(first.optString("id"))
+            ?.optString("region").orEmpty().ifBlank { first.optString("region") }.uppercase()
+        return LandingSummary(
+            region = region.takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } }.orEmpty(),
+            protocol = first.optString("protocol").take(20).uppercase(),
+            count = count + report.optInt("omitted").coerceIn(0, 1_000_000),
+            active = if (live) first.optInt("active").coerceAtLeast(0) else null,
+        )
+    }
+
+    fun parseServer(obj: JSONObject, serverTime: Long = obj.optLong("last_seen")): Server {
         val report = obj.optJSONObject("report") ?: JSONObject()
         val panel = report.optJSONObject("panel") ?: JSONObject()
         val load = report.optJSONObject("load") ?: JSONObject()
@@ -544,12 +577,13 @@ object MonitorJson {
             latency = obj.optJSONObject("latency")?.let(::latency),
             history = obj.optJSONArray("history").objects().map(::sample),
             group = obj.optString("group"),
-            region = obj.optString("region"),
+            region = obj.optString("region").ifBlank { obj.optString("geo_region") },
             remark = obj.optString("remark"),
             expireAt = obj.optLong("expire_at"),
             price = obj.optDouble("price", 0.0).finite(),
             currency = obj.optString("currency"),
             capabilities = panel.optJSONArray("capabilities").strings(),
+            landing = landing(obj, panel, serverTime),
         )
     }
 

@@ -1,5 +1,8 @@
 package com.onesui.monitor.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -167,6 +170,16 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
             }
         }
 
+        if (server.landing != null) {
+            Section("中转与落地 · ${server.landing.count} 条线路") {
+                LandingRow(server)
+                if (server.landing.count > 1) {
+                    Text("优先显示活跃连接最多的落地线路。全部线路可在主控地图查看。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 7.dp))
+                }
+            }
+        }
         Section("系统配置") { SystemInfo(server, versionText(server.version, state.update)) }
 
         state.detailClient?.let { device ->
@@ -300,11 +313,15 @@ private fun SystemInfo(server: Server, version: String) {
 fun Section(title: String, content: @Composable () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(4.dp).height(15.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)))
+                Spacer(Modifier.width(9.dp))
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            }
             Spacer(Modifier.height(10.dp))
             content()
         }

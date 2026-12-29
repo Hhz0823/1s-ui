@@ -1,5 +1,8 @@
 package com.onesui.monitor.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import android.animation.ValueAnimator
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,7 +36,7 @@ import kotlin.math.sin
 internal fun SignalBanner(animate: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val phase = remember { mutableFloatStateOf(0f) }
-    val ink = remember { Brush.horizontalGradient(listOf(Color(0xFF0F2036), Color(0xFF171A3D))) }
+    val ink = remember { Brush.linearGradient(listOf(Color(0xFF102840), Color(0xFF0A1830), Color(0xFF251F50))) }
     val spectrum = remember { Brush.horizontalGradient(listOf(Color(0xFF34FFDE), Color(0xFF549FFF), Color(0xFFFF89DD))) }
     LaunchedEffect(lifecycle, animate) {
         if (!animate) return@LaunchedEffect
@@ -53,13 +56,29 @@ internal fun SignalBanner(animate: Boolean, content: @Composable ColumnScope.() 
         Canvas(Modifier.fillMaxWidth().height(48.dp).align(Alignment.BottomCenter)) {
             val time = phase.floatValue
             val count = (size.width / 5.dp.toPx()).toInt().coerceIn(42, 128)
-            for (row in 0..6) {
-                for (i in 0..count) {
-                    val x = i.toFloat() / count
-                    val y = .55f + sin(x * 8f + row * .32f + time) * .28f + sin(x * 12f - time) * .12f
-                    drawCircle(spectrum, 1.dp.toPx(), Offset(x * size.width, y * size.height), .95f - row * .09f)
+            val radius = .95.dp.toPx()
+            for (i in 0..count) {
+                val x = i.toFloat() / count
+                val mid = .56f + sin(x * 10f - time) * .14f
+                val spread = sin(x * 7f + time) * .29f
+                for (row in -4..4) {
+                    val y = mid + spread * row / 4f
+                    drawCircle(spectrum, radius, Offset(x * size.width, y * size.height), .86f - (row+4)*.066f)
+                }
+                if (i % 9 == 0) {
+                    val y = .32f + sin(14f * i + time) * .27f
+                    drawCircle(spectrum, radius * 1.35f, Offset(x * size.width, y * size.height), .72f)
                 }
             }
         }
+    }
+}
+
+
+@Composable
+internal fun BannerFact(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFBCD5F6))
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }

@@ -1,5 +1,8 @@
 package com.onesui.monitor.ui
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +49,7 @@ fun StatusDot(online: Boolean, size: Dp = 10.dp) {
     )
 }
 
-/** A labelled thin bar, the building block of the Komari-style server card. */
+/** Resource meters use the selected theme and reserve amber and red for high load. */
 @Composable
 fun UsageBar(label: String, percent: Double, detail: String, modifier: Modifier = Modifier) {
     val value = percent.coerceIn(0.0, 100.0)
@@ -77,10 +80,18 @@ fun UsageBar(label: String, percent: Double, detail: String, modifier: Modifier 
                     .fillMaxWidth((value / 100.0).toFloat())
                     .height(6.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(usageColor(value))
+                    .background(metricColor(label, value))
             )
         }
     }
+}
+
+@Composable
+internal fun metricColor(label: String, value: Double): Color = when {
+    value >= 75 -> usageColor(value)
+    label == "内存" -> MaterialTheme.colorScheme.tertiary
+    label == "磁盘" -> MaterialTheme.colorScheme.secondary
+    else -> MaterialTheme.colorScheme.primary
 }
 
 @Composable
@@ -174,8 +185,12 @@ fun <T> ChoiceRow(options: List<T>, selected: T, label: (T) -> String, onSelect:
 
 @Composable
 fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+    ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

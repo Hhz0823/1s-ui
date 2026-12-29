@@ -1,17 +1,17 @@
 package com.onesui.monitor.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -22,6 +22,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +77,11 @@ fun checkedBy(monitor: ProxyMonitor): String =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProxiesScreen(state: UiState, vm: MonitorController) {
-    val proxies = state.proxies
+    val proxies = remember(state.data, state.panels, state.panelId) { state.proxies }
+    var filter by rememberSaveable(state.panelId) { mutableStateOf("") }
+    val visible = remember(proxies, filter) {
+        if (filter.isBlank()) proxies else proxies.filter { it.monitor.status == filter }
+    }
     val manageable = state.scopedPanels.filter { state.features(it.id).manageProxies }
     var choosing by remember { mutableStateOf(false) }
     Scaffold(
@@ -97,48 +103,63 @@ fun ProxiesScreen(state: UiState, vm: MonitorController) {
             }
         },
     ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 88.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item { ProxySummary(proxies.map { it.monitor }) }
+        HomeGrid(padding, hasFab = manageable.isNotEmpty()) {
+            fullRow { ProxySummary(proxies.map { it.monitor }, state.settings.particleMotion) }
+            if (proxies.isNotEmpty()) {
+                fullRow {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf("", "up", "down", "pending", "unknown", "paused")) { status ->
+                            val n = if (status.isEmpty()) proxies.size else proxies.count { it.monitor.status == status }
+                            if (n > 0 || status == filter) {
+                                FilterChip(selected = filter == status, onClick = { filter = status },
+                                    label = { Text((if (status.isEmpty()) "全部" else proxyStatusText(status)) + " $n") })
+                            }
+                        }
+                    }
+                }
+                if (visible.isEmpty()) fullRow { TextButton(onClick = { filter = "" }) { Text("没有匹配的监测，显示全部") } }
+            }
             state.scopedPanels.forEach { panel ->
                 val data = state.data[panel.id]
                 val features = state.features(panel.id)
                 val note = when {
                     data?.proxiesError != null -> "${panel.name}：${data.proxiesError}"
                     data?.overview != null && !features.proxyMonitors -> "${panel.name}：面板版本过旧，不支持代理监测，请先更新面板"
-                    data?.overview != null && !features.manageProxies -> "${panel.name}：面板已关闭 App 管理代理监测，只能查看"
+                    data?.overview != null && !features.manageProxies -> "${panel.name}：代理监测为只读"
                     else -> null
                 }
                 if (note != null) {
-                    item(key = "note-${panel.id}") {
-                        Text(note, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
+                    fullRow(key = "note-${panel.id}") {
+                        val tint = if (data?.proxiesError != null || !features.proxyMonitors) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(note, color = tint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 4.dp))
                     }
                 }
             }
             val loaded = state.scopedPanels.any { state.data[it.id]?.proxies != null }
             if (!loaded && state.scopedPanels.none { state.data[it.id]?.proxiesError != null }) {
-                item {
+                fullRow {
                     Row(Modifier.fillMaxWidth().padding(48.dp), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() }
                 }
             } else if (proxies.isEmpty()) {
-                item {
+                fullRow {
                     val nodes = state.scopedPanels.any { state.features(it.id).nodeMonitors }
-                    Text(
-                        (if (nodes) {
-                            "还没有监测。点右下角 + 添加 SOCKS5 / HTTP 代理，粘贴节点分享链接（VLESS、VMess、Trojan、SS、HY2、TUIC 等），或直接选某台服务器上的节点，面板会定时检测它是否可用、延迟多少、出口 IP 是什么。\n\n"
+                    Section(if (manageable.isEmpty()) "暂无可查看的监测" else "添加第一项监测") {
+                        val kind = if (nodes) "SOCKS5、HTTP 或服务器上的节点" else "SOCKS5 或 HTTP 代理"
+                        Text("选择 $kind，持续查看延迟、可用率和出口 IP。指定中转服务器后，可从该服务器检查落地线路。",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (manageable.isEmpty()) {
+                            Text("请在主控中添加监测，或为当前绑定启用管理权限。", modifier = Modifier.padding(top = 8.dp),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         } else {
-                            "还没有代理监测。点右下角 + 添加 SOCKS5 或 HTTP 代理，面板会定时检测它是否可用、延迟多少、出口 IP 是什么。\n\n"
-                        }) + "可以指定由哪台服务器检测：只允许中转服务器 IP 连接的落地代理就选那台中转服务器；想知道节点在家里能不能用，就选家里的飞牛 NAS 或 OpenWrt。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(8.dp),
-                    )
+                            TextButton(onClick = { if (manageable.size > 1) choosing = true else vm.editProxy(manageable.first().id) }) {
+                                Text("添加监测")
+                            }
+                        }
+                    }
                 }
             }
-            items(proxies, key = { "${it.panel.id}:${it.monitor.id}" }) { item ->
+            items(visible, key = { "${it.panel.id}:${it.monitor.id}" }) { item ->
                 ProxyCard(item, showPanel = state.allPanels) { vm.openProxy(item) }
             }
         }
@@ -164,21 +185,16 @@ fun ProxiesScreen(state: UiState, vm: MonitorController) {
 }
 
 @Composable
-private fun ProxySummary(monitors: List<ProxyMonitor>) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-        Column(Modifier.padding(16.dp).fillMaxWidth()) {
-            Text(
-                "可用 ${monitors.count { it.status == "up" }} / ${monitors.size}",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(Modifier.height(6.dp))
-            Row {
-                LabelValue("不可用", monitors.count { it.status == "down" }.toString(), Modifier.weight(1f))
-                LabelValue("无法检测", monitors.count { it.status == "unknown" }.toString(), Modifier.weight(1f))
-                val latencies = monitors.filter { it.status == "up" }.mapNotNull { it.last?.latencyMs }
-                LabelValue("平均延迟", if (latencies.isEmpty()) "-" else "${latencies.average().toLong()} ms", Modifier.weight(1f))
-            }
+private fun ProxySummary(monitors: List<ProxyMonitor>, animate: Boolean) {
+    val available = monitors.count { it.status == "up" }
+    val latencies = monitors.filter { it.status == "up" }.mapNotNull { it.last?.latencyMs }
+    SignalBanner(animate) {
+        Text("可用 $available / ${monitors.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Row {
+            BannerFact("不可用", monitors.count { it.status == "down" }.toString(), Modifier.weight(1f))
+            BannerFact("无法检测", monitors.count { it.status == "unknown" }.toString(), Modifier.weight(1f))
+            BannerFact("平均延迟", if (latencies.isEmpty()) "—" else "${latencies.average().toLong()} ms", Modifier.weight(1f))
         }
     }
 }
@@ -189,7 +205,7 @@ private fun ProxyCard(item: PanelProxy, showPanel: Boolean, onClick: () -> Unit)
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
