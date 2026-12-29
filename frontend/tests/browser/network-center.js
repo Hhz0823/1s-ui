@@ -25,7 +25,23 @@ async page => {
     const [type, engine] = await options.allTextContents()
     const normalize = v => v.toLowerCase().replace(/[- ]/g,'')
     check(normalize(type).includes(normalize(q.get('protocol'))), 'Unexpected protocol on '+q.get('protocol'))
-    check(engine.toLowerCase().includes(q.get('engine')), 'Unexpected core on '+type)
+    check(normalize(engine).includes(normalize(q.get('engine'))), 'Unexpected core on '+type)
+    const pane=page.locator('.v-dialog .inbound-options:visible')
+    await pane.waitFor()
+    check(await pane.getAttribute('data-protocol')===q.get('protocol'), 'Wrong protocol settings on '+type)
+    check(normalize(await pane.getAttribute('data-core')).includes(normalize(q.get('engine'))), 'Wrong settings engine on '+type)
+    check(await pane.locator('[data-option]').count()>=2, 'Missing dedicated controls on '+type)
+    const inactive = pane.locator('.v-field:not(.v-field--active) :is(input,textarea)[placeholder]:not([placeholder=""])')
+    const overlapped = await inactive.evaluateAll(inputs=>inputs.some(el=>Number(getComputedStyle(el,'::placeholder').opacity)>0))
+    check(!overlapped,'Placeholder overlaps field label on '+type)
+    if(q.get('protocol') === 'tuic') {
+      const timeout = pane.locator('[data-option="auth_timeout"] input').first()
+      const save = dialog.locator('.quick-add-dialog-actions button').last()
+      await timeout.fill('invalid')
+      check(await save.isDisabled(), 'Invalid TUIC timeout accepted')
+      await timeout.fill('3s')
+      check(await save.isEnabled(), 'Corrected TUIC timeout still blocked')
+    }
     if(q.get('protocol') === 'shadowtls' || q.get('protocol') === 'hysteria') {
       check(await dialog.locator('.v-card-actions button').last().isDisabled(), 'Missing required settings accepted')
     }

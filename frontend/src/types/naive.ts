@@ -9,7 +9,7 @@ export interface NaiveQuickAddOptions {
   extra_headers_text: string
   udp_over_tcp: boolean
   insecure_concurrency: number
-  quic_congestion_control: '' | 'bbr' | 'bbr2' | 'cubic' | 'reno'
+  quic_congestion_control: '' | 'bbr' | 'cubic' | 'reno'
 }
 
 export function createNaiveQuickAddOptions(server = ''): NaiveQuickAddOptions {

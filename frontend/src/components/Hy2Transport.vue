@@ -17,7 +17,7 @@
       <v-col v-if="data.obfs" cols="12" sm="7">
         <v-text-field v-model="data.obfs.password" :label="zh ? '混淆密码' : 'Obfuscation password'"
           autocomplete="new-password" :type="reveal ? 'text' : 'password'" hide-details="auto"
-          :error-messages="!validPassword ? (zh ? '请填写至少 4 字节的混淆密码' : 'Enter at least 4 bytes') : ''">
+          :error-messages="problem==='hyPassword' ? $t('networkCenter.hyPassword') : ''">
           <template #append-inner>
             <v-btn :icon="reveal?'mdi-eye-off':'mdi-eye'" size="x-small" variant="text" :aria-label="zh?'显示或隐藏密码':'Toggle password'" @click="reveal=!reveal" />
             <v-btn icon="mdi-refresh" variant="text" size="x-small" :aria-label="zh?'重新生成密码':'Generate password'" @click="data.obfs.password=RandomUtil.randomSeq(32)" />
@@ -36,21 +36,23 @@
         <v-col cols="6"><v-text-field v-model.number="data.hop_ports" :label="zh?'每条节点端口数':'Ports per node'" type="number" min="2" max="1024" hide-details /></v-col>
         <v-col cols="6"><v-text-field v-model.number="data.hop_interval_seconds" :label="zh?'跳跃间隔':'Hop interval'" type="number" min="5" max="86400" suffix="s" hide-details /></v-col>
       </v-row>
-      <v-alert :type="validRange?'info':'error'" variant="tonal" density="compact" class="mt-2" role="status">
-        <strong v-if="validRange">UDP {{ port }}–{{ lastPort }}</strong>
-        {{ validRange ? (zh?'在目标 Linux 服务器上配置 nftables 转发。请在云防火墙放行整个范围。':'Requires nftables on Linux. Allow this range in the cloud firewall.') :
-          (zh?'请使用 1024–65535 内的连续端口，每条 2–1024 个，间隔 5–86400 秒。':'Check the port range, count (2–1024) and interval (5–86400s).') }}
+      <v-alert v-if="!problem" type="info" variant="tonal" density="compact" class="mt-2" role="status">
+        <strong>UDP {{ port }}–{{ lastPort }}</strong>
+        {{ zh?'请在目标 Linux 服务器的云防火墙放行整个 UDP 范围。':'Allow the entire UDP range on the target Linux server.' }}
       </v-alert>
     </template>
     <small v-else-if="data.out_json?.server_ports?.length">{{ zh?'原有跳端口由外部转发，面板不会修改外部规则。':'Existing port forwarding is managed outside the panel.' }}</small>
+    <p v-if="problem && problem!=='hyPassword'" class="text-body-small text-error" role="alert">{{ $t('networkCenter.'+problem) }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed,ref } from 'vue'
+import { computed,ref,watch } from 'vue'
+import { hyTransportProblem } from '@/utils/protocolFields'
 import { useI18n } from 'vue-i18n'
 import RandomUtil from '@/plugins/randomUtil'
-const props=defineProps<{data:Record<string,any>,port:number,count?:number}>()
+const props=defineProps<{data:Record<string,any>,port:number,count?:number,listen?:string}>()
+const emit=defineEmits<{valid:[boolean]}>()
 const {locale}=useI18n()
 const zh=computed(()=>locale.value.startsWith('zh'))
 const reveal=ref(false)
@@ -71,11 +73,8 @@ const hopping=computed({
   }
 })
 const lastPort=computed(()=>Number(props.port)+props.data.hop_ports*(props.count??1)-1)
-const validPassword=computed(()=>!props.data.obfs || new TextEncoder().encode(props.data.obfs.password?.trim()??'').length>=4)
-const validRange=computed(()=>{
-  const {hop_ports:n,hop_interval_seconds:t}=props.data
-  return Number.isInteger(n)&&n>=2&&n<=1024&&Number.isInteger(t)&&t>=5&&t<=86400&&props.port>=1024&&lastPort.value<=65535
-})
+const problem=computed(()=>hyTransportProblem(props.data,props.port,props.count,props.listen))
+watch(problem,value=>emit('valid',!value),{immediate:true})
 function choose(type:string) {
   const password=props.data.obfs?.password || RandomUtil.randomSeq(32)
   if(type==='none') delete props.data.obfs

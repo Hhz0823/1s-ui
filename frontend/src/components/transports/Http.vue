@@ -25,7 +25,7 @@
       </v-select>
     </v-col>
   </v-row>
-  <v-row>
+  <v-row v-if="!inbound">
     <v-col cols="12" sm="6" md="4">
       <v-text-field
       :label="$t('transport.idleTimeout')"
@@ -54,7 +54,7 @@
 import { HTTP } from '../../types/transport'
 import Headers from '../Headers.vue'
 export default {
-  props: ['transport'],
+  props: ['transport','inbound'],
   data() {
     return {
       methodList: ['POST', 'GET', 'PUT', 'PATCH', 'DELETE']
@@ -65,7 +65,7 @@ export default {
       return <HTTP> this.$props.transport?? {}
     },
     hosts: {
-      get() { return this.Http.host ? this.Http.host.join(',') : '' },
+      get() { return Array.isArray(this.Http.host)?this.Http.host.join(','):this.Http.host??'' },
       set(newValue:string) { this.$props.transport.host = newValue.length>0 ? newValue.split(',') : [] }
     },
     idle_timeout: {

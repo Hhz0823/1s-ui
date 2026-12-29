@@ -145,7 +145,22 @@ func ValidateOutboundJSON(raw []byte) error {
 func ValidateInboundJSON(raw []byte) error {
 	ensureGlobalCtx()
 	var inbound option.Inbound
-	return inbound.UnmarshalJSONContext(globalCtx, raw)
+	if err := inbound.UnmarshalJSONContext(globalCtx, raw); err != nil {
+		return err
+	}
+	if naive, ok := inbound.Options.(*option.NaiveInboundOptions); ok && naive.Network != "tcp" {
+		return ValidateNaiveCongestion(naive.QUICCongestionControl)
+	}
+	return nil
+}
+
+// ValidateNaiveCongestion mirrors the server, whose choices differ from Cronet's.
+func ValidateNaiveCongestion(name string) error {
+	switch name {
+	case "", "bbr", "cubic", "reno":
+		return nil
+	}
+	return errors.New("NaiveProxy QUIC inbound congestion control must be bbr, cubic or reno")
 }
 
 // ValidateEndpointJSON decodes an endpoint with the runtime's protocol registry.

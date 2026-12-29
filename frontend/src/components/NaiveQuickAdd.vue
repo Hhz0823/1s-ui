@@ -124,7 +124,7 @@ const tlsOptions = computed(() => [
   ...(props.tlsConfigs || []).map(item => ({ title: item.name, value: Number(item.id) })),
 ])
 
-const congestionOptions = ['bbr', 'bbr2', 'cubic', 'reno']
+const congestionOptions = ['bbr', 'cubic', 'reno']
 
 watch(() => props.data.mode, mode => {
   if (mode === 'quic') props.data.insecure_concurrency = 0

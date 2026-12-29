@@ -65,7 +65,7 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
-  <v-dialog v-model="quickAdd.visible" transition="dialog-bottom-transition" width="min(680px, calc(100vw - 24px))" scrollable>
+  <v-dialog v-model="quickAdd.visible" transition="dialog-bottom-transition" width="min(760px, calc(100vw - 24px))" scrollable>
     <v-card class="rounded-lg">
       <v-card-title class="justify-center text-center">{{ $t('pages.quickAddNode') }}</v-card-title>
       <v-divider></v-divider>
@@ -89,20 +89,17 @@
               </div>
             </v-alert>
           </v-col>
-          <v-col cols="12" sm="6">
+          <v-col cols="6" class="inbound-selector">
             <v-select v-model="quickAdd.protocol" :label="$t('pages.selectProtocol')" :items="protocolOptions" hide-details />
           </v-col>
-          <v-col cols="12" sm="6">
+          <v-col cols="6" class="inbound-selector">
             <v-select v-model="quickAdd.core_type" :label="$t('nodeCore.core')" :items="coreOptions" :disabled="coreOptions.length < 2" hide-details />
-          </v-col>
-          <v-col cols="12" class="py-0">
-            <div class="protocol-note"><v-icon icon="mdi-information-outline" size="17"/><span>{{ $t('networkCenter.protocols.'+quickAdd.protocol) }}</span></div>
           </v-col>
           <v-col v-if="unavailableDefault" cols="12">
             <v-alert type="warning" variant="tonal" density="compact">{{ $t('nodeCore.fallback') }}</v-alert>
           </v-col>
           <v-col v-if="quickAdd.core_type===CoreTypes.Hysteria" cols="12"><v-alert variant="tonal" type="info" density="compact">{{ $t('topo.hyHint') }}</v-alert></v-col>
-          <v-col cols="12">
+          <v-col cols="12" sm="6">
             <v-text-field
               v-model="quickAdd.tag"
               :label="$t('objects.tag')"
@@ -114,19 +111,17 @@
               </template>
             </v-text-field>
           </v-col>
-          <v-col cols="12">
+          <v-col cols="6" sm="3">
             <v-text-field
               v-model.number="quickAdd.count" :readonly="quickAddPartial.remaining > 0"
               :label="$t('pages.quickAddCount')"
-              :hint="$t('pages.quickAddCountHint')"
               type="number"
               min="1"
               :max="maxQuickAddCount"
-              persistent-hint
-              hide-details="auto"
+              hide-details
             ></v-text-field>
           </v-col>
-          <v-col cols="12">
+          <v-col cols="6" sm="3">
             <v-text-field
               v-model.number="quickAdd.port"
               :label="$t('in.port')"
@@ -138,15 +133,18 @@
               </template>
             </v-text-field>
           </v-col>
+          <v-col v-if="Number(quickAdd.count)>1" cols="12" class="pt-0 text-body-small text-medium-emphasis">{{ $t('pages.quickAddCountHint') }}</v-col>
           <v-col cols="12" v-if="quickAdd.hasPassword">
             <v-text-field
               v-model="quickAdd.password"
+              :type="revealPassword?'text':'password'" autocomplete="new-password"
               :label="$t('types.pw')"
               hide-details
               readonly
             >
               <template v-slot:append-inner>
-                <v-icon icon="mdi-refresh" @click="quickAdd.password = randomPasswordForMethod(quickAdd.method)" style="cursor: pointer;" />
+                <v-btn :icon="revealPassword?'mdi-eye-off':'mdi-eye'" :aria-label="$t('networkCenter.reveal')" size="x-small" variant="text" @click="revealPassword=!revealPassword" />
+                <v-btn icon="mdi-refresh" :aria-label="$t('actions.generate')" size="x-small" variant="text" @click="quickAdd.password=randomPasswordForMethod(quickAdd.method)" />
               </template>
             </v-text-field>
           </v-col>
@@ -160,7 +158,7 @@
             ></v-select>
           </v-col>
           <v-col cols="12" v-if="quickAdd.protocol === 'hysteria2'">
-            <Hy2Transport :data="quickAdd.hy2" :port="Number(quickAdd.port)" :count="Number(quickAdd.count)" />
+            <Hy2Transport :data="quickAdd.hy2" :listen="quickAdd.advanced.listen" @valid="hyValid=$event" :port="Number(quickAdd.port)" :count="Number(quickAdd.count)" />
           </v-col>
           <NaiveQuickAdd
             v-if="quickAdd.protocol === 'naive'"
@@ -177,7 +175,8 @@
           <v-col cols="12">
             <ProtocolAdvanced
               v-model="quickAdd.advanced"
-              mode="quick"
+              :key="quickAdd.protocol+'/'+quickAdd.core_type+'/'+quickVariant"
+              :variant="quickVariant" mode="quick" @valid="quickValid=$event"
               :protocol="quickAdd.protocol"
               :xray="quickAdd.core_type === CoreTypes.Xray" :official-hy="quickAdd.core_type === CoreTypes.Hysteria"
               :disabled="quickAdd.loading"
@@ -187,11 +186,11 @@
       </v-card-text>
       <v-divider></v-divider>
       <v-card-actions class="quick-add-dialog-actions">
-        <v-btn class="quick-add-relay-action" color="secondary" variant="tonal" prepend-icon="mdi-ip-network" @click="quickAdd.visible = false; relayModal.visible = true">
+        <v-btn class="quick-add-relay-action" :aria-label="$t('relay.batchCreate')" :title="$t('relay.batchCreate')" color="secondary" variant="tonal" prepend-icon="mdi-ip-network" @click="quickAdd.visible = false; relayModal.visible = true">
           {{ $t('relay.batchCreate') }}
         </v-btn>
         <v-btn color="primary" variant="outlined" @click="quickAdd.visible = false">{{ $t('actions.close') }}</v-btn>
-        <v-btn color="primary" variant="tonal" :loading="quickAdd.loading" @click="createQuickNode">{{ quickAddPartial.remaining ? $t('topo.retryNodes', { count: quickAddPartial.remaining }) : $t('actions.save') }}</v-btn>
+        <v-btn color="primary" variant="tonal" :loading="quickAdd.loading" :disabled="!canSubmitQuick" @click="createQuickNode">{{ quickAddPartial.remaining ? $t('topo.retryNodes', { count: quickAddPartial.remaining }) : $t('actions.save') }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
@@ -526,6 +525,10 @@ const protocolOptions = computed(() => quickProtocols.filter(item => item.cores.
 const coreOptions = computed(() => compatibleCores(quickAdd.value.protocol, usableCores.value))
 const defaultCore = computed(() => preferredCore(quickAdd.value.protocol, Data().nodeCores, usableCores.value))
 const unavailableDefault = computed(() => Boolean(defaultCore.value) && preferredCore(quickAdd.value.protocol, Data().nodeCores) !== defaultCore.value)
+const revealPassword = ref(false)
+const quickValid = ref(true), hyValid = ref(true)
+const canSubmitQuick = computed(()=>quickValid.value && (quickAdd.value.protocol!=='hysteria2' || hyValid.value))
+const quickVariant = computed(()=>quickAdd.value.protocol==='vless'?quickAdd.value.vless.variant:quickAdd.value.protocol==='naive'?quickAdd.value.naive.mode:'')
 const clearQuickDrafts = useQuickAddDraft(() => quickAdd.value)
 watch([availableCores,xrayMissing], () => {
   if (!protocolOptions.value.some(item => item.value === quickAdd.value.protocol)) {
@@ -544,6 +547,7 @@ watch(() => quickAdd.value.protocol, () => {
 })
 watch(() => [quickAdd.value.protocol, quickAdd.value.core_type], ([protocol, core]) => {
   const q = quickAdd.value
+  revealPassword.value=false
   q.hasPassword = protocol === 'shadowsocks'
   q.hasMethod = q.hasPassword && core !== CoreTypes.Xray
   if (q.hasPassword && core === CoreTypes.Xray && q.method !== '2022-blake3-aes-256-gcm') {
@@ -659,6 +663,8 @@ const openQuickAdd = async () => {
     quickAdd.value.protocol = protocolOptions.value[0]?.value || 'mixed'
   }
   if (defaultCore.value) quickAdd.value.core_type = defaultCore.value
+  revealPassword.value = false
+  quickValid.value = true
   clearQuickDrafts()
   resetQuickAddPartial()
   quickAdd.value.count = 1
@@ -727,7 +733,7 @@ const normalizeQuickAddCount = (): number => {
 // The panel builds the nodes (certificates, REALITY keys, users and share
 // links) exactly as it does for managed servers.
 const createQuickNode = async () => {
-  if (quickAdd.value.loading) return
+  if (quickAdd.value.loading || !canSubmitQuick.value) return
   const count = normalizeQuickAddCount()
   const proto = quickAdd.value.protocol
   const port = Math.floor(Number(quickAdd.value.port))
@@ -859,8 +865,6 @@ const closeStats = () => {
 </script>
 
 <style scoped>
-.protocol-note { display:flex;gap:8px;align-items:flex-start;line-height:1.55;font-size:.84rem;color:var(--ui-secondary);padding:10px 12px;border-radius:9px;background:var(--ui-control)}
-.protocol-note .v-icon {color:var(--ui-link);margin-top:2px}
 </style>
 <style scoped>
 .xray-capability-groups {

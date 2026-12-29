@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"strings"
 
@@ -36,6 +37,19 @@ func applyQuickAddAdvanced(request RemoteQuickAddRequest, inbound map[string]any
 			if request.Protocol == "naive" {
 				return fmt.Errorf("%q is managed by the NaiveProxy transport selector", key)
 			}
+		case "sniffing":
+			// Changing one Dokodemo option must preserve the generated destinations.
+			current, _ := inbound[key].(map[string]any)
+			if fields, ok := value.(map[string]any); current != nil && ok && fields != nil {
+				if _, has := fields["dest_override"]; has {
+					delete(current, "destOverride")
+				}
+				if _, has := fields["route_only"]; has {
+					delete(current, "routeOnly")
+				}
+				maps.Copy(current, fields)
+				value = current
+			}
 		case "transport":
 			overrides, ok := value.(map[string]any)
 			if !ok {
@@ -58,9 +72,7 @@ func applyQuickAddAdvanced(request RemoteQuickAddRequest, inbound map[string]any
 			if current == nil {
 				current = make(map[string]any)
 			}
-			for field, setting := range overrides {
-				current[field] = setting
-			}
+			maps.Copy(current, overrides)
 			value = current
 		}
 		if request.CoreType == model.CoreTypeXray && !xrayQuickAddOption(request.Protocol, key) {

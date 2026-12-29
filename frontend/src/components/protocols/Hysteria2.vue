@@ -1,9 +1,6 @@
 <template>
-  <v-card subtitle="Hysteria2">
-    <v-row>
-      <v-col cols="12" sm="6" md="4" v-if="direction == 'in'">
-        <v-switch v-model="data.ignore_client_bandwidth" color="primary" :label="$t('types.hy.ignoreBw')" hide-details></v-switch>
-      </v-col>
+  <v-card :subtitle="direction==='in'?undefined:'Hysteria2'" :flat="direction==='in'">
+    <v-row v-if="direction!=='in'">
       <v-col cols="12" sm="6" md="4" v-if="!data.ignore_client_bandwidth">
         <v-text-field
         :label="$t('stats.upload')"
@@ -25,24 +22,28 @@
         </v-text-field>
       </v-col>
     </v-row>
-    <v-row>
-      <v-col cols="12" sm="6" md="4" v-if="(direction !== 'in' || legacyHy) && data.obfs != undefined">
+    <v-row v-if="(direction !== 'in' || legacyHy) && data.obfs != undefined">
+      <v-col cols="12" sm="6" md="4">
       <v-text-field
         :label="$t('types.hy.obfs')"
         hide-details
-        v-model="data.obfs.password">
+        :type="direction==='in'?'password':'text'" autocomplete="new-password" v-model="data.obfs.password">
         </v-text-field>
       </v-col>
     </v-row>
     <template v-if="direction == 'in'">
-      <v-card subtitle="Hysteria2 Masquerade" v-if="data.masquerade != undefined">
+      <div class="d-flex align-center flex-wrap ga-3">
+        <v-switch v-model="optionMasq" color="primary" :label="$t('networkCenter.hyResponse')" hide-details />
+        <v-switch v-if="legacyHy" v-model="optionObfs" color="primary" :label="$t('types.hy.obfs')" hide-details />
+      </div>
+      <v-card flat v-if="data.masquerade != undefined">
         <v-row>
           <v-col cols="12" sm="6" md="4">
             <v-select v-model="masqueradeType" hide-details :label="$t('type')" :items="official ? masqTypes.filter(m=>m.value==='proxy') : masqTypes"></v-select>
           </v-col>
           <v-col cols="12" sm="8" v-if="masqueradeType == ''">
             <v-text-field
-            label="HTTP3 server on auth fails"
+            :label="$t('networkCenter.hyResponseTarget')"
             placeholder="file:///var/www | http://127.0.0.1:8080"
             v-model="data.masquerade"
             hide-details>
@@ -50,7 +51,7 @@
           </v-col>
           <v-col cols="12" sm="8" v-if="masqueradeType == 'file'">
             <v-text-field
-            label="File server root directory"
+            :label="$t('networkCenter.hyDirectory')"
             placeholder="/var/www"
             v-model="data.masquerade.directory"
             hide-details>
@@ -58,7 +59,7 @@
           </v-col>
           <v-col cols="12" sm="6" md="4" v-if="masqueradeType == 'string'">
             <v-text-field
-            label="HTTP Code"
+            :label="$t('networkCenter.hyStatus')"
             type="number"
             min="100"
             max="599"
@@ -70,7 +71,7 @@
         <v-row v-if="masqueradeType == 'proxy'">
           <v-col cols="12" sm="6">
             <v-text-field
-            label="Target URL"
+            :label="$t('networkCenter.hyUrl')"
             placeholder="http://example.com:8080"
             v-model="data.masquerade.url"
             hide-details>
@@ -78,7 +79,7 @@
           </v-col>
           <v-col cols="12" sm="6" md="4">
             <v-switch
-            label="Rewrite Host"
+            :label="$t('networkCenter.hyRewrite')"
             v-model="data.masquerade.rewrite_host"
             color="primary"
             hide-details>
@@ -89,7 +90,7 @@
           <v-row>
             <v-col cols="12" sm="8">
               <v-text-field
-              label="Content"
+              :label="$t('networkCenter.hyText')"
               v-model="data.masquerade.content"
               hide-details>
               </v-text-field>
@@ -128,7 +129,7 @@
         </v-col>
       </v-row>
     </template>
-    <v-card-actions>
+    <v-card-actions v-if="direction!=='in'">
       <v-spacer></v-spacer>
       <v-menu v-model="menu" :close-on-content-click="false" location="start">
         <template v-slot:activator="{ props }">
@@ -136,19 +137,12 @@
         </template>
         <v-card>
           <v-list>
-            <v-list-item v-if="direction !== 'in' || legacyHy">
+            <v-list-item>
               <v-switch v-model="optionObfs" color="primary" :label="$t('types.hy.obfs')" hide-details></v-switch>
             </v-list-item>
-            <template v-if="direction == 'in'">
-              <v-list-item>
-                <v-switch v-model="optionMasq" color="primary" label="Masquerade" hide-details></v-switch>
-              </v-list-item>
-            </template>
-            <template v-else>
-              <v-list-item>
-                <v-switch v-model="optionMPort" color="primary" :label="$t('rule.portRange')" hide-details></v-switch>
-              </v-list-item>
-            </template>
+            <v-list-item>
+              <v-switch v-model="optionMPort" color="primary" :label="$t('rule.portRange')" hide-details></v-switch>
+            </v-list-item>
           </v-list>
         </v-card>
       </v-menu>
@@ -168,9 +162,9 @@ export default {
       menu: false,
       masqTypes: [
         { title: i18n.global.t('rule.simple'), value: '' },
-        { title: "File server", value: "file" },
-        { title: "Reverse Proxy", value: "proxy" },
-        { title: "Fixed response", value: "string" },
+        { title: i18n.global.t('networkCenter.hyFile'), value: "file" },
+        { title: i18n.global.t('networkCenter.hyProxy'), value: "proxy" },
+        { title: i18n.global.t('networkCenter.hyBody'), value: "string" },
       ]
     }
   },

@@ -16,7 +16,7 @@
       </v-switch>
     </v-col>
   </v-row>
-  <v-row>
+  <v-row v-if="!inbound">
     <v-col cols="12" sm="6" md="4">
       <v-text-field
       :label="$t('transport.idleTimeout')"
@@ -43,7 +43,7 @@
 <script lang="ts">
 import { gRPC } from '../../types/transport'
 export default {
-  props: ['transport'],
+  props: ['transport','inbound'],
   data() {
     return {
     }

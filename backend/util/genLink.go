@@ -375,6 +375,28 @@ func stringList(value interface{}) []string {
 	return nil
 }
 
+// InboundNetwork accepts sing-box's scalar and list forms. With no
+// restriction the listener uses both transports, as does Xray's default.
+func InboundNetwork(value any) string {
+	if names := stringList(value); len(names) > 0 {
+		return strings.Join(names, ",")
+	}
+	return "tcp,udp"
+}
+
+func naiveQUICModes(network any, outbound map[string]any) []bool {
+	switch InboundNetwork(network) {
+	case "tcp":
+		return []bool{false}
+	case "udp":
+		return []bool{true}
+	}
+	if outbound["quic"] == true {
+		return []bool{true}
+	}
+	return []bool{false, true}
+}
+
 func naiveLink(
 	userConfig map[string]interface{},
 	inbound map[string]interface{},
@@ -383,18 +405,8 @@ func naiveLink(
 	password, _ := userConfig["password"].(string)
 	username, _ := userConfig["username"].(string)
 
-	outboundOptions := naiveOutboundOptions(inbound)
-	schemes := []string{"naive+https://"}
-	network, _ := inbound["network"].(string)
-	if network == "udp" {
-		schemes = []string{"naive+quic://"}
-	} else if network == "" {
-		if quic, _ := outboundOptions["quic"].(bool); quic {
-			schemes = []string{"naive+quic://"}
-		} else {
-			schemes = []string{"naive+https://", "naive+quic://"}
-		}
-	}
+	outboundOptions := decodeOutJSON(inbound)
+	quicModes := naiveQUICModes(inbound["network"], outboundOptions)
 	extraHeaders := naiveExtraHeadersForLink(outboundOptions["extra_headers"])
 	var links []string
 
@@ -424,7 +436,11 @@ func naiveLink(
 			params = append(params, LinkParam{"extra-headers", extraHeaders})
 		}
 
-		for _, scheme := range schemes {
+		for _, quic := range quicModes {
+			scheme := "naive+https://"
+			if quic {
+				scheme = "naive+quic://"
+			}
 			uri := fmt.Sprintf(
 				"%s%s:%s@%s",
 				scheme,
@@ -438,19 +454,6 @@ func naiveLink(
 	return links
 }
 
-func naiveOutboundOptions(inbound map[string]interface{}) map[string]interface{} {
-	outboundOptions := map[string]interface{}{}
-	switch raw := inbound["out_json"].(type) {
-	case json.RawMessage:
-		_ = json.Unmarshal(raw, &outboundOptions)
-	case []byte:
-		_ = json.Unmarshal(raw, &outboundOptions)
-	case map[string]interface{}:
-		outboundOptions = raw
-	}
-	return outboundOptions
-}
-
 func naiveV2rayNLinks(
 	userConfig map[string]interface{},
 	inbound map[string]interface{},
@@ -458,21 +461,8 @@ func naiveV2rayNLinks(
 
 	username, _ := userConfig["username"].(string)
 	password, _ := userConfig["password"].(string)
-	options := naiveOutboundOptions(inbound)
-
-	quicModes := []bool{false}
-	network, _ := inbound["network"].(string)
-	switch network {
-	case "udp":
-		quicModes = []bool{true}
-	case "":
-		if quic, _ := options["quic"].(bool); quic {
-			quicModes = []bool{true}
-		} else {
-			quicModes = []bool{false, true}
-		}
-	}
-
+	options := decodeOutJSON(inbound)
+	quicModes := naiveQUICModes(inbound["network"], options)
 	uot := naiveUDPOverTCPEnabled(options["udp_over_tcp"])
 	congestionControl := naiveCongestionControl(options, inbound)
 	insecureConcurrency := naivePositiveInt(options["insecure_concurrency"])

@@ -74,7 +74,14 @@ function compatible(r:Report,protocol:string){return r.available&&!r.missing?.in
       <thead><tr><th>{{tr('protocol')}}</th><th v-for="engine in engines" :key="engine.id">{{coreLabel(engine.id)}}</th><th>{{tr('usage')}}</th></tr></thead>
       <tbody>
         <tr v-for="row in matches" :key="row.value">
-          <th scope="row">{{row.title}}<small v-if="row.value==='hysteria2' && audit.official_hy"> · {{tr('alsoOfficial')}}</small></th>
+          <th scope="row">{{row.title}}
+            <template v-if="row.value==='hysteria2' && audit.official_hy">
+              <router-link v-if="canCreate" class="create" :to="{path:'/inbounds',query:{create:'quick',protocol:row.value,engine:'hysteria2'}}">
+                <v-icon icon="mdi-plus" size="15"/>{{tr('officialEngine')}}
+              </router-link>
+              <small v-else> · {{tr('alsoOfficial')}}</small>
+            </template>
+          </th>
           <td v-for="engine in engines" :key="engine.id">
             <span v-if="!row.cores.includes(engine.id)" class="muted">—</span>
             <span v-else-if="!compatible(engine.info,row.value)" class="muted">{{tr('unavailable')}}</span>

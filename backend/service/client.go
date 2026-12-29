@@ -235,7 +235,7 @@ func clientInboundLinks(client *model.Client, inbound *model.Inbound, hostname s
 			client.Config = raw
 		}
 	}
-	links := util.LinkGenerator(client.Config, inbound, hostname, client.Remark)
+	links := util.LinkGenerator(client.Config, inbound, inboundClientHost(hostname, inbound), client.Remark)
 	if inbound.Type == "masque" && len(links) == 0 {
 		return nil, common.NewError("MASQUE requires a username and password")
 	}

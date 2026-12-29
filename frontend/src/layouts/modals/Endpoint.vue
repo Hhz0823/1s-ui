@@ -23,11 +23,10 @@
         </v-row>
         <Wireguard v-if="endpoint.type == epTypes.Wireguard"
           :data="endpoint"
-          @getWgPubKey="getWgPubKey"
+          :endpoint="true"
           @newWgKey="newWgKey"
           @addPeer="addWgPeer"
-          @delPeer="delWgPeer"
-          @refreshPeerKey="refreshWgPeerKey" />
+          @delPeer="delWgPeer" />
         <Warp v-if="endpoint.type == epTypes.Warp" :data="endpoint" />
         <TailscaleVue v-if="endpoint.type == epTypes.Tailscale" :data="endpoint" />
         <Dial :dial="endpoint" />
@@ -130,7 +129,8 @@ export default {
       let prevConfig = {}
       switch (this.endpoint.type) {
         case EpTypes.Wireguard:
-          const wgKeys = (await this.genWgKey())
+          const wgKeys = await this.genWgKey()
+          if(this.endpoint.type !== EpTypes.Wireguard)return
           const randomIPoctet = RandomUtil.randomIntRange(1, 255)
           prevConfig = {
             tag: tag,
@@ -194,26 +194,23 @@ export default {
     },
     async newWgKey(){
       this.loading = true
+      const draft = this.endpoint
       const newKeys = await this.genWgKey()
+      if(this.endpoint!==draft || !newKeys.private_key || !newKeys.public_key)return
       this.endpoint.private_key = newKeys.private_key
       if (!this.endpoint.ext) this.endpoint.ext = {keys: []}
       this.endpoint.ext.public_key = newKeys.public_key
       this.loading = false
     },
-    async getWgPubKey(private_key: string) {
-      if (!this.endpoint.ext) this.endpoint.ext = {keys: []}
-      this.loading = true
-      const msg = await HttpUtils.get('api/keypairs', { k: "wireguard", o: private_key })
-      if (msg.success) {
-        this.endpoint.ext.public_key = msg.obj[0]
-      }
-      this.loading = false
-    },
     async addWgPeer(){
       if (this.endpoint.type != EpTypes.Wireguard) return
       this.loading = true
+      const draft = this.endpoint
       const newKeys = await this.genWgKey()
+      if(this.endpoint!==draft || !newKeys.private_key || !newKeys.public_key)return
       if (!this.endpoint.ext) this.endpoint.ext = {keys: []}
+      this.endpoint.ext.keys ??= []
+      this.endpoint.peers ??= []
       this.endpoint.ext.keys.push(newKeys)
       this.endpoint.peers.push({
         public_key: newKeys.public_key,
@@ -231,17 +228,8 @@ export default {
     },
     delWgPeer(index: number){
       if (this.endpoint.type != EpTypes.Wireguard) return
-      this.endpoint.ext.keys = this.endpoint.ext.keys.filter((key: any) => key.public_key != this.endpoint.peers[index].public_key)
+      if(this.endpoint.ext?.keys) this.endpoint.ext.keys = this.endpoint.ext.keys.filter((key: any) => key.public_key != this.endpoint.peers[index].public_key)
       this.endpoint.peers.splice(index, 1)
-    },
-    async refreshWgPeerKey(index: number) {
-      this.loading = true
-      const newKeys = await this.genWgKey()
-      if (!this.endpoint.ext) this.endpoint.ext = {keys: []}
-      const indexKeys = this.endpoint.ext.keys.findIndex((key: any) => key.public_key == this.endpoint.peers[index].public_key)
-      this.endpoint.ext.keys[indexKeys == -1 ? this.endpoint.ext.keys.length : indexKeys] = newKeys
-      this.endpoint.peers[index].public_key = newKeys.public_key
-      this.loading = false
     },
   },
   watch: {

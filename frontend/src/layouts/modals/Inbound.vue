@@ -1,154 +1,95 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
-    <v-card class="rounded-lg" :loading="loading">
-      <v-card-title>
-        {{ $t('actions.' + title) + " " + $t('objects.inbound') }}
+  <v-dialog transition="dialog-bottom-transition" width="min(850px, calc(100vw - 24px))" scrollable>
+    <v-card class="rounded-lg inbound-editor" :loading="loading">
+      <v-card-title class="d-flex align-center ga-2">
+        <v-icon :icon="focused ? 'mdi-tune-variant' : 'mdi-arrow-bottom-left'" color="primary" size="21" />
+        <span class="text-truncate">{{ focused ? inbound.tag : $t('actions.'+title)+' '+$t('objects.inbound') }}</span>
+        <v-spacer/>
+        <v-btn v-if="focused" variant="text" color="primary" size="small" @click="focused=false">{{ $t('networkCenter.editAll') }}</v-btn>
       </v-card-title>
-      <v-divider></v-divider>
-      <v-skeleton-loader
-          class="mx-auto border"
-          width="95%"
-          type="card, text, divider, list-item-two-line"
-          v-if="loading"
-        ></v-skeleton-loader>
-      <v-card-text style="padding: 0 16px; overflow-y: scroll;">
-        <v-container style="padding: 0;" :hidden="loading">
-          <v-row>
-            <v-col cols="12" sm="6" md="4">
+      <v-divider/>
+      <v-card-text>
+        <v-skeleton-loader type="card, text, list-item-two-line" v-if="loading"/>
+        <div v-show="!loading">
+          <template v-if="!focused">
+            <div class="inbound-basics">
               <v-select :model-value="inbound.type" :label="$t('type')" :items="inboundTypeItems"
                 hide-details @update:modelValue="chooseType" />
-            </v-col>
-            <v-col cols="12" sm="6" md="4">
               <v-select :model-value="inbound.core_type" :label="$t('nodeCore.core')" :items="coreItems"
                 :disabled="coreItems.length < 2" hide-details @update:modelValue="switchEngine" />
-            </v-col>
-            <v-col cols="12" sm="6" md="4">
-              <v-text-field v-model="inbound.tag" :label="$t('objects.tag')" hide-details></v-text-field>
-            </v-col>
-          </v-row>
-          <p v-if="!id && initialType" class="text-body-small text-medium-emphasis my-2">{{ $t('networkCenter.protocols.'+inbound.type) }}</p>
-          <v-alert v-if="coreBlock" type="warning" variant="tonal" density="compact" class="my-2" closable @click:close="coreBlock=''">{{ $t('networkCenter.blockSwitch') }} {{ coreBlock }}</v-alert>
-          <v-alert v-else-if="id && originalCore && originalCore!==inbound.core_type && originalType===inbound.type" class="my-2" type="info" variant="tonal" density="compact">{{ $t('networkCenter.switchHint') }}</v-alert>
-          <v-alert v-if="coreFallback" type="warning" variant="tonal" density="compact" class="my-2">
-            {{ $t('nodeCore.fallback') }}
-          </v-alert>
-          <v-row v-if="!isHy && inbound.listen_port && inbound.type !== inTypes.Tun">
-            <v-col cols="12" sm="6">
-              <v-text-field
-                v-model.number="uploadLimitMbps"
-                type="number"
-                min="0"
-                step="0.1"
-                suffix="Mbps"
-                :label="$t('in.uploadLimit')"
-                :hint="$t('in.speedLimitHint')"
-                persistent-hint
-                :disabled="isXray"
-              />
-            </v-col>
-            <v-col cols="12" sm="6">
-              <v-text-field
-                v-model.number="downloadLimitMbps"
-                type="number"
-                min="0"
-                step="0.1"
-                suffix="Mbps"
-                :label="$t('in.downloadLimit')"
-                :hint="$t('in.speedLimitHint')"
-                persistent-hint
-                :disabled="isXray"
-              />
-            </v-col>
-          </v-row>
-          <v-row v-if="!isHy && inbound.listen_port && inbound.type !== inTypes.Tun">
-            <v-col cols="12" sm="4">
-              <v-text-field
-                v-model.number="trafficLimitGB"
-                type="number"
-                min="0"
-                step="1"
-                suffix="GB"
-                :label="$t('in.trafficLimit')"
-                :hint="$t('in.trafficLimitHint')"
-                persistent-hint
-                :disabled="isXray"
-              />
-            </v-col>
-            <v-col cols="12" sm="4">
-              <v-select
-                v-model="inbound.traffic_reset_day"
-                :items="resetDayItems"
-                :label="$t('in.trafficResetDay')"
-                :hint="$t('in.trafficResetDayHint')"
-                persistent-hint
-                :disabled="isXray || !inbound.traffic_limit"
-              />
-            </v-col>
-            <v-col cols="12" sm="4">
-              <v-text-field
-                v-model.number="ipLimit"
-                type="number"
-                min="0"
-                step="1"
-                :label="$t('in.ipLimit')"
-                :hint="$t('in.ipLimitHint')"
-                persistent-hint
-                :disabled="isXray"
-              />
-            </v-col>
-          </v-row>
-          <v-alert v-if="isXray && inbound.listen_port && inbound.type !== inTypes.Tun" type="info" variant="tonal" density="compact" class="mb-3">
-            {{ $t('in.speedLimitUnsupported') }}
-          </v-alert>
-          <v-tabs
-            v-if="HasInData.includes(inbound.type)"
-            v-model="side"
-            density="compact"
-            fixed-tabs
-            align-tabs="center"
-          >
-            <v-tab value="s">{{ $t('in.sSide') }}</v-tab>
-            <v-tab value="c">{{ $t('in.cSide') }}</v-tab>
-          </v-tabs>
-          <v-window v-model="side" style="margin-top: 10px;">
-            <v-window-item value="s">
-              <Listen :data="inbound" :inTags="inTags" v-if="inbound.type != inTypes.Tun" />
-              <Direct v-if="inbound.type == inTypes.Direct" :data="inbound" />
-              <Shadowsocks v-if="inbound.type == inTypes.Shadowsocks" direction="in" :data="inbound" />
-              <Hysteria v-if="inbound.type == inTypes.Hysteria" direction="in" :data="inbound" />
-              <v-alert v-if="isHy" type="info" variant="tonal" density="compact">{{ $t('topo.hyHint') }}</v-alert>
-              <Hy2Transport v-if="inbound.type === inTypes.Hysteria2 && !legacyHy" :data="inbound" :port="Number(inbound.listen_port)" />
-              <Hysteria2 :legacy-hy="legacyHy" v-if="inbound.type == inTypes.Hysteria2 && !isXray" :official="isHy" direction="in" :data="inbound" />
-              <XrayHysteria2 v-if="inbound.type == inTypes.Hysteria2 && isXray" :data="inbound" />
-              <Naive v-if="inbound.type == inTypes.Naive" direction="in" :data="inbound" />
-              <ShadowTls v-if="inbound.type == inTypes.ShadowTLS" direction="in" :data="inbound" />
-              <Tuic v-if="inbound.type == inTypes.TUIC" direction="in" :data="inbound" />
-              <Tun v-if="inbound.type == inTypes.Tun" :data="inbound" />
-              <AnyTls v-if="inbound.type == inTypes.AnyTls" :data="inbound" direction="in" />
-              <TProxy v-if="inbound.type == inTypes.TProxy" :inbound="inbound" />
-              <DokodemoDoor v-if="inbound.type == inTypes.DokodemoDoor" :data="inbound" />
-              <Wireguard v-if="inbound.type == inTypes.WireGuard" :data="inbound" />
-              <XrayTransport v-if="isXray && inbound.type != inTypes.Hysteria2 && inbound.type != inTypes.WireGuard && inbound.type != inTypes.DokodemoDoor && Object.hasOwn(inbound,'transport')" :data="inbound" />
-              <Transport v-else-if="!isXray && Object.hasOwn(inbound,'transport')" :data="inbound" />
-              <v-alert
-                v-if="isXray && inboundCdn"
-                type="info"
-                variant="tonal"
-                density="compact"
-                class="mb-3"
-                icon="mdi-cloud-download-outline"
-              >
+              <v-text-field v-model="inbound.tag" class="entry-tag" :label="$t('objects.tag')" hide-details />
+            </div>
+            <div v-if="inbound.type!==inTypes.Tun" class="inbound-basics listen-row" :class="{'no-tls':!hasTlsPanel}">
+              <v-text-field v-model="inbound.listen" :label="$t('in.addr')" dir="ltr" hide-details />
+              <v-text-field v-model.number="inbound.listen_port" type="number" min="1" max="65535" :label="$t('in.port')" hide-details />
+              <v-select v-if="hasTlsPanel" class="entry-tag" :model-value="inbound.tls_id||0"
+                :label="$t('objects.tls')+(requiresTLS?' *':'')" :items="tlsItems"
+                hide-details @update:model-value="inbound.tls_id=$event" />
+            </div>
+            <v-alert v-if="coreBlock" type="warning" variant="tonal" density="compact" class="my-2" closable @click:close="coreBlock=''">{{ $t('networkCenter.blockSwitch') }} {{ coreBlock }}</v-alert>
+            <v-alert v-else-if="id && originalCore && originalCore!==inbound.core_type && originalType===inbound.type" class="my-2" type="info" variant="tonal" density="compact">{{ $t('networkCenter.switchHint') }}</v-alert>
+            <v-alert v-if="coreFallback" type="warning" variant="tonal" density="compact" class="my-2">{{ $t('nodeCore.fallback') }}</v-alert>
+            <v-tabs v-if="hasConnection || HasInData.includes(inbound.type)" v-model="side" color="primary" density="compact" class="mb-3">
+              <v-tab value="s">{{ $t('networkCenter.optionsTab') }}</v-tab>
+              <v-tab value="l" v-if="hasConnection">{{ $t(hasLimits?'networkCenter.connectionTab':'networkCenter.tcpTab') }}</v-tab>
+              <v-tab value="c" v-if="HasInData.includes(inbound.type)">{{ $t('in.cSide') }}</v-tab>
+            </v-tabs>
+          </template>
+          <v-window v-model="side" :touch="false" :key="formKey">
+            <v-window-item value="s" eager>
+              <ProtocolFields :model-value="inbound" mode="inbound" :protocol="inbound.type" :xray="isXray" :official-hy="isHy"
+                @update:model-value="inbound=$event as Inbound" @valid="optionsValid=$event">
+                <XrayTransport v-if="isXray && hasTransport" :data="inbound" />
+                <Transport v-else-if="!isXray && hasTransport" :data="inbound" :inbound="true" />
+                <Shadowsocks v-if="inbound.type===inTypes.Shadowsocks" direction="in" :data="inbound" />
+                <v-select v-if="inbound.type===inTypes.ShadowTLS" :model-value="inbound.detour" :items="otherTags"
+                  :label="$t('listen.detourText')" clearable density="compact" hide-details class="mb-3"
+                  @update:model-value="inbound.detour=$event||undefined" />
+              </ProtocolFields>
+              <v-alert v-if="isHy" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('topo.hyHint') }}</v-alert>
+              <Hy2Transport @valid="hyValid=$event" v-if="inbound.type === inTypes.Hysteria2 && !legacyHy" :data="inbound" :port="Number(inbound.listen_port)" />
+              <Hysteria2 :legacy-hy="legacyHy" v-if="inbound.type == inTypes.Hysteria2" :official="isHy" direction="in" :data="inbound" />
+              <ShadowTls v-if="inbound.type===inTypes.ShadowTLS" direction="in" :data="inbound" />
+              <Wireguard v-if="inbound.type===inTypes.WireGuard" :data="inbound" />
+              <v-alert v-if="isXray && inboundCdn" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-cloud-download-outline">
                 <div class="d-flex align-center flex-wrap ga-2">
                   <span>{{ $t('quickAdd.cdnDownlink') }}: {{ inboundCdn.domain }}:{{ inboundCdn.port }}</span>
-                  <v-spacer />
+                  <v-spacer/>
                   <v-btn size="small" variant="text" color="error" @click="removeCdn">{{ $t('in.cdnRemove') }}</v-btn>
                 </div>
               </v-alert>
               <Users v-if="hasUser" :clients="clients" :data="initUsers" />
-              <InTls v-if="hasTlsPanel"  :inbound="inbound" :tlsConfigs="tlsConfigs" :tls_id="inbound.tls_id" />
-              <Multiplex v-if="!isXray && MuxAvailable.includes(inbound.type)" direction="in" :data="inbound" />
             </v-window-item>
-            <v-window-item value="c">
+            <v-window-item v-if="hasConnection && !focused" value="l">
+              <ProtocolFields :model-value="inbound" mode="listen" :xray="isXray" :protocol="inbound.type"
+                @update:model-value="inbound=$event as Inbound" @valid="listenValid=$event">
+                <v-select v-if="!isXray && inbound.type!==inTypes.ShadowTLS" :model-value="inbound.detour" :items="otherTags"
+                  :label="$t('listen.detourText')" clearable density="compact" hide-details class="mb-3"
+                  @update:model-value="inbound.detour=$event||undefined" />
+              </ProtocolFields>
+              <v-row dense v-if="hasLimits">
+                <v-col cols="12" sm="6">
+                  <v-text-field v-model.number="uploadLimitMbps" type="number" min="0" step="0.1" suffix="Mbps"
+                    :label="$t('in.uploadLimit')" :hint="$t('in.speedLimitHint')" persistent-hint/>
+                </v-col>
+                <v-col cols="12" sm="6">
+                  <v-text-field v-model.number="downloadLimitMbps" type="number" min="0" step="0.1" suffix="Mbps"
+                    :label="$t('in.downloadLimit')" :hint="$t('in.speedLimitHint')" persistent-hint/>
+                </v-col>
+                <v-col cols="12" sm="4">
+                  <v-text-field v-model.number="trafficLimitGB" type="number" min="0" step="1" suffix="GB"
+                    :label="$t('in.trafficLimit')" :hint="$t('in.trafficLimitHint')" persistent-hint/>
+                </v-col>
+                <v-col cols="12" sm="4">
+                  <v-select v-model="inbound.traffic_reset_day" :items="resetDayItems" :label="$t('in.trafficResetDay')"
+                    :hint="$t('in.trafficResetDayHint')" persistent-hint :disabled="!inbound.traffic_limit"/>
+                </v-col>
+                <v-col cols="12" sm="4">
+                  <v-text-field v-model.number="ipLimit" type="number" min="0" step="1" :label="$t('in.ipLimit')" :hint="$t('in.ipLimitHint')" persistent-hint/>
+                </v-col>
+              </v-row>
+            </v-window-item>
+            <v-window-item v-if="!focused && HasInData.includes(inbound.type)" value="c">
               <OutJsonVue v-if="!isXray" :inData="inbound" :type="inbound.type" />
               <Multiplex v-if="!isXray && Object.hasOwn(inbound,'multiplex')" direction="out" :data="inbound.out_json" />
               <Dial v-if="!isXray && inbound.out_json" :dial="inbound.out_json" mode="client" />
@@ -166,19 +107,18 @@
               </v-card>
             </v-window-item>
           </v-window>
-        </v-container>
+        </div>
       </v-card-text>
-      <v-card-actions class="flex-wrap">
+      <v-divider/>
+      <v-card-actions class="flex-wrap inbound-actions">
         <ProtocolAdvanced
           v-if="advancedAvailable !== false"
-          ref="nodeOptions" @close-node="closeModal"
-          :direct="openSettings"
           :model-value="inbound"
           mode="inbound"
           :protocol="inbound.type"
           :xray="isXray" :official-hy="isHy"
           :disabled="loading"
-          @update:model-value="acceptOptions"
+          @update:model-value="applyAdvanced"
         />
         <span v-if="!loading && issue" class="text-warning text-body-small" role="status">{{ $t('networkCenter.'+issue) }}</span>
         <v-spacer></v-spacer>
@@ -204,34 +144,25 @@
 </template>
 
 <script lang="ts">
+import { listensTCP } from '@/utils/protocolFields'
+import ProtocolFields from '@/components/ProtocolFields.vue'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
-import { CoreTypes, InTypes, createInbound, Addr, ShadowTLS, type Inbound } from '@/types/inbounds'
+import { CoreTypes, InTypes, createInbound, Addr, ShadowTLS, type Hysteria2 as HyInbound, type Inbound } from '@/types/inbounds'
 import RandomUtil from '@/plugins/randomUtil'
 import Dial from '@/components/Dial.vue'
-import Listen from '@/components/Listen.vue'
-import Direct from '@/components/protocols/Direct.vue'
 import Users from '@/components/Users.vue'
 import Shadowsocks from '@/components/protocols/Shadowsocks.vue'
-import Hysteria from '@/components/protocols/Hysteria.vue'
 import Hy2Transport from '@/components/Hy2Transport.vue'
 import Hysteria2 from '@/components/protocols/Hysteria2.vue'
-import Naive from '@/components/protocols/Naive.vue'
 import ShadowTls from '@/components/protocols/ShadowTls.vue'
-import Tuic from '@/components/protocols/Tuic.vue'
-import Tun from '@/components/protocols/Tun.vue'
-import AnyTls from '@/components/protocols/AnyTls.vue'
-import InTls from '@/components/tls/InTLS.vue'
-import TProxy from '@/components/protocols/TProxy.vue'
-import DokodemoDoor from '@/components/protocols/DokodemoDoor.vue'
 import Wireguard from '@/components/protocols/Wireguard.vue'
-import XrayHysteria2 from '@/components/protocols/XrayHysteria2.vue'
 import Multiplex from '@/components/Multiplex.vue'
 import Transport from '@/components/Transport.vue'
 import XrayTransport from '@/components/XrayTransport.vue'
 import AddrVue from '@/components/Addr.vue'
 import OutJsonVue from '@/components/OutJson.vue'
 import Data from '@/store/modules/data'
-import { protocolCores, switchInboundCore, compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/quickAddDraft'
+import { xrayShadowsocksMethod, protocolCores, switchInboundCore, compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/quickAddDraft'
 
 const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
@@ -241,6 +172,11 @@ export default {
   data() {
     return {
       drafts:new Map<string,string>(),
+      focused: Boolean(this.openSettings),
+      formVersion:0,
+      optionsValid:true,
+      hyValid:true,
+      listenValid:true,
       generatedTag:'',
       originalType: '',
       originalCore: '',
@@ -285,22 +221,15 @@ export default {
         InTypes.VLESS,
         InTypes.AnyTls,
       ],
-      MuxAvailable: [
-        InTypes.VLESS,
-        InTypes.VMess,
-        InTypes.Trojan,
-        InTypes.Shadowsocks,
-      ],
       OnlyTLS: [InTypes.MASQUE, InTypes.Hysteria, InTypes.Hysteria2, InTypes.TUIC, InTypes.Naive, InTypes.AnyTls ],
     }
   },
   methods: {
-    async acceptOptions(options: Record<string, any>) {
-      this.applyAdvanced(options)
-      if (this.openSettings) await this.saveChanges()
-    },
-    applyAdvanced(options: Record<string, any>) {
-      this.inbound = createInbound(this.inbound.type, options, this.effectiveHost)
+    applyAdvanced(options:Record<string,any>) {
+      // A JSON edit must not regenerate omitted options or credentials.
+      this.inbound=options as Inbound
+      this.formVersion++
+      this.listenValid=true
     },
     removeCdn() {
       delete (<any>this.inbound).cdn
@@ -316,6 +245,7 @@ export default {
         return
       }
       this.inbound = inboundArray[0]
+      this.formVersion++
       this.originalType = this.inbound.type
       this.originalCore = this.inbound.core_type
       if (this.inbound.core_type == CoreTypes.Xray) {
@@ -328,11 +258,6 @@ export default {
         this.inbound.out_json = {}
       }
       this.loading = false
-      if (this.openSettings) {
-        await this.$nextTick()
-        const editor = this.$refs.nodeOptions as { open: () => void } | undefined
-        editor?.open()
-      }
     },
     updateData(id: number) {
       this.coreBlock=""
@@ -369,6 +294,18 @@ export default {
       this.coreBlock=''
       if(target===this.inbound.core_type) return
       if(!this.id){
+        const current=this.inbound
+        this.drafts.set(current.type+'/'+current.core_type,JSON.stringify(current))
+        const cached=this.drafts.get(current.type+'/'+target)
+        if(cached){
+          this.inbound={...JSON.parse(cached),tag:current.tag,listen:current.listen,listen_port:current.listen_port}
+          this.side='s'
+          return
+        }
+        if(target===CoreTypes.Xray && current.type===InTypes.Shadowsocks && 'method' in current && !xrayShadowsocksMethod(current.method)){
+          this.coreBlock=this.$t('in.ssMethod')
+          return
+        }
         this.inbound.core_type=target
         this.changeCore(target)
         return
@@ -381,10 +318,12 @@ export default {
     chooseType(type:string) {
       this.coreBlock=''
       if(!type || type===this.inbound.type) return
-      this.drafts.set(this.inbound.type,JSON.stringify(this.inbound))
+      this.drafts.set(this.inbound.type,JSON.stringify({node:this.inbound,users:this.initUsers}))
       const cached=this.drafts.get(type)
+      this.initUsers={model:'none',values:[]}
       if(cached){
-        const prev=JSON.parse(cached)
+        const {node:prev,users}=JSON.parse(cached)
+        this.initUsers=users
         const custom=this.id || this.inbound.tag!==this.generatedTag
         prev.tag=custom?this.inbound.tag:(this.generatedTag=type+'-'+(prev.listen_port||'tun'))
         this.inbound=prev
@@ -409,12 +348,14 @@ export default {
       const tag = this.$props.id > 0 || this.inbound.tag!==this.generatedTag ? this.inbound.tag
         : (this.generatedTag=this.inbound.type + "-" + this.inbound.listen_port)
       // Use previous data
-      const keepHy = !!selectedCore && this.inbound.type === InTypes.Hysteria2
-      const addresses = keepHy ? this.inbound.addrs : undefined
-      const previousOut = keepHy ? this.inbound.out_json : undefined
+      const hy = selectedCore && this.inbound.type === InTypes.Hysteria2 ? this.inbound as HyInbound : null
+      const ss=selectedCore && this.inbound.type===InTypes.Shadowsocks && 'method' in this.inbound ? this.inbound : null
+      const addresses = selectedCore ? this.inbound.addrs : undefined
       const prevConfig = {
-        ...(keepHy && { tls_id: this.inbound.tls_id, hop_ports: this.inbound.hop_ports, hop_interval_seconds: this.inbound.hop_interval_seconds }),
-        ...(keepHy && 'obfs' in this.inbound && this.inbound.obfs && { obfs: this.inbound.obfs }),
+        ...(ss && { method:ss.method, password:ss.password, network:!this.isXray && String(ss.network)==='tcp,udp'?undefined:ss.network }),
+        ...(hy && !this.isXray && {up_mbps:hy.up_mbps,down_mbps:hy.down_mbps,bbr_profile:hy.bbr_profile,ignore_client_bandwidth:hy.ignore_client_bandwidth}),
+        ...(selectedCore && this.hasTlsPanel && {tls_id:this.inbound.tls_id}),
+        ...(hy && {hop_ports:hy.hop_ports, hop_interval_seconds:hy.hop_interval_seconds,obfs:hy.obfs}),
         id: this.inbound.id,
         core_type: this.inbound.core_type,
         tag,
@@ -429,7 +370,7 @@ export default {
       this.inbound = createInbound(this.inbound.type, this.inbound.type != this.inTypes.Tun ? prevConfig : { id:this.inbound.id, core_type:this.inbound.core_type, tag }, this.effectiveHost)
       if (this.HasInData.includes(this.inbound.type)){
         this.inbound.addrs = addresses ?? []
-        this.inbound.out_json = previousOut ?? {}
+        this.inbound.out_json = hy?.out_json ?? {}
       } else {
         delete this.inbound.addrs
         delete this.inbound.out_json
@@ -437,10 +378,11 @@ export default {
       this.side = "s"
     },
     add_addr() {
-      this.inbound.addrs?.push(<Addr>{ server: this.effectiveHost, server_port: this.inbound.listen_port })
+      this.inbound.addrs ??= []
+      this.inbound.addrs.push(<Addr>{ server: this.effectiveHost, server_port: this.inbound.listen_port })
     },
     closeModal() {
-      this.updateData(0) // reset
+      this.drafts.clear()
       this.$emit('close')
     },
     async saveChanges() {
@@ -480,6 +422,28 @@ export default {
     },
   },
   computed: {
+    formKey():string {
+      return [this.inbound.type,this.inbound.core_type,this.formVersion].join('/')
+    },
+    requiresTLS():boolean {
+      return this.OnlyTLS.includes(this.inbound.type) || (this.inbound as any).transport?.http_version==='h3'
+    },
+    tlsItems() {
+      return [{title:this.$t('none'),value:0},...(this.tlsConfigs??[]).map((tls:any)=>({title:tls.name,value:tls.id}))]
+    },
+    otherTags():string[] {
+      return (this.inTags??[]).filter((tag:string)=>tag!==this.inbound.tag)
+    },
+    hasTransport():boolean {
+      return [InTypes.VLESS,InTypes.VMess,InTypes.Trojan].includes(this.inbound.type) ||
+        (this.isXray && [InTypes.Mixed,InTypes.SOCKS,InTypes.HTTP].includes(this.inbound.type) && !!(this.inbound as any).transport)
+    },
+    hasConnection():boolean {
+      return this.hasLimits || (this.isXray && listensTCP(this.inbound.type,this.inbound))
+    },
+    hasLimits():boolean {
+      return !this.isHy && !this.isXray && this.inbound.type!==InTypes.Tun
+    },
     targetCores(): string[] {
       const cores = this.availableCores ?? this.dataSource?.availableCores
       if (Array.isArray(cores) && cores.length) return cores
@@ -553,8 +517,16 @@ export default {
     issue():string {
       const node=this.inbound
       const port=Number(node.listen_port)
-      if (!node.tag?.trim() || (node.type!==InTypes.Tun && (!Number.isInteger(port)||port<1||port>65535))) return 'invalidListen'
-      if (this.OnlyTLS.includes(node.type) && !Number(node.tls_id)) return 'requireTls'
+      if(!this.optionsValid || (node.type===InTypes.Hysteria2 && !this.legacyHy && !this.hyValid))return 'invalidProtocol'
+      if(this.hasConnection && !this.listenValid)return 'invalidConnection'
+      if (!node.tag?.trim() || node.tag!==node.tag.trim() || (node.type!==InTypes.Tun && (!Number.isInteger(port)||port<1||port>65535))) return 'invalidListen'
+      const server=this.hasTlsPanel && node.tls_id ? this.tlsConfigs?.find((t:any)=>t.id===node.tls_id)?.server : null
+      if(this.requiresTLS && (!Number(node.tls_id)||server?.enabled===false))return 'requireTls'
+      if(server?.reality?.enabled){
+        const tr=(node as any).transport
+        if(this.isHy || node.type===InTypes.MASQUE || tr?.http_version==='h3')return 'certificateRequired'
+        if(this.isXray && (node.type===InTypes.Hysteria2 || tr?.type && !['tcp','raw','xhttp','grpc'].includes(tr.type)))return 'realityTransport'
+      }
       if (!this.id && node.type===InTypes.ShadowTLS && (node as ShadowTLS).version===3) {
         const {model,values}=this.initUsers
         const selected=this.clients.some((c:any)=>c.enable!==false && (model==='all'||(model==='group'&&values.includes(c.group))||(model==='client'&&values.includes(c.id))))
@@ -569,9 +541,9 @@ export default {
     inboundTypeItems() {
       return Object.entries(InTypes)
         .filter(([,type]) => type !== InTypes.MASQUE || !this.legacyMasque || (this.id > 0 && this.originalType===type))
-        .filter(([,type]) => this.targetCores.includes(CoreTypes.Xray) ||
-          (this.id > 0 && type === this.inbound.type) ||
-          (type !== InTypes.MASQUE && type !== InTypes.DokodemoDoor && type !== InTypes.WireGuard))
+        .filter(([,type]) => (this.id>0 && type===this.originalType) ||
+          ![InTypes.MASQUE,InTypes.DokodemoDoor,InTypes.WireGuard].includes(type) ||
+          protocolCores(this.targetCores,this.xrayMissing??[],type).includes(CoreTypes.Xray))
         .map(([title, value]) => ({ title, value }))
     },
     hasTlsPanel() {
@@ -596,6 +568,7 @@ export default {
     },
   },
   watch: {
+    formKey() { this.listenValid=true },
     visible: {
       immediate: true,
       handler(newValue) {
@@ -614,10 +587,30 @@ export default {
       }
     },
   },
-  components: { Hy2Transport, ProtocolAdvanced,
-    Listen, InTls, Hysteria2, Naive, Direct, Shadowsocks,
-    Users, Hysteria, ShadowTls, TProxy, Multiplex, Tuic, Tun,
-    AnyTls, Transport, XrayTransport, AddrVue, OutJsonVue, Dial, DokodemoDoor, Wireguard, XrayHysteria2
-  }
+  components: { Hy2Transport,ProtocolAdvanced,ProtocolFields,Hysteria2,Shadowsocks,
+    Users,ShadowTls,Multiplex,Transport,XrayTransport,AddrVue,OutJsonVue,Dial,Wireguard }
+
 }
 </script>
+
+<style scoped>
+.inbound-editor>.v-card-text{padding:16px 20px;overflow-y:auto}
+.inbound-basics{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:12px;margin-bottom:12px}
+.inbound-basics>*{min-width:0}
+.listen-row.no-tls{grid-template-columns:2fr 1fr}
+.inbound-editor :deep(.v-window-item>.v-card){padding:14px;margin-bottom:12px}
+.inbound-editor :deep(.v-card-subtitle){padding:0 0 12px}
+.inbound-actions{padding:12px 16px}
+.inbound-actions [role=status]{flex:1 0 160px}
+@media(max-width:650px){
+  .inbound-editor>.v-card-text{padding:12px}
+  .inbound-basics,.listen-row.no-tls{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .entry-tag{grid-column:1/-1}
+  .inbound-editor :deep(.v-tab){padding-inline:10px;min-width:0;font-size:.8rem}
+  .inbound-actions{padding:8px;gap:4px}
+  .inbound-actions [role=status]{order:-1;flex-basis:100%}
+}
+@media(max-width:420px){
+  .inbound-basics:not(.listen-row){grid-template-columns:minmax(0,1fr)}
+}
+</style>

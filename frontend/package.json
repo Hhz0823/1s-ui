@@ -1,6 +1,6 @@
 {
   "name": "1s-ui-frontend",
-  "version": "1.9.0-preview.2",
+  "version": "1.9.0-preview.3",
   "private": true,
   "type": "module",
   "scripts": {

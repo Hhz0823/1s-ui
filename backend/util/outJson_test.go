@@ -46,4 +46,33 @@ func TestFillNaiveOutJsonPreservesClientFeatures(t *testing.T) {
 			t.Fatalf("unsupported Naive TLS option %q survived: %#v", unsupported, tlsConfig)
 		}
 	}
+	for _, network := range []string{`"tcp"`, `["tcp"]`} {
+		inbound.Options = json.RawMessage(`{"listen_port":443,"network":` + network + `,"quic_congestion_control":"cubic"}`)
+		if err := FillOutJson(inbound, "node.example.com"); err != nil {
+			t.Fatal(err)
+		}
+		outbound = nil
+		if err := json.Unmarshal(inbound.OutJson, &outbound); err != nil {
+			t.Fatal(err)
+		}
+		if outbound["quic"] != false || outbound["quic_congestion_control"] != nil || outbound["extra_headers"] == nil {
+			t.Fatal("switching to HTTPS retained QUIC or lost client headers")
+		}
+	}
+}
+
+func TestNaiveNetworkList(t *testing.T) {
+	for _, quic := range []bool{true, false} {
+		name := "tcp"
+		if quic {
+			name = "udp"
+		}
+		modes := naiveQUICModes([]any{name}, map[string]any{"quic": !quic})
+		if len(modes) != 1 || modes[0] != quic {
+			t.Fatalf("incorrect link modes for %s", name)
+		}
+	}
+	if modes := naiveQUICModes([]any{"udp", "tcp"}, nil); len(modes) != 2 {
+		t.Fatal("dual listener lost a link mode")
+	}
 }

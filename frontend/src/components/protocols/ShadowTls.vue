@@ -14,11 +14,11 @@
         <v-text-field
         :label="$t('types.pw')"
         hide-details
-        v-model="data.password">
+        type="password" autocomplete="new-password" v-model="data.password">
         </v-text-field>
       </v-col>
-      <v-col cols="12" sm="6" md="4" v-if="Inbound.wildcard_sni != undefined">
-        <v-select label="Wildcard SNI" :items="['off', 'authed', 'all']" clearable v-model="Inbound.wildcard_sni"></v-select>
+      <v-col cols="12" sm="6" md="4" v-if="version===3">
+        <v-select :label="$t('networkCenter.wildcardSni')" :items="['off', 'authed', 'all']" clearable v-model="Inbound.wildcard_sni"></v-select>
       </v-col>
     </v-row>
     <v-row>
@@ -33,7 +33,7 @@
         <v-text-field
         :label="$t('out.port')"
         type="number"
-        min="0"
+        min="1" max="65535"
         hide-details
         v-model.number="server_port">
         </v-text-field>
@@ -85,7 +85,7 @@
           <v-text-field
           :label="$t('out.port')"
           type="number"
-          min="0"
+          min="1" max="65535"
           hide-details
           v-model.number="value.server_port">
           </v-text-field>
@@ -114,13 +114,12 @@ export default {
       this.handshake_server = ''
     }
   },
-  mounted() {
-    this.version = this.Inbound.version
+  created() {
+    this.Inbound.handshake ??= {server:"",server_port:443}
   },
   computed: {
     version: {
       get() {
-        this.version = this.Inbound.version
         return this.Inbound.version
       },
       set(newValue: any) {
@@ -149,6 +148,7 @@ export default {
           }
           break
         }
+        if(newValue!==3)delete this.Inbound.strict_mode
         this.Inbound.version = newValue
       }
     },
@@ -156,8 +156,8 @@ export default {
       return <ShadowTLS>this.$props.data
     },
     server_port: {
-      get() { return this.Inbound.handshake.server_port ? this.Inbound.handshake.server_port : 443 },
-      set(newValue: any) { this.Inbound.handshake.server_port = newValue.length == 0 || newValue == 0 ? 443 : parseInt(newValue) }
+      get() { return this.Inbound.handshake.server_port },
+      set(value:number|string) { this.Inbound.handshake.server_port=Number(value) }
     },
   },
   components: { Dial }

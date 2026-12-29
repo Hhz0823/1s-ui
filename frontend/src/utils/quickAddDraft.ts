@@ -78,17 +78,59 @@ export function preferredCore(protocol: string, saved: Record<string, string>, a
 }
 
 export function useQuickAddDraft(form: () => {
-  core_type: string, protocol: string, vless: { variant: string }, advanced: Record<string, unknown>
+  core_type: string, protocol: string, vless: { variant: string }, naive?: { mode: string }, advanced: Record<string, unknown>
 }) {
   const drafts = new Map<string, Record<string, unknown>>()
   watch(() => {
-    const { core_type, protocol, vless } = form()
-    return [core_type, protocol, protocol === 'vless' ? vless.variant : ''].join('/')
+    const { core_type, protocol, vless, naive } = form()
+    return [core_type, protocol, protocol === 'vless' ? vless.variant : protocol === 'naive' ? naive?.mode : ''].join('/')
   }, (key, previous) => {
     drafts.set(previous, form().advanced)
     form().advanced = drafts.get(key) ?? {}
   })
   return () => { drafts.clear(); form().advanced = {} }
+}
+
+export const xrayShadowsocksMethod=(method:string)=>!['none','aes-192-gcm','2022-blake3-chacha20-poly1305'].includes(method)
+
+// Xray expects an integer second count. Never round an imported duration.
+function wholeSeconds(value:unknown){
+  if(typeof value!=='string' || !/^(?:\d+[smhd])+$/.test(value))return
+  const units:Record<string,number>={s:1,m:60,h:3600,d:86400}
+  let seconds=0
+  for(const [,amount,unit] of value.matchAll(/(\d+)([smhd])/g))seconds+=Number(amount)*units[unit]
+  if(seconds<=2147483647)return seconds
+}
+
+// Convert only values representable by both listeners. An Xray queue length
+// or a fractional second must not become a boolean or a rounded timeout.
+function convertListener(node:Record<string,any>,target:string,blocked:Set<string>){
+  if(!['xray','sing-box'].includes(target))return
+  const toXray=target==='xray'
+  const stream=node.streamSettings??{},sock=stream.sockopt??{}
+  if(typeof stream!=='object'||Array.isArray(stream)||typeof sock!=='object'||Array.isArray(sock)){
+    blocked.add('streamSettings')
+    return
+  }
+  for(const [sing,xray] of [['tcp_fast_open','tcpFastOpen'],['tcp_multi_path','tcpMptcp'],
+    ['tcp_keep_alive','tcpKeepAliveIdle'],['tcp_keep_alive_interval','tcpKeepAliveInterval']]){
+    const source=toXray?node:sock, dest=toXray?sock:node
+    const from=toXray?sing:xray,to=toXray?xray:sing
+    if(!Object.hasOwn(source,from))continue
+    let v=source[from]
+    if(sing.startsWith('tcp_keep_alive')){
+      if(toXray)v=wholeSeconds(v)
+      if(!Number.isSafeInteger(v)||v<1||v>2147483647)continue
+      if(!toXray)v=v+'s'
+    }else if(typeof v!=='boolean')continue
+    if(Object.hasOwn(dest,to)&&dest[to]!==v){blocked.add(sing);continue}
+    dest[to]=v
+    delete source[from]
+  }
+  if(Object.keys(sock).length)stream.sockopt=sock
+  else delete stream.sockopt
+  if(Object.keys(stream).length)node.streamSettings=stream
+  else delete node.streamSettings
 }
 
 // Convert the existing draft, never rebuild a live node from new-node defaults.
@@ -97,9 +139,26 @@ export function switchInboundCore(input:Record<string,any>, target:string) {
   const blocked = new Set<string>()
   const type = result.type
   if (!compatibleCores(type).some(c=>c.value===target)) blocked.add(type)
+  if(target==='xray' && type==='shadowsocks' && !xrayShadowsocksMethod(result.method))blocked.add('method')
+  if(target==='hysteria2' && result.masquerade && result.masquerade.type!=='proxy')blocked.add('masquerade')
+  convertListener(result,target,blocked)
   if (target!=='sing-box') {
+    // These are sing-box listener options. Xray silently ignores them at the root.
+    for (const key of ['bind_interface','reuse_addr','detour','set_system_proxy','domain_resolver','tcp_fast_open','tcp_multi_path',
+      'tcp_keep_alive','disable_tcp_keep_alive','tcp_keep_alive_interval','udp_timeout','udp_fragment','managed','routing_mark','netns',
+      'initial_packet_size','max_concurrent_streams','idle_timeout','keep_alive_period','disable_path_mtu_discovery',
+      'stream_receive_window','connection_receive_window','fallback_for_alpn','brutal_debug','realm']) {
+      if (result[key]!=null && result[key]!=='' && result[key]!==false && result[key]!==0) blocked.add(key)
+      else delete result[key]
+    }
+    if (target==='xray' && type==='hysteria2') {
+      for(const key of ['up_mbps','down_mbps','bbr_profile','ignore_client_bandwidth']) {
+        if(result[key])blocked.add(key)
+        else delete result[key]
+      }
+    }
     for (const k of ['upload_limit','download_limit','traffic_limit','ip_limit']) if (result[k]>0) blocked.add(k)
-    if (result.multiplex?.enabled) blocked.add('multiplex')
+    if (result.multiplex?.enabled || result.multiplex?.padding || result.multiplex?.brutal) blocked.add('multiplex')
     else delete result.multiplex
   }
   if (target!=='xray') {
@@ -145,8 +204,11 @@ export function switchInboundCore(input:Record<string,any>, target:string) {
     } else if (kind==='grpc'){
       if (target==='xray') {
         if(tr.permit_without_stream || tr.ping_timeout) blocked.add('gRPC')
-        if (tr.idle_timeout && !/^\d+s$/.test(tr.idle_timeout)) blocked.add('idle_timeout')
-        if (tr.idle_timeout) tr.idle_timeout=parseInt(tr.idle_timeout)
+        if(tr.idle_timeout){
+          const seconds=wholeSeconds(tr.idle_timeout)
+          if(seconds===undefined)blocked.add('idle_timeout')
+          else tr.idle_timeout=seconds
+        }
         delete tr.permit_without_stream
         delete tr.ping_timeout
       } else {
@@ -158,6 +220,10 @@ export function switchInboundCore(input:Record<string,any>, target:string) {
       }
     } else blocked.add(kind)
   } else if (type==='hysteria2'){
+    if(target!=='xray'){
+      if((result.udp_idle_timeout??tr.udp_idle_timeout??60)!==60)blocked.add('udp_idle_timeout')
+      else delete result.udp_idle_timeout
+    }
     if(target==='xray') result.transport={type:'hysteria',udp_idle_timeout:60}
     else delete result.transport
   } else if (tr.type && target!=='xray') blocked.add(tr.type)

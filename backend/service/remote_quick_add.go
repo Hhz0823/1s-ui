@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/Hhz0823/1s-ui/config"
+	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	panelutil "github.com/Hhz0823/1s-ui/util"
@@ -509,8 +510,10 @@ func validateRemoteNaiveQuickAdd(request *RemoteQuickAddRequest) error {
 	if request.NaiveQUICCongestionControl == "" {
 		request.NaiveQUICCongestionControl = "bbr"
 	}
-	if !map[string]bool{"bbr": true, "bbr2": true, "cubic": true, "reno": true}[request.NaiveQUICCongestionControl] {
-		return common.NewError("unsupported NaiveProxy QUIC congestion control")
+	if request.NaiveMode == "quic" {
+		if err := core.ValidateNaiveCongestion(request.NaiveQUICCongestionControl); err != nil {
+			return err
+		}
 	}
 	if len(request.NaiveExtraHeaders) > 32 {
 		return common.NewError("NaiveProxy accepts at most 32 extra headers")

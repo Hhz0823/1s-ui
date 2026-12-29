@@ -1,24 +1,6 @@
 <template>
   <v-card>
     <v-card-subtitle v-if="direction != 'out_json'">Naive</v-card-subtitle>
-    <!-- Inbound -->
-    <template v-if="direction === 'in'">
-      <v-row>
-        <v-col cols="12" sm="6" md="4">
-          <Network :data="data" />
-        </v-col>
-        <v-col cols="12" sm="6" md="4">
-          <v-select
-            hide-details
-            :label="$t('types.naive.quicCongestion')"
-            :items="inbCngs"
-            v-model="data.quic_congestion_control"
-            @click:clear="delete data.quic_congestion_control"
-            clearable>
-          </v-select>
-        </v-col>
-      </v-row>
-    </template>
     <!-- Outbound -->
     <template v-if="['out', 'out_json'].includes(direction)">
       <v-row v-if="direction === 'out'">
@@ -73,21 +55,12 @@
 </template>
 
 <script lang="ts">
-import Network from '@/components/Network.vue'
 import Headers from '@/components/Headers.vue'
 
 export default {
   props: ['data', 'direction'],
   data() {
     return {
-      inbCngs: [
-        { title: 'BBR', value: 'bbr'},
-        { title: 'BBR Standard', value: 'bbr_standard'},
-        { title: 'BBRv2', value: 'bbr2'},
-        { title: 'BBRv2 variant', value: 'bbr2_variant'},
-        { title: 'Cubic', value: 'cubic'},
-        { title: 'New Reno', value: 'reno'},
-      ],
       outCngs: [
         { title: 'BBR', value: 'bbr'},
         { title: 'BBR2', value: 'bbr2'},
@@ -133,6 +106,6 @@ export default {
       })
     },
   },
-  components: { Network, Headers }
+  components: { Headers }
 }
 </script>

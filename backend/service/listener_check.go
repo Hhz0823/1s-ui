@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/util"
 	"github.com/Hhz0823/1s-ui/util/common"
 	"gorm.io/gorm"
 )
@@ -12,15 +13,14 @@ import (
 // Compare the listening transport, not the traffic carried inside the tunnel.
 func listenNetworks(in *model.Inbound) (tcp, udp bool) {
 	o := mapFromRaw(in.Options)
-	kind, _ := o["network"].(string)
 	transport, _ := o["transport"].(map[string]any)
 	switch in.Type {
 	case "masque":
 		return o["masque_alpn"] == "h2", o["masque_alpn"] != "h2"
 	case "hysteria", "hysteria2", "tuic", "wireguard":
 		return false, true
-	case "naive", "shadowsocks", "direct", "dokodemo-door":
-		switch kind {
+	case "naive", "shadowsocks", "direct", "dokodemo-door", "tproxy":
+		switch util.InboundNetwork(o["network"]) {
 		case "tcp":
 			return true, false
 		case "udp":

@@ -344,10 +344,7 @@ func (s *InboundService) buildXrayShadowsocksInbound(db *gorm.DB, inbound *model
 
 	method := stringValue((*full)["method"], "2022-blake3-aes-256-gcm")
 	password := stringValue((*full)["password"], "")
-	network := stringValue((*full)["network"], "tcp,udp")
-	if network == "" {
-		network = "tcp,udp"
-	}
+	network := util.InboundNetwork((*full)["network"])
 
 	clients, err := s.fetchXrayShadowsocksClients(db, inbound.Id, method)
 	if err != nil {
@@ -553,7 +550,7 @@ func (s *InboundService) buildXrayDokodemoInbound(inbound *model.Inbound) (map[s
 	}
 
 	settings := map[string]interface{}{
-		"network":        stringValue((*full)["network"], "tcp,udp"),
+		"network":        util.InboundNetwork((*full)["network"]),
 		"followRedirect": boolValue((*full)["follow_redirect"]),
 	}
 	if address, _ := (*full)["address"].(string); address != "" {

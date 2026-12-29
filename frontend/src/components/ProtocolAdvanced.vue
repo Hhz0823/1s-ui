@@ -1,4 +1,7 @@
 <template>
+  <ProtocolFields v-if="mode==='quick'" :key="fieldsKey" :model-value="modelValue" mode="quick"
+    :protocol="protocol" :xray="xray" :official-hy="officialHy" :variant="variant"
+    @update:model-value="emit('update:modelValue',$event)" @valid="emit('valid',$event)" />
   <v-btn
     variant="outlined"
     prepend-icon="mdi-tune-variant"
@@ -14,10 +17,10 @@
       <v-card-text>
         <p class="mb-3">{{ $t(direct ? 'nodeOptions.saveHint' : mode === 'quick' ? 'advancedConfig.quickHint' : 'advancedConfig.editHint') }}</p>
         <p v-if="xray" class="mb-3">{{ $t('advancedConfig.xrayHint') }}</p>
-        <ProtocolFields v-if="draftObject" :key="fieldsKey" :model-value="draftObject" :mode="mode" :protocol="protocol" :xray="xray" :official-hy="officialHy" @update:model-value="writeDraft" @valid="fieldsValid=$event" />
+        <ProtocolFields v-if="draftObject && mode!=='inbound' && mode!=='quick'" :key="fieldsKey" :model-value="draftObject" :mode="mode" :protocol="protocol" :xray="xray" :official-hy="officialHy" @update:model-value="writeDraft" @valid="fieldsValid=$event" />
         <v-row v-if="mode === 'quick'" dense class="mb-2">
           <v-col cols="12" sm="6"><v-text-field v-model="listen" :disabled="!draftObject" :label="$t('review.listen')" placeholder="127.0.0.1" dir="ltr" hide-details="auto" /></v-col>
-          <v-col v-if="!officialHy" cols="12" sm="6"><v-text-field v-model="keepAlive" :disabled="!draftObject" :label="$t('review.keepAlive')" :placeholder="xray ? '45' : '45s'" :suffix="xray ? 's' : undefined" dir="ltr" hide-details="auto" /></v-col>
+          <v-col v-if="listensTCP(protocol,draftObject??{},variant)" cols="12" sm="6"><v-text-field v-model="keepAlive" :disabled="!draftObject" :label="$t('review.keepAlive')" :placeholder="xray ? '45' : '45s'" :suffix="xray ? 's' : undefined" dir="ltr" hide-details="auto" /></v-col>
         </v-row>
         <v-textarea
           v-model="draft"
@@ -50,6 +53,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import ProtocolFields from './ProtocolFields.vue'
+import { validIP } from '@/utils/routing'
+import { badOverride, listensTCP, protocolFields } from '@/utils/protocolFields'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
@@ -58,23 +63,24 @@ const props = defineProps<{
   protocol: string
   xray?: boolean
   officialHy?: boolean
+  variant?: string
   direct?: boolean
   disabled?: boolean
 }>()
-const emit = defineEmits<{ 'update:modelValue': [value: Record<string, any>]; 'close-node': [] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: Record<string, any>]; 'close-node': []; valid:[boolean] }>()
 const { t } = useI18n()
 const visible = ref(false)
 const draft = ref('{}')
 const error = ref('')
 const fieldsValid=ref(true), fieldsKey=ref(0)
-function resetFields(){fieldsKey.value++;fieldsValid.value=true;error.value=''}
+function resetFields(){if(props.mode!=='quick')fieldsKey.value++;fieldsValid.value=true;error.value=''}
 
 const metadataKeys = ['id', 'type', 'tag', 'core_type', 'tls_id', 'users', 'traffic_used', 'traffic_period_start']
 const reserved = computed(() => new Set([
   '__proto__', 'prototype', 'constructor',
   ...metadataKeys.filter(key => key !== 'users' || props.mode === 'inbound' || props.mode === 'quick'),
   ...(props.mode === 'inbound' ? ['tls', 'out_json', 'addrs', 'cdn'] : []),
-  ...(props.mode === 'quick' ? ['tls', 'listen_port', 'password', 'method', 'out_json', 'addrs', 'cdn', 'encryption', 'decryption'] : []),
+  ...(props.mode === 'quick' ? ['tls', 'listen_port', 'obfs', 'hop_ports', 'hop_interval_seconds', 'password', 'method', 'out_json', 'addrs', 'cdn', 'encryption', 'decryption'] : []),
 ]))
 const docs = computed(() => {
   if (props.officialHy) return 'https://v2.hysteria.network/docs/advanced/Full-Server-Config/'
@@ -128,19 +134,13 @@ function plainObject(v: unknown): v is Record<string, any> {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
 function writeDraft(v: Record<string, any>) { draft.value = JSON.stringify(v, null, 2); error.value = '' }
-function validIP(value: string) {
-  if (typeof value !== 'string') return false
-  if (!value.includes(':')) return /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(value) && value.split('.').every(part => Number(part) <= 255)
-  try { return /^[0-9a-f:.]+$/i.test(value) && new URL('http://[' + value + ']').hostname.length > 2 } catch { return false }
-}
-
 defineExpose({open})
 function close() {
   visible.value = false
   if (props.direct) emit('close-node')
 }
 function open() {
-  resetFields()
+  fieldsValid.value=true
   draft.value = JSON.stringify(Object.fromEntries(Object.entries(props.modelValue).filter(([key]) => !reserved.value.has(key))), null, 2)
   error.value = ''
   visible.value = true
@@ -174,6 +174,14 @@ function insertExample() {
   let example: Record<string, any>
   if (props.officialHy) {
     example = { up_mbps: 100, down_mbps: 100, bbr_profile: 'standard' }
+  } else if (props.xray && props.protocol==='hysteria2') {
+    example = { udp_idle_timeout: 60 }
+  } else if (props.xray && props.protocol==='masque') {
+    example = { masque_mtu: 1280 }
+  } else if (props.xray && props.protocol==='wireguard') {
+    example = { mtu: 1420 }
+  } else if (props.xray && !listensTCP(props.protocol,current,props.variant)) {
+    example = { sniffing: {enabled:true,routeOnly:true,destOverride:['http','tls']} }
   } else if (props.xray) {
     example = { streamSettings: { sockopt: { tcpKeepAliveIdle: 45 } } }
   } else if (props.mode === 'endpoint') {
@@ -188,7 +196,7 @@ function insertExample() {
   } else if (props.protocol === 'tuic' || props.protocol === 'hysteria2' || props.protocol === 'hysteria') {
     example = { udp_timeout: '2m' }
   } else if (props.protocol === 'tun') {
-    example = { endpoint_independent_nat: true }
+    example = { udp_mapping: 'endpoint_independent' }
   } else {
     example = { tcp_keep_alive: '45s' }
   }
@@ -200,12 +208,25 @@ function apply() {
   const parsed = parse()
   if (!parsed) return
   if (props.mode === 'quick') {
-    if ('listen' in parsed && !validIP(parsed.listen)) { error.value = t('review.invalidIP'); return }
+    if ('listen' in parsed && (typeof parsed.listen!=='string' || parsed.listen.includes('/') || !validIP(parsed.listen))) { error.value = t('review.invalidIP'); return }
     const idle = parsed.streamSettings?.sockopt?.tcpKeepAliveIdle
     if (props.xray && idle != null && !Number.isSafeInteger(idle)) { error.value = t('review.invalidTime'); return }
-    if (!props.xray && 'tcp_keep_alive' in parsed && !/^[+-]?(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h))+)$/.test(parsed.tcp_keep_alive)) { error.value = t('review.invalidTime'); return }
+    if (!props.xray && 'tcp_keep_alive' in parsed && !/^[+-]?(?:0|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h|d))+)$/.test(parsed.tcp_keep_alive)) { error.value = t('review.invalidTime'); return }
+  }
+  if(props.mode==='quick' || props.mode==='inbound'){
+    if(props.protocol==='wireguard' && parsed.peers!=null && (!Array.isArray(parsed.peers) || !parsed.peers.every(plainObject))){
+      error.value=t('networkCenter.wireguardPeer')
+      return
+    }
+    const fields=protocolFields(props.mode,props.protocol,props.xray,props.officialHy,props.variant)
+    const invalid=badOverride([...fields,...protocolFields('listen',props.protocol,props.xray,props.officialHy)],parsed,props.modelValue)
+    if(invalid){
+      error.value=t('networkCenter.badField',{field:invalid.path})+(invalid.kind==='integer'?` (${invalid.min} – ${invalid.max})`:'')
+      return
+    }
   }
   const metadata = Object.fromEntries(Object.entries(props.modelValue).filter(([key]) => reserved.value.has(key)))
+  fieldsKey.value++
   emit('update:modelValue', { ...metadata, ...parsed })
   visible.value = false
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 )
 
@@ -115,7 +116,7 @@ func TestRemoteQuickAddNaivePreservesIdentityAndFeatures(t *testing.T) {
 		NaiveMode:                  "quic",
 		NaiveExtraHeaders:          map[string]string{"X-Edge": "stable"},
 		NaiveUDPOverTCP:            true,
-		NaiveQUICCongestionControl: "bbr2",
+		NaiveQUICCongestionControl: "cubic",
 	}
 	if err := validateRemoteQuickAddRequest(&request); err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestRemoteQuickAddNaivePreservesIdentityAndFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inbound["network"] != "udp" || inbound["quic_congestion_control"] != "bbr2" {
+	if inbound["network"] != "udp" || inbound["quic_congestion_control"] != "cubic" {
 		t.Fatalf("unexpected Naive inbound: %#v", inbound)
 	}
 	addrs, ok := inbound["addrs"].([]interface{})
@@ -143,6 +144,7 @@ func TestRemoteQuickAddNaivePreservesIdentityAndFeatures(t *testing.T) {
 func TestValidateRemoteQuickAddRejectsUnsafeNaiveOptions(t *testing.T) {
 	for _, request := range []RemoteQuickAddRequest{
 		{CoreType: model.CoreTypeSingBox, Protocol: "naive", Count: 1, Port: 443, NaiveMode: "http3"},
+		{CoreType: model.CoreTypeSingBox, Protocol: "naive", Count: 1, Port: 443, NaiveMode: "quic", NaiveQUICCongestionControl: "bbr2"},
 		{CoreType: model.CoreTypeSingBox, Protocol: "naive", Count: 1, Port: 443, NaiveInsecureConcurrency: 5},
 		{CoreType: model.CoreTypeSingBox, Protocol: "naive", Count: 1, Port: 443, NaiveMode: "quic", NaiveInsecureConcurrency: 1},
 		{CoreType: model.CoreTypeSingBox, Protocol: "naive", Count: 1, Port: 443, NaiveExtraHeaders: map[string]string{"Padding": "override"}},
@@ -178,5 +180,60 @@ func TestNormalizeRemoteActor(t *testing.T) {
 	}
 	if _, err := normalizeRemoteActor(strings.Repeat("a", 101)); err == nil {
 		t.Fatal("accepted oversized actor")
+	}
+}
+func TestInboundProtocolOptions(t *testing.T) {
+	for _, network := range []string{`"udp"`, `["udp"]`} {
+		entry := &model.Inbound{Type: "tproxy", Options: json.RawMessage(`{"network":` + network + `}`)}
+		if tcp, udp := listenNetworks(entry); tcp || !udp {
+			t.Fatalf("UDP TProxy misclassified as tcp=%v udp=%v", tcp, udp)
+		}
+	}
+	request := RemoteQuickAddRequest{
+		CoreType: model.CoreTypeXray, Protocol: "dokodemo-door",
+		Advanced: map[string]any{"sniffing": map[string]any{"routeOnly": false}},
+	}
+	inbound, err := buildRemoteQuickAddInbound(request, "forward", 23456, "", 0, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := inbound["sniffing"].(map[string]any)
+	if s["routeOnly"] != false || s["enabled"] != true || s["destOverride"] == nil {
+		t.Fatalf("partial sniffing edit dropped generated options: %v", s)
+	}
+}
+
+func TestInboundLocalEditKeepsPublicHost(t *testing.T) {
+	setupLimitDB(t)
+	s, db := &InboundService{}, database.GetDB()
+	if err := s.Save(db, "new", json.RawMessage(`{"type":"socks","tag":"managed","listen":"127.0.0.1","listen_port":28911}`), "", "edge.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	var saved model.Inbound
+	if err := db.Where("tag = ?", "managed").First(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(map[string]any{
+		"id": saved.Id, "type": "socks", "tag": "managed", "listen": "127.0.0.1", "listen_port": 28911,
+		"udp_timeout": "1m15s", "out_json": map[string]string{"server": "submitted.example.org"},
+	})
+	if err := s.Save(db, "edit", data, "", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&saved, saved.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if mapFromRaw(saved.OutJson)["server"] != "edge.example.org" {
+		t.Fatal("local edit replaced the public host")
+	}
+	client := &model.Client{Config: json.RawMessage(`{"socks":{"username":"test","password":"test"}}`)}
+	for _, host := range []string{"localhost", "[::1]", "127.0.0.1", "0.0.0.0"} {
+		links, err := clientInboundLinks(client, &saved, host)
+		if err != nil || len(links) != 1 || !strings.Contains(links[0], "@edge.example.org:28911") {
+			t.Fatalf("incorrect link for %q, error %v", host, err)
+		}
+	}
+	if inboundClientHost("other.example.org", &saved) != "other.example.org" {
+		t.Fatal("new public host was ignored")
 	}
 }

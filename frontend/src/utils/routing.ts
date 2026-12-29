@@ -11,7 +11,7 @@ export function values(value: unknown): string[] {
 
 const split = (s: string) => [...new Set(s.trim().split(/[\s,，;；]+/).filter(Boolean))]
 
-function validIP(s: string) {
+export function validIP(s: string) {
   const [host, mask, rest] = s.split('/')
   if (rest !== undefined || mask !== undefined && !/^(0|[1-9]\d{0,2})$/.test(mask)) return false
   if (host.includes(':')) {

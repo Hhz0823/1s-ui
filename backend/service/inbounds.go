@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -255,6 +256,7 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 			if err != nil {
 				return nil, err
 			}
+			hostname = inboundClientHost(hostname, &oldInbound)
 			if oldInbound.HopPorts > 0 && inbound.HopPorts == 0 {
 				o := mapFromRaw(inbound.OutJson)
 				delete(o, "server_ports")
@@ -411,6 +413,22 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 	return plan, nil
 }
 
+// Editing through a local tunnel must not publish the management loopback
+// address to clients. Read only the saved template, never a submitted override.
+func inboundClientHost(host string, saved *model.Inbound) string {
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if host != "" && !strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") && !ip.IsLoopback() && !ip.IsUnspecified() {
+		return host
+	}
+	var template struct{ Server string }
+	if json.Unmarshal(saved.OutJson, &template) == nil {
+		if name, err := normalizeAgentPublicHost(template.Server); err == nil && name != "" {
+			return name
+		}
+	}
+	return host
+}
+
 func (s *InboundService) UpdateOutJsons(tx *gorm.DB, inboundIds []uint, hostname string) error {
 	var inbounds []model.Inbound
 	err := tx.Model(model.Inbound{}).Preload("Tls").Where("id in ?", inboundIds).Find(&inbounds).Error
@@ -418,7 +436,7 @@ func (s *InboundService) UpdateOutJsons(tx *gorm.DB, inboundIds []uint, hostname
 		return err
 	}
 	for _, inbound := range inbounds {
-		err = util.FillOutJson(&inbound, hostname)
+		err = util.FillOutJson(&inbound, inboundClientHost(hostname, &inbound))
 		if err != nil {
 			return err
 		}

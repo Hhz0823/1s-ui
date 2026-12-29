@@ -183,13 +183,14 @@ func naiveOut(out *map[string]interface{}, inbound map[string]interface{}) {
 			}
 		}
 	}
-	if network, ok := inbound["network"].(string); ok {
-		switch network {
-		case "udp":
-			(*out)["quic"] = true
-		case "tcp":
-			(*out)["quic"] = false
-		}
+	switch InboundNetwork(inbound["network"]) {
+	case "udp":
+		(*out)["quic"] = true
+	case "tcp":
+		// A stale UDP congestion option must not re-enable QUIC on HTTPS.
+		(*out)["quic"] = false
+		delete(*out, "quic_congestion_control")
+		return
 	}
 	if quic_congestion_control, ok := inbound["quic_congestion_control"].(string); ok {
 		(*out)["quic"] = true
