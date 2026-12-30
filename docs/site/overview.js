@@ -16,6 +16,7 @@ capacity.addEventListener('click', () => {
 });
 
 const views = [...document.querySelectorAll('.views a')];
+const theme = document.querySelector('#theme');
 const mobile = document.querySelector('#mobile-view');
 const narrow = window.matchMedia('(max-width: 660px)');
 const screenshot = document.querySelector('.stage img');
@@ -26,8 +27,9 @@ let usePhone = narrow.matches;
 
 function showView(view) {
   active = view;
-  const phone = usePhone && view.dataset.phone;
-  const src = phone || view.href;
+  const dark = theme.getAttribute('aria-pressed') === 'true';
+  const phone = usePhone && (dark ? view.dataset.phoneDark : view.dataset.phone);
+  const src = phone || (dark ? view.dataset.dark : view.href);
   for (const link of views) link.setAttribute('aria-current', String(link === view));
   mobile.hidden = !view.dataset.phone;
   mobile.setAttribute('aria-pressed', String(!!phone));
@@ -40,7 +42,6 @@ function showView(view) {
 }
 
 document.querySelector('.stage source').remove();
-showView(active);
 narrow.addEventListener('change', () => {
   usePhone = narrow.matches;
   showView(active);
@@ -99,13 +100,13 @@ copy.addEventListener('click', async () => {
   }, 2200);
 });
 
-const theme = document.querySelector('#theme');
 const root = document.documentElement;
 function setTheme(value) {
   if (value) root.dataset.theme = value;
   const dark = value ? value === 'dark' : systemMode.matches;
   if (!previewPinned) setPreview(dark);
   theme.setAttribute('aria-pressed', String(dark));
+  showView(active);
   theme.querySelector('use').setAttribute('href', dark ? '#moon-icon' : '#sun-icon');
 }
 let savedTheme;

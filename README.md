@@ -27,15 +27,15 @@
 - 服务器监控可按地区检查中转与落地。系统概况提供最近 2、5、15 分钟的本机曲线、峰值和采样导出，支持切换字节或比特速率。
 - 从「网络中心 → 双内核」按协议选择内核。常用字段先显示，传输、拥塞控制和其他协议参数放在进阶配置中。
 
-使用 1.9.0 离线包时请先看包内的 `使用说明.md`。在线安装使用 GitHub 上已发布的稳定版。
+已有面板可在「设置 → 版本更新」选择稳定版并检查更新。升级前请备份数据库、配置、证书和原安装包。使用离线包时请先阅读包内的 `使用说明.md`。
 
-## v1.8.9 下载
+## v1.9.0 下载
 
-[本地安装说明](docs/deployment.md) · [版本说明](.github/release-notes/v1.8.9.md)
+[部署手册](docs/deployment.md) · [全部安装包与发布说明](https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0)
 
-[Linux x86_64](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-linux-amd64.run) · [Linux ARM64](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-linux-arm64.run) · [Windows x64](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-desktop-1.8.9-windows-x64.zip) · [macOS 通用版](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-desktop-1.8.9-macos-universal.zip) · [Android](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-monitor-android.apk) · [完整离线包](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/1s-ui-1.8.9-full.zip) · [校验清单](https://github.com/Hhz0823/1s-ui/releases/download/v1.8.9/SHA256SUMS)
+[Linux x86_64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-linux-amd64.run) · [Linux ARM64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-linux-arm64.run) · [Windows x64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-desktop-1.9.0-windows-x64.zip) · [macOS 通用版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-desktop-1.9.0-macos-universal.zip) · [Android](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk) · [完整离线包](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-1.9.0-full.zip) · [校验清单](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/SHA256SUMS)
 
-Linux 和桌面版内置 1S-Core 0.1.0。Linux 单文件安装器已包含网页，OpenWrt Lite 使用 sing-box。Android 旧版用户请先阅读[签名迁移说明](android/README.md#签名与升级)。
+Linux 和桌面版内置 1S-Core 0.1.0。Linux 单文件安装器已包含网页，OpenWrt Lite 使用 sing-box。Android 沿用 1.8.9 正式版签名。旧调试包用户请先阅读[签名迁移说明](android/README.md#签名与升级)。
 
 **[部署与调优](docs/deployment.md)**　支持本地安装包校验、预检、离线安装、SSH 单机部署与失败恢复。设置页可搜索分类，调优支持 BBR、TCP 和 UDP / QUIC。桌面版可从目标服务器启动轻量测试，在取得临时授权后应用参数并自动复测。
 
@@ -68,9 +68,9 @@ Xray-core 可创建 MASQUE 和 VLESS + XHTTP/3 节点。「进阶配置」按内
 
 ## 选择默认内核
 
-在「设置 → 内核类型」保存常用选择，创建节点时仍可为本次操作单独改选。下图的示例将 VLESS 交给 Xray-core，将 Hysteria2 交给官方内核。修改偏好不会迁移已有节点。
+在「设置 → 内核类型」保存常用选择，创建节点时仍可为本次操作单独改选。在「网络中心 → 双内核」查看可用的协议和内核组合。修改偏好不会迁移已有节点。
 
-![1S-UI 为八种协议选择新建节点的默认内核](docs/screenshots/node-cores-light.png)
+![1S-UI 协议与内核兼容性](docs/screenshots/190/cores-light.png)
 
 - **只重试未完成的节点**　如果一键创建在中途失败，已创建的节点和分享链接会保留。处理冲突后，点击「重试剩余」即可继续。
 - **独立恢复**　订阅端口冲突时仍可登录后台。单个官方 HY2 监听启动失败时，其他节点继续运行。到「系统概况与双内核」查看原因。
@@ -78,11 +78,11 @@ Xray-core 可创建 MASQUE 和 VLESS + XHTTP/3 节点。「进阶配置」按内
 
 ## 截图
 
-网络总览展示已配置的入口域名、当前应答中转和固定落地。以下截图使用演示数据，分别展示默认浅色和深色外观。
+服务器监控在地图上展示中转与落地线路。以下截图使用演示数据，可在[官网](https://hhz0823.github.io/1s-ui/#preview)切换明暗主题和手机视图。
 
 | 浅色 | 深色 |
 | --- | --- |
-| ![浅色网络总览](docs/screenshots/overview-light.png) | ![深色网络总览](docs/screenshots/overview-dark.png) |
+| ![浅色服务器监控](docs/screenshots/190/fleet-light.png) | ![深色服务器监控](docs/screenshots/190/fleet-dark.png) |
 
 ## 功能
 
@@ -135,7 +135,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
 - 在线安装时若终端断开，先确认原任务已结束，再运行同版本的安装命令。有安装锁和私有缓存时，脚本会根据新取的 SHA-256 校验值续传面板及网页包。线路不支持续传时会从头下载，完整校验通过后才解压。
-- 在命令末尾加上版本号（例如 `v1.8.9`）可以安装指定版本。
+- 在命令末尾加上版本号（例如 `v1.9.0`）可以安装指定版本。
 - 完整安装包含原生 Web、sing-box 和 Agent。支持的 Linux 架构默认同时运行 sing-box 和 Xray-core。官方 Hysteria 2 按入站启动，可用 `--no-hy2` 跳过安装。Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
@@ -218,14 +218,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.8.9'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.9.0'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.8.9'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.9.0'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -468,7 +468,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.8.9` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.9.0` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 

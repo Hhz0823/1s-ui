@@ -9,24 +9,30 @@ async page => {
       const tabs = document.querySelector('.views')
       if (document.documentElement.scrollWidth > innerWidth || tabs.scrollWidth > tabs.clientWidth) throw Error('Overflow')
       if (image.currentSrc !== document.querySelector('#expand').href) throw Error('Wrong original')
+      const dark = document.querySelector('#theme').getAttribute('aria-pressed') === 'true'
+      if (!image.currentSrc.endsWith(dark ? '-dark.png' : '-light.png')) throw Error('Wrong theme')
       return image.currentSrc
     })
     images.add(url)
   }
-  for (const width of [1280, 390, 320]) {
-    await page.setViewportSize({width, height: 820})
-    for (const link of await page.locator('.views a').all()) {
-      await link.click()
-      await check()
-      const mobile = page.locator('#mobile-view')
-      if (await mobile.isVisible()) {
-        await mobile.click()
+  const theme = page.locator('#theme')
+  for (const dark of [false, true]) {
+    if ((await theme.getAttribute('aria-pressed')) !== String(dark)) await theme.click()
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({width, height: 820})
+      for (const link of await page.locator('.views a').all()) {
+        await link.click()
         await check()
-        await mobile.click()
+        const mobile = page.locator('#mobile-view')
+        if (await mobile.isVisible()) {
+          await mobile.click()
+          await check()
+          await mobile.click()
+        }
       }
     }
   }
-  if (images.size !== 7) throw Error('Incomplete gallery')
+  if (images.size !== 14) throw Error('Incomplete gallery')
   await page.keyboard.press('Control+k')
   await page.locator('#search-input').fill('BBR')
   await page.locator('#search-input').press('Enter')
