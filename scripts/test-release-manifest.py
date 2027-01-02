@@ -43,7 +43,8 @@ class ReleaseTest(unittest.TestCase):
         self.assets = self.root / "assets"
         self.assets.mkdir()
         self.args = argparse.Namespace(version="v1.9.1", assets_dir=self.assets, manifest=self.assets / "SHA256SUMS",
-                                       release_json=None, android_signed="true", allow_partial_preview=False, repo_root=None)
+                                       release_json=None, android_signed="true", allow_partial_preview=False,
+                                       defer_android=False, repo_root=None)
 
     def populate(self, version="1.9.1", partial=False):
         self.args.version = "v" + version
@@ -113,25 +114,89 @@ class ReleaseTest(unittest.TestCase):
         file.symlink_to(self.args.manifest)
         self.reject("linked file")
 
-    def test_existing_uploads(self):
-        self.populate()
+    def upload(self):
         assets = [dict(name=p.name, state="uploaded", size=p.stat().st_size, digest="sha256:" + manifest.sha256(p))
                   for p in self.assets.iterdir()]
         self.args.release_json = self.root / "release.json"
         self.args.assets_dir = None
 
-        def save(entries):
-            self.args.release_json.write_text(json.dumps(dict(tag_name=self.args.version, assets=entries)))
+        self.save(assets)
+        return assets
 
-        save(assets)
+    def save(self, entries):
+        self.args.release_json.write_text(json.dumps(dict(tag_name=self.args.version, assets=entries)))
+
+    def test_existing_uploads(self):
+        self.populate()
+        assets = self.upload()
         with patch.object(manifest, "verify_apk"):
             self.assertEqual(manifest.verify(self.args), 64)
-        save(assets[:-1])
+        self.save(assets[:-1])
         self.reject("Uploaded files")
-        save(assets + assets[:1])
+        self.save(assets + assets[:1])
         self.reject("Duplicate")
         assets[0]["digest"] = "sha256:" + "0" * 64
-        save(assets)
+        self.save(assets)
+        self.reject("Uploaded files")
+
+    def deferred(self):
+        self.populate()
+        self.apk = self.assets / "1s-ui-monitor-android.apk"
+        self.full = self.assets / "1s-ui-1.9.1-full.zip"
+        self.offline = self.assets / "1s-ui-1.9.1-offline-no-android.zip"
+        self.apk.unlink()
+        self.full.unlink()
+        self.offline.write_bytes(b"offline")
+        self.write_manifest()
+        self.args.defer_android = True
+        self.args.android_signed = "false"
+
+    def test_deferred(self):
+        self.deferred()
+        self.assertEqual(manifest.verify(self.args), 63)
+        self.args.defer_android = False
+        self.reject("Missing assets")
+        self.args.defer_android = True
+        for version in ("v1.9.2", "v1.9.1-preview.4"):
+            self.args.version = version
+            self.reject("only for v1.9.1")
+        self.args.version = "v1.9.1"
+        for extra in (self.apk, self.full, self.assets / "extra"):
+            extra.write_bytes(b"extra")
+            self.write_manifest()
+            self.reject("Unexpected assets")
+            extra.unlink()
+        self.write_manifest()
+        self.offline.write_bytes(b"changed")
+        self.reject("Checksum mismatch")
+        self.offline.unlink()
+        self.write_manifest()
+        self.reject("Missing assets")
+
+    def test_deferred_upload_and_android_completion(self):
+        self.deferred()
+        entries = self.upload()
+        self.assertEqual(manifest.verify(self.args), 63)
+        for name in (self.offline.name, "SHA256SUMS"):
+            self.save([dict(e, digest="sha256:" + "0" * 64) if e["name"] == name else e for e in entries])
+            self.reject("Uploaded files")
+        for extra in (self.apk, self.full):
+            extra.write_bytes(b"extra")
+            self.write_manifest()
+            self.upload()
+            self.args.defer_android = True
+            self.reject("Unexpected assets")
+            self.args.defer_android = False
+            self.reject("Missing assets")
+            extra.unlink()
+        self.apk.write_bytes(b"apk")
+        self.full.write_bytes(b"full")
+        self.write_manifest()
+        entries = self.upload()
+        with patch.object(manifest, "verify_apk") as verify:
+            self.assertEqual(manifest.verify(self.args), 65)
+            verify.assert_called_once_with(self.apk, "1.9.1")
+        self.save([dict(e, digest="sha256:" + "0" * 64) if e["name"] == self.offline.name else e for e in entries])
         self.reject("Uploaded files")
 
     def test_ipk_format_rejects_ar_and_malformed(self):

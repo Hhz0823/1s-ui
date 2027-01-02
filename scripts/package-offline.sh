@@ -2,14 +2,24 @@
 # Assemble the exact installers used by the desktop build. Never rebuild them here.
 set -euo pipefail
 export LC_ALL=C
-assets=$(cd "${1:?Usage: package-offline.sh ASSET_DIRECTORY}" && pwd)
+if [[ $# != 1 && ( $# != 2 || ${2:-} != --defer-android ) ]]; then
+  echo "Usage: package-offline.sh ASSET_DIRECTORY [--defer-android]" >&2
+  exit 1
+fi
+assets=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 version=$(tr -d '[:space:]' < backend/config/version)
 name="1s-ui-$version"
+archive="$name-full.zip"
+if [[ ${2:-} == --defer-android ]]; then
+  [[ "$version" == 1.9.1 ]] || { echo "Android deferral is only for v1.9.1" >&2; exit 1; }
+  name="$name-offline-no-android"
+  archive="$name.zip"
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 stage="$tmp/$name"
-mkdir -p "$stage"/{Linux,Desktop,Android,OpenWrt,Agent}
+mkdir -p "$stage"/{Linux,Desktop,OpenWrt,Agent}
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -43,9 +53,14 @@ for arch in amd64 arm64; do
   unzip -p "$macos_zip" "1S-UI.app/Contents/Resources/$run" | cmp - "$stage/Linux/$run"
   unzip -p "$windows_zip" "Resources/$run" | cmp - "$stage/Linux/$run"
 done
-apk=1s-ui-monitor-android.apk
-if [[ "$version" == *-preview.* ]]; then apk=1s-ui-monitor-android-preview.apk; fi
-cp "$assets/$apk" "$stage/Android/"
+if [[ ${2:-} == --defer-android ]]; then
+  cp docs/openwrt-lite.md "$stage/"
+else
+  mkdir "$stage/Android"
+  apk=1s-ui-monitor-android.apk
+  if [[ "$version" == *-preview.* ]]; then apk=1s-ui-monitor-android-preview.apk; fi
+  cp "$assets/$apk" "$stage/Android/"
+fi
 cp install-openwrt.sh "$assets/s-ui-frontend.tar.gz" "$stage/OpenWrt/"
 for target in \
   x86_64 \
@@ -70,5 +85,5 @@ for dir in Linux Agent OpenWrt; do
   (cd "$stage/$dir" && sha256 * > SHA256SUMS)
 done
 (cd "$stage" && sha256 LICENSE *.md */* > SHA256SUMS)
-(cd "$tmp" && zip -q -0 -X -r "$name-full.zip" "$name")
-mv "$tmp/$name-full.zip" "$assets/"
+(cd "$tmp" && zip -q -0 -X -r "$archive" "$name")
+mv "$tmp/$archive" "$assets/"

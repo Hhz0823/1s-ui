@@ -88,7 +88,10 @@ jobs:
           # pass full release manifest validation.
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$tmp/releases.json"
           jq -c --arg tag "$tag" '
-            [ .[] | select(.tag_name == $tag and (.assets | any(.name == "SHA256SUMS" and .state == "uploaded"))) ][0] // empty
+            [ .[] | select(.tag_name == $tag and (
+              ($tag == "v1.9.1" and (.assets | length > 0)) or
+              (.assets | any(.name == "SHA256SUMS" and .state == "uploaded"))
+            )) ][0] // empty
           ' "$tmp/releases.json" > "$tmp/release.json"
 
           prepared=false
@@ -100,9 +103,15 @@ jobs:
               [[ "$id" =~ ^[0-9]+$ ]] || break
               gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$tmp/$name"
             done
-            if python3 scripts/verify-release-manifest.py --version "$tag" --repo-root . \
-                 --manifest "$tmp/SHA256SUMS" --release-json "$tmp/release.json"; then
+            args=(--version "$tag" --repo-root . --manifest "$tmp/SHA256SUMS" --release-json "$tmp/release.json")
+            if [[ "$tag" == v1.9.1 && ! -f "$tmp/$apk" ]]; then
+              args+=(--defer-android)
+            fi
+            if python3 scripts/verify-release-manifest.py "${args[@]}"; then
               prepared=true
+            elif [[ "$tag" == v1.9.1 ]]; then
+              echo "::error::Refusing to overwrite an incomplete or inconsistent $tag release."
+              exit 1
             else
               echo "::warning::Existing release is incomplete or inconsistent. Rebuilding $tag."
             fi

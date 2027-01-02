@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f9ff">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#080e1c">
-  <title>1S-UI v1.9.1 预览 · 开源多服务器监控、双内核代理面板与 SD-WAN 控制中心</title>
-  <meta name="description" content="1S-UI v1.9.1 预览版是基于 sing-box、Xray-core 与官方 Hysteria 2 的开源多服务器监控与 SD-WAN 代理面板。支持 v2rayN 多协议导入（VLESS REALITY / XHTTP / MASQUE / HY2 / TUIC / AnyTLS / Naive）、桌面端 SSH 一键部署、AI MCP 与 BBR 调优。">
+  <title>1S-UI v1.9.1 · 开源多服务器监控、双内核代理面板与 SD-WAN 控制中心</title>
+  <meta name="description" content="1S-UI v1.9.1 是基于 sing-box、Xray-core 与官方 Hysteria 2 的开源多服务器监控与 SD-WAN 代理面板。支持 v2rayN 多协议导入（VLESS REALITY / XHTTP / MASQUE / HY2 / TUIC / AnyTLS / Naive）、桌面端 SSH 一键部署、AI MCP、BBR 调优与 OpenWrt LuCI 入口。">
   <meta name="keywords" content="1S-UI, sing-box panel, Xray-core panel, Hysteria 2, VLESS REALITY, XHTTP, MASQUE, v2rayN, SD-WAN, VPS monitor, OpenWrt, AI MCP, BBR tuning, 多服务器监控, 代理面板, 开源面板">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
   <meta name="author" content="Hhz0823">
@@ -17,14 +17,14 @@
   <meta property="og:locale" content="zh_CN">
   <meta property="og:locale:alternate" content="en_US">
   <meta property="og:url" content="https://hhz0823.github.io/1s-ui/">
-  <meta property="og:title" content="1S-UI v1.9.1 预览 · 开源多服务器监控、双内核代理面板与 SD-WAN 控制中心">
+  <meta property="og:title" content="1S-UI v1.9.1 · 开源多服务器监控、双内核代理面板与 SD-WAN 控制中心">
   <meta property="og:description" content="集中监控多台服务器与中转落地线路，内置 sing-box / Xray-core / Hysteria 2、v2rayN 多协议导入、桌面端 SSH 一键部署与 AI MCP。">
   <meta property="og:image" content="https://hhz0823.github.io/1s-ui/screenshots/191/panel-dark.png">
   <meta property="og:image:width" content="1440">
   <meta property="og:image:height" content="900">
   <meta property="og:image:alt" content="1S-UI v1.9.1 深色磨砂玻璃服务器面板与实时主机状态条预览">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="1S-UI v1.9.1 预览 · 开源多服务器监控与双内核 SD-WAN 代理面板">
+  <meta name="twitter:title" content="1S-UI v1.9.1 · 开源多服务器监控与双内核 SD-WAN 代理面板">
   <meta name="twitter:description" content="支持 sing-box、Xray-core、Hysteria 2、v2rayN 多协议导入、桌面端 SSH 一键部署、AI MCP 与 BBR 网络调优。">
   <meta name="twitter:image" content="https://hhz0823.github.io/1s-ui/screenshots/191/panel-dark.png">
   <meta name="twitter:image:alt" content="1S-UI v1.9.1 服务器面板与桌面主控预览">
@@ -39,11 +39,12 @@
         "@type": "SoftwareApplication",
         "name": "1S-UI",
         "alternateName": "1S-UI Server Monitor & Proxy Panel",
-        "softwareVersion": "1.9.0",
+        "softwareVersion": "1.9.1",
+        "dateModified": "2027-01-02",
         "applicationCategory": "NetworkingApplication",
         "operatingSystem": "Linux, macOS, Windows, Android, OpenWrt",
         "url": "https://hhz0823.github.io/1s-ui/",
-        "downloadUrl": "https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0",
+        "downloadUrl": "https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.1",
         "codeRepository": "https://github.com/Hhz0823/1s-ui",
         "license": "https://www.gnu.org/licenses/gpl-3.0.html",
         "image": "https://hhz0823.github.io/1s-ui/screenshots/191/panel-dark.png",
@@ -146,7 +147,7 @@
   <main id="main">
     <div class="showcase">
       <section class="hero wrap" aria-labelledby="hero-title">
-        <a class="release" href="https://github.com/Hhz0823/1s-ui/releases/latest"><i class="dot"></i>稳定版 v1.9.0 · 查看发布说明 <svg class="icon"><use href="#external"/></svg></a>
+        <a class="release" href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.1"><i class="dot"></i>正式版 v1.9.1 · 查看发布说明 <svg class="icon"><use href="#external"/></svg></a>
         <h1 id="hero-title">多台服务器<span class="comma">，</span><span>一个控制面板</span></h1>
         <p class="intro">开源自托管双内核代理面板与多服务器主控：桌面端 SSH 一键部署、AI MCP 与全球监控地图，VPS 端内置 sing-box / Xray-core / Hysteria 2 与多协议导入。</p>
         <ul class="hero-pills" aria-label="核心亮点">
@@ -156,7 +157,7 @@
           <li>SD-WAN 固定落地选路</li>
         </ul>
         <div class="actions">
-          <a class="button primary" href="#install"><svg class="icon"><use href="#download"/></svg>下载 v1.9.0 稳定版</a>
+          <a class="button primary" href="#install"><svg class="icon"><use href="#download"/></svg>下载 v1.9.1 正式版</a>
           <a class="button outline" href="#routing">体验自动选路 <svg class="icon"><use href="#arrow"/></svg></a>
         </div>
       </section>
@@ -182,14 +183,14 @@
       </section>
     </div>
     <section class="wrap feature-section" id="features" aria-label="核心特性">
-      <h2>v1.9.1 预览版特性</h2>
+      <h2>v1.9.1 正式版特性</h2>
       <div class="cards">
         <a href="#protocols"><h3>v2rayN 多协议导入 <svg class="icon"><use href="#arrow"/></svg></h3><p>支持 VLESS / VMess / Trojan / SS / HY2 / HY1 / TUIC / AnyTLS / Naive / MASQUE / HTTP，支持一键刷新历史链接与筛选复制。</p></a>
         <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/desktop.md"><h3>桌面主控与 AI MCP <svg class="icon"><use href="#arrow"/></svg></h3><p>只需 SSH 即可一键在远端 VPS 部署 1S-UI、双内核与 BBR；内置 AI MCP 服务一键接入 Claude / Cursor / Codex / Antigravity。</p></a>
         <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/hysteria2-runtime.md"><h3>三引擎按协议择优 <svg class="icon"><use href="#arrow"/></svg></h3><p>为 8 种协议设定默认内核，支持 sing-box、Xray-core 与官方 Hysteria 2 协同运行，单个节点异常不影响其他入站。</p></a>
         <a href="#routing"><h3>域名自动选路与固定落地 <svg class="icon"><use href="#arrow"/></svg></h3><p>按路径耗时与中转容量返回最优中转，首选中转故障自动切换备用线路，保持固定落地 IP 不漂移。</p></a>
         <a href="https://github.com/Hhz0823/1s-ui#一键创建节点"><h3>批量创建与 SOCKS5 中转 <svg class="icon"><use href="#arrow"/></svg></h3><p>一键生成 1–100 条节点及证书密钥，支持粘贴 SOCKS5 列表批量生成固定出口 VLESS，端口冲突仅重试剩余项。</p></a>
-        <a href="./release-1.9.1.md"><h3>纯净 VPS 面板与科幻交互 <svg class="icon"><use href="#arrow"/></svg></h3><p>VPS 部署专注节点管理与服务器监控（默认关闭客户端代理）；磨砂玻璃双主题、实时主机状态条与星空粒子动效。</p></a>
+        <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/release-1.9.1.md"><h3>纯净 VPS 面板与 OpenWrt LuCI <svg class="icon"><use href="#arrow"/></svg></h3><p>VPS 部署专注节点管理与服务器监控；OpenWrt 新增 LuCI 一级 1S-UI 入口与默认回环订阅；磨砂玻璃双主题与实时主机状态条。</p></a>
       </div>
     </section>
     <section class="wrap section proto-section" id="protocols" aria-labelledby="proto-title">
@@ -244,29 +245,30 @@
       </figure>
     </section>
     <section class="install section wrap" id="install" aria-labelledby="install-title">
-      <div><h2 id="install-title">下载稳定版 v1.9.0</h2><p>已有面板可在「设置 → 版本更新」选择稳定版升级，或使用单文件安装器覆盖升级。上方 v1.9.1 截图展示预览功能。新安装可在使用 systemd 的 Linux 服务器上以 root 执行：</p>
-        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/latest">所有安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/deployment.md">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
+      <div><h2 id="install-title">下载正式版 v1.9.1</h2><p>本次（2027-01-02）率先发布 macOS（Apple 芯片）、Windows、Linux 7 架构与 OpenWrt 11 架构正式版；已有面板可在「设置 → 版本更新」选择稳定版升级，或使用单文件安装器覆盖升级。新安装可在使用 systemd 的 Linux 服务器上以 root 执行：</p>
+        <div class="install-links"><a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.1">所有安装包 <svg class="icon"><use href="#download"/></svg></a><a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/deployment.md">安装文档 <svg class="icon"><use href="#external"/></svg></a></div>
       </div>
       <div class="terminal"><div class="terminal-head"><span>Linux · Bash</span><button type="button" id="copy" hidden><svg class="icon"><use href="#copy-icon"/></svg><span>复制命令</span></button></div>
-        <pre><code id="command">script=$(mktemp) &amp;&amp; curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.9.0/install.sh -o "$script" &amp;&amp; bash "$script" v1.9.0</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
+        <pre><code id="command">script=$(mktemp) &amp;&amp; curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/v1.9.1/install.sh -o "$script" &amp;&amp; bash "$script" v1.9.1</code></pre><span class="sr-only" aria-live="polite" id="copy-status"></span>
       </div>
       <div class="packages">
         <div class="platforms">
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-desktop-1.9.0-windows-x64.zip"><strong>Windows</strong><small>桌面版主控 · x64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-desktop-1.9.0-macos-universal.zip"><strong>macOS</strong><small>桌面版主控 · Apple 芯片与 Intel</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk"><strong>Android</strong><small>监控端 · Android 8 及以上</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-linux-amd64.run"><strong>Linux x86_64</strong><small>单文件安装器 · amd64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-linux-arm64.run"><strong>Linux ARM64</strong><small>单文件安装器 · aarch64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-1.9.0-full.zip"><strong>完整离线包</strong><small>全平台 · 含 OpenWrt 和源码</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-desktop-1.9.1-windows-x64.zip"><strong>Windows</strong><small>桌面版主控 · x64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-desktop-1.9.1-macos-arm64.zip"><strong>macOS</strong><small>桌面版主控 · 仅 Apple 芯片 arm64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk"><strong>Android（v1.9.0 原签名）</strong><small>Android 8+ · v1.9.1 签名后另补</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-linux-amd64.run"><strong>Linux x86_64</strong><small>单文件安装器 · amd64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-linux-arm64.run"><strong>Linux ARM64</strong><small>单文件安装器 · aarch64</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-1.9.1-offline-no-android.zip"><strong>四平台离线包</strong><small>含桌面、Linux、Agent、OpenWrt（不含 Android 与源码）</small><svg class="icon" aria-hidden="true"><use href="#download"/></svg></a>
         </div>
         <div class="install-links">
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/SHA256SUMS">SHA-256 校验清单</a>
-          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-1.9.0-source.zip">完整源码</a>
-          <a href="https://github.com/Hhz0823/1s-ui/blob/v1.9.0/docs/release-1.9.0.md">v1.9.0 升级说明</a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/SHA256SUMS">SHA-256 校验清单</a>
+          <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-1.9.1-source.zip">完整源码</a>
+          <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/release-1.9.1.md">v1.9.1 升级说明</a>
+          <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/openwrt-lite.md">OpenWrt 与 LuCI 指南</a>
           <a href="https://github.com/Hhz0823/1s-ui/blob/main/docs/desktop.md">桌面连接与 MCP 指南</a>
         </div>
-        <p><strong>Android 升级提醒</strong>　已安装 1.8.9 / 1.9.0 正式签名版可直接覆盖升级。预览版数据独立。使用 1.8.8 或调试包时，请先保存绑定资料和偏好设置。<a href="https://github.com/Hhz0823/1s-ui/blob/main/android/README.md#签名与升级">查看迁移步骤和签名指纹</a></p>
-        <p>macOS 包为临时签名，未经 Apple 公证。Windows 包未使用商业代码签名证书。</p>
+        <p><strong>Android 说明</strong>　本次四平台先行发布不含 v1.9.1 APK 与 full.zip；Android 当前提供 <a href="https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk">v1.9.0 原发布证书签名正式版</a>，v1.9.1 将于原证书签名完成后另行补发。<a href="https://github.com/Hhz0823/1s-ui/blob/main/android/README.md#签名与升级">查看签名指纹与迁移说明</a></p>
+        <p>macOS 仅支持 Apple 芯片（arm64，macOS 13+），为本地临时签名、未经 Apple 公证；Intel Mac 请保留 <a href="https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0">v1.9.0</a>。Windows 包未使用商业代码签名证书。</p>
       </div>
     </section>
     <section class="section wrap faq" id="faq" aria-labelledby="faq-title">

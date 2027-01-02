@@ -6,13 +6,13 @@
 
 *Open-Source Multi-Server Monitor, Dual-Core Proxy Panel (sing-box + Xray-core + Hysteria 2) & SD-WAN Controller with AI MCP*
 
-[![Release](https://img.shields.io/badge/release-v1.9.0-0ea5e9?style=flat-square)](https://github.com/Hhz0823/1s-ui/releases/latest)
+[![Release](https://img.shields.io/badge/release-v1.9.1-0ea5e9?style=flat-square)](https://github.com/Hhz0823/1s-ui/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0-10b981?style=flat-square)](LICENSE)
 [![Cores](https://img.shields.io/badge/cores-sing--box%20%7C%20Xray--core%20%7C%20HY2-6366f1?style=flat-square)](docs/hysteria2-runtime.md)
 [![AI MCP](https://img.shields.io/badge/AI%20MCP-Claude%20%7C%20Cursor%20%7C%20Codex-8b5cf6?style=flat-square)](docs/desktop.md)
-[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20OpenWrt-334155?style=flat-square)](#v190-下载)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20OpenWrt-334155?style=flat-square)](#v191-下载)
 
-[项目官网 (GitHub Pages)](https://hhz0823.github.io/1s-ui/) · [下载 v1.9.0 稳定版](https://github.com/Hhz0823/1s-ui/releases/latest) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
+[项目官网 (GitHub Pages)](https://hhz0823.github.io/1s-ui/) · [下载 v1.9.1 正式版](#v191-下载) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
 
 [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
 
@@ -43,7 +43,7 @@
 
 VPS 代理监控更换目标会清空旧检测结果，只改名会保留历史。用手机浏览面板时，底栏不再突然变高。
 
-Mac 正式版仅支持搭载 Apple 芯片（arm64）、运行 macOS 13 或更高版本的设备（应用使用本地临时签名，未经 Apple 公证；Intel Mac 用户请保留此前版本）。Windows 程序未使用商业代码签名证书；Android 正式包使用正式发布密钥签名，可直接覆盖升级 v1.9.0 正式版；Linux 升级前请备份数据库、证书和原程序。
+本次 `v1.9.1`（2027-01-02）率先发布 **macOS（仅 Apple 芯片 arm64，macOS 13+，本地临时签名未经 Apple 公证；Intel Mac 请保留 [v1.9.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0)）、Windows x64（未签名）、Linux 7 架构与 OpenWrt Lite 11 架构（含 LuCI 一级 `1S-UI` 入口与新装默认回环订阅监听）** 四平台正式版；Android 当前提供 [v1.9.0 原发布证书签名正式版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)，`v1.9.1` Android 正式包将在原发布证书签名完成后另行补发。Linux 升级前请备份数据库、证书和原程序。
 
 [安装与升级说明](docs/release-1.9.1.md) · [v1.9.1 发布说明](.github/release-notes/v1.9.1.md) · [更新日志](CHANGELOG.md)
 
@@ -51,7 +51,7 @@ Mac 正式版仅支持搭载 Apple 芯片（arm64）、运行 macOS 13 或更高
 
 Preview 3 的 Mac 版仅支持 Apple 芯片。桌面主控改进了监控采样和地图绘制，面板优化了 20 种入站协议的配置校验和订阅导出。新增 v2rayN 专用订阅，修复 TUIC 连接、多地址证书配置、跳端口和批量刷新问题。
 
-Preview 2 修复了 Android 粘贴设置页地址无法绑定、失联后仍显示实时数据的问题。桌面端分开显示 SSH 资源采集和网络探测，自动动效在空闲时暂停。公开下载仍指向 v1.9.0。预览桌面端及 Android 应用使用独立数据目录，Linux 升级会使用原面板数据库，请先备份。
+Preview 2 修复了 Android 粘贴设置页地址无法绑定、失联后仍显示实时数据的问题。桌面端分开显示 SSH 资源采集和网络探测，自动动效在空闲时暂停。历史预览桌面端及 Android 预览包使用独立数据目录，不与正式版合并；Linux 升级会沿用原面板数据库，请先备份。
 
 ### 1.9.1 功能概览
 
@@ -61,17 +61,17 @@ Preview 2 修复了 Android 粘贴设置页地址无法绑定、失联后仍显�
 - **按设备显示入口**　VPS 和 OpenWrt 使用同一份网页。标准 VPS 默认关闭客户端代理，OpenWrt 保留透明代理入口。桌面本机代理独立运行。
 - **桌面主控 + SSH 一键部署 + AI MCP**：桌面端只需 SSH 即可为远端 VPS 一键部署面板、双内核与 BBR，内置 AI MCP 服务一键配置 Claude Desktop、Claude Code、Cursor、Codex、Antigravity 与 Windsurf。
 
-## v1.9.0 下载
+## v1.9.1 下载
 
-[部署手册](docs/deployment.md) · [全部安装包与发布说明](https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0)
+[部署手册](docs/deployment.md) · [使用与升级说明](docs/release-1.9.1.md) · [全部安装包与发布说明](https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.1)
 
-[Linux x86_64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-linux-amd64.run) · [Linux ARM64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-linux-arm64.run) · [Windows x64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-desktop-1.9.0-windows-x64.zip) · [macOS 通用版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-desktop-1.9.0-macos-universal.zip) · [Android](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk) · [完整离线包](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-1.9.0-full.zip) · [校验清单](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/SHA256SUMS)
+[Linux x86_64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-linux-amd64.run) · [Linux ARM64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-linux-arm64.run) · [Windows x64](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-desktop-1.9.1-windows-x64.zip) · [macOS Apple 芯片](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-desktop-1.9.1-macos-arm64.zip) · [四平台离线包（不含 Android 与源码）](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-1.9.1-offline-no-android.zip) · [源码包](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-1.9.1-source.zip) · [校验清单](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/SHA256SUMS) · [Android（v1.9.0 原签名）](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)
 
-Linux 和桌面版内置 1S-Core 0.1.0。Linux 单文件安装器已包含网页，OpenWrt Lite 使用 sing-box。Android 沿用 1.8.9 正式版签名。旧调试包用户请先阅读[签名迁移说明](android/README.md#签名与升级)。
+Linux（7 架构单文件安装器、`.tar.gz`/`.tar.xz`、独立 Agent 与只读监控 Agent）和桌面版内置 1S-Core 0.1.0；OpenWrt Lite 提供 11 架构 gzip tar `.ipk` 与 `.tar.gz`（含 LuCI 一级 `1S-UI` 入口与默认回环订阅监听）。四平台离线包 `1s-ui-1.9.1-offline-no-android.zip` 包含桌面、Linux、独立 Agent 与 OpenWrt，不含 Android 与源码；完整源码 `1s-ui-1.9.1-source.zip` 单列提供。Android 当前提供 [v1.9.0 原发布证书签名正式版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)，`v1.9.1` 将于原证书签名完成后另行补发；旧调试包用户请先阅读[签名迁移说明](android/README.md#签名与升级)。Intel Mac 用户请继续保留 [v1.9.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0)。
 
 **[部署与调优](docs/deployment.md)**　支持本地安装包校验、预检、离线安装、SSH 单机部署与失败恢复。设置页可搜索分类，调优支持 BBR、TCP 和 UDP / QUIC。桌面版可从目标服务器启动轻量测试，在取得临时授权后应用参数并自动复测。
 
-本分支的[桌面版](docs/desktop.md)支持 Apple 芯片 Mac 和 Windows x64。桌面默认作为监控主控，支持 SSH 一键部署服务器面板/双内核/BBR、网络延迟丢包探测、私网只读 Agent 上报，并内置 **AI MCP 服务**（支持 Claude Desktop、Claude Code、Cursor、Codex、Antigravity、Windsurf 一键配置），也可用监控绑定码连接已有主控。本机代理可单独启用。
+[桌面版](docs/desktop.md)支持 Apple 芯片 Mac 和 Windows x64。桌面默认作为监控主控，支持 SSH 一键部署服务器面板/双内核/BBR、网络延迟丢包探测、私网只读 Agent 上报，并内置 **AI MCP 服务**（支持 Claude Desktop、Claude Code、Cursor、Codex、Antigravity、Windsurf 一键配置），也可用监控绑定码连接已有主控。本机代理可单独启用。
 
 [Tsubasa 配置指南](docs/tsubasa.md)介绍如何在「网络中心」管理服务端和设备，在客户端导入分享链接，或将它用作 1S-Core 的共享出站。上游程序单独安装。
 
@@ -171,7 +171,7 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 - 主控和子服务器用同一条命令。飞牛 NAS 和 OpenWrt 用主控生成的带密钥命令，见[飞牛 NAS 和 OpenWrt](#飞牛-nas-和-openwrt)。
 - 默认 `--mirror auto`：GitHub 连不上或太慢时自动换加速线路；`--mirror github` 只用 GitHub，`--mirror https://你的加速地址/` 用自建镜像。安装包按 Release 附带的 SHA256SUMS 校验。
 - 在线安装时若终端断开，先确认原任务已结束，再运行同版本的安装命令。有安装锁和私有缓存时，脚本会根据新取的 SHA-256 校验值续传面板及网页包。线路不支持续传时会从头下载，完整校验通过后才解压。
-- 在命令末尾加上版本号（例如 `v1.9.0`）可以安装指定版本。
+- 在命令末尾加上版本号（例如 `v1.9.1`）可以安装指定版本。
 - 完整安装包含原生 Web、sing-box 和 Agent。支持的 Linux 架构默认同时运行 sing-box 和 Xray-core。官方 Hysteria 2 按入站启动，可用 `--no-hy2` 跳过安装。Agent 绑定后启动。
 
 如需让用户直连中转，并保留选定的落地，可使用[入口域名选路](docs/sdwan-domain-routing.md)。
@@ -240,14 +240,14 @@ s-ui uninstall  # 卸载
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh \
-  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.9.0'
+  && sudo bash /tmp/1s-ui.sh --panel 'https://主控面板地址/app/' --key '接入密钥' '1.9.1'
 ```
 
 OpenWrt 用 root 登录 SSH 后粘贴：
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.9.0'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://主控面板地址/app/' --key '接入密钥' --version '1.9.1'
 ```
 
 - 面板给出的命令带上了主控的版本号，装好的设备和主控版本一致。中国大陆的设备使用 **中国大陆** 版命令，经加速镜像下载并按 SHA256SUMS 校验。
@@ -330,7 +330,7 @@ IPv6 池模式只向选定的网卡添加地址，不修改系统默认路由；
 
 ## 安卓 App
 
-**[下载 APK](https://github.com/Hhz0823/1s-ui/releases/latest/download/1s-ui-monitor-android.apk)**（Android 8.0 及以上；v1.7.0 起每个 Release 都附带）
+**[下载 APK（v1.9.0 原发布证书签名）](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)**（Android 8.0 及以上；`v1.9.1` Android 正式包将在原发布证书签名完成后另行补发）
 
 1. 在面板打开 **设置 → 监控与桌面**，生成监控密钥。
 2. 在 App 里扫码绑定；可以绑定多个面板。
@@ -348,6 +348,7 @@ App 有三个标签：
 OpenWrt 版是给软路由和小内存设备的单进程精简版：面板、sing-box、Agent 和网页界面在同一个进程里，约 50 MB 内存，Go 堆上限为内存的四分之一（48–256 MiB），仅运行 sing-box。
 
 - 和 PassWall 一样当透明代理用：订阅、测速、自动选择、三种分流模式、防污染 DNS（经 dnsmasq），透明代理整个局域网。
+- 标准 LuCI 左侧边栏 Dashboard 下方提供一级 **1S-UI** 入口（`admin/onesui`），HTTP LuCI 同机嵌入，HTTPS LuCI 提示后手动另开，`--no-web` 不显示；新装默认订阅监听 `127.0.0.1` 回环，老库升级保持原设置。
 - 作为主控的检测点，节点监测和测速从家里的网络发起。
 - 绑定主控后，可以在主控和安卓 App 里远程切换模式、节点、订阅和代理开关。
 
@@ -486,7 +487,7 @@ After changing the primary IP or replacing a server, update and verify its entry
 
 Changing a VPS proxy monitor's target clears earlier results. Renaming it keeps them. On phones, the bottom bar no longer grows unexpectedly.
 
-The Mac release requires Apple silicon (arm64) and macOS 13 or later (locally ad-hoc signed, not notarized; Intel Mac users should stay on the previous version). The Windows build is unsigned, and the formal Android APK uses the release signing key to upgrade v1.9.0 directly. Back up the database, certificates and program files before upgrading Linux. [v1.9.1 release notes](.github/release-notes/v1.9.1.md) · [Upgrade guide](docs/release-1.9.1.md)
+The `v1.9.1` release (2027-01-02) publishes formal builds for **macOS** (Apple silicon arm64 only, macOS 13+, `1s-ui-desktop-1.9.1-macos-arm64.zip`, locally ad-hoc signed, not notarized; Intel Mac users should stay on [v1.9.0](https://github.com/Hhz0823/1s-ui/releases/tag/v1.9.0)), **Windows x64** (`1s-ui-desktop-1.9.1-windows-x64.zip`, unsigned), **Linux** (7 architectures + standalone/monitor Agents), and **OpenWrt Lite** (11 architectures, gzip-tar IPKs, LuCI top-level `1S-UI` entry `admin/onesui`). The 4-platform offline bundle is [`1s-ui-1.9.1-offline-no-android.zip`](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-1.9.1-offline-no-android.zip) (excludes Android and source; [`1s-ui-1.9.1-source.zip`](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/1s-ui-1.9.1-source.zip) and [`SHA256SUMS`](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.1/SHA256SUMS) are listed separately). Android currently points to the [v1.9.0 release-signed APK](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk); the v1.9.1 Android build will follow once signed with the original release certificate. Back up the database, certificates and program files before upgrading Linux. [v1.9.1 release notes](.github/release-notes/v1.9.1.md) · [Upgrade guide](docs/release-1.9.1.md) · [Downloads](#v191-下载)
 
 - **v2rayN import improvements (v1.9.1)**: Native `v2rayn://masque/`, `v2rayn://http/`, and `v2rayn://outbound/` links, fixed TUIC `allow_insecure`, VMess (XHTTP / gRPC / mKCP / self-signed TLS), and leaf SHA-256 certificate pin (`pcs` / `pinSHA256`) export. Use the v2rayN subscription to merge matching native and portable links. For MASQUE in v2rayN, use **Xray 26.11.9 or later**. The [sing-box MASQUE endpoint](https://sing-box.sagernet.org/en/docs/configuration/endpoint/masque-client/) requires version 1.15 and a compatible client. Existing client links upgrade automatically on startup and can be refreshed in one click from the new **Subscription & Client Import Hub**.
 - **Clean Platform Separation**: The desktop app for Apple silicon Macs and Windows x64 focuses on multi-server fleet monitoring, SSH one-click VPS provisioning, AI MCP (Claude Desktop / Claude Code / Cursor / Codex / Antigravity / Windsurf), and optional local proxy; standard Linux VPS panels focus on proxy nodes, dual cores, routing, and host telemetry (proxy client is disabled on VPS); OpenWrt Lite retains full single-process LAN transparent proxy.
@@ -504,7 +505,7 @@ On Ubuntu / Debian or another systemd Linux (amd64, arm64, armv7, armv6, armv5, 
 bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh)
 ```
 
-Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.9.0` to install that release. Open `http://server-ip:2095/app/`: a setup wizard creates the administrator (there is no default password) and picks the role: full controller (the default on eligible standalone installs), client or monitoring-only controller. The full controller supports 1 vCPU and 512 MiB of RAM, with fleet management, SD-WAN and both proxy cores.
+Add `--mirror cn` (and fetch the script through `https://ghfast.top/`) on servers in mainland China; append a version such as `v1.9.1` to install that release. Open `http://server-ip:2095/app/`: a single-step setup wizard creates the administrator (there is no default password) and enters the unified proxy & monitor panel (1 vCPU and 512 MiB of RAM minimum, with fleet management, SD-WAN and both proxy cores).
 
 To add a VPS, click **Server Monitor → Add child server** on the controller, which opens a five-minute single-use window, and enter the controller's panel address in the child's setup wizard (or under **Server Monitor → Connect to controller**). A fnOS NAS or an OpenWrt router installs with the command the controller shows under **Add child server → fnOS NAS / OpenWrt / panel address + key**. The controller can open a child's own panel with a 60-second single-use login grant.
 
@@ -519,7 +520,7 @@ To add a VPS, click **Server Monitor → Add child server** on the controller, w
 - Per-port traffic, per-user traffic ranking, per-inbound speed limits, monthly caps and client IP limits (sing-box inbounds).
 - Responsive UI with system light and dark modes, in Simplified Chinese, Traditional Chinese, English, Russian, Vietnamese and Persian.
 - OpenWrt: a one-process build of about 50 MB of memory for 11 architectures ([docs/openwrt-lite.md](docs/openwrt-lite.md)).
-- Android app: [download the APK](https://github.com/Hhz0823/1s-ui/releases/latest/download/1s-ui-monitor-android.apk) (Android 8.0+), bind it under **Settings → Frontend & Backend → Mobile monitor app**.
+- Android app: [download the v1.9.0 release-signed APK](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk) (Android 8.0+; v1.9.1 will follow once signed with the original release certificate), bind it under **Settings → Monitor & Desktop** (`设置 → 监控与桌面`).
 
 ### Resource profiles
 
@@ -534,27 +535,27 @@ Linux servers run sing-box and Xray-core concurrently by default on supported ar
 
 ## 日本語
 
-1S-UI は sing-box（インバウンドごとに Xray-core も選択可）を使うプロキシサーバー管理パネルです。1 台のパネルとして使えるほか、1 台をコントローラーにして複数の VPS の状態、履歴メトリクス、ポート通信量、インバウンド、1–100 ノードの一括作成、IPv6 / SOCKS5 中継、SD-WAN、コマンドと PTY を集中管理できます。子サーバーは完全なローカル Web UI と sing-box を保持し、コントローラーが停止しても既存ノードは独立して動作します。
+1S-UI **v1.9.1** は sing-box（インバウンドごとに Xray-core / Hysteria 2 も選択可）を使うプロキシサーバー管理パネルです。1 台のパネルとして使えるほか、複数 VPS の状態、履歴メトリクス、ポート通信量、インバウンド、1–100 ノードの一括作成、IPv6 / SOCKS5 中継、SD-WAN、コマンドと PTY、AI MCP を集中管理できます。子サーバーは完全なローカル Web UI と sing-box を保持し、コントローラーが停止しても既存ノードは独立して動作します。
 
-v1.7.1 から、fnOS NAS や OpenWrt ルーターに入れて PassWall / v2rayN のようなプロキシクライアント（サブスクリプション、遅延テスト、自動選択、TUN 透過プロキシ、分流 DNS）として使えます。コントローラーの登録キーを使ったコマンド 1 行で導入でき、ノード監視と速度測定の拠点にもなります。Android アプリからサーバーの状態確認、速度測定、クライアント端末のノードやモードの切り替えができます。インストールは上の「安装」にある 1 つのコマンドを使い、初回 Web ウィザードで管理者と役割を設定します。詳しくは [English](#english) を参照してください。
+v1.9.1 では macOS（Apple シリコン arm64）、Windows x64、Linux（7 アーキテクチャ）、OpenWrt Lite（11 アーキテクチャ・LuCI トップレベル `1S-UI` メニュー対応）の正式版を公開しています。Android 版は現在 [v1.9.0 正式署名 APK](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk) を案内しており、v1.9.1 は原署名完了後に追補予定です。インストールは上の「[安装](#安装)」のコマンドを使い、初回 Web ウィザードで管理者を設定します。ダウンロードは「[v1.9.1 下载](#v191-下载)」、詳細は [English](#english) を参照してください。
 
 ## 한국어
 
-1S-UI는 sing-box(인바운드별로 Xray-core 선택 가능)를 사용하는 프록시 서버 관리 패널입니다. 단일 서버 패널로 쓸 수 있고, 한 대를 컨트롤러로 지정해 여러 VPS의 상태, 이력 지표, 포트 트래픽, 인바운드, 1–100개 노드 일괄 생성, IPv6 / SOCKS5 릴레이, SD-WAN, 명령 및 PTY를 중앙에서 관리할 수 있습니다. 관리 대상 서버는 완전한 로컬 Web UI와 sing-box를 유지하므로 컨트롤러가 중단되어도 기존 노드는 계속 동작합니다.
+1S-UI **v1.9.1**은 sing-box(인바운드별로 Xray-core / Hysteria 2 선택 가능)를 사용하는 프록시 서버 관리 패널입니다. 단일 서버 패널로 쓸 수 있고, 여러 VPS의 상태, 이력 지표, 포트 트래픽, 인바운드, 1–100개 노드 일괄 생성, IPv6 / SOCKS5 릴레이, SD-WAN, 명령·PTY, AI MCP를 중앙에서 관리할 수 있습니다. 관리 대상 서버는 완전한 로컬 Web UI와 sing-box를 유지하므로 컨트롤러가 중단되어도 기존 노드는 계속 동작합니다.
 
-v1.7.1부터 fnOS NAS와 OpenWrt 라우터에 설치해 PassWall / v2rayN 같은 프록시 클라이언트(구독, 지연 테스트, 자동 선택, TUN 투명 프록시, 분할 DNS)로 쓸 수 있습니다. 컨트롤러의 등록 키로 명령 한 줄로 설치하며, 노드 모니터링과 속도 측정의 거점으로도 사용됩니다. Android 앱으로 서버 상태 확인, 속도 측정, 클라이언트 기기의 노드와 모드 전환을 할 수 있습니다. 설치는 위 "安装" 섹션의 명령 하나를 사용하고, 첫 Web 마법사에서 관리자와 역할을 설정합니다. 자세한 내용은 [English](#english)를 참고하세요.
+v1.9.1은 macOS(Apple Silicon arm64), Windows x64, Linux(7개 아키텍처), OpenWrt Lite(11개 아키텍처·LuCI 최상위 `1S-UI` 메뉴 지원) 정식 버전을 먼저 공개합니다. Android는 현재 [v1.9.0 정식 서명 APK](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)를 제공하며 v1.9.1은 기존 배포 인증서 서명 완료 후 추가 배포됩니다. 설치는 위 "[安装](#安装)" 섹션의 명령을 사용하고, 첫 Web 마법사에서 관리자를 설정합니다. 다운로드는 "[v1.9.1 下载](#v191-下载)", 자세한 내용은 [English](#english)를 참고하세요.
 
 ## Tiếng Việt
 
-1S-UI là bảng điều khiển máy chủ proxy dùng sing-box (mỗi inbound có thể chọn Xray-core). Có thể dùng cho một máy chủ, hoặc chọn một máy làm bộ điều khiển để quản lý tập trung nhiều VPS: trạng thái, số liệu lịch sử, lưu lượng theo cổng, inbound, tạo hàng loạt 1–100 node, relay IPv6 / SOCKS5, SD-WAN, chạy lệnh và terminal PTY. Mỗi máy con giữ Web UI đầy đủ và sing-box riêng, nên các node vẫn hoạt động khi bộ điều khiển tạm ngừng.
+1S-UI **v1.9.1** là bảng điều khiển máy chủ proxy dùng sing-box (mỗi inbound có thể chọn Xray-core / Hysteria 2). Có thể dùng cho một máy chủ, hoặc quản lý tập trung nhiều VPS: trạng thái, số liệu lịch sử, lưu lượng theo cổng, inbound, tạo hàng loạt 1–100 node, relay IPv6 / SOCKS5, SD-WAN, chạy lệnh, terminal PTY và AI MCP. Mỗi máy con giữ Web UI đầy đủ và sing-box riêng, nên các node vẫn hoạt động khi bộ điều khiển tạm ngừng.
 
-Từ v1.7.1, có thể cài lên NAS fnOS hoặc router OpenWrt để làm proxy client giống PassWall / v2rayN (subscription, đo độ trễ, tự chọn node nhanh nhất, proxy trong suốt TUN, DNS tách luồng), cài bằng một lệnh với khóa đăng ký của bộ điều khiển và dùng làm điểm giám sát node, đo tốc độ. Ứng dụng Android xem trạng thái máy chủ, đo tốc độ và đổi node, chế độ của thiết bị client. Cài đặt bằng lệnh duy nhất trong mục "安装" ở trên; trình hướng dẫn Web lần đầu thiết lập quản trị viên và vai trò. Xem thêm phần [English](#english).
+Bản chính thức v1.9.1 phát hành trước cho macOS (Apple Silicon arm64), Windows x64, Linux (7 kiến trúc) và OpenWrt Lite (11 kiến trúc, bổ sung mục LuCI cấp 1 `1S-UI`). Ứng dụng Android hiện dùng [bản APK v1.9.0 ký chính thức](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk); bản v1.9.1 sẽ bổ sung sau khi ký bằng chứng chỉ phát hành gốc. Cài đặt bằng lệnh trong mục "[安装](#安装)" và thiết lập quản trị viên ở trình hướng dẫn lần đầu. Tải xuống tại "[v1.9.1 下载](#v191-下载)", xem thêm phần [English](#english).
 
 ## فارسی
 
-1S-UI پنل مدیریت سرورهای پروکسی بر پایه sing-box است و برای هر inbound می‌توان Xray-core را هم انتخاب کرد. می‌توان آن را روی یک سرور به کار برد، یا یک سرور را کنترل‌گر کرد و وضعیت چند VPS، شاخص‌های تاریخی، ترافیک پورت‌ها، inboundها، ساخت گروهی ۱ تا ۱۰۰ نود، رله IPv6/SOCKS5، SD-WAN، فرمان‌ها و ترمینال PTY را متمرکز مدیریت کرد. هر سرور فرزند رابط Web کامل و sing-box خود را حفظ می‌کند؛ بنابراین با قطع کنترل‌گر، نودهای موجود به کار ادامه می‌دهند.
+1S-UI **v1.9.1** پنل مدیریت سرورهای پروکسی بر پایه sing-box است (برای هر inbound می‌توان Xray-core یا Hysteria 2 را نیز انتخاب کرد). می‌توان آن را روی یک سرور به کار برد یا وضعیت چند VPS، شاخص‌های تاریخی، ترافیک پورت‌ها، inboundها، ساخت گروهی ۱ تا ۱۰۰ نود، رله IPv6/SOCKS5، SD-WAN، فرمان‌ها، ترمینال PTY و AI MCP را متمرکز مدیریت کرد. هر سرور فرزند رابط Web کامل و sing-box خود را حفظ می‌کند؛ بنابراین با قطع کنترل‌گر، نودهای موجود به کار ادامه می‌دهند.
 
-از نسخه 1.7.1، روی NAS با سیستم fnOS یا روتر OpenWrt مانند PassWall / v2rayN به‌عنوان کلاینت پروکسی کار می‌کند (اشتراک، تست تأخیر، انتخاب خودکار، پروکسی شفاف TUN و DNS تفکیک‌شده)، با کلید ثبت کنترل‌گر و یک فرمان نصب می‌شود و برای پایش نودها و تست سرعت نیز به کار می‌رود. اپ اندروید وضعیت سرورها، تست سرعت و تغییر نود و حالت دستگاه‌های کلاینت را فراهم می‌کند. برای نصب از تنها فرمان بخش «安装» در بالا استفاده کنید؛ راهنمای نخستین اجرای وب، مدیر و نقش را تنظیم می‌کند. جزئیات بیشتر در بخش [English](#english).
+نسخه رسمی v1.9.1 ابتدا برای macOS (فقط Apple Silicon arm64)، Windows x64، Linux (۷ معماری) و OpenWrt Lite (۱۱ معماری با ورودی سطح اول LuCI به نام `1S-UI`) منتشر می‌شود. برای Android اکنون [نسخه رسمی امضاشده v1.9.0](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk) در دسترس است و v1.9.1 پس از امضا با گواهی اصلی منتشر خواهد شد. برای نصب از بخش «[安装](#安装)» و برای دانلود از «[v1.9.1 下载](#v191-下载)» استفاده کنید. جزئیات بیشتر در بخش [English](#english).
 
 ---
 

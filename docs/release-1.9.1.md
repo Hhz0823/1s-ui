@@ -1,6 +1,8 @@
 # 1S-UI 1.9.1 使用与升级说明
 
-这是 1S-UI `1.9.1` 正式版。桌面正式版沿用 `1S-UI Desktop` 数据目录（macOS 应用 ID 为 `com.onesui.desktop`），Android 正式包使用包名 `com.onesui.monitor` 与正式发布签名，可直接覆盖升级 `1.9.0` 正式版。若此前安装过 `1.9.1` 预览版，其独立桌面目录（`1S-UI Desktop Preview`）与 Android 预览包（`com.onesui.monitor.preview`）不会自动合并到正式版。Linux 升级沿用原数据库，升级前请先做好完整备份。
+这是 1S-UI `1.9.1` 正式版（2027-01-02），先行发布 macOS（Apple 芯片 arm64）、Windows x64、Linux（7 架构）与 OpenWrt Lite（11 架构）四平台。四平台离线包为 `1s-ui-1.9.1-offline-no-android.zip`（含桌面、Linux、独立 Agent 与 OpenWrt），源码 `1s-ui-1.9.1-source.zip` 与校验清单 `SHA256SUMS` 另列提供。
+
+Android 暂继续使用 [v1.9.0 原发布证书签名正式版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)，`v1.9.1` 将于原证书签名后另行补发。桌面正式版沿用 `1S-UI Desktop` 数据目录（与 `1S-UI Desktop Preview` 相互独立），Linux 与 OpenWrt 升级沿用原数据库，升级前请做好完整备份。
 
 ## 使用提示
 
@@ -25,7 +27,7 @@
 
 - **macOS**：`1.9.1` 仅支持 Apple 芯片（arm64）和 macOS 13 或更高版本，安装包为 `Desktop/1s-ui-desktop-1.9.1-macos-arm64.zip`（沿用 `1S-UI Desktop` 数据目录，使用本地临时签名，未经 Apple 公证）。请先完全退出原程序并备份数据目录，再解压替换。Intel Mac 请保留 `1.9.0` 或更早程序。
 - **Windows**：完整解压 `Desktop/1s-ui-desktop-1.9.1-windows-x64.zip` 后运行 `1S-UI.exe`（兼容启动使用 `1S-UI-Edge.cmd`），沿用 `1S-UI Desktop` 数据目录。程序未使用商业代码签名证书，更新前请先完全退出原程序。
-- **Android**：`Android/1s-ui-monitor-android.apk`（`com.onesui.monitor`）使用正式发布密钥签名，可直接覆盖升级 `1.9.0` / `1.8.9` 正式版。安装前建议核对包名与签名指纹。
+- **Android**：本次四平台正式发布不含 `v1.9.1` APK；请暂继续使用 [v1.9.0 原发布证书签名正式版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)，`v1.9.1` 将于原发布证书签名完成后另行补发。原证书指纹与迁移细则见 [android/README.md](https://github.com/Hhz0823/1s-ui/blob/v1.9.1/android/README.md#签名与升级)。
 - **Linux**：升级前请备份 `/usr/local/s-ui/db`、自定义证书、配置和原程序。单文件安装器已内置网页、双内核与管理脚本，升级时保留管理员账号、端口路径、入站出站和用户数据，并在启动时自动升级历史分享链接。
 - **OpenWrt Lite**：提供 11 个架构的 `s-ui-lite_1.9.1-1_<arch>.ipk`（OpenWrt/opkg 标准 gzip 压缩 tar 外层格式）与 `s-ui-openwrt-<arch>.tar.gz`（仅使用 sing-box，保留完整局域网透明代理）。新增 LuCI 左侧一级 **1S-UI** 入口（`admin/onesui`），HTTP LuCI 同机嵌入显示、HTTPS LuCI 由用户在可信网络手动另开 HTTP 面板、`--no-web` 或停服时不显示；全新安装无旧数据库时订阅默认仅监听 `127.0.0.1` 回环，老库升级保持原有订阅监听设置不变，详见 [OpenWrt 说明](openwrt-lite.md)。
 
@@ -43,7 +45,7 @@
 ## 从 Preview 1–4 升级与迁移
 
 - **桌面端**：此前 Preview 1–4 使用独立的 `1S-UI Desktop Preview` 数据目录（macOS 预览包 ID 为 `com.onesui.desktop.preview`），正式版使用 `1S-UI Desktop`（`com.onesui.desktop`）。两种版本请勿共用正在读写的数据库；从预览版切回正式版前请先退出所有实例并按需备份配置。
-- **Android**：此前 Preview 1–4 使用测试签名和独立包名 `com.onesui.monitor.preview`，可与正式版并存，无法直接覆盖迁移到正式包 `com.onesui.monitor`。安装正式版后请从面板重新扫码或粘贴绑定码。
+- **Android**：此前 Preview 1–4 使用调试签名和独立包名 `com.onesui.monitor.preview`，与正式版（`com.onesui.monitor`）互不覆盖且数据不自动合并；本次四平台正式发布暂不含 `v1.9.1` APK，请暂继续使用 [v1.9.0 原发布证书签名正式版](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk)，待 `v1.9.1` 正式签名补发后再升级。
 - **Android 远程地址与 HTTP 兼容（自 Preview 2 起）**：可直接粘贴 `/app/settings`、登录页或首次设置页地址，反向代理前缀会保留。已有远程 HTTP 绑定在确认前暂停刷新，在「设置 → 已绑定的面板」核对 HTTP 地址后可恢复，推荐改用 HTTPS；禁止将监控密钥转发到跳转地址。监控密钥失效或面板失联时，首页会将其从实时汇总中排除，网络恢复后自动刷新。
 - **桌面端 SSH 部署与展示（自 Preview 2 起）**：SSH 部署失败后，重试会保留该服务器本次连接的调优和 2096 订阅选项，确认框列出本次操作的实际设置。网络探测未启用时卡片优先展示 SSH 或 Agent 连接状态，趋势图优先选取有数据的指标。自动动效空闲 15 秒后暂停，不影响采样。
 - **Linux 与 OpenWrt**：预览版沿用了原面板数据库与配置目录，升级到正式版前请先停止面板并备份数据库、证书、配置与原程序，再使用正式版安装器或离线包升级。
@@ -73,17 +75,18 @@
 
 ## 选择安装包
 
-| 设备 | 完整包中的位置 | 安装前核对 |
+| 设备 / 资产 | 四平台离线包（`1s-ui-1.9.1-offline-no-android.zip`）或 Release 位置 | 安装前核对 |
 | --- | --- | --- |
-| Linux | `Linux/1s-ui-linux-<架构>.run` | `x86_64` 选 `amd64`，`aarch64` 选 `arm64`。另有 `386`、`armv5`、`armv6`、`armv7`（含 `cortex_a9-neon`）、`s390x`；`Agent/` 另含 7 架构独立 Agent 与只读监控 Agent |
-| OpenWrt | `OpenWrt/` | 11 个架构的 `s-ui-lite_1.9.1-1_<架构>.ipk` 与 `s-ui-openwrt-<架构>.tar.gz`，仅运行 sing-box，保留完整局域网透明代理；含 LuCI 一级 `1S-UI` 入口（`admin/onesui`，`--no-web` 不显示，新装订阅默认回环且老库不变） |
-| macOS | `Desktop/1s-ui-desktop-1.9.1-macos-arm64.zip` | macOS 13 及以上，仅适用于 Apple 芯片（arm64）。应用 ID 为 `com.onesui.desktop`，使用本地临时签名，未经 Apple 公证 |
+| Linux | `Linux/1s-ui-linux-<架构>.run`（另提供 Release 单文件 `.tar.gz`/`.tar.xz`） | `x86_64` 选 `amd64`，`aarch64` 选 `arm64`。另有 `386`、`armv5`、`armv6`、`armv7`（含 `cortex_a9-neon`）、`s390x`；`Agent/` 另含 7 架构独立 Agent 与只读监控 Agent |
+| OpenWrt | `OpenWrt/` | 11 个架构的 `s-ui-lite_1.9.1-1_<架构>.ipk`（gzip tar 外层）与 `s-ui-openwrt-<架构>.tar.gz`，仅运行 sing-box，保留完整局域网透明代理；含 LuCI 一级 `1S-UI` 入口（`admin/onesui`，`--no-web` 不显示，新装订阅默认回环且老库不变） |
+| macOS | `Desktop/1s-ui-desktop-1.9.1-macos-arm64.zip` | macOS 13 及以上，仅适用于 Apple 芯片（arm64）。应用 ID 为 `com.onesui.desktop`，使用本地临时签名，未经 Apple 公证；Intel Mac 请保留 `v1.9.0` |
 | Windows | `Desktop/1s-ui-desktop-1.9.1-windows-x64.zip` | 完整解压后启动 `1S-UI.exe`。程序未签名，兼容启动使用 `1S-UI-Edge.cmd` |
-| Android | `Android/1s-ui-monitor-android.apk` | Android 8 及以上，正式应用 ID 为 `com.onesui.monitor`，使用正式发布密钥签名（可覆盖升级 `1.9.0` 正式版） |
+| 源码与校验 | Release 单列 `1s-ui-1.9.1-source.zip` 与 `SHA256SUMS` | 四平台离线包不含源码与 Android；单文件下载请按 `SHA256SUMS` 校验 |
+| Android（v1.9.0 原签名） | [v1.9.0/1s-ui-monitor-android.apk](https://github.com/Hhz0823/1s-ui/releases/download/v1.9.0/1s-ui-monitor-android.apk) | 本次四平台发布不含 `v1.9.1` APK；当前请暂用 `v1.9.0` 原发布证书签名正式版，`v1.9.1` 将于原证书签名完成后另行补发 |
 
 ## 校验与升级
 
-在完整离线包根目录可运行 `shasum -a 256 -c SHA256SUMS`（Linux 可用 `sha256sum -c SHA256SUMS`）核对全部文件摘要。更多离线部署与回滚细节见 [部署手册](deployment.md)。
+在四平台离线包（`1s-ui-1.9.1-offline-no-android.zip`）解压根目录可运行 `shasum -a 256 -c SHA256SUMS`（Linux 可用 `sha256sum -c SHA256SUMS`）核对包内全部文件摘要；单独下载 Release 文件时请核对同页 `SHA256SUMS`。更多离线部署与回滚细节见 [部署手册](deployment.md)。
 
 Linux 升级前请先备份 `/usr/local/s-ui/db`、自定义证书与原配置。使用单文件安装器检查并升级：
 

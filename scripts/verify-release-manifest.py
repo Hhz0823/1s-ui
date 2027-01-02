@@ -13,6 +13,8 @@ import sys
 import tarfile
 import zlib
 
+DEFERRED_VERSION = "1.9.1"
+DEFERRED_BUNDLE = f"1s-ui-{DEFERRED_VERSION}-offline-no-android.zip"
 LINUX_ARCHS = ("amd64", "arm64", "386", "armv5", "armv6", "armv7", "s390x")
 OPENWRT_TARGETS = (
     "x86_64", "aarch64_generic", "aarch64_cortex-a53", "aarch64_cortex-a72",
@@ -160,6 +162,7 @@ def verify(args):
           "Invalid tag")
     preview = "-preview." in version
     check(not args.allow_partial_preview or preview and args.assets_dir, "Partial builds are only for new previews")
+    check(not args.defer_android or version == DEFERRED_VERSION, "Android deferral is only for v1.9.1")
     if args.repo_root:
         root = args.repo_root
         backend = (root / "backend/config/version").read_text().strip()
@@ -168,12 +171,19 @@ def verify(args):
 
     files = read_manifest(args.manifest)
     core, platforms, bundle = expected_files(version)
-    required = core | platforms | {bundle}
+    apk = apk_name(version)
+    allowed = core | platforms | {bundle}
+    if args.defer_android:
+        allowed = (allowed - {apk, bundle}) | {DEFERRED_BUNDLE}
+    elif args.release_json and version == DEFERRED_VERSION and DEFERRED_BUNDLE in files:
+        # After Android ships, the original four-platform ZIP may remain listed.
+        allowed.add(DEFERRED_BUNDLE)
+    required = allowed
     if args.allow_partial_preview and platforms - files.keys():
         check(bundle not in files, "Incomplete preview cannot include a full ZIP")
         required = core
     check(not (required - files.keys()), f"Missing assets: {sorted(required - files.keys())}")
-    unexpected = files.keys() - core - platforms - {bundle}
+    unexpected = files.keys() - allowed
     check(not unexpected, f"Unexpected assets: {sorted(unexpected)}")
 
     if args.release_json:
@@ -198,9 +208,9 @@ def verify(args):
             ipk = f"s-ui-lite_{version}-1_{target}.ipk"
             if ipk in files:
                 verify_ipk(directory / ipk, version, target)
-        check(preview or args.android_signed == "true", "Stable release requires release signing")
+        if not args.defer_android:
+            check(preview or args.android_signed == "true", "Stable release requires release signing")
 
-    apk = apk_name(version)
     if apk in files:
         if args.release_json:
             check(sha256(directory / apk) == files[apk], "Uploaded APK digest mismatch")
@@ -209,11 +219,12 @@ def verify(args):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--version", required=True)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--repo-root", type=Path)
     parser.add_argument("--android-signed", choices=("true", "false"))
+    parser.add_argument("--defer-android", action="store_true", help="Verify the v1.9.1 four-platform release only")
     parser.add_argument("--allow-partial-preview", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--assets-dir", type=Path)
@@ -221,6 +232,8 @@ if __name__ == "__main__":
     mode.add_argument("--bundle-ready", type=Path)
     args = parser.parse_args()
     if args.bundle_ready:
+        if args.defer_android:
+            parser.error("--defer-android requires --assets-dir or --release-json")
         _, platforms, _ = expected_files(args.version.removeprefix("v"))
         missing = platforms - {p.name for p in args.bundle_ready.iterdir() if p.is_file()}
         if missing:

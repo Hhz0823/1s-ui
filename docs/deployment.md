@@ -69,4 +69,4 @@ sudo s-ui tune once bbr --confirm
 sudo s-ui tune restore --confirm
 ```
 
-先看 [方案选择和还原说明](network-center.md#服务器调优)。自动维护每 15 分钟检查一次已批准的参数。暂停、恢复分别用 `s-ui tune pause --confirm` 和 `s-ui tune resume --confirm`。手工调优也使用同一份快照。恢复旧版本或卸载前先还原。对指定协议、实际线路和业务负载做前后比较，BBR 无法保证带宽翻倍，也不会扩大运营商提供的链路容量。
+先看 [方案选择和还原说明](https://github.com/Hhz0823/1s-ui/blob/v1.9.1/docs/network-center.md#服务器调优)。自动维护每 15 分钟检查一次已批准的参数。暂停、恢复分别用 `s-ui tune pause --confirm` 和 `s-ui tune resume --confirm`。手工调优也使用同一份快照。恢复旧版本或卸载前先还原。对指定协议、实际线路和业务负载做前后比较，BBR 无法保证带宽翻倍，也不会扩大运营商提供的链路容量。
