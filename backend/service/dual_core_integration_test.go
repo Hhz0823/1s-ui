@@ -4,9 +4,11 @@ package service
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
@@ -195,13 +197,13 @@ func TestMixedLegacyCredentials(t *testing.T) {
 			}
 		}
 		links := util.LinkGenerator(cred, &in, "127.0.0.1", "")
-		if len(links) != 2 {
-			t.Fatal("missing HTTP or SOCKS link")
+		if len(links) != 3 {
+			t.Fatalf("expected SOCKS, v2rayN HTTP and HTTP links, got %d", len(links))
 		}
 		for _, link := range links {
 			out, _, err := util.GetOutbound(link, 0)
 			if err != nil || (*out)["username"] != "u" || (*out)["password"] != want {
-				t.Fatalf("%s published a different credential", engine)
+				t.Fatalf("%s published a different credential for %q: %v", engine, link, err)
 			}
 		}
 		editor, err := control.InboundEditor(item.ID)
@@ -378,6 +380,221 @@ func TestManualInboundConfigValidation(t *testing.T) {
 				if err != nil || strings.Contains(string(*after), "manual-shadowtls") || core.ValidateConfig(*after) != nil {
 					t.Fatal("disabled ShadowTLS account blocked core restart")
 				}
+			}
+		})
+	}
+}
+
+func startTunnelFixture(t *testing.T, control *LocalControlService) string {
+	t.Helper()
+	raw, err := control.GetXrayConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The virtual tunnel routes a TEST-NET address to the local HTTP fixture.
+	target := quickAddProbe(t)
+	var cfg map[string]any
+	if err = json.Unmarshal(allowLoopbackTargets(t, *raw), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	redirected := false
+	for _, entry := range cfg["outbounds"].([]any) {
+		ob := entry.(map[string]any)
+		if ob["protocol"] == "freedom" {
+			ob["settings"].(map[string]any)["redirect"] = strings.TrimPrefix(target, "http://")
+			redirected = true
+		}
+	}
+	if !redirected {
+		t.Fatal("missing fixture exit")
+	}
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = xrayPtr.Start(body); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = xrayPtr.Stop() })
+	return strings.Replace(target, "127.0.0.1", "192.0.2.50", 1)
+}
+
+func TestMasqueDesktopLinksCarryTraffic(t *testing.T) {
+	binary := requireXrayBinary(t)
+	t.Setenv("SUI_ENGINE", "onecore")
+	if !sharedXrayExits() {
+		t.Skip("integrated build required")
+	}
+	for _, alpn := range []string{"h2", "h3"} {
+		t.Run(alpn, func(t *testing.T) {
+			control := setupXrayQuickAddTest(t, binary)
+			created, err := control.QuickAddLocalInbounds(RemoteQuickAddRequest{
+				CoreType: "xray", Protocol: "masque", Count: 1, Port: freeLocalPort(t),
+				PublicHost: "127.0.0.1", Advanced: map[string]any{"listen": "127.0.0.1", "masque_alpn": alpn},
+			}, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			links := clientLinks(t, created.Created[0].ClientID)
+			if len(links) != 2 || len(parseClientLinks(strings.Join(links, "\n"))) != 1 {
+				t.Fatal("MASQUE companion pairing")
+			}
+			target := startTunnelFixture(t, control)
+			for i, link := range links {
+				node, err := parseClientShare(link)
+				if err != nil || node.protocol != "xray-masque" {
+					t.Fatalf("link %d import failed: %v", i, err)
+				}
+				native, err := clientNativeExit(model.ProxyClientNode{Protocol: node.protocol, Outbound: node.outbound})
+				if err != nil {
+					t.Fatal(err)
+				}
+				socks := startXrayClientOutbound(t, binary, native.config)
+				if err = fetchThroughSocks(socks, target); err != nil {
+					t.Fatalf("link %d traffic: %v", i, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWireGuardAndXHTTP3Traffic(t *testing.T) {
+	binary := requireXrayBinary(t)
+	t.Run("wireguard", func(t *testing.T) {
+		c := setupXrayQuickAddTest(t, binary)
+		service := ServerService{}
+		server, client := service.generateWireGuardKey(""), service.generateWireGuardKey("")
+		port := freeLocalPort(t)
+		entry := map[string]any{"type": "wireguard", "tag": "wg", "core_type": "xray", "listen": "127.0.0.1", "listen_port": port,
+			"secret_key": strings.TrimPrefix(server[0], "PrivateKey: "), "peers": []any{map[string]any{"public_key": strings.TrimPrefix(client[1], "PublicKey: "), "allowed_ips": []string{"192.0.2.10"}}}}
+		if _, err := c.ConfigService.Save("inbounds", "new", mustJSON(entry), "", "test", "127.0.0.1"); err != nil {
+			t.Fatal(err)
+		}
+		target := startTunnelFixture(t, c)
+		out := map[string]any{"protocol": "wireguard", "settings": map[string]any{"noKernelTun": true, "secretKey": strings.TrimPrefix(client[0], "PrivateKey: "),
+			"address": []string{"192.0.2.10/32"}, "peers": []any{map[string]any{"publicKey": strings.TrimPrefix(server[1], "PublicKey: "), "endpoint": "127.0.0.1:" + strconv.Itoa(port)}}}}
+		if err := fetchThroughSocks(startXrayClientOutbound(t, binary, out), target); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("xhttp-h3", func(t *testing.T) {
+		c := setupXrayQuickAddTest(t, binary)
+		nodes, err := c.QuickAddLocalInbounds(RemoteQuickAddRequest{CoreType: "xray", Protocol: "vless", VlessVariant: VlessVariantTLSH3, Count: 1, Port: freeLocalPort(t), PublicHost: "127.0.0.1", Advanced: map[string]any{"listen": "127.0.0.1"}}, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := util.XrayShareOutbound(quickAddClientLink(t, nodes.Created[0].ClientID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := startTunnelFixture(t, c)
+		if err = fetchThroughSocks(startXrayClientOutbound(t, binary, out), target); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestManualHysteriaTraffic(t *testing.T) {
+	client := requireSingBoxClient(t)
+	c := setupQuickAddTest(t)
+	cert, err := newPinnedTLS("test", "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := database.GetDB()
+	if err = db.Create(cert).Error; err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"type": "hysteria", "tag": "hy1", "listen": "127.0.0.1", "listen_port": freeLocalPort(t), "tls_id": cert.Id, "up_mbps": 100, "down_mbps": 90, "obfs": "local-test"}
+	if _, err = c.ConfigService.Save("inbounds", "new", mustJSON(in), newInboundUser, "test", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	var account model.Client
+	if err = db.First(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	links := clientLinks(t, account.Id)
+	if len(links) != 2 || len(parseClientLinks(strings.Join(links, "\n"))) != 1 {
+		t.Fatal("missing or duplicate HY1 clients", len(links))
+	}
+	startQuickAddSingBoxServer(t, c)
+	target := quickAddProbe(t)
+	for i, link := range links {
+		out, _, e := util.GetOutbound(link, 0)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = fetchThroughSocks(startSingBoxClient(t, client, *out), target); e != nil {
+			t.Fatalf("HY1 link %d: %v", i, e)
+		}
+	}
+}
+
+func TestForwardingInboundTraffic(t *testing.T) {
+	for _, kind := range []string{"direct", "dokodemo-door", "shadowtls"} {
+		t.Run(kind, func(t *testing.T) {
+			engine, binary, client := "sing-box", "", ""
+			if kind == "dokodemo-door" {
+				engine, binary = "xray", requireXrayBinary(t)
+			}
+			if kind == "shadowtls" {
+				client = requireSingBoxClient(t)
+			}
+			c := setupXrayQuickAddTest(t, binary)
+			target := quickAddProbe(t)
+			u, _ := url.Parse(target)
+			p, _ := strconv.Atoi(u.Port())
+			port := freeLocalPort(t)
+			args := map[string]any{"listen": "127.0.0.1", "network": "tcp", "override_address": u.Hostname(), "override_port": p}
+			protocol := kind
+			if kind == "dokodemo-door" {
+				args = map[string]any{"listen": "127.0.0.1", "network": "tcp", "address": u.Hostname(), "port": p, "follow_redirect": false}
+			}
+			if kind == "shadowtls" {
+				protocol = "direct"
+			}
+			created, err := c.QuickAddLocalInbounds(RemoteQuickAddRequest{Protocol: protocol, CoreType: engine, Port: port, PublicHost: "127.0.0.1", Count: 1, Tag: "local-destination", Advanced: args}, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(created.Created) != 1 || created.Created[0].ClientID != 0 {
+				t.Fatal("forwarders must not publish client credentials")
+			}
+			port = created.Created[0].Port
+			if kind == "shadowtls" {
+				handshake := httptest.NewTLSServer(http.NotFoundHandler())
+				defer handshake.Close()
+				entry := freeLocalPort(t)
+				h := map[string]any{"type": kind, "version": 3, "tag": "local-shadow", "listen": "127.0.0.1", "listen_port": entry, "handshake": map[string]any{"server": "127.0.0.1", "server_port": handshake.Listener.Addr().(*net.TCPAddr).Port}, "detour": "local-destination"}
+				if _, err = c.ConfigService.Save("inbounds", "new", mustJSON(h), newInboundUser, "test", "127.0.0.1"); err != nil {
+					t.Fatal(err)
+				}
+				var account model.Client
+				if err = database.GetDB().First(&account).Error; err != nil {
+					t.Fatal(err)
+				}
+				pass := mapFromRaw(account.Config)["shadowtls"].(map[string]any)["password"]
+				startQuickAddSingBoxServer(t, c)
+				out := map[string]any{"type": "shadowtls", "tag": "local-test", "version": 3, "server": "127.0.0.1", "server_port": entry, "password": pass, "tls": map[string]any{"enabled": true, "server_name": "example.com", "certificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: handshake.Certificate().Raw}))}}
+				if e := fetchThroughSocks(startSingBoxClient(t, client, out), target); e != nil {
+					t.Fatal(e)
+				}
+				return
+			}
+			if engine == "xray" {
+				startQuickAddXrayServer(t, c, port)
+			} else {
+				startQuickAddSingBoxServer(t, c)
+			}
+			h := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{}}
+			defer h.CloseIdleConnections()
+			resp, err := h.Get("http://127.0.0.1:" + strconv.Itoa(port))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != 204 {
+				t.Fatal("missing local response")
 			}
 		})
 	}

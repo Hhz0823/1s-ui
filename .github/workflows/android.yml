@@ -56,6 +56,8 @@ jobs:
           VERSION="${TAG#v}"
           if [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(Q([1-9][0-9]?))?$ ]]; then
             CODE=$(( (10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}) * 100 + 10#${BASH_REMATCH[5]:-0} ))
+          elif [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)-preview\.([1-9][0-9]?)$ ]]; then
+            CODE=$(( (10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}) * 100 + 10#${BASH_REMATCH[4]} ))
           elif [[ -n "$TAG" ]]; then
             echo "Unsupported Android release version: $TAG" >&2
             exit 1
@@ -71,13 +73,13 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [[ "$APP_VERSION_NAME" != *-preview.* && -n "$KEYSTORE_BASE64" ]]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
             echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::未配置发布密钥，仅构建独立测试包，不附加到正式发布。"
+            echo "::notice::构建独立预览包，不覆盖正式安装。"
           fi
 
       - name: 测试并构建 APK

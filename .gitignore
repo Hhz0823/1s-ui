@@ -48,3 +48,5 @@ windows/sui-*.exe
 tmp_*
 
 !scripts/test-panel-integration.py
+!scripts/verify-release-manifest.py
+!scripts/test-release-manifest.py

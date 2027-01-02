@@ -61,29 +61,25 @@
     </v-card>
   </v-dialog>
   <ListToolbar v-model="query" class="resource-tools outbounds-tools" :search-label="t('flow.searchGroup')">
-    <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
+    <Button @click="showModal(0)"><Icons.Plus/>{{ $t('actions.add') }}</Button>
     <v-menu location="bottom start">
-      <template #activator="{props}"><v-btn v-bind="props" variant="outlined" prepend-icon="mdi-vector-link" append-icon="mdi-chevron-down">{{t('flow.newGroup')}}</v-btn></template>
+      <template #activator="{props}"><Button v-bind="props" variant="outline"><Icons.Network/>{{t('flow.newGroup')}}<Icons.ChevronDown/></Button></template>
       <v-list density="compact" nav>
         <v-list-item prepend-icon="mdi-tune" :title="t('flow.newManual')" @click="showModal(0,false,'selector')"/>
         <v-list-item prepend-icon="mdi-speedometer" :title="t('flow.newAuto')" @click="showModal(0,false,'urltest')"/>
       </v-list>
     </v-menu>
-    <v-btn variant="outlined" prepend-icon="mdi-playlist-plus" @click="showBulkModal">{{t('list.import')}}</v-btn>
+    <Button variant="outline" @click="showBulkModal"><Icons.ListPlus/>{{t('list.import')}}</Button>
     <v-menu>
-      <template #activator="{props}"><v-btn v-bind="props" :loading="creatingWarp" variant="outlined" append-icon="mdi-chevron-down">{{ t('ops.more') }}</v-btn></template>
+      <template #activator="{props}"><Button v-bind="props" :aria-busy="creatingWarp" :disabled="creatingWarp" variant="outline"><Icons.LoaderCircle v-if="creatingWarp" class="cn:motion-safe:animate-spin"/>{{ t('ops.more') }}<Icons.ChevronDown/></Button></template>
       <v-list density="compact">
         <v-list-item v-if="Data().controllerMode.can_control" prepend-icon="mdi-lan-connect" :title="t('topo.batchTitle')" to="/inbounds?create=batch"/>
         <v-list-item prepend-icon="mdi-cloud-sync" :title="$t('actions.addWarp')" :subtitle="$t('out.warpSafeTip')" :disabled="creatingWarp" @click="createWarpOutbound" />
         <v-list-item prepend-icon="mdi-shuffle-variant" :title="$t('relay.importVless')" @click="showSocksImport = true" />
       </v-list>
     </v-menu>
-    <v-btn v-if="testingAll" color="warning" variant="tonal" prepend-icon="mdi-stop" :disabled="stopping" @click="stopping=true">
-      {{t('flow.stop')}} · {{completed}}/{{total}}
-    </v-btn>
-    <v-btn v-else variant="outlined" prepend-icon="mdi-speedometer" :disabled="!filteredRows.length || checking" @click="checkAllOutbounds">
-      {{t('fleet.signals.test',{n:filteredRows.length})}}
-    </v-btn>
+    <Button v-if="testingAll" variant="outline" class="cn:text-destructive" :disabled="stopping" @click="stopping=true"><Icons.Square/>{{t('flow.stop')}} · {{completed}}/{{total}}</Button>
+    <Button v-else variant="outline" :disabled="!filteredRows.length || checking" @click="checkAllOutbounds"><Icons.Gauge/>{{t('fleet.signals.test',{n:filteredRows.length})}}</Button>
   </ListToolbar>
   <div class="exit-tools">
     <FlowFilters v-model="exitFilter" :items="exitFilters" />
@@ -182,6 +178,8 @@
 </template>
 
 <script lang="ts" setup>
+import { Button } from '@/components/ui/button'
+import { Icons } from '@/components/ui/icons'
 import ResourceName from '@/components/ResourceName.vue'
 import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'

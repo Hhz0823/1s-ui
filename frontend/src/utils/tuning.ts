@@ -31,13 +31,19 @@ export function bufferLimit(key:string,raw:string) {
   if (!Number.isFinite(n)||n<1024) return ''
   return n>=1048576 ? Number((n/1048576).toFixed(2))+' MiB' : Number((n/1024).toFixed(1))+' KiB'
 }
+export function remoteHTTP(address:string) {
+  try {
+    const url = new URL(address)
+    return url.protocol === 'http:' && !/^(localhost|127(?:\.\d+){3}|\[::1\])$/.test(url.hostname)
+  } catch { return false }
+}
+
 // The saved connection determines the origin. The server may only provide a path.
 export function tuningPage(panel:string,path:string|undefined,id:number) {
   if (!path || !/^\/(?:[\w.~-]+\/)*$/.test(path) || /\/\.{1,2}\//.test(path) || !Number.isSafeInteger(id) || id<0) return ''
   try {
     const url=new URL(panel)
-    if (url.username||url.password||url.hash||url.search||
-      !(url.protocol==='https:'||url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))return ''
+    if (url.username||url.password||url.hash||url.search||!['https:','http:'].includes(url.protocol)||remoteHTTP(panel))return ''
     url.pathname=url.pathname.replace(/\/$/,'')+path+'settings'
     url.search=new URLSearchParams({tab:'t5',target:String(id)}).toString()
     return url.href

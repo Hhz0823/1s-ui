@@ -237,3 +237,40 @@ func TestInboundLocalEditKeepsPublicHost(t *testing.T) {
 		t.Fatal("new public host was ignored")
 	}
 }
+
+func TestQuickAddRespectsTransportAndPortBoundaries(t *testing.T) {
+	setupQuickAddTest(t)
+	rows := []model.Inbound{
+		{Tag: "https", Type: "http", Options: json.RawMessage(`{"listen_port":443}`)},
+		{Tag: "quic", Type: "hysteria2", HopPorts: 2, Options: json.RawMessage(`{"listen_port":8443}`)},
+		{Tag: "ws", Type: "vless", Options: json.RawMessage(`{"listen":"127.0.0.2","listen_port":3040,"cdn":{"port":2083,"domain":"cdn.example"}}`)},
+	}
+	if err := database.GetDB().Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		req         RemoteQuickAddRequest
+		start, want int
+	}{
+		{RemoteQuickAddRequest{Protocol: "tuic"}, 443, 443},
+		{RemoteQuickAddRequest{Protocol: "socks"}, 443, 444},
+		{RemoteQuickAddRequest{Protocol: "naive", NaiveMode: "quic"}, 8443, 8445},
+		{RemoteQuickAddRequest{Protocol: "vless", VlessVariant: VlessVariantTLSH3}, 443, 443},
+		{RemoteQuickAddRequest{Protocol: "naive", NaiveMode: "https"}, 8443, 8443},
+		{RemoteQuickAddRequest{Protocol: "http", Advanced: map[string]any{"listen": "127.0.0.1"}}, 3040, 3040},
+		{RemoteQuickAddRequest{Protocol: "masque", Advanced: map[string]any{"masque_alpn": "h2"}}, 2083, 2084},
+	} {
+		items, err := quickAddInventory(tc.req, "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ports, _, err := allocateRemoteQuickAdd(items, tc.start, 1, "x", tc.req.Protocol)
+		if err != nil || ports[0] != tc.want {
+			t.Errorf("%s got %v %v, want %d", tc.req.Protocol, ports, err, tc.want)
+		}
+	}
+	ports, _, err := allocateRemoteQuickAdd(nil, 65535, 2, "x", "mixed")
+	if err != nil || ports[0] != 65535 || ports[1] != 1024 {
+		t.Fatalf("wrapped privileged port: %v, %v", ports, err)
+	}
+}

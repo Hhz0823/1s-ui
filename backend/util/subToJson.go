@@ -1,97 +1,86 @@
 package util
 
 import (
-	"crypto/tls"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
-
-	"github.com/Hhz0823/1s-ui/logger"
-	"github.com/Hhz0823/1s-ui/util/common"
+	"time"
 )
 
-func GetExternalLink(url string) string {
-	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-	}
+const MaxSubscriptionSize = 16 << 20
 
-	client := &http.Client{Transport: tr}
-
-	response, err := client.Get(url)
-	if err != nil {
-		logger.Warning("sub: Error making HTTP request:", err)
-		return ""
-	}
-	defer response.Body.Close()
-
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		logger.Warning("sub: Error reading response body:", err)
-		return ""
-	}
-
-	data := StrOrBase64Encoded(string(body))
-	return data
+var subscriptionClient = &http.Client{
+	Timeout:       15 * time.Second,
+	CheckRedirect: SubscriptionRedirect,
 }
 
-func GetExternalSub(url string) ([]map[string]interface{}, error) {
-	var err error
-	var result []map[string]interface{}
-
-	if len(url) == 0 {
-		return nil, common.NewError("no url")
+func SubscriptionRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 || via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return http.ErrUseLastResponse
 	}
+	return nil
+}
 
-	data := GetExternalLink(url)
-	if len(data) == 0 {
-		return nil, common.NewError("no result")
+// Never include a subscription URL or its access token in errors or logs.
+func GetExternalLink(link string) (string, error) {
+	response, err := subscriptionClient.Get(link)
+	if err != nil {
+		return "", errors.New("subscription download failed; check the address and TLS certificate")
 	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("subscription returned HTTP %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, MaxSubscriptionSize+1))
+	if err != nil {
+		return "", errors.New("subscription read failed")
+	}
+	if len(body) > MaxSubscriptionSize {
+		return "", errors.New("subscription exceeds 16 MiB")
+	}
+	return SubscriptionText(string(body)), nil
+}
 
-	// if the data is a JSON object
-	if strings.HasPrefix(data, "{") && strings.HasSuffix(data, "}") {
-		var jsonData map[string]interface{}
-		err = json.Unmarshal([]byte(data), &jsonData)
-		if err != nil {
-			logger.Warning("sub: Error unmarshalling JSON:", err)
-			return nil, err
+func SubscriptionText(body string) string {
+	trim := func(s string) string { return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "\ufeff")) }
+	return trim(StrOrBase64Encoded(trim(body)))
+}
+
+func GetExternalSub(link string) ([]map[string]any, error) {
+	data, err := GetExternalLink(link)
+	if err != nil {
+		return nil, err
+	}
+	var result []map[string]any
+	if strings.HasPrefix(data, "{") {
+		var config struct {
+			Outbounds []map[string]any `json:"outbounds"`
 		}
-		outbounds, ok := jsonData["outbounds"].([]any)
-		if !ok {
-			logger.Warning("sub: Error getting outbounds:", err)
-			return nil, err
+		if json.Unmarshal([]byte(data), &config) != nil {
+			return nil, errors.New("invalid sing-box subscription")
 		}
-		for _, outbound := range outbounds {
-			outboundMap, ok := outbound.(map[string]interface{})
-			if ok && len(outboundMap) > 0 {
-				oType, _ := outboundMap["type"].(string)
-				switch oType {
-				case "urltest":
-				case "direct":
-				case "selector":
-				case "block":
-					continue
-				default:
-					result = append(result, outboundMap)
-				}
+		for _, out := range config.Outbounds {
+			if !PortableProxy(out) || NormalizeServer(out) != nil {
+				continue
 			}
+			NormalizeSingBoxOutbound(out)
+			if tag, _ := out["tag"].(string); strings.TrimSpace(tag) == "" {
+				out["tag"] = linkTag("", nil, anyToString(out["type"]), anyToString(out["server"]), anyToInt(out["server_port"]), 0)
+			}
+			result = append(result, out)
 		}
-		if len(result) == 0 {
-			return nil, common.NewError("no result")
-		}
-		return result, nil
 	} else {
-		// if data is a text
-		links := strings.Split(data, "\n")
-		for _, link := range links {
-			linkToJson, _, err := GetOutbound(link, 0)
-			if err == nil {
-				result = append(result, *linkToJson)
+		for _, line := range PreferNativeLinks(strings.Lines(data)) {
+			if out, _, err := GetOutbound(line, 0); err == nil {
+				result = append(result, *out)
 			}
 		}
 	}
 	if len(result) == 0 {
-		return nil, common.NewError("no result")
+		return nil, errors.New("no compatible proxy nodes in subscription")
 	}
 	return result, nil
 }

@@ -29,6 +29,7 @@ type NodeLinkInfo struct {
 var nodeSchemes = map[string]bool{
 	"vmess": true, "vless": true, "trojan": true, "ss": true, "shadowsocks": true,
 	"hy2": true, "hysteria2": true, "hy": true, "hysteria": true, "tuic": true,
+	"v2rayn": true, "socks": true, "socks4": true, "socks4a": true,
 	"anytls": true, "https": true, "naive+https": true, "naive+quic": true, "http2": true,
 }
 
@@ -78,15 +79,15 @@ func nodeFromOutbound(source map[string]interface{}) (map[string]interface{}, No
 	info := NodeLinkInfo{}
 	info.Name, _ = outbound["tag"].(string)
 	info.Protocol, _ = outbound["type"].(string)
-	info.Host, _ = outbound["server"].(string)
-	info.Port = linkPort(outbound["server_port"])
 	switch info.Protocol {
 	case "", "direct", "block", "dns", "selector", "urltest":
 		return nil, NodeLinkInfo{}, common.NewError("not a proxy node")
 	}
-	if info.Host == "" {
-		return nil, NodeLinkInfo{}, common.NewError("the node has no server address")
+	if err := util.NormalizeServer(outbound); err != nil {
+		return nil, NodeLinkInfo{}, err
 	}
+	info.Host, _ = outbound["server"].(string)
+	info.Port = linkPort(outbound["server_port"])
 	return outbound, info, nil
 }
 

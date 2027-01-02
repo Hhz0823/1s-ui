@@ -185,6 +185,12 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 		}
 	}
 
+	if listen, err := subListenOverride(); err != nil {
+		return nil, err
+	} else if listen != "" {
+		allSetting["subListen"] = listen
+	}
+
 	// Due to security principles
 	delete(allSetting, "secret")
 	if base := SignedSubBase(); base != "" {
@@ -200,6 +206,7 @@ func (s *SettingService) GetAllSetting() (*map[string]string, error) {
 	delete(allSetting, monitorAppSpeedtestKey)
 	delete(allSetting, speedtestPortKey)
 	delete(allSetting, controllerModeKey)
+	delete(allSetting, clientLinkFormatKey)
 	delete(allSetting, sdwanConfigKey)
 	delete(allSetting, dnsRoutesKey)
 	delete(allSetting, networkGuardKey)
@@ -496,7 +503,27 @@ func (s *SettingService) GetTimeLocation() (*time.Location, error) {
 	return location, nil
 }
 
+// Only Lite deployments can pin the listener. An explicit empty or wildcard
+// address must not fall back to listening on every interface.
+func subListenOverride() (string, error) {
+	if !OpenWrtLite {
+		return "", nil
+	}
+	raw, set := os.LookupEnv("SUI_SUB_LISTEN")
+	if !set {
+		return "", nil
+	}
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+		return "", common.NewError("SUI_SUB_LISTEN requires a specific unicast IP address")
+	}
+	return ip.String(), nil
+}
+
 func (s *SettingService) GetSubListen() (string, error) {
+	if listen, err := subListenOverride(); err != nil || listen != "" {
+		return listen, err
+	}
 	return s.getString("subListen")
 }
 
@@ -889,6 +916,15 @@ func validateBuiltInSubSettings(tx *gorm.DB, settings map[string]string) error {
 	}
 	for _, row := range rows {
 		current[row.Key] = row.Value
+	}
+	if listen, err := subListenOverride(); err != nil {
+		return err
+	} else if listen != "" {
+		if v, ok := settings["subListen"]; ok && strings.TrimSpace(v) != listen {
+			return common.NewError("subListen is managed by SUI_SUB_LISTEN")
+		}
+		delete(settings, "subListen") // Never persist the address echoed by the UI.
+		current["subListen"] = listen
 	}
 	value := func(k string) string {
 		if v, ok := settings[k]; ok {

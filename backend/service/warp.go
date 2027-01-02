@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,10 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
+const maxWarpResponseBytes = 1 << 20
+
+var warpHTTPClient = &http.Client{Timeout: 20 * time.Second}
+
 type WarpService struct{}
 
 func (s *WarpService) getWarpInfo(deviceId string, accessToken string) ([]byte, error) {
@@ -29,8 +34,7 @@ func (s *WarpService) getWarpInfo(deviceId string, accessToken string) ([]byte, 
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := warpHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -38,26 +42,36 @@ func (s *WarpService) getWarpInfo(deviceId string, accessToken string) ([]byte, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("warp info request returned status %d", resp.StatusCode)
 	}
-	buffer := bytes.NewBuffer(make([]byte, 8192))
-	buffer.Reset()
-	_, err = buffer.ReadFrom(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxWarpResponseBytes))
 	if err != nil {
 		return nil, err
 	}
 
-	return buffer.Bytes(), nil
+	return body, nil
 }
 
 func (s *WarpService) RegisterWarp(ep *model.Endpoint) error {
 	tos := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
-	privateKey, _ := wgtypes.GenerateKey()
+	privateKey, err := wgtypes.GenerateKey()
+	if err != nil {
+		return err
+	}
 	publicKey := privateKey.PublicKey().String()
 	hostName, _ := os.Hostname()
 
-	data := fmt.Sprintf(`{"key":"%s","tos":"%s","type": "PC","model": "s-ui", "name": "%s"}`, publicKey, tos, hostName)
+	payload, err := json.Marshal(map[string]string{
+		"key":   publicKey,
+		"tos":   tos,
+		"type":  "PC",
+		"model": "s-ui",
+		"name":  hostName,
+	})
+	if err != nil {
+		return err
+	}
 	url := "https://api.cloudflareclient.com/v0a2158/reg"
 
-	req, err := http.NewRequest("POST", url, bytes.NewBuffer([]byte(data)))
+	req, err := http.NewRequest("POST", url, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -65,8 +79,7 @@ func (s *WarpService) RegisterWarp(ep *model.Endpoint) error {
 	req.Header.Add("CF-Client-Version", "a-7.21-0721")
 	req.Header.Add("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 20 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := warpHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -74,68 +87,84 @@ func (s *WarpService) RegisterWarp(ep *model.Endpoint) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("warp registration returned status %d", resp.StatusCode)
 	}
-	buffer := bytes.NewBuffer(make([]byte, 8192))
-	buffer.Reset()
-	_, err = buffer.ReadFrom(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxWarpResponseBytes))
 	if err != nil {
 		return err
 	}
 
-	var rspData map[string]interface{}
-	err = json.Unmarshal(buffer.Bytes(), &rspData)
+	var rspData struct {
+		ID      string `json:"id"`
+		Token   string `json:"token"`
+		Account struct {
+			License string `json:"license"`
+		} `json:"account"`
+	}
+	if err = json.Unmarshal(body, &rspData); err != nil {
+		return err
+	}
+	if rspData.ID == "" || rspData.Token == "" || rspData.Account.License == "" {
+		logger.Debug("Error accessing WARP registration fields.")
+		return common.NewError("invalid WARP registration response")
+	}
+
+	warpInfo, err := s.getWarpInfo(rspData.ID, rspData.Token)
 	if err != nil {
 		return err
 	}
 
-	deviceId := rspData["id"].(string)
-	token := rspData["token"].(string)
-	license, ok := rspData["account"].(map[string]interface{})["license"].(string)
-	if !ok {
-		logger.Debug("Error accessing license value.")
+	var warpDetails struct {
+		Config struct {
+			ClientID  string `json:"client_id"`
+			Interface struct {
+				Addresses struct {
+					V4 string `json:"v4"`
+					V6 string `json:"v6"`
+				} `json:"addresses"`
+			} `json:"interface"`
+			Peers []struct {
+				PublicKey string `json:"public_key"`
+				Endpoint  struct {
+					Host string `json:"host"`
+				} `json:"endpoint"`
+			} `json:"peers"`
+		} `json:"config"`
+	}
+	if err = json.Unmarshal(warpInfo, &warpDetails); err != nil {
 		return err
 	}
-
-	warpInfo, err := s.getWarpInfo(deviceId, token)
+	if len(warpDetails.Config.Peers) == 0 {
+		return common.NewError("WARP response contained no peers")
+	}
+	peer := warpDetails.Config.Peers[0]
+	peerEpAddress, peerEpPort, err := net.SplitHostPort(peer.Endpoint.Host)
 	if err != nil {
 		return err
 	}
-
-	var warpDetails map[string]interface{}
-	err = json.Unmarshal(warpInfo, &warpDetails)
+	peerPort, err := strconv.Atoi(peerEpPort)
 	if err != nil {
 		return err
 	}
-
-	warpConfig, _ := warpDetails["config"].(map[string]interface{})
-	clientId, _ := warpConfig["client_id"].(string)
-	reserved := s.getReserved(clientId)
-	interfaceConfig, _ := warpConfig["interface"].(map[string]interface{})
-	addresses, _ := interfaceConfig["addresses"].(map[string]interface{})
-	v4, _ := addresses["v4"].(string)
-	v6, _ := addresses["v6"].(string)
-	peer, _ := warpConfig["peers"].([]interface{})[0].(map[string]interface{})
-	peerEndpoint, _ := peer["endpoint"].(map[string]interface{})["host"].(string)
-	peerEpAddress, peerEpPort, err := net.SplitHostPort(peerEndpoint)
-	if err != nil {
-		return err
+	reserved := s.getReserved(warpDetails.Config.ClientID)
+	v4 := warpDetails.Config.Interface.Addresses.V4
+	v6 := warpDetails.Config.Interface.Addresses.V6
+	if v4 == "" || v6 == "" || peer.PublicKey == "" {
+		return common.NewError("incomplete WARP interface or peer configuration")
 	}
-	peerPublicKey, _ := peer["public_key"].(string)
-	peerPort, _ := strconv.Atoi(peerEpPort)
 
 	peers := []map[string]interface{}{
 		{
 			"address":     peerEpAddress,
 			"port":        peerPort,
-			"public_key":  peerPublicKey,
+			"public_key":  peer.PublicKey,
 			"allowed_ips": []string{"0.0.0.0/0", "::/0"},
 			"reserved":    reserved,
 		},
 	}
 
 	warpData := map[string]interface{}{
-		"access_token": token,
-		"device_id":    deviceId,
-		"license_key":  license,
+		"access_token": rspData.Token,
+		"device_id":    rspData.ID,
+		"license_key":  rspData.Account.License,
 	}
 
 	ep.Ext, err = json.MarshalIndent(warpData, "", "  ")
@@ -196,36 +225,46 @@ func (s *WarpService) SetWarpLicense(old_license string, ep *model.Endpoint) err
 	}
 
 	url := fmt.Sprintf("https://api.cloudflareclient.com/v0a2158/reg/%s/account", warpData["device_id"])
-	data := fmt.Sprintf(`{"license": "%s"}`, warpData["license_key"])
+	payload, err := json.Marshal(map[string]string{"license": warpData["license_key"]})
+	if err != nil {
+		return err
+	}
 
-	req, err := http.NewRequest("PUT", url, bytes.NewBuffer([]byte(data)))
+	req, err := http.NewRequest("PUT", url, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+warpData["access_token"])
+	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := warpHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	buffer := bytes.NewBuffer(make([]byte, 8192))
-	buffer.Reset()
-	_, err = buffer.ReadFrom(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxWarpResponseBytes))
 	if err != nil {
 		return err
 	}
-	var response map[string]interface{}
-	err = json.Unmarshal(buffer.Bytes(), &response)
-	if err != nil {
+	var response struct {
+		Success *bool `json:"success"`
+		Errors  []struct {
+			Code    any    `json:"code"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err = json.Unmarshal(body, &response); err != nil {
 		return err
 	}
 
-	if success, ok := response["success"].(bool); ok && success == false {
-		errorArr, _ := response["errors"].([]interface{})
-		errorObj := errorArr[0].(map[string]interface{})
-		return common.NewError(errorObj["code"], errorObj["message"])
+	if response.Success != nil && !*response.Success {
+		if len(response.Errors) > 0 {
+			return common.NewError(response.Errors[0].Code, response.Errors[0].Message)
+		}
+		return common.NewError("WARP license update rejected")
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("warp license update returned status %d", resp.StatusCode)
 	}
 
 	return nil

@@ -3,11 +3,13 @@ package speedtest
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -17,13 +19,23 @@ import (
 
 func freePort(t *testing.T) int {
 	t.Helper()
-	tcp, err := net.Listen("tcp", ":0")
-	if err != nil {
-		t.Fatal(err)
+	// The server needs the same port for TCP and UDP.
+	for attempt := 0; ; attempt++ {
+		tcp, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := tcp.Addr().(*net.TCPAddr).Port
+		udp, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
+		_ = tcp.Close()
+		if err == nil {
+			_ = udp.Close()
+			return port
+		}
+		if attempt >= 9 || !errors.Is(err, syscall.EADDRINUSE) {
+			t.Fatal(err)
+		}
 	}
-	port := tcp.Addr().(*net.TCPAddr).Port
-	_ = tcp.Close()
-	return port
 }
 
 // setLocked changes a tunable the way the server reads it: under its lock.

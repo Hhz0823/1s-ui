@@ -28,7 +28,7 @@ func TestEdgeWindowIsolation(t *testing.T) {
 	}
 	srv.Start()
 	defer srv.Close()
-	for _, path := range []string{"/window", "/s-ui.db", "/panels.json", "/assets/../s-ui.db"} {
+	for _, path := range []string{"/window", "/s-ui.db", "/panels.json", "/servers.json", "/assets/../s-ui.db"} {
 		req := httptest.NewRequest("GET", srv.URL+path, nil)
 		w := httptest.NewRecorder()
 		srv.Config.Handler.ServeHTTP(w, req)

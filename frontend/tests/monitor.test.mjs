@@ -1,9 +1,32 @@
 import test from 'node:test'
+import { computed, nextTick, ref } from 'vue'
+import { useMonitorPage } from '../src/utils/monitorPage.ts'
 import assert from 'node:assert/strict'
 import { checkHistory, checkSummary, checkCsv, compareMetric } from '../src/utils/proxyPanel.ts'
 import { buildTimeline, timelineValues, timelineCsv } from '../src/utils/fleetTimeline.ts'
 import { rate, rateInBits, toggleRateUnit, encodeBindCode, decodeBindCode, currentLatency, ipCheckHost, ipCheckTargets, serverIssues, fleetOptions, renewalRows,renewalTotals } from '../src/utils/monitor.ts'
 import { checksByServer, inboundSocks, ipFamilyLabel, latencyClass, latestInboundChecks, maskedAddress, monitorAddresses, monitorGridColumns, monitorRegions, publicHostForSave, regionName, serverNeedsAttention } from '../src/utils/monitor.ts'
+
+test('monitor pages clamp after refresh, reset on a filter and never drop the source rows', async () => {
+  const size = ref(1000), filter = ref('')
+  const all = computed(() => Array.from({length:size.value}, (_, index) => index+1))
+  const { page, pages, pageItems, range } = useMonitorPage(all,[filter])
+  assert.equal(pages.value,42)
+  assert.equal(pageItems.value.length,24)
+  page.value=42
+  assert.equal(range.value,'985–1000 / 1000')
+  assert.equal(pageItems.value.at(-1),1000)
+  size.value=31
+  await nextTick()
+  assert.equal(page.value,2)
+  filter.value='Tokyo'
+  await nextTick()
+  assert.equal(page.value,1)
+  size.value=0
+  await nextTick()
+  assert.equal(pageItems.value.length,0)
+  assert.equal(page.value,1)
+})
 
 test('monitor badges count distinct addresses before masking and omit empty families', () => {
   assert.equal(ipFamilyLabel('V4', ['192.0.2.1', '192.0.2.2', '192.0.2.3']), 'V4 ×3')
@@ -27,6 +50,7 @@ test('monitor localizes countries and masks IPv4 and IPv6 addresses', () => {
   const node = {public_host:'203.0.113.42', remote_ip:'127.0.0.1', report:{ipv4:['203.0.113.42','203.0.113.9']}}
   assert.deepEqual(monitorAddresses(node), ['203.XXX.XXX.42','203.XXX.XXX.9'])
   assert.equal(node.public_host, '203.0.113.42')
+  assert.equal(monitorAddresses({report:{ipv6:['2001:db8:1::1','2001:db8:2::1']}}).length,2)
   assert.equal(maskedAddress('::ffff:192.0.2.6'), '192.XXX.XXX.6')
   assert.equal(maskedAddress('192.0.2.6:443'), '192.XXX.XXX.6')
   assert.equal(maskedAddress('64:ff9b::192.0.2.6'), '192.XXX.XXX.6')
@@ -159,7 +183,14 @@ test('timeline aligns samples to the controller minute and exports only numeric 
   assert.deepEqual(buildTimeline({end,points:[]}).series.size,0)
 })
 
-import { arcShape, arcCenter, fleetPaths, groupPaths, pathsByServer } from '../src/utils/fleetRoutes.ts'
+import { arcShape, arcCenter, fleetPaths, fleetLongitude, groupPaths, pathsByServer } from '../src/utils/fleetRoutes.ts'
+
+test('globe starts with connected regions in view even when a distant server is busier', () => {
+  const paths=[['US','CA'],['JP','KR'],['SG','TW'],['AU','JP'],['HK','SG']].map(([from,to])=>({from,to}))
+  const center=fleetLongitude(paths)
+  assert.ok(center >= 90 && center <= 145)
+  assert.equal(fleetLongitude(paths.reverse()),center)
+})
 
 test('exit map separates observed dispatches, probe paths and missing geography',()=>{
   const nodes=[{id:1,geo_region:'SG',region:'JP',online:true,landing_notes:{1:{region:'US',name:'A'}},report:{panel:{landings:{at:997,exits:[
@@ -228,11 +259,12 @@ test('view thresholds, earlier renewal dates and separate currency totals',()=>{
   assert.deepEqual(renewalTotals(rows),['USD 22.00','CNY 30.00'])
 })
 
-test('desktop accepts mobile bind codes without allowing credentials in the address',()=>{
+test('desktop accepts HTTPS and HTTP mobile bind codes without allowing credentials in the address',()=>{
  const key='abc-_'.repeat(8)
  const url='https://example.org/主控/app/'
  assert.deepEqual(decodeBindCode(encodeBindCode(url,key)),{url:new URL('/主控/','https://example.org').href,key})
- for(const value of ['http://example.org/','https://a:b@example.org/','https://example.org/?key=oops','file:///no'])
+ assert.deepEqual(decodeBindCode(encodeBindCode('http://192.0.2.10:2095/app/',key)),{url:'http://192.0.2.10:2095/',key})
+ for(const value of ['https://a:b@example.org/','http://a:b@192.0.2.10:2095/','https://example.org/?key=oops','file:///no'])
    assert.equal(decodeBindCode(encodeBindCode(value,key)),undefined)
  assert.equal(decodeBindCode('1sui-monitor:~wrong'),undefined)
 })
@@ -260,8 +292,10 @@ test('desktop links keep the selected panel origin, API prefix and server number
   const base='https://panel.example/child/'
   assert.equal(tuningPage(base,'/my-app/',7),base+'my-app/settings?tab=t5&target=7')
   assert.equal(tuningPage(base,'/',0),base+'settings?tab=t5&target=0')
+  assert.equal(tuningPage('http://192.0.2.10:2095/','/app/',0),'')
+  assert.equal(tuningPage('http://127.0.0.1:2095/','/app/',0),'http://127.0.0.1:2095/app/settings?tab=t5&target=0')
   for (const path of ['//outside.example/','/a/../','/a/?q=','/a/#key','/bad\\path/'])assert.equal(tuningPage(base,path,0),'')
-  assert.equal(tuningPage('http://untrusted.example/','/app/',0),'')
+  assert.equal(tuningPage('javascript://evil/','/app/',0),'')
 })
 
 test('probe ownership, paused checks, stale latency and weighted availability',()=>{
@@ -315,4 +349,14 @@ test('monitor and port rates convert bytes to decimal bits only for display', ()
   toggleRateUnit()
   assert.equal(rate(125000),rate(125000,!initial))
   toggleRateUnit()
+})
+
+test('network-only minutes preserve gaps, loss and a real zero rate',()=>{
+  const point={id:1,time:0,cpu:null,mem:null,up:null,down:null,ping:144,loss:0}
+  const data=buildTimeline({end:3600,points:[point,{...point,id:2,time:60,up:0,down:0}]})
+  assert.deepEqual(timelineValues(data,'down').slice(0,2),[null,0])
+  assert.equal(timelineValues(data,'loss')[0],0)
+  assert.equal(timelineValues(data,'ping')[0],144)
+  assert.equal(data.totals[0].count,1)
+  assert.equal(timelineCsv(data,[1]).split('\r\n')[1].split(',').slice(2).join(','),',,,,144,0')
 })

@@ -75,7 +75,15 @@ const bounds=computed(()=>Object.fromEntries(axes.value.map(id=>{
   return [id,[lo,Math.max(lo+1,opts?.max ?? hi)]]
 })))
 const y=(v:number,id:string)=>{const [a,b]=bounds.value[id]??[0,1];return bottom.value-(v-a)/(b-a)*(bottom.value-8)}
-function ticks(id:string) {const [a,b]=bounds.value[id];const steps=height.value<145?2:4;return Array.from({length:steps+1},(_,i)=>a+(b-a)*i/steps)}
+function ticks(id:string) {
+  const [a,b]=bounds.value[id]
+  // Whole-byte rates and counts can round adjacent ticks to the same label.
+  for(let steps=height.value<145?2:4;steps>1;steps/=2){
+    const values=Array.from({length:steps+1},(_,i)=>a+(b-a)*i/steps)
+    if(new Set(values.map((v,i)=>tickLabel(v,id,i))).size===values.length)return values
+  }
+  return [a,b]
+}
 function tickLabel(v:number,id:string,i:number){return props.options?.scales?.[id]?.ticks?.callback?.(v,i) ?? Number(v.toPrecision(3)).toLocaleString()}
 const xTicks=computed(()=>{const count=Math.min(n.value,props.options?.scales?.x?.ticks?.maxTicksLimit ?? 6,Math.max(2,Math.floor((right.value-left.value)/85)));return Array.from({length:count},(_,i)=>Math.round(i*(n.value-1)/Math.max(1,count-1)))})
 const drawing=computed(()=>active.value.map(l=>{

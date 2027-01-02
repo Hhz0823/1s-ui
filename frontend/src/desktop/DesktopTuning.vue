@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import { Button } from '@/components/ui/button'
+import { Icons } from '@/components/ui/icons'
 import HostTuning from '@/components/network/HostTuning.vue'
-import {remoteTuner,tuningPage,type TuneRequest} from '@/utils/tuning'
+import {remoteHTTP,remoteTuner,tuningPage,type TuneRequest} from '@/utils/tuning'
 import {desk,message,type Panel,type Overview,type LineReport,type Probe} from './native'
 
-const props=defineProps<{source:Panel,initialTarget:number}>()
-const emit=defineEmits<{bind:[],adjust:[]}>()
+const props=defineProps<{source:Panel,panels?:Panel[],initialTarget:number}>()
+const emit=defineEmits<{bind:[],adjust:[],select:[id:string]}>()
 const overview=ref<Overview>()
 const target=ref(props.initialTarget)
 const nodes=computed(()=>overview.value?.servers??[])
@@ -17,7 +19,7 @@ const tuner=computed(()=>{
 })
 const host=ref<InstanceType<typeof HostTuning>>()
 const grant=ref(''),bandwidth=ref(false)
-const authorized=computed(()=>/^1sui-tune:[\w-]{43}$/.test(grant.value))
+const authorized=computed(()=>!remoteHTTP(props.source.url)&&/^1sui-tune:[\w-]{43}$/.test(grant.value))
 const loading=ref(false),working=ref(false),checking=ref(false),error=ref(''),failure=ref('')
 const busy=computed(()=>loading.value||working.value||checking.value)
 const grantPage=computed(()=>tuningPage(props.source.url,overview.value?.web_path,target.value))
@@ -75,14 +77,17 @@ onBeforeUnmount(()=>{closed=true;reset()})
 <template>
   <section class="line-page">
     <header class="topline">
-      <div><h1><v-icon icon="mdi-tune-variant"/>线路与调优</h1><p>{{source.id?source.name+' · 从此电脑直测目标服务器':'连接主控，检测电脑到服务器的实际线路'}}</p></div>
-      <v-btn v-if="source.id" variant="tonal" prepend-icon="mdi-refresh" :loading="loading" :disabled="busy" @click="load">刷新列表</v-btn>
+      <div><h1>线路与调优</h1><p>{{source.id?source.name+' · 从此电脑直测目标服务器':'连接主控，检测电脑到服务器的实际线路'}}</p></div>
+      <Button v-if="source.id" variant="outline" :aria-busy="loading" :disabled="busy" @click="load"><Icons.RefreshCw/>{{loading?'刷新中…':'刷新列表'}}</Button>
     </header>
     <div v-if="!source.id" class="line-card setup">
-      <v-icon icon="mdi-laptop" size="40" color="primary"/>
-      <h2>选择左侧主控或添加新连接</h2>
-      <p>在主控「设置 → 监控与桌面」生成绑定码，允许测速。只查看参数无需调优授权。</p>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="emit('bind')">连接主控</v-btn>
+      <Icons.Network :size="32" aria-hidden="true"/>
+      <h2>{{panels?.length?'选择一个已连接的主控开始测试':'选择左侧主控或添加新连接'}}</h2>
+      <p>线路测速与内核调优通过已绑定主控发起。在主控「设置 → 监控与桌面」生成绑定码并允许测速，只查看参数无需调优授权。</p>
+      <div class="setup-picks">
+        <Button v-for="p in panels||[]" :key="p.id" variant="outline" @click="emit('select',p.id)"><Icons.Server/>{{p.name}}</Button>
+        <Button @click="emit('bind')"><Icons.Plus/>连接主控</Button>
+      </div>
     </div>
     <v-alert v-else-if="error" type="warning" variant="tonal">{{error}} <v-btn variant="text" size="small" @click="emit('adjust')">更新密钥</v-btn></v-alert>
     <template v-else-if="overview">
@@ -97,7 +102,7 @@ onBeforeUnmount(()=>{closed=true;reset()})
           <v-select :model-value="node?.id" label="目标服务器" :disabled="busy" hide-details
             :items="nodes.map(n=>({value:n.id,title:(n.id===0?source.name+' · 主控本机':n.name)+(n.online?'':' · 离线')}))" @update:model-value="target=$event"/>
           <label><input type="checkbox" v-model="bandwidth" :disabled="!canTest||busy"/>实测带宽</label>
-          <v-btn color="primary" prepend-icon="mdi-speedometer" :disabled="busy||!canTest" :loading="checking" @click="test">一键测试</v-btn>
+          <Button :disabled="busy||!canTest" :aria-busy="checking" @click="test"><Icons.Gauge/>{{checking?'测试中…':'一键测试'}}</Button>
         </div>
         <p v-if="!node">服务器列表已改变，请重新选择。</p>
         <p v-else-if="!node.online">该服务器当前离线。</p>
@@ -125,7 +130,8 @@ onBeforeUnmount(()=>{closed=true;reset()})
         </div>
       </section>
       <template v-if="tuner?.available">
-        <div class="line-card permit">
+        <p v-if="remoteHTTP(source.url)" class="line-card">远程 HTTP 仅可查看调优状态。请通过 HTTPS 或本机 SSH 隧道绑定后再授权。</p>
+        <div v-else class="line-card permit">
           <div><h2>调优权限 <a v-if="grantPage" :href="grantPage" target="_blank" rel="noopener noreferrer">打开主控授权页 ↗</a></h2>
             <p>在主控「设置 → 网络调优」为此服务器生成 15 分钟授权码。离开此页即清除本地输入。</p></div>
           <v-text-field type="password" autocomplete="one-time-code" label="授权码（可选）" :model-value="grant" hide-details
@@ -142,8 +148,7 @@ onBeforeUnmount(()=>{closed=true;reset()})
 <style scoped>
 .line-page{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-inline:auto;max-width:1200px}
 .line-page .topline{margin:0}
-.line-card{padding:19px 21px;background:var(--ui-surface);border:1px solid var(--panel-edge);border-radius:16px;display:grid;gap:10px;min-width:0}
-.line-target { background:linear-gradient(110deg,rgba(var(--v-theme-primary),.065),transparent 65%),var(--ui-surface); }
+.line-card{padding:19px 21px;background:var(--ui-surface);border:1px solid var(--panel-edge);border-radius:var(--ui-radius-card);box-shadow:var(--ui-shadow);display:grid;gap:10px;min-width:0}
 .line-path,.line-path span { display:flex; align-items:center; gap:9px; min-width:0; }
 .line-path { margin-bottom:17px; gap:15px; font-size:.88rem; }
 .line-path span { overflow-wrap:anywhere; }
@@ -158,6 +163,7 @@ onBeforeUnmount(()=>{closed=true;reset()})
 .line-card h2{font-size:1rem;font-weight:630;line-height:1.5}
 .line-card p,.line-table>div:first-child,.report-title span,.line-table small{font-size:.8rem;line-height:1.65;color:var(--ui-secondary);margin:0;overflow-wrap:anywhere}
 .setup{justify-items:center;text-align:center;padding:56px 22px;gap:14px}
+.setup-picks{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px}
 .permit,.line-controls,.line-controls label,.report-title,.throughput{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
 .line-controls .v-input,.permit>div:first-child{min-width:0;flex:1 1 240px}
 .permit a{display:inline-block;color:var(--ui-link);font-size:.82rem;font-weight:540;margin-inline-start:8px}
@@ -165,8 +171,8 @@ onBeforeUnmount(()=>{closed=true;reset()})
 .line-controls label{gap:7px;font-size:.87rem;cursor:pointer}
 .line-controls input{width:16px;height:16px;accent-color:var(--ui-accent)}
 .report-title{justify-content:space-between;margin:4px 0 10px;font-size:.9rem}
-.line-table{border-radius:12px;background:var(--ui-control);padding:3px 15px}
-.line-table>div{display:grid;grid-template-columns:.8fr 1.4fr 1fr .9fr 1fr;gap:6px;font-size:.88rem;align-items:center;padding:10px 0;font-variant-numeric:tabular-nums}
+.line-table{border-radius:12px;background:var(--ui-control);padding:3px 15px;overflow-x:auto}
+.line-table>div{display:grid;grid-template-columns:.8fr 1.4fr 1fr .9fr 1fr;min-width:480px;gap:6px;font-size:.88rem;align-items:center;padding:10px 0;font-variant-numeric:tabular-nums}
 .line-table>div+div{border-top:1px solid var(--panel-edge)}
 .line-table b{color:var(--ui-link)}
 .line-table small{display:block;font-weight:400}

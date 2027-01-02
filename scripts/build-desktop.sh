@@ -4,8 +4,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 os=${1:-$(go env GOOS)}
-arch=${2:-$(go env GOARCH)}
-case "$os/$arch" in darwin/arm64|darwin/amd64|darwin/universal|windows/amd64) ;; *) echo "usage: $0 darwin universal | darwin arm64 | darwin amd64 | windows amd64" >&2; exit 2;; esac
+case "$os" in
+ darwin) arch=${2:-arm64} ;;
+ windows) arch=${2:-amd64} ;;
+ *) arch= ;;
+esac
+case "$os/$arch" in
+ darwin/arm64|windows/amd64) ;;
+ *) echo "usage: $0 darwin arm64 | windows amd64" >&2; exit 2 ;;
+esac
 out="$PWD/desktop/build/$os-$arch"
 tmp=$(mktemp -d)
 resource="$PWD/desktop/icon_windows_amd64.syso"
@@ -21,22 +28,19 @@ if [[ ${DESKTOP_WEB_READY:-0} != 1 ]]; then
  touch desktop/web/.keep
 fi
 test -f desktop/web/index.html
-if [[ "$arch" == universal ]]; then
- for cpu in arm64 amd64; do
-   DESKTOP_WEB_READY=1 scripts/build-desktop.sh darwin "$cpu"
- done
- app="$out/1S-UI.app"
- ditto desktop/build/darwin-arm64/1S-UI.app "$app"
- lipo -create desktop/build/darwin-{arm64,amd64}/1S-UI.app/Contents/MacOS/1S-UI -output "$app/Contents/MacOS/1S-UI"
- codesign --force -s - "$app"
- codesign --verify --deep --strict "$app"
- for cpu in arm64 x86_64;do lipo -verify_arch "$cpu" "$app/Contents/MacOS/1S-UI";done
- file "$app/Contents/MacOS/1S-UI"
- exit 0
-fi
 version=$(tr -d '[:space:]' < backend/config/version)
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-preview\.[1-9][0-9]*)?$ ]] || { echo "Invalid desktop version" >&2; exit 1; }
-base_version="${version%%-*}"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(Q[1-9][0-9]?|-preview\.[1-9][0-9]?)?$ ]] || { echo "Invalid desktop version" >&2; exit 1; }
+[[ "$(node -p "require('./frontend/package.json').version")" == "$version" ]] || { echo "Panel and desktop versions differ" >&2; exit 1; }
+base_version="${version%%[-Q]*}"
+if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(Q([1-9][0-9]?))?$ ]]; then
+ win_build_num=$(( 10#${BASH_REMATCH[5]:-0} ))
+ bundle_version=$(( (10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}) * 100 + win_build_num ))
+elif [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)-preview\.([1-9][0-9]?)$ ]]; then
+ win_build_num=$(( 10#${BASH_REMATCH[4]} ))
+ bundle_version=$(( (10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}) * 100 + win_build_num ))
+else
+ echo "Unsupported desktop bundle version: $version" >&2; exit 1
+fi
 bundle=com.onesui.desktop
 if [[ "$version" == *-preview.* ]]; then bundle+=.preview; fi
 iconset="$tmp/1S-UI.iconset"
@@ -63,7 +67,7 @@ if [[ "$os" == darwin ]]; then
 <key>CFBundleExecutable</key><string>1S-UI</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$base_version</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleVersion</key><string>$bundle_version</string>
 <key>CFBundleIconFile</key><string>1S-UI.icns</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -72,10 +76,13 @@ if [[ "$os" == darwin ]]; then
 EOF
  plutil -lint "$app/Info.plist"
  export MACOSX_DEPLOYMENT_TARGET=13.0 CC=clang CXX=clang++
- export CGO_CFLAGS="-O2 -g -mmacosx-version-min=13.0" CGO_CXXFLAGS="-O2 -g -mmacosx-version-min=13.0"
- export CGO_LDFLAGS="-O2 -g -mmacosx-version-min=13.0"
+ export CGO_CFLAGS="-O2 -g -arch arm64 -mmacosx-version-min=13.0"
+ export CGO_CXXFLAGS="-O2 -g -arch arm64 -mmacosx-version-min=13.0"
+ export CGO_LDFLAGS="-O2 -g -arch arm64 -mmacosx-version-min=13.0"
  ldopts="-w -s -checklinkname=0"
+ resources="$app/Resources"
 else
+ resources="$out/Resources"
  file="$out/1S-UI.exe"
  export CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++
  python3 - "$iconset" <<'PY'
@@ -94,8 +101,8 @@ PY
 1 ICON "desktop/web/icon.ico"
 1 24 "desktop/1S-UI.exe.manifest"
 1 VERSIONINFO
-FILEVERSION ${base_version//./,},0
-PRODUCTVERSION ${base_version//./,},0
+FILEVERSION ${base_version//./,},$win_build_num
+PRODUCTVERSION ${base_version//./,},$win_build_num
 FILETYPE 1
 BEGIN
  BLOCK "StringFileInfo"
@@ -119,14 +126,55 @@ EOF
  x86_64-w64-mingw32-windres -O coff "$tmp/icon.rc" "$resource"
  ldopts="-w -s -checklinkname=0 -H windowsgui -extldflags=-static"
 fi
-export GOOS="$os" GOARCH="$arch" CGO_ENABLED=1 GOWORK=off
+# Pin the exact release artifacts. Both desktop platforms carry the two
+# common installers and can download the other pinned architectures.
+pins=""
+for cpu in amd64 arm64 386 armv5 armv6 armv7 s390x; do
+ name="1s-ui-linux-$cpu.run"
+ if [[ -z "${SUI_VPS_BUNDLE_DIR:-}" ]]; then
+  rm -f -- "$resources/$name"
+  continue
+ fi
+ src="$SUI_VPS_BUNDLE_DIR/$name"
+ if [[ ! -f "$src" && "$cpu" != amd64 && "$cpu" != arm64 ]]; then continue; fi
+ header=$(head -n 15 "$src")
+ bytes=$(sed -n 's/^bytes=//p' <<<"$header")
+ digest=$(sed -n 's/^digest=//p' <<<"$header")
+ grep -Fxq "arch=$cpu" <<<"$header" && grep -Fxq "version=v$version" <<<"$header" &&
+  [[ "$bytes" =~ ^[1-9][0-9]{0,7}$ && "$digest" =~ ^[a-f0-9]{64}$ && $(wc -c <"$src") -le 50331648 ]] &&
+  [[ "$(tail -c "$bytes" "$src" | shasum -a 256 | cut -d' ' -f1)" == "$digest" ]] ||
+  { echo "Unexpected or damaged installer: $name" >&2; exit 1; }
+ hash=$(shasum -a 256 < "$src" | cut -d' ' -f1)
+ if [[ -f "$SUI_VPS_BUNDLE_DIR/SHA256SUMS" ]]; then
+  grep -Fxq "$hash  $name" "$SUI_VPS_BUNDLE_DIR/SHA256SUMS" || { echo "Release checksum mismatch: $name" >&2; exit 1; }
+ fi
+ if [[ "$cpu" == amd64 || "$cpu" == arm64 ]]; then
+  mkdir -p "$resources"
+  install -m 644 "$src" "$resources/$name"
+  ldopts+=" -X main.paired$(echo "$cpu" | tr a-z A-Z)=$hash"
+ else
+  pins+="$cpu=$hash,"
+ fi
+done
+if [[ -n "$pins" ]]; then ldopts+=" -X main.releasePins=${pins%,}"; fi
+export GOOS="$os" CGO_ENABLED=1 GOWORK=off
 export GOMAXPROCS="${GOMAXPROCS:-3}"
 tags="production,with_onecore,with_quic,with_grpc,with_utls,with_gvisor,with_wireguard,badlinkname,tfogo_checklinkname0,with_openvpn,with_openconnect,with_tailscale,with_cloudflared"
-(cd desktop;go build -p "$GOMAXPROCS" -mod=readonly -trimpath -buildvcs=false -tags "$tags" -ldflags "$ldopts" -o "$file" .)
+build_desktop_binary() {
+ (cd desktop; GOARCH="$1" go build -p "$GOMAXPROCS" -mod=readonly -trimpath -buildvcs=false -tags "$tags" -ldflags "$ldopts" -o "$2" .)
+}
 if [[ "$os" == darwin ]]; then
+ build_desktop_binary arm64 "$file"
+ built_archs=$(lipo -archs "$file" 2>/dev/null || true)
+ built_info=$(lipo -info "$file" 2>/dev/null || true)
+ if [[ "$built_archs" != "arm64" || "$built_info" != Non-fat\ file:* ]]; then
+  echo "Expected non-fat arm64-only macOS binary, got: ${built_archs:-unknown}" >&2
+  exit 1
+ fi
  codesign --force -s - "$out/1S-UI.app"
  codesign --verify --deep --strict "$out/1S-UI.app"
 else
+ build_desktop_binary "$arch" "$file"
  printf '%s\r\n' '@echo off' 'start "" "%~dp01S-UI.exe" --edge-window' >"$out/1S-UI-Edge.cmd"
 fi
 file "$file"

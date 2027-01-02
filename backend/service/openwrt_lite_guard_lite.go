@@ -9,6 +9,8 @@ import (
 	"github.com/Hhz0823/1s-ui/util/common"
 )
 
+const OpenWrtLite = true
+
 func validateInboundRuntimeCore(inbound *model.Inbound) error {
 	if inbound.RuntimeCore() == model.CoreTypeXray {
 		return common.NewError("Xray-core is disabled in OpenWrt Lite build")

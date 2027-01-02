@@ -49,11 +49,12 @@
       <div class="draft-tools">
         <span class="draft-state" :class="{alert:dirty||stale}"><v-icon :icon="dirty||stale?'mdi-pencil-outline':'mdi-check-circle-outline'" size="16"/>
           {{t(dirty||stale?'flow.changes':'flow.saved')}} <small>r{{revision}}</small></span>
-        <v-btn size="small" icon="mdi-undo" variant="text" :disabled="!canUndo||busy" :title="t('flow.undo')" :aria-label="t('flow.undo')" @click="step(-1)"/>
-        <v-btn size="small" icon="mdi-redo" variant="text" :disabled="!canRedo||busy" :title="t('flow.redo')" :aria-label="t('flow.redo')" @click="step(1)"/>
-        <v-btn v-if="dirty" size="small" icon="mdi-restore" variant="text" :title="t('flow.reset')" :aria-label="t('flow.reset')" @click="reload"/>
-        <v-btn color="primary" :variant="dirty?'flat':'outlined'" :disabled="!dirty||stale||!!errors" :loading="busy"
-          prepend-icon="mdi-content-save-outline" @click="review=true">{{t('actions.save')}}</v-btn>
+        <Button size="icon-sm" variant="ghost" :disabled="!canUndo||busy" :title="t('flow.undo')" :aria-label="t('flow.undo')" @click="step(-1)"><Icons.Undo2/></Button>
+        <Button size="icon-sm" variant="ghost" :disabled="!canRedo||busy" :title="t('flow.redo')" :aria-label="t('flow.redo')" @click="step(1)"><Icons.Redo2/></Button>
+        <Button v-if="dirty" size="icon-sm" variant="ghost" :title="t('flow.reset')" :aria-label="t('flow.reset')" @click="reload"><Icons.RotateCcw/></Button>
+        <Button :variant="dirty?'default':'outline'" :disabled="busy||!dirty||stale||!!errors" :aria-busy="busy" @click="review=true">
+          <Icons.LoaderCircle v-if="busy" class="cn:motion-safe:animate-spin"/><Icons.Save v-else/>{{t('actions.save')}}
+        </Button>
       </div>
     </div>
     <v-alert v-if="stale" type="warning" variant="tonal" class="my-3">{{t('flow.changed')}}
@@ -74,10 +75,10 @@
     <p v-if="xr" class="engine-tip">{{t(store.routing?.shared?'flow.xrShared':'flow.xrHint')}}</p>
     <template v-if="pane==='rules'">
       <ListToolbar v-model="query" :search-label="t('flow.search')" class="route-tools">
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openQuick()">{{t('flow.newRule')}}</v-btn>
-        <v-btn v-if="!xr" variant="outlined" prepend-icon="mdi-tune" @click="showRuleModal(-1)">{{t('flow.advanced')}}</v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-import" @click="showImportRule">{{t('list.import')}}</v-btn>
-        <v-btn variant="outlined" prepend-icon="mdi-export-variant" :title="t('flow.exportHint')" :disabled="!rules.length&&!rulesets.length" @click="exportRules">{{t('flow.export')}}</v-btn>
+        <Button @click="openQuick()"><Icons.Plus/>{{t('flow.newRule')}}</Button>
+        <Button v-if="!xr" variant="outline" @click="showRuleModal(-1)"><Icons.SlidersHorizontal/>{{t('flow.advanced')}}</Button>
+        <Button variant="outline" @click="showImportRule"><Icons.Upload/>{{t('list.import')}}</Button>
+        <Button variant="outline" :title="t('flow.exportHint')" :disabled="!rules.length&&!rulesets.length" @click="exportRules"><Icons.Download/>{{t('flow.export')}}</Button>
       </ListToolbar>
       <div class="rule-info">
         <span v-if="!xr">{{t('flow.routingHint')}}</span>
@@ -215,6 +216,8 @@
 </template>
 
 <script setup lang="ts">
+import { Button } from '@/components/ui/button'
+import { Icons } from '@/components/ui/icons'
 import {computed,defineAsyncComponent,nextTick,ref,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {useRoute,useRouter} from 'vue-router'
@@ -508,7 +511,7 @@ watch([()=>location.query,()=>store.revision],([q,revision])=>{
 .core-dot{width:8px;height:8px;background:#0da690;border-radius:50%}
 .core-picker button+button .core-dot{background:#7782e5}
 .draft-tools{gap:2px}
-.draft-tools>.v-btn:last-child{margin-inline-start:6px}
+.draft-tools>button:last-child{margin-inline-start:6px}
 .draft-state{font-size:.83rem;gap:5px;color:var(--ui-secondary);margin-inline-end:10px}
 .draft-state.alert,.r-warning{color:color-mix(in srgb,rgb(var(--v-theme-warning)) 75%,var(--ui-label))}
 .subnav{margin:10px 0 16px;border-bottom:var(--line);gap:6px}
@@ -577,11 +580,12 @@ watch([()=>location.query,()=>store.revision],([q,revision])=>{
   .core-picker,.draft-tools,.subnav{width:100%}
   .core-picker button{flex:1;justify-content:center;padding-inline:6px}
   .draft-state{margin-inline-end:auto}
-  .draft-bar.dirty{position:relative;top:0}
+  .draft-bar.dirty{position:sticky;top:auto;bottom:calc(8px + env(safe-area-inset-bottom));z-index:6}
   .route-tabs{gap:11px}.route-tabs button{font-size:.83rem;min-height:37px}
   .subnav{align-items:center;border:0;margin-block:7px 12px}
   .subnav>.v-btn{padding-inline:5px;font-size:.79rem}
-  .route-tools :deep(.list-toolbar__actions){gap:6px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1 1 100%}.route-tools :deep(.list-toolbar__actions>.v-btn){padding-inline:9px;flex:auto;font-size:.84rem}
+  .route-tools :deep(.list-toolbar__actions){gap:6px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1 1 100%}.route-tools :deep(.list-toolbar__actions>button) {padding-inline:8px;min-height:40px;height:auto;font-size:.84rem;overflow-wrap:anywhere;white-space:normal}
+  .draft-tools [data-slot=button] {min-height:40px;min-width:40px}
   .route-tools :deep(.list-toolbar__search){flex-basis:100%}
   .fallback-row{padding:12px}
 }

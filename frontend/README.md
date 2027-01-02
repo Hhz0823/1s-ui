@@ -21,6 +21,12 @@ pnpm install
 bun install
 ```
 
+### Panel controls
+
+The panel uses [shadcn-vue](https://www.shadcn-vue.com/docs/installation/manual) New York components in `src/components/ui`. They share the existing light, dark and custom accent settings through `src/styles/shadcn.css`. Keep the `cn:` prefix on Tailwind utilities. The project uses Vuetify's reset and omits [Tailwind Preflight](https://tailwindcss.com/docs/preflight#disabling-preflight).
+
+Run `npm test` and `npm run build` from this directory. For keyboard and form checks, run `tests/browser/monitor-navigation.js` and `tests/browser/node-forms.js` on an authenticated disposable panel. [Vite](https://vite.dev/config/build-options#build-license) writes dependency notices to `frontend-licenses.txt`. The adapted component sources carry their upstream notice in `public/shadcn-vue-LICENSE.txt`.
+
 ### Compiles and hot-reloads for development
 
 ```

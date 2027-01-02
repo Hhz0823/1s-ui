@@ -60,7 +60,7 @@
       <tbody>
         <tr v-for="item in rows" :key="item.id">
           <td><strong>{{ item.tag }}</strong><small>#{{ item.id }}
-            <router-link v-if="item.id>0" :to="inboundChecksLink(agentId||0,item.id)">{{ $t('fleet.signals.checks') }} ↗</router-link>
+            <router-link v-if="!read&&item.id>0" :to="inboundChecksLink(agentId||0,item.id)">{{ $t('fleet.signals.checks') }} ↗</router-link>
           </small></td>
           <td dir="ltr">{{ address(item) }}<small>{{ wireInfo(item) }}</small></td>
           <td><strong>{{ item.type }}</strong><small>{{ item.core_type || 'sing-box' }}</small></td>
@@ -89,7 +89,7 @@
           <v-chip size="small" :color="item.listening===false ? 'warning' : item.online ? 'success' : 'default'" variant="tonal">{{ activity(item) }}</v-chip>
         </header>
         <div class="traffic-card__meta"><span>{{ item.type }}</span><span>{{ item.core_type || 'sing-box' }}</span>
-          <router-link v-if="item.id>0" :to="inboundChecksLink(agentId||0,item.id)">{{ $t('fleet.signals.checks') }} ↗</router-link>
+          <router-link v-if="!read&&item.id>0" :to="inboundChecksLink(agentId||0,item.id)">{{ $t('fleet.signals.checks') }} ↗</router-link>
         </div>
         <dl>
           <div><dt>{{ $t('portTraffic.realtime') }}</dt><dd v-if="item.supported" dir="ltr">↑ {{ rate(item.upload_bps) }} · ↓ {{ rate(item.download_bps) }}</dd><dd v-else>{{ $t('topo.missingStats') }}</dd></div>
@@ -122,36 +122,9 @@ import { i18n } from '@/locales'
 import { fetchBackendObject } from '@/utils/backend'
 import HttpUtils from '@/plugins/httputil'
 
-type TrafficItem = {
-  id: number
-  tag: string
-  type: string
-  core_type: string
-  listen: string
-  listen_network?:string
-  hop_ports?:number
-  hop_interval_seconds?:number
-  obfs_type?:string
-  port: number
-  online: boolean
-  listening?: boolean
-  supported: boolean
-  upload_bps: number
-  download_bps: number
-  upload_bytes: number
-  download_bytes: number
-  upload_limit: number
-  download_limit: number
-  traffic_limit: number
-  traffic_used: number
-  traffic_reset_day: number
-  next_reset: number
-  exhausted: boolean
-  ip_limit: number
-  active_ips: number
-}
+import type {TrafficItem,PortSnapshot} from '@/types/agents'
 
-const props = defineProps<{ agentId?: number; embedded?: boolean }>()
+const props = defineProps<{ agentId?: number; embedded?: boolean; read?:()=>Promise<PortSnapshot> }>()
 const smAndDown = useStackedList()
 const items = ref<TrafficItem[]>([])
 const sampled = ref(0)
@@ -182,7 +155,7 @@ const load = async (force=false) => {
   const request=reading=new AbortController()
   refreshing.value = true
   try {
-    const result = await fetchBackendObject<{ sampled_at: number; items: TrafficItem[] }>(endpoint.value,{signal:request.signal})
+    const result = props.read ? await props.read() : await fetchBackendObject<PortSnapshot>(endpoint.value,{signal:request.signal})
     if(request.signal.aborted)return
     sampled.value = Number(result?.sampled_at || 0)
     items.value = result?.items || []
@@ -293,7 +266,7 @@ const resetDate = (item: TrafficItem) => item.next_reset
   : ''
 const ipText = (item: TrafficItem) => `${i18n.global.t('portTraffic.activeIps')} ${item.active_ips || 0} / ${item.ip_limit}`
 // Resetting goes to this panel's own inbounds only.
-const canReset = (item: TrafficItem) => !props.agentId && item.supported && item.traffic_used > 0
+const canReset = (item: TrafficItem) => !props.read && !props.agentId && item.supported && item.traffic_used > 0
 const resetUsage = async (item: TrafficItem) => {
   if (resetting.value || !canReset(item) || !confirm(i18n.global.t('fleet.signals.confirmReset',{name:item.tag}))) return
   resetting.value = item.id

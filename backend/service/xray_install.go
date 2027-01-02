@@ -234,6 +234,11 @@ func (s *XrayInstallService) Uninstall() (XrayInstallStatus, error) {
 }
 
 func runXrayInstall(enableAfterInstall bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			finishXrayInstall("failed", "", fmt.Sprintf("Xray-core installation panicked: %v", r))
+		}
+	}()
 	release, asset, err := resolveXrayRelease()
 	if err != nil {
 		finishXrayInstall("failed", "", err.Error())

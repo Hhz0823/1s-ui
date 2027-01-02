@@ -25,24 +25,43 @@ import (
 
 var importMu sync.Mutex
 
-func GetDb(exclude string) ([]byte, error) {
+// CreateBackupFile snapshots the live SQLite database into a temporary file so
+// callers can stream it to disk or HTTP responses without loading the entire DB
+// into memory.
+func CreateBackupFile(exclude string) (string, func(), error) {
+	active := GetDB()
+	if active == nil {
+		return "", nil, errors.New("database is not initialized")
+	}
 	temp, err := os.CreateTemp("", config.GetName()+"-backup-*.db")
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	path := temp.Name()
-	defer os.Remove(path)
+	cleanup := func() { _ = os.Remove(path) }
 	if err := temp.Close(); err != nil {
-		return nil, err
+		cleanup()
+		return "", nil, err
 	}
 	// A SQLite snapshot preserves all tables and sees one consistent version
 	// even while the panel is writing traffic statistics into WAL.
-	if err := db.Exec("VACUUM INTO ?", path).Error; err != nil {
-		return nil, err
+	if err := active.Exec("VACUUM INTO ?", path).Error; err != nil {
+		cleanup()
+		return "", nil, err
 	}
 	if err := trimDatabaseBackup(path, exclude); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
+}
+
+func GetDb(exclude string) ([]byte, error) {
+	path, cleanup, err := CreateBackupFile(exclude)
+	if err != nil {
 		return nil, err
 	}
+	defer cleanup()
 	return os.ReadFile(path)
 }
 
@@ -110,7 +129,11 @@ func ImportDB(file multipart.File) error {
 		return err
 	}
 
-	sqlDB, err := db.DB()
+	active := GetDB()
+	if active == nil {
+		return errors.New("database is not initialized")
+	}
+	sqlDB, err := active.DB()
 	if err != nil {
 		return err
 	}
@@ -137,18 +160,15 @@ func ImportDB(file multipart.File) error {
 		}
 		return errors.Join(err, OpenDB(path))
 	}
-	if err := InitDB(path); err != nil {
-		if db != nil {
-			if candidate, dbErr := db.DB(); dbErr == nil {
-				_ = candidate.Close()
-			}
-		}
+	nextDB, err := initDatabase(path)
+	if err != nil {
 		sidecarErr := removeDBSidecars(path)
 		if restoreErr := os.Rename(fallback, path); restoreErr != nil {
 			return errors.Join(err, sidecarErr, fmt.Errorf("restore %s: %w", fallback, restoreErr))
 		}
 		return errors.Join(err, sidecarErr, OpenDB(path))
 	}
+	currentDB.Store(nextDB)
 
 	logger.Info("database imported; previous database saved at ", fallback)
 	return SendSighup()

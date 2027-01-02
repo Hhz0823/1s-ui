@@ -42,6 +42,24 @@ func registerMonitorRoutes(g *gin.RouterGroup) {
 		result, err := monitor.Server(uint(id))
 		jsonObj(c, result, err)
 	})
+	// Reuse the panel's numeric history only for current child nodes. No
+	// credentials, controller commands or port resets are exposed here.
+	group.GET("/servers/:id/metrics", func(c *gin.Context) {
+		id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+		if err != nil || id == 0 {
+			jsonObj(c, nil, errors.New("invalid agent node id"))
+			return
+		}
+		if enabled, _ := monitor.IsControllerModeEnabled(); !enabled {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		if _, err = monitor.AgentService.Get(uint(id)); err != nil {
+			jsonObj(c, nil, errors.New("agent node unavailable"))
+			return
+		}
+		(&ApiService{}).GetAgentMetrics(c)
+	})
 	group.GET("/servers/:id/nodes", func(c *gin.Context) {
 		id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 		if err != nil {

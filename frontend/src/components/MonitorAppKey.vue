@@ -34,7 +34,7 @@
         :loading="savingSettings" @update:model-value="saveSettings" />
       <v-switch v-model="appSettings.speedtest" :label="$t('monitorApp.allowSpeedtest')" color="primary" density="compact" hide-details
         :loading="savingSettings" @update:model-value="saveSettings" />
-      <v-switch v-model="appSettings.client" :label="$t('monitorApp.allowClient')" color="primary" density="compact" hide-details
+      <v-switch v-if="proxyClientAvailable" v-model="appSettings.client" :label="$t('monitorApp.allowClient')" color="primary" density="compact" hide-details
         :loading="savingSettings" @update:model-value="saveSettings" />
       <v-text-field v-model.number="appSettings.speedtest_port" type="number" min="1" max="65535" :label="$t('monitorApp.speedtestPort')"
         :hint="$t('monitorApp.speedtestPortHint')" persistent-hint class="mt-3" style="max-width: 360px" dir="ltr" @change="saveSettings" />
@@ -51,6 +51,7 @@
 </template>
 
 <script lang="ts" setup>
+import { proxyClientAvailable } from '@/utils/panelRoles'
 import { onMounted, ref } from 'vue'
 import QrcodeVue from 'qrcode.vue'
 import { push } from 'notivue'

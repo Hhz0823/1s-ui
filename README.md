@@ -1,12 +1,26 @@
+<div align="center">
+
 # 1S-UI
 
-**用一个面板监控多台服务器，批量创建代理节点，管理固定落地和中转线路。**
+**开源多服务器监控、双内核代理面板与 SD-WAN 控制中心**
 
-1S-UI 是基于 [S-UI](https://github.com/alireza0/s-ui) 开发的开源自托管面板。单台 VPS 可以直接创建节点，多台服务器可以由主控统一管理。Linux 面板自带 Web 服务，无需 Nginx。
+*Open-Source Multi-Server Monitor, Dual-Core Proxy Panel (sing-box + Xray-core + Hysteria 2) & SD-WAN Controller with AI MCP*
 
-[项目主页](https://hhz0823.github.io/1s-ui/) · [下载稳定版](https://github.com/Hhz0823/1s-ui/releases/latest) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v1.9.0-0ea5e9?style=flat-square)](https://github.com/Hhz0823/1s-ui/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0-10b981?style=flat-square)](LICENSE)
+[![Cores](https://img.shields.io/badge/cores-sing--box%20%7C%20Xray--core%20%7C%20HY2-6366f1?style=flat-square)](docs/hysteria2-runtime.md)
+[![AI MCP](https://img.shields.io/badge/AI%20MCP-Claude%20%7C%20Cursor%20%7C%20Codex-8b5cf6?style=flat-square)](docs/desktop.md)
+[![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20OpenWrt-334155?style=flat-square)](#v190-下载)
+
+[项目官网 (GitHub Pages)](https://hhz0823.github.io/1s-ui/) · [下载 v1.9.0 稳定版](https://github.com/Hhz0823/1s-ui/releases/latest) · [快速安装](#安装) · [升级说明](#更新) · [更新日志](CHANGELOG.md)
 
 [English](#english) · [日本語](#日本語) · [한국어](#한국어) · [Tiếng Việt](#tiếng-việt) · [فارسی](#فارسی)
+
+</div>
+
+**桌面版优先作为多服务器监控主控（含 SSH 一键装机与 AI MCP）；Linux VPS 面板专注代理节点、双内核、路由与服务器资源；OpenWrt Lite 专注单进程局域网透明代理。**
+
+1S-UI 是基于 [S-UI](https://github.com/alireza0/s-ui) 深度演进的开源自托管面板。单台 VPS 可直接一键创建全协议代理节点并原生导入 v2rayN / sing-box / Clash / Shadowrocket，多台服务器可由主控统一监控、测速、BBR 调优与 SD-WAN 组网。Linux 面板内置 Web 服务，无需 Nginx。
 
 ## 简介
 
@@ -19,15 +33,33 @@
 
 **主控转发与域名选路的区别**　使用主控地址的 VLESS 入口会经过主控转发。主控根据全程延迟和剩余容量为新连接选择中转。某条中转故障时，后续连接优先走备用线路，固定落地保持不变。全部中转不可用或满载时，绑定入口拒绝新连接。
 
-## 1.9.0
+## v1.9.1
 
-[安装与使用](docs/release-1.9.0.md) · [版本说明](.github/release-notes/v1.9.0.md) · [更新日志](CHANGELOG.md)
+在 Mac 主控打开 **服务器监控 → 资源采集**，选「已配置但异常」查找需要处理的服务器。还可以按地区、分组或 IP 缩小范围。
 
-- 首次使用可跟随系统外观，或在登录页和面板中切换白色、深色。点星标收藏页面，在「设置 → 界面」选择登录后打开的页面。
-- 服务器监控可按地区检查中转与落地。系统概况提供最近 2、5、15 分钟的本机曲线、峰值和采样导出，支持切换字节或比特速率。
-- 从「网络中心 → 双内核」按协议选择内核。常用字段先显示，传输、拥塞控制和其他协议参数放在进阶配置中。
+例如，一台服务器的 SSH 连接异常，但 Agent 仍在上报 CPU 和内存数据。选「有效在线」或「已配置但异常」都能找到它，服务器总数只计一台。仅收到网络回包，不能说明资源采集在线。
 
-已有面板可在「设置 → 版本更新」选择稳定版并检查更新。升级前请备份数据库、配置、证书和原安装包。使用离线包时请先阅读包内的 `使用说明.md`。
+更换主 IP 或服务器实例后，请在清单中更新并核对服务器资料，重新接入 SSH 或配对 Agent。新实例不会沿用旧实例的授权和监控记录。
+
+VPS 代理监控更换目标会清空旧检测结果，只改名会保留历史。用手机浏览面板时，底栏不再突然变高。
+
+Mac 正式版仅支持搭载 Apple 芯片（arm64）、运行 macOS 13 或更高版本的设备（应用使用本地临时签名，未经 Apple 公证；Intel Mac 用户请保留此前版本）。Windows 程序未使用商业代码签名证书；Android 正式包使用正式发布密钥签名，可直接覆盖升级 v1.9.0 正式版；Linux 升级前请备份数据库、证书和原程序。
+
+[安装与升级说明](docs/release-1.9.1.md) · [v1.9.1 发布说明](.github/release-notes/v1.9.1.md) · [更新日志](CHANGELOG.md)
+
+### 此前的预览版
+
+Preview 3 的 Mac 版仅支持 Apple 芯片。桌面主控改进了监控采样和地图绘制，面板优化了 20 种入站协议的配置校验和订阅导出。新增 v2rayN 专用订阅，修复 TUIC 连接、多地址证书配置、跳端口和批量刷新问题。
+
+Preview 2 修复了 Android 粘贴设置页地址无法绑定、失联后仍显示实时数据的问题。桌面端分开显示 SSH 资源采集和网络探测，自动动效在空闲时暂停。公开下载仍指向 v1.9.0。预览桌面端及 Android 应用使用独立数据目录，Linux 升级会使用原面板数据库，请先备份。
+
+### 1.9.1 功能概览
+
+- **v2rayN 导入兼容改进**　参考上游 `2dust/v2rayN`，新增 `v2rayn://masque/`、`v2rayn://http/`、`v2rayn://outbound/` 导出与导入解析，修复 TUIC、VMess（XHTTP / gRPC / mKCP / TLS）及自签名/私有 CA 证书叶节点指纹（`pcs` / `pinSHA256`）。使用 v2rayN 订阅可合并同一节点的两种分享格式。MASQUE 建议使用 **Xray 26.11.9 或更新版本**。sing-box 1.14 无法加载 MASQUE，1.15 还需应用支持对应的端点配置。
+- **订阅刷新**　升级时保留公网地址和外部订阅。二维码窗口只刷新当前用户，全量刷新需确认。生成失败时保留仍有关联的原链接。重构「订阅与客户端导入」弹窗，支持协议筛选（全部 / v2rayN 专用 / 通用）、一键复制全部链接、公网 HTTP 面板兼容剪贴板、MASQUE 内核提示与一键刷新链接。
+- **科幻磨砂玻璃新界面 & 实时主机状态条**：「服务器面板」顶部新增实时主机状态条（脉冲状态灯、版本号、主机名、一键复制 IPv4/IPv6、三引擎在线指示、BBR 与运行时长）；登录页与首次设置页加入响应式粒子星座场与深浅双主题磨砂玻璃卡片。
+- **按设备显示入口**　VPS 和 OpenWrt 使用同一份网页。标准 VPS 默认关闭客户端代理，OpenWrt 保留透明代理入口。桌面本机代理独立运行。
+- **桌面主控 + SSH 一键部署 + AI MCP**：桌面端只需 SSH 即可为远端 VPS 一键部署面板、双内核与 BBR，内置 AI MCP 服务一键配置 Claude Desktop、Claude Code、Cursor、Codex、Antigravity 与 Windsurf。
 
 ## v1.9.0 下载
 
@@ -39,7 +71,7 @@ Linux 和桌面版内置 1S-Core 0.1.0。Linux 单文件安装器已包含网页
 
 **[部署与调优](docs/deployment.md)**　支持本地安装包校验、预检、离线安装、SSH 单机部署与失败恢复。设置页可搜索分类，调优支持 BBR、TCP 和 UDP / QUIC。桌面版可从目标服务器启动轻量测试，在取得临时授权后应用参数并自动复测。
 
-[桌面监控与本机代理](docs/desktop.md)支持 macOS 通用应用和 Windows x64。用已有监控绑定码连接主控，或独立使用 1S-Core 本机代理。网页版「设置」增加版本更新与设备绑定入口。「服务器监控」可调整提醒、布局和刷新间隔，集中维护续费网站与账单。
+本分支的[桌面版](docs/desktop.md)支持 Apple 芯片 Mac 和 Windows x64。桌面默认作为监控主控，支持 SSH 一键部署服务器面板/双内核/BBR、网络延迟丢包探测、私网只读 Agent 上报，并内置 **AI MCP 服务**（支持 Claude Desktop、Claude Code、Cursor、Codex、Antigravity、Windsurf 一键配置），也可用监控绑定码连接已有主控。本机代理可单独启用。
 
 [Tsubasa 配置指南](docs/tsubasa.md)介绍如何在「网络中心」管理服务端和设备，在客户端导入分享链接，或将它用作 1S-Core 的共享出站。上游程序单独安装。
 
@@ -70,19 +102,23 @@ Xray-core 可创建 MASQUE 和 VLESS + XHTTP/3 节点。「进阶配置」按内
 
 在「设置 → 内核类型」保存常用选择，创建节点时仍可为本次操作单独改选。在「网络中心 → 双内核」查看可用的协议和内核组合。修改偏好不会迁移已有节点。
 
-![1S-UI 协议与内核兼容性](docs/screenshots/190/cores-light.png)
+![1S-UI 协议与内核兼容性](docs/screenshots/191/cores-light.png)
 
 - **只重试未完成的节点**　如果一键创建在中途失败，已创建的节点和分享链接会保留。处理冲突后，点击「重试剩余」即可继续。
-- **独立恢复**　订阅端口冲突时仍可登录后台。单个官方 HY2 监听启动失败时，其他节点继续运行。到「系统概况与双内核」查看原因。
+- **独立恢复**　订阅端口冲突时仍可登录后台。单个官方 HY2 监听启动失败时，其他节点继续运行。到「服务器面板 → 内核状态」查看原因。
 - **升级前注意**　官方 HY2 每个监听使用一个进程，通过本机直接出站。需要固定落地或 sing-box 分流时，请继续使用相应的 sing-box 入站。
 
 ## 截图
 
-服务器监控在地图上展示中转与落地线路。以下截图使用演示数据，可在[官网](https://hhz0823.github.io/1s-ui/#preview)切换明暗主题和手机视图。
+全新 **v1.9.1** 磨砂玻璃科幻界面，可在[官网](https://hhz0823.github.io/1s-ui/#preview)交互切换明暗双主题与手机视图。
 
-| 浅色 | 深色 |
+| 服务器面板（浅色） | 服务器面板（深色） |
 | --- | --- |
-| ![浅色服务器监控](docs/screenshots/190/fleet-light.png) | ![深色服务器监控](docs/screenshots/190/fleet-dark.png) |
+| ![1S-UI v1.9.1 浅色服务器面板](docs/screenshots/191/panel-light.png) | ![1S-UI v1.9.1 深色服务器面板](docs/screenshots/191/panel-dark.png) |
+
+| 桌面主控 · 战术地图（深色） | 订阅与客户端导入中心（深色） |
+| --- | --- |
+| ![1S-UI v1.9.1 桌面主控](docs/screenshots/191/desktop-dark.png) | ![1S-UI v1.9.1 订阅导入中心](docs/screenshots/191/import-hub-dark.png) |
 
 ## 功能
 
@@ -111,7 +147,7 @@ Xray-core 可创建 MASQUE 和 VLESS + XHTTP/3 节点。「进阶配置」按内
 
 ### 安装
 
-完整主控制端从 **1 核 / 标配 512 MiB** 起可用。角色判断沿用 400 MiB 的 Linux 可识别内存下限，为内核预留内存留出余量。小内存主机启动时会复查可用内存和可用 Swap，预算达到 256 MiB 即可，不强制创建 Swap；高并发、庞大规则集和多服务器负载需要额外内存。
+多机部署建议至少 **1 核 / 标配 512 MiB**。安装器预检使用 400 MiB 的 Linux 可识别内存下限。小内存主机启动时会复查可用内存和可用 Swap，预算达到 256 MiB 即可，不强制创建 Swap；高并发、庞大规则集和多服务器负载需要额外内存。
 
 适用于 Ubuntu / Debian 等使用 systemd 的 Linux，提供 amd64、arm64、armv7、armv6、armv5、386、s390x 七种架构。用 root 执行：
 
@@ -121,7 +157,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.s
 
 下载与架构匹配的单文件安装器后执行 `sudo bash 1s-ui-linux-amd64.run`。要绑定子服务器，可追加 `--join-prompt` 并按提示粘贴一次性地址。也可以把分拆的安装资料放在同一目录，执行 `sudo bash ./install.sh --bundle .`。面板与 Agent 复用一份可执行文件；支持 xz 时优先下载压缩版，并验证发布清单。仅监控的机器使用独立 Agent 小包。首次安装 Xray-core 和官方 Hysteria 2 时仍需联网下载对应组件和校验文件。
 
-- 新装默认面向统一管理，运行 sing-box 和 Xray。绑定子服务器使用主控生成的 `--connect` 命令；`--client` 可显式安装客户端。升级保留已有 Xray 禁用设置。未经选择不安装反代。
+- 新装默认面向统一管理，运行 sing-box 和 Xray。绑定子服务器使用主控生成的 `--connect` 命令；`--client` 兼容独立服务器安装参数。升级保留已有 Xray 禁用设置。未经选择不安装反代。
 - 在 **中转服务器 → 添加子服务器** 填写名称和子服务器可达的主控地址，复制一次性命令到子服务器执行。待上线后返回中转页，选择 **加入组网**。已有面板也可以粘贴一次性连接地址。
 - 初始化时可选择自定义长口令或 **仅使用 SSH 免密登录**。在可信 SSH 会话中执行 `/usr/local/s-ui/sui login-link https://你的面板域名/app/`，得到 60 秒有效、仅能消费一次的管理员链接。也支持已有的 SSH 隧道启动器。不要分享链接。长口令没有应用层字符数上限，仍受 HTTP 请求大小和可用内存约束。
 
@@ -142,23 +178,9 @@ bash <(curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/Hhz0823/1
 
 ### 首次设置
 
-首次打开面板时，先选择工作模式，再创建管理员。
-
-| 模式 | 首页和接入方式 |
-| --- | --- |
-| 电商模式 | 首页显示服务器监控和「旧版直连映射」。确认导入后，每个 VLESS 节点直连对应的 SOCKS5 出口。 |
-| 面板监控模式 | 首页以卡片展示服务器在线状态、CPU、内存、磁盘和网络。点击「添加子服务器」，命名后复制安装命令，在子服务器上执行。1S-UI Agent 首次上报后，卡片自动显示实时数据。 |
-| 普通模式（默认） | 完整主控默认打开「服务器监控」，可从「网络总览」查看 SD-WAN。客户端可在向导里绑定主控。 |
+首次打开面板时，直接一步创建管理员即可进入统一的 **代理与监控面板**（无需切换复杂的运行角色）：默认首页为「服务器面板」，侧边栏同时提供「代理管理」、「监控」、「网络选路」与「运维设置」四大分区；如需将本机作为子节点接入其他主控，可展开向导底部的「连接主服务器」选填主控地址。
 
 管理员可设置至少 8 个字符的密码，或选择「无密码（SSH 登录）」。无密码模式下，首次设置完成后直接进入面板；以后从服务器 SSH 会话运行向导给出的 `sui login-link` 命令，以一次性链接登录。HTTP 公网面板的登录页会提供 SSH 隧道命令。在完成向导之前，请限制面板端口的访问来源。
-
-运行角色之后可以在 **设置 → 前端与后端 → 运行角色** 修改：
-
-| 角色 | 用途 | 配置要求 |
-| --- | --- | --- |
-| 客户端 | 单机使用，或作为子服务器被主控纳管 | 1 核 512 MB 起 |
-| 完整主控制端（符合配置的独立新装默认） | 集中监控和管理其它服务器 | 1 核 / 512 MiB 起，支持 SD-WAN、群控和默认双内核 |
-| 仅监控 | 只看服务器状态和端口流量，后端拒绝终端、命令、远程入站和中转 | 同上 |
 
 ### 访问地址
 
@@ -246,7 +268,7 @@ wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/ma
 
 ### 一键创建节点
 
-在 P3 的 **入站管理 → 快速添加** 选择协议和内核，核对名称、端口及数量，点击 **创建节点**。一次可建 1–100 条，面板按协议生成账户、证书和分享链接。需要指定用户、监听地址或 TLS 模板时，选 **手动添加**。主控在服务器详情点 **管理入站** 可为子服务器创建节点。
+在 **入站管理 → 快速添加** 选择协议和内核，核对名称、端口及数量，点击 **创建节点**。一次可建 1–100 条，面板按协议生成账户、证书和分享链接。需要指定用户、监听地址或 TLS 模板时，选 **手动添加**。主控在服务器详情点 **管理入站** 可为子服务器创建节点。
 
 VLESS 的模式在 **进阶配置** 中选择。部分模式需要 Xray-core，具体以目标主机显示的选项为准。
 
@@ -448,13 +470,27 @@ install-openwrt.sh  OpenWrt 安装
 
 ## 更新日志
 
-v1.8.9 增加 1S-Core 双引擎、桌面端、服务器线路地图、路由工作台和网络调优。[版本说明](.github/release-notes/v1.8.9.md) · [历次更新](CHANGELOG.md)
+v1.9.1 汇总 Mac 主控资源采集独立筛选、本地服务器替换清理、VPS 代理监控并发保护、v2rayN 多协议导入与专用订阅（含 MASQUE / HTTP / HY1 / TUIC / VMess 与自动升级历史链接）、重构订阅与客户端导入中心、科幻磨砂玻璃视觉与实时主机状态条，并在标准 VPS 部署默认关闭客户端代理。[v1.9.1 发布说明](.github/release-notes/v1.9.1.md) · [历次更新](CHANGELOG.md)
 
 ---
 
 ## English
 
-1S-UI is a self-hosted dashboard for monitoring servers, provisioning proxy nodes and managing SD-WAN routes. Set a preferred core for each of eight protocols. New HY2 nodes default to the official Hysteria 2 server when available. You can also choose sing-box or Xray-core. Official HY2 listeners use direct egress on their host. [Core selection guide](docs/hysteria2-runtime.md)
+1S-UI **v1.9.1** is a self-hosted, open-source platform for monitoring servers, managing proxies with **sing-box**, **Xray-core** and **Hysteria 2**, and configuring SD-WAN routes. It includes **AI MCP** and **one-click VPS deployment over SSH**.
+
+On the Mac controller, open **Server Monitor → Resource Collection** (服务器监控 → 资源采集). Choose **已配置但异常** to find servers that need attention. You can narrow the list by region, group or IP address.
+
+If SSH fails but the Agent still reports CPU and memory usage, the server appears under both **有效在线** (online) and **已配置但异常** (collection issues). It counts only once in the total. A network reply alone does not mean the server is reporting resource usage.
+
+After changing the primary IP or replacing a server, update and verify its entry in the server list. Set up SSH or pair the Agent again. The new instance does not inherit the previous server's permissions or monitoring history.
+
+Changing a VPS proxy monitor's target clears earlier results. Renaming it keeps them. On phones, the bottom bar no longer grows unexpectedly.
+
+The Mac release requires Apple silicon (arm64) and macOS 13 or later (locally ad-hoc signed, not notarized; Intel Mac users should stay on the previous version). The Windows build is unsigned, and the formal Android APK uses the release signing key to upgrade v1.9.0 directly. Back up the database, certificates and program files before upgrading Linux. [v1.9.1 release notes](.github/release-notes/v1.9.1.md) · [Upgrade guide](docs/release-1.9.1.md)
+
+- **v2rayN import improvements (v1.9.1)**: Native `v2rayn://masque/`, `v2rayn://http/`, and `v2rayn://outbound/` links, fixed TUIC `allow_insecure`, VMess (XHTTP / gRPC / mKCP / self-signed TLS), and leaf SHA-256 certificate pin (`pcs` / `pinSHA256`) export. Use the v2rayN subscription to merge matching native and portable links. For MASQUE in v2rayN, use **Xray 26.11.9 or later**. The [sing-box MASQUE endpoint](https://sing-box.sagernet.org/en/docs/configuration/endpoint/masque-client/) requires version 1.15 and a compatible client. Existing client links upgrade automatically on startup and can be refreshed in one click from the new **Subscription & Client Import Hub**.
+- **Clean Platform Separation**: The desktop app for Apple silicon Macs and Windows x64 focuses on multi-server fleet monitoring, SSH one-click VPS provisioning, AI MCP (Claude Desktop / Claude Code / Cursor / Codex / Antigravity / Windsurf), and optional local proxy; standard Linux VPS panels focus on proxy nodes, dual cores, routing, and host telemetry (proxy client is disabled on VPS); OpenWrt Lite retains full single-process LAN transparent proxy.
+- **Sci-Fi Frosted-Glass UI & Live Host Telemetry**: New server panel telemetry ribbon (live version pill, one-click IPv4/IPv6 copy, engine status dots, BBR badge, uptime) and responsive constellation particles on Login and Setup with reduced-motion and static-mode support.
 
 Assign a fixed exit to an entry domain and the controller returns a healthy relay based on measured path time and capacity. Clients connect directly to that relay. When a relay becomes unavailable, clients can pick up the new route on their next DNS lookup and reconnect.
 

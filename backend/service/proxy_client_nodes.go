@@ -33,7 +33,7 @@ import (
 
 const (
 	proxyClientMaxSubscriptions = 50
-	proxyClientSubscriptionMax  = 16 << 20
+	proxyClientSubscriptionMax  = util.MaxSubscriptionSize
 	// Airports serve share links to v2rayN; other agents may get Clash YAML.
 	proxyClientDefaultUserAgent = "v2rayN/7.13.8"
 )
@@ -195,23 +195,38 @@ func (s *ProxyClientService) updateSubscription(id uint) error {
 	if err == nil {
 		nodes, err = parseProxyClientSubscription(body)
 	}
-	now := time.Now().Unix()
+	updates := map[string]any{"last_error": "", "updated_at": time.Now().Unix()}
 	if err != nil {
-		db.Model(&model.ProxyClientSubscription{}).Where("id = ?", id).Updates(map[string]interface{}{
-			"last_error": truncate(err.Error(), 255), "updated_at": now,
-		})
-		return err
+		updates["last_error"] = truncate(err.Error(), 255)
+	} else {
+		updates["node_count"] = len(nodes)
+		for key, value := range parseSubscriptionUserinfo(header.Get("Subscription-Userinfo")) {
+			updates[key] = value
+		}
 	}
-	updates := map[string]interface{}{"last_error": "", "updated_at": now, "node_count": len(nodes)}
-	for key, value := range parseSubscriptionUserinfo(header.Get("Subscription-Userinfo")) {
-		updates[key] = value
-	}
+	// The download ran without a lock. Commit the metadata and nodes together
+	// only while the same subscription and request settings still exist.
 	proxyClientMu.Lock()
-	err = replaceProxyClientNodes(id, nodes)
-	if err == nil {
-		err = db.Model(&model.ProxyClientSubscription{}).Where("id = ?", id).Updates(updates).Error
-	}
+	saveErr := db.Transaction(func(tx *gorm.DB) error {
+		current := tx.Model(&model.ProxyClientSubscription{}).
+			Where("id = ? AND url = ? AND enabled = ? AND user_agent = ? AND proxy_update = ? AND updated_at = ?",
+				id, subscription.URL, subscription.Enabled, subscription.UserAgent, subscription.ProxyUpdate, subscription.UpdatedAt).
+			Updates(updates)
+		if current.Error != nil {
+			return current.Error
+		}
+		if current.RowsAffected == 0 {
+			return common.NewError("subscription changed during refresh")
+		}
+		if err != nil {
+			return nil
+		}
+		return replaceProxyClientNodes(tx, id, nodes)
+	})
 	proxyClientMu.Unlock()
+	if saveErr != nil {
+		return saveErr
+	}
 	if err != nil {
 		return err
 	}
@@ -237,7 +252,7 @@ func fetchProxyClientSubscription(ctx context.Context, subscription model.ProxyC
 		}
 	}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 45 * time.Second}
+	client := &http.Client{Transport: transport, Timeout: 45 * time.Second, CheckRedirect: util.SubscriptionRedirect}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, subscription.URL, nil)
 	if err != nil {
 		return nil, nil, err
@@ -371,14 +386,13 @@ func clientXrayExits(db *gorm.DB) ([]map[string]any, error) {
 // parseProxyClientSubscription reads share links (plain or base64) or a
 // sing-box JSON config.
 func parseProxyClientSubscription(body []byte) ([]parsedClientNode, error) {
-	text := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
-	if text == "" {
+	decoded := util.SubscriptionText(string(body))
+	if decoded == "" {
 		return nil, errors.New("the subscription is empty")
 	}
-	if strings.HasPrefix(text, "{") {
-		return parseSingboxSubscription([]byte(text))
+	if strings.HasPrefix(decoded, "{") {
+		return parseSingboxSubscription([]byte(decoded))
 	}
-	decoded := strings.TrimSpace(util.StrOrBase64Encoded(text))
 	if strings.HasPrefix(decoded, "proxies:") || strings.Contains(decoded, "\nproxies:") {
 		return nil, errors.New("this is a Clash subscription; use the v2rayN (share link) or sing-box subscription address")
 	}
@@ -402,7 +416,7 @@ func tsubasaClientNode(link, tag string) (parsedClientNode, error) {
 
 func parseClientLinks(text string) []parsedClientNode {
 	var nodes []parsedClientNode
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range util.PreferNativeLinks(strings.Lines(text)) {
 		line = strings.TrimSpace(line)
 		if line == "" || !strings.Contains(line, "://") {
 			continue
@@ -418,22 +432,14 @@ func parseClientLinks(text string) []parsedClientNode {
 				}
 			}
 			continue
-		case "socks", "socks5", "socks5h", "http":
+		case "socks5", "socks5h", "http", "masque":
 		default:
 			if !IsNodeLink(line) {
 				continue
 			}
 		}
-		parsed, name, err := util.GetOutbound(line, 0)
-		if err != nil || parsed == nil {
-			continue
-		}
-		outbound := *parsed
-		node := parsedClientNode{name: strings.TrimSpace(name), link: line}
-		node.protocol, _ = outbound["type"].(string)
-		node.host, _ = outbound["server"].(string)
-		node.port = linkPort(outbound["server_port"])
-		if node.host == "" || isSubscriptionInfoNode(node.name) {
+		node, err := parseClientShare(line)
+		if err != nil || isSubscriptionInfoNode(node.name) {
 			continue
 		}
 		nodes = append(nodes, node)
@@ -442,6 +448,35 @@ func parseClientLinks(text string) []parsedClientNode {
 		}
 	}
 	return nodes
+}
+
+func parseClientShare(line string) (parsedClientNode, error) {
+	parsed, name, err := util.GetOutbound(line, 0)
+	if err == nil {
+		ob := *parsed
+		protocol, _ := ob["type"].(string)
+		host, _ := ob["server"].(string)
+		if OpenWrtLite && protocol == "naive" {
+			return parsedClientNode{}, errors.New("Naive outbound unavailable on OpenWrt Lite")
+		}
+		return parsedClientNode{name: strings.TrimSpace(name), protocol: protocol, host: host, port: linkPort(ob["server_port"]), link: line}, nil
+	}
+	if !sharedXrayExits() {
+		return parsedClientNode{}, err
+	}
+	native, e := util.XrayShareOutbound(line)
+	if e != nil {
+		return parsedClientNode{}, err
+	}
+	raw, e := json.Marshal(native)
+	if e != nil {
+		return parsedClientNode{}, e
+	}
+	items, e := parseClientJSON(string(raw))
+	if e != nil {
+		return parsedClientNode{}, e
+	}
+	return items[0], nil
 }
 
 // isSubscriptionInfoNode skips the fake nodes airports use to show the
@@ -476,11 +511,14 @@ func parseSingboxSubscription(body []byte) ([]parsedClientNode, error) {
 			}
 			continue
 		}
+		if !util.PortableProxy(outbound) || (OpenWrtLite && outbound["type"] == "naive") {
+			continue
+		}
+		util.NormalizeSingBoxOutbound(outbound)
 		copied, info, err := nodeFromOutbound(outbound)
 		if err != nil || core.ValidateOutbound(copied) != nil {
 			continue
 		}
-		delete(copied, "detour")
 		raw, _ := json.Marshal(copied)
 		nodes = append(nodes, parsedClientNode{name: info.Name, protocol: info.Protocol, host: info.Host, port: info.Port, outbound: string(raw)})
 	}
@@ -496,84 +534,118 @@ func clientNodeKey(name, protocol, host string, port int) string {
 
 // replaceProxyClientNodes stores a subscription's nodes. Nodes that did not
 // change keep their ids and test results, so a refresh keeps the selection.
-func replaceProxyClientNodes(subscriptionID uint, nodes []parsedClientNode) error {
-	return database.GetDB().Transaction(func(tx *gorm.DB) error {
-		var existing []model.ProxyClientNode
-		if err := tx.Where("subscription_id = ?", subscriptionID).Find(&existing).Error; err != nil {
+func replaceProxyClientNodes(tx *gorm.DB, subscriptionID uint, nodes []parsedClientNode) error {
+	var existing []model.ProxyClientNode
+	if err := tx.Where("subscription_id = ?", subscriptionID).Find(&existing).Error; err != nil {
+		return err
+	}
+	// Keep accounts on a shared endpoint distinct, including overrides and test history.
+	type identity struct{ key, link, outbound string }
+	exact := make(map[identity]model.ProxyClientNode, len(existing))
+	previous := make(map[string]model.ProxyClientNode, len(existing))
+	for _, node := range existing {
+		k := clientNodeKey(node.Name, node.Protocol, node.Host, node.Port)
+		exact[identity{k, node.Link, node.Outbound}] = node
+		if _, ambiguous := previous[k]; ambiguous {
+			previous[k] = model.ProxyClientNode{}
+		} else {
+			previous[k] = node
+		}
+	}
+	keys := make([]string, len(nodes))
+	counts := make(map[string]int, len(nodes))
+	for i, p := range nodes {
+		name := p.name
+		if name == "" {
+			name = fmt.Sprintf("%s %s:%d", p.protocol, p.host, p.port)
+		}
+		if len(name) > 128 {
+			runes := []rune(name)
+			name = string(runes[:min(128, len(runes))])
+		}
+		nodes[i].name = name
+		keys[i] = clientNodeKey(name, p.protocol, p.host, p.port)
+		counts[keys[i]]++
+	}
+	keep := map[uint]bool{}
+	for i, parsed := range nodes {
+		k := keys[i]
+		node := exact[identity{k, parsed.link, parsed.outbound}]
+		if node.Id == 0 && counts[k] == 1 {
+			node = previous[k]
+		}
+		if node.Id == 0 || keep[node.Id] {
+			node = model.ProxyClientNode{SubscriptionId: subscriptionID}
+		} else {
+			keep[node.Id] = true
+			if node.Link != parsed.link || node.Outbound != parsed.outbound {
+				node.TcpMs, node.DelayMs, node.TestedAt, node.TestError = 0, 0, 0, ""
+			} else if node.SortOrder == i {
+				continue
+			}
+		}
+		node.Name, node.Protocol, node.Host, node.Port = parsed.name, parsed.protocol, parsed.host, parsed.port
+		node.Link, node.Outbound, node.SortOrder = parsed.link, parsed.outbound, i
+		if err := tx.Save(&node).Error; err != nil {
 			return err
 		}
-		byKey := map[string]model.ProxyClientNode{}
-		for _, node := range existing {
-			byKey[clientNodeKey(node.Name, node.Protocol, node.Host, node.Port)] = node
+	}
+	var stale []uint
+	for _, node := range existing {
+		if !keep[node.Id] {
+			stale = append(stale, node.Id)
 		}
-		keep := map[uint]bool{}
-		for i, parsed := range nodes {
-			name := parsed.name
-			if name == "" {
-				name = fmt.Sprintf("%s %s:%d", parsed.protocol, parsed.host, parsed.port)
-			}
-			if len([]rune(name)) > 128 {
-				name = string([]rune(name)[:128])
-			}
-			key := clientNodeKey(name, parsed.protocol, parsed.host, parsed.port)
-			node, found := byKey[key]
-			if found && !keep[node.Id] {
-				keep[node.Id] = true
-				if node.Link != parsed.link || node.Outbound != parsed.outbound {
-					node.TcpMs, node.DelayMs, node.TestedAt, node.TestError = 0, 0, 0, ""
-				}
-			} else {
-				node = model.ProxyClientNode{SubscriptionId: subscriptionID}
-			}
-			node.Name, node.Protocol, node.Host, node.Port = name, parsed.protocol, parsed.host, parsed.port
-			node.Link, node.Outbound, node.SortOrder = parsed.link, parsed.outbound, i
-			if err := tx.Save(&node).Error; err != nil {
-				return err
-			}
-			keep[node.Id] = true
-		}
-		var stale []uint
-		for _, node := range existing {
-			if !keep[node.Id] {
-				stale = append(stale, node.Id)
-			}
-		}
-		if len(stale) > 0 {
-			return tx.Where("id IN ?", stale).Delete(&model.ProxyClientNode{}).Error
-		}
-		return nil
-	})
+	}
+	if len(stale) > 0 {
+		return tx.Where("id IN ?", stale).Delete(&model.ProxyClientNode{}).Error
+	}
+	return nil
 }
 
 // AddNodes adds share links by hand (one per line).
 func (s *ProxyClientService) AddNodes(links string) (*ProxyClientState, error) {
 	var nodes []parsedClientNode
-	links = strings.TrimSpace(links)
+	links = strings.TrimSpace(strings.TrimPrefix(links, "\ufeff"))
 	if strings.HasPrefix(links, "{") {
 		var err error
 		if nodes, err = parseClientJSON(links); err != nil {
 			return nil, err
 		}
 	} else {
-		decoded := strings.TrimSpace(util.StrOrBase64Encoded(links))
+		decoded := util.SubscriptionText(links)
 		if !strings.ContainsAny(decoded, "\r\n") && strings.HasPrefix(strings.ToLower(decoded), "tsubasa://") {
 			if _, err := tsubasa.Parse(decoded); err != nil {
 				return nil, err
 			}
 		}
-		nodes = parseClientLinks(decoded)
+		if strings.HasPrefix(decoded, "{") {
+			var err error
+			nodes, err = parseSingboxSubscription([]byte(decoded))
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			nodes = parseClientLinks(decoded)
+		}
+		if len(nodes) == 0 && !strings.ContainsAny(decoded, "\n\r") && strings.Contains(decoded, "://") {
+			if _, err := parseClientShare(decoded); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if len(nodes) == 0 {
-		return nil, common.NewError("no supported share links; paste vless://, vmess://, trojan://, ss://, hy2://, tuic://, anytls://, tsubasa://, socks5:// or http:// links")
+		return nil, common.NewError("no supported nodes found; paste share links, a v2rayN subscription or a sing-box profile")
 	}
 	db := database.GetDB()
-	var count int64
-	db.Model(&model.ProxyClientNode{}).Count(&count)
-	if int(count)+len(nodes) > proxyClientMaxNodes {
-		return nil, common.NewErrorf("at most %d nodes", proxyClientMaxNodes)
-	}
 	proxyClientMu.Lock()
 	err := db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&model.ProxyClientNode{}).Count(&count).Error; err != nil {
+			return err
+		}
+		if int(count)+len(nodes) > proxyClientMaxNodes {
+			return common.NewErrorf("at most %d nodes", proxyClientMaxNodes)
+		}
 		for _, parsed := range nodes {
 			name := parsed.name
 			if name == "" {

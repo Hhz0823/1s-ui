@@ -56,6 +56,7 @@
 </template>
 
 <script lang="ts" setup>
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import ResourceName from '@/components/ResourceName.vue'
 import { defineAsyncComponent } from 'vue'
 import ListEmpty from '@/components/ListEmpty.vue'
@@ -71,7 +72,6 @@ import { matchesQuery, useListTable } from '@/utils/listTable'
 const TlsVue = defineAsyncComponent(() => import('@/layouts/modals/Tls.vue'))
 
 
-const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 const tlsConfigs = computed((): any[] => {
   return Data().tlsConfigs

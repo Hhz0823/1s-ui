@@ -567,12 +567,12 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
 @media(max-width:740px) {
   .resource-tools { gap:8px; margin-bottom:12px; }
   .resource-tools .list-toolbar__actions { gap:7px; flex-basis:100%; }
-  .resource-tools .list-toolbar__actions > .v-btn {
+  .resource-tools .list-toolbar__actions > :is(.v-btn,[data-slot=button]) {
     min-width:0; flex:1 1 26%; padding-inline:5px !important; font-size:.82rem; height:auto !important;
     min-height:40px; line-height:1.25;
   }
-  .outbounds-tools .list-toolbar__actions > .v-btn { flex-basis:40%; }
-  .resource-tools .list-toolbar__actions .v-btn__content { white-space:normal; overflow-wrap:anywhere; }
+  .outbounds-tools .list-toolbar__actions > [data-slot=button] { flex-basis:40%; }
+  .resource-tools .list-toolbar__actions :is(.v-btn__content,[data-slot=button]) { white-space:normal; overflow-wrap:anywhere; }
   .resource-tools .list-toolbar__actions .v-btn__prepend { margin-inline:0 5px; }
   .resource-tools .list-toolbar__search { flex-basis:100%; }
   .resource-tools .list-toolbar__filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); }
@@ -614,16 +614,8 @@ a:not(.v-btn,.v-list-item) { color: var(--ui-link); text-underline-offset: .16em
 .resource-table .v-data-table__tr--mobile .flow-links { justify-content:flex-end; }
 .resource-table .v-data-table__tr--mobile .flow-links a { min-height:34px; }
 .resource-table .v-data-table__tr:not(.v-data-table__tr--mobile) > td { padding-block:8px; }
-@media (max-width: 420px) {
-  .v-card-actions.quick-add-dialog-actions .quick-add-relay-action {
-    min-width: 36px;
-    margin-inline-end: auto;
-    .v-btn__content { display: none; }
-    .v-btn__prepend { margin-inline: 0; }
-  }
-}
 .inbounds-table .check-stamp { text-decoration:none; }
 .inbounds-table .v-chip + span { white-space:nowrap; }
 @media(max-width:740px) {
-  .inbounds-tools .list-toolbar__actions:has(> .v-btn:nth-child(4)) > .v-btn { flex-basis:40%; }
+  .inbounds-tools .list-toolbar__actions:has(> [data-slot=button]:nth-child(4)) > [data-slot=button] { flex-basis:40%; }
 }

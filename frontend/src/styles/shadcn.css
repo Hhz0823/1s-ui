@@ -1,0 +1,52 @@
+/* shadcn-vue / New York. Keep Vuetify's reset and scope generated utilities to cn:. */
+@import "tailwindcss/theme.css" layer(theme) prefix(cn);
+@import "tailwindcss/utilities.css" prefix(cn) source(none);
+@source "../components";
+@source "../layouts";
+@source "../desktop";
+@source "../views";
+@custom-variant dark (&:where([data-surface="dark"], [data-surface="dark"] *));
+
+@theme inline {
+  --font-sans: var(--ui-font);
+  --color-background: var(--ui-surface);
+  --color-foreground: var(--ui-label);
+  --color-card: var(--ui-surface);
+  --color-card-foreground: var(--ui-label);
+  --color-primary: var(--ui-action);
+  --color-primary-foreground: var(--ui-on-action);
+  --color-secondary: var(--ui-control);
+  --color-secondary-foreground: var(--ui-label);
+  --color-muted: var(--ui-control);
+  --color-muted-foreground: var(--ui-secondary);
+  --color-accent: var(--ui-control);
+  --color-accent-foreground: var(--ui-label);
+  --color-destructive: rgb(var(--v-theme-error));
+  --color-border: var(--ui-separator);
+  --color-input: var(--ui-separator);
+  --color-ring: var(--ui-tertiary);
+  --radius-sm: max(2px, calc(var(--ui-radius-control) - 3px));
+  --radius-md: var(--ui-radius-control);
+  --radius-lg: calc(var(--ui-radius-control) + 2px);
+  --radius-xl: var(--ui-radius-card);
+}
+
+:where([data-slot="card"], [data-slot="badge"], [data-slot="button"], [data-slot="input"], [data-slot="tabs-trigger"]) {
+  box-sizing: border-box;
+  border-color: var(--ui-separator);
+}
+:where([data-slot="button"], [data-slot="tabs-trigger"]):enabled { cursor: pointer; }
+:where([data-slot]) > svg.lucide { flex: none; stroke-width: 1.8; }
+a[data-slot="button"] { text-decoration:none; color:var(--ui-label); }
+a[data-slot="button"]:not([data-variant]) { color:var(--ui-on-action); }
+@media (pointer:coarse) {
+  [data-slot="button"][data-size^="icon"] {min-height:40px;min-width:40px}
+}
+[data-slot="button"]:active:not(:disabled) { opacity:.8; }
+[data-slot="button"]:focus-visible, [data-slot="tabs-trigger"]:focus-visible {
+  outline: 2px solid var(--ui-link);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion:reduce) {
+  [data-slot] { transition:none; }
+}

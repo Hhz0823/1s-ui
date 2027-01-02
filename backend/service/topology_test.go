@@ -109,25 +109,16 @@ func TestTopologyOverlayAndProfileIsolation(t *testing.T) {
 	if _, ok := (*all)[topologyKey+o.Profile]; ok {
 		t.Fatal("annotation leaked to general settings")
 	}
-	if err = settings.saveSetting(controllerModeKey, ControllerProfileMonitor); err != nil {
-		t.Fatal(err)
-	}
 	s.listNodes = func() ([]AgentNodeView, error) {
 		return []AgentNodeView{{Id: 1, Name: "node", Online: true, Managed: true, AgentNodeMeta: AgentNodeMeta{Region: "JP", Group: "Tokyo", Remark: "private note"}, PublicHost: "192.0.2.42"}}, nil
 	}
 	g, err = s.Topology()
-	if err != nil || len(g.Paths) != 1 || g.Paths[0].Kind != "control" || g.Nodes[agentID(1)].Managed || len(g.Overlay.Items) > 0 {
-		t.Fatalf("monitor projection %+v %v", g, err)
+	if err != nil || len(g.Paths) == 0 || !g.Nodes[agentID(1)].Managed {
+		t.Fatalf("unified topology %+v %v", g, err)
 	}
 	raw, _ = json.Marshal(g)
 	if n := g.Nodes[agentID(1)]; n.Region != "JP" || n.Group != "Tokyo" || strings.Contains(string(raw), "192.0.2.42") || strings.Contains(string(raw), "private note") {
 		t.Fatal("topology must share location without exposing an agent address or private note")
-	}
-	if _, err = s.RemoteTopology(1, "test"); err == nil {
-		t.Fatal("monitor read remote config")
-	}
-	if err = settings.saveSetting(controllerModeKey, ControllerProfileFull); err != nil {
-		t.Fatal(err)
 	}
 	s.getNode = func(id uint) (*AgentNodeView, error) {
 		n := &AgentNodeView{Id: id, Online: true, Managed: true}

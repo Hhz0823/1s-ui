@@ -8,6 +8,7 @@ import {website} from './native'
 import '@/styles/settings.scss'
 import '@/styles/appearance.scss'
 import '@/styles/orbit.scss'
+import '@/styles/shadcn.css'
 import './style.scss'
 
 const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:Desktop}]})

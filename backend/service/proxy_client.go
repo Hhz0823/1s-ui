@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/database"
@@ -802,9 +803,33 @@ func (s *ProxyClientService) Call(call ProxyClientCall) (interface{}, error) {
 	}
 }
 
+var proxyClientRuntimeDisabled atomic.Bool
+
+// DisableProxyClientRuntime prevents the server panel from injecting proxy
+// client rules into sing-box when running on a VPS deployment.
+func DisableProxyClientRuntime() {
+	proxyClientRuntimeDisabled.Store(true)
+}
+
+// ProxyClientPanelAvailable reports whether this server panel host exposes the
+// built-in proxy client feature. VPS deployments disable it by default; OpenWrt
+// routers or hosts with SUI_ENABLE_PROXY_CLIENT=true retain it.
+func ProxyClientPanelAvailable() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("SUI_ENABLE_PROXY_CLIENT"))) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return proxyClientPlatform().OpenWrt
+}
+
 // ProxyClientWantsCore reports whether the proxy client is switched on, so
 // sing-box must run even on installs that do not start it by default.
 func ProxyClientWantsCore() bool {
+	if proxyClientRuntimeDisabled.Load() || !ProxyClientPanelAvailable() {
+		return false
+	}
 	db := database.GetDB()
 	return db != nil && loadProxyClientSettings(db).Enabled
 }

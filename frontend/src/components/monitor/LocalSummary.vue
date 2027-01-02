@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isOpenWrtLite as lite } from '@/utils/panelRoles'
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { fetchBackendObject } from '@/utils/backend'
 import { bytes } from '@/utils/monitor'
@@ -15,7 +16,6 @@ type Host = {
 const props = defineProps<{ updated: number }>()
 const host = shallowRef<Host>()
 const failed = ref(false)
-const lite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 const endpoint = 'api/status?r=cpu,mem,dsk,sbd' + (lite ? '' : ',xry')
 const ctl = new AbortController()
 let reading = false

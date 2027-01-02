@@ -20,9 +20,11 @@ async page => {
     const {searchParams:q} = new URL(href)
     await page.goto(href)
     const dialog = page.locator('.v-dialog .v-card').first()
-    const options = dialog.locator('.v-select .v-select__selection-text')
+    const options = dialog.locator(q.get('create') === 'quick'
+      ? '.protocol-choice .v-autocomplete, .fixed-core, .quick-cores input:checked + span'
+      : '.v-select .v-select__selection-text')
     await options.nth(1).waitFor()
-    const [type, engine] = await options.allTextContents()
+    const [type, engine] = await options.allInnerTexts()
     const normalize = v => v.toLowerCase().replace(/[- ]/g,'')
     check(normalize(type).includes(normalize(q.get('protocol'))), 'Unexpected protocol on '+q.get('protocol'))
     check(normalize(engine).includes(normalize(q.get('engine'))), 'Unexpected core on '+type)

@@ -265,10 +265,21 @@ export const basicProblem=(type:string,problem:string)=>problem==='invalidPrefix
   ['forwardPair','hyRates','handshakePair','wireguardPeer','wgBadKey','wgBadPeer','ssPassword'].includes(problem)
 
 export const isQuicField=(field:Field)=>singQuic.includes(field)||xrayQuic.includes(field)
+// The network bound by the server differs from traffic inside a tunnel.
+export function listenNetwork(protocol:string, node:Record<string,any>, variant='') {
+  if(protocol==='tun') return ''
+  if(['hysteria','hysteria2','tuic','wireguard'].includes(protocol)) return 'UDP'
+  if(protocol==='masque') return node.masque_alpn==='h2'?'TCP':'UDP'
+  if(protocol==='naive' && variant) return variant==='quic'?'UDP':'TCP'
+  if(['direct','naive','shadowsocks','dokodemo-door','tproxy'].includes(protocol)){
+    const network=readOption(node,'network')
+    return network==='tcp'?'TCP':network==='udp'?'UDP':'TCP + UDP'
+  }
+  const tr=node.transport
+  return ['quic','kcp','mkcp'].includes(tr?.type) || (tr?.type==='xhttp' && tr.http_version==='h3') || variant==='tls-xhttp-h3' ? 'UDP':'TCP'
+}
 export function listensTCP(protocol:string, node:Record<string,any>, variant='') {
-  if(['hysteria','hysteria2','tuic','wireguard','tun'].includes(protocol))return false
-  if(protocol==='masque')return node.masque_alpn==='h2'
-  return readOption(node,'network')!=='udp' && !['quic','kcp','mkcp'].includes(node.transport?.type) && node.transport?.http_version!=='h3' && !['quic','tls-xhttp-h3'].includes(variant)
+  return listenNetwork(protocol,node,variant).includes('TCP')
 }
 
 export function applicable(f:Field, node:Record<string,any>, quickDokodemo=false):boolean {
@@ -344,6 +355,7 @@ export function peerTuningError(peers:Record<string,any>[]):string {
 }
 
 export function inboundProblem(type:string, node:Record<string,any>, quick=false, core=node.core_type):string {
+  const validPort=(port:unknown)=>typeof port==='number' && Number.isInteger(port) && port>0 && port<=65535
   if(type==='hysteria2' && node.masquerade!=null){
     const m=node.masquerade
     if(core==='hysteria2' && m.type!=='proxy')return 'hyBadResponse'
@@ -367,8 +379,8 @@ export function inboundProblem(type:string, node:Record<string,any>, quick=false
     if(!Array.isArray(node.fallbacks) || node.fallbacks.some((v:any)=>!v || !String(v.dest??'').trim() || (v.path && !String(v.path).startsWith('/'))))return 'invalidFallback'
     if(type==='vless' && node.fallbacks.length && node.decryption && node.decryption!=='none')return 'fallbackConflict'
   }
-  if(type==='trojan' && !node.fallbacks?.length && node.fallback && (!node.fallback.server?.trim?.() || !node.fallback.server_port))return 'fallbackPair'
-  if(type==='dokodemo-door' && node.follow_redirect===false && !node.settings?.portMap && (!node.address?.trim?.() || !node.port))return 'forwardPair'
+  if(type==='trojan' && !node.fallbacks?.length && node.fallback && (!node.fallback.server?.trim?.() || !validPort(node.fallback.server_port)))return 'fallbackPair'
+  if(type==='dokodemo-door' && node.follow_redirect===false && !node.settings?.portMap && (!node.address?.trim?.() || !validPort(node.port)))return 'forwardPair'
   if(node.multiplex?.enabled && node.multiplex.brutal?.enabled && !(node.multiplex.brutal.up_mbps>0 && node.multiplex.brutal.down_mbps>0))return 'brutalRates'
   const tr=node.transport
   if(['kcp','mkcp'].includes(tr?.type) && (tr.max_sending_window??2048)<(tr.mtu??1350))return 'kcpWindow'
@@ -378,7 +390,6 @@ export function inboundProblem(type:string, node:Record<string,any>, quick=false
     if(!node.address?.length || ![node.address].flat().every(ip=>typeof ip==='string' && ip.includes('/') && validIP(ip)))return 'invalidPrefix'
     if(!node.auto_route && (node.strict_route || node.auto_redirect))return 'autoRoute'
   }
-  const validPort=(port:unknown)=>typeof port==='number' && Number.isInteger(port) && port>0 && port<=65535
   if(type==='shadowtls' && (!node.handshake?.server?.trim?.() || !validPort(node.handshake?.server_port)))return 'handshakePair'
   if(type==='wireguard'){
     const key=node.secret_key||node.secretKey
@@ -392,7 +403,7 @@ export function inboundProblem(type:string, node:Record<string,any>, quick=false
   }
   if(type==='shadowsocks' && !quick && node.method!=='none' && !node.password && !node.managed && !node.id)return 'ssPassword'
   if(type==='naive' && readOption(node,'network')!=='tcp' && node.quic_congestion_control && !['bbr','cubic','reno'].includes(node.quic_congestion_control))return 'naiveCongestion'
-  if(!quick && type==='hysteria' && (!(node.up_mbps || node.up) || !(node.down_mbps || node.down)))return 'hyRates'
+  if(!quick && type==='hysteria' && (!(node.up_mbps>0 || node.up) || !(node.down_mbps>0 || node.down) || node.up_mbps<0 || node.down_mbps<0))return 'hyRates'
   return ''
 }
 // An older Hysteria node can still use the pre-QUIC names. Migrate only a field the user changes.

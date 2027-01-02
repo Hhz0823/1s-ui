@@ -13,6 +13,7 @@ import (
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/service"
+	"github.com/Hhz0823/1s-ui/util"
 	"github.com/gin-gonic/gin"
 	"github.com/op/go-logging"
 )
@@ -269,5 +270,75 @@ func TestLegacySocksFeed(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), "192.0.2.3") || !strings.Contains(w.Body.String(), "31011") || !strings.Contains(w.Body.String(), "test") {
 			t.Errorf("missing %s SOCKS5 relay node", format)
 		}
+	}
+}
+
+func TestXrayHTTPCompanionV2rayNLinkNotDuplicatedInSingBoxOrClash(t *testing.T) {
+	logger.InitLogger(logging.CRITICAL)
+	if e := database.InitDB(filepath.Join(t.TempDir(), "xray-http.db")); e != nil {
+		t.Fatal(e)
+	}
+	db := database.GetDB()
+	in := model.Inbound{
+		Id: 1, Type: "http", Tag: "xray-http", CoreType: model.CoreTypeXray,
+		Options: json.RawMessage(`{"listen_port":8080}`), OutJson: json.RawMessage(`{}`), Addrs: json.RawMessage(`[]`),
+	}
+	if e := db.Create(&in).Error; e != nil {
+		t.Fatal(e)
+	}
+	cfg := json.RawMessage(`{"http":{"username":"u","password":"p"}}`)
+	generated := util.LinkGenerator(cfg, &in, "198.51.100.77", "")
+	if len(generated) != 2 || !strings.HasPrefix(generated[0], "v2rayn://http/") || !strings.HasPrefix(generated[1], "http://") {
+		t.Fatalf("unexpected generated links: %#v", generated)
+	}
+	var linkItems []map[string]string
+	for _, u := range generated {
+		linkItems = append(linkItems, map[string]string{"type": "local", "remark": in.Tag, "uri": u})
+	}
+	rawLinks, _ := json.Marshal(linkItems)
+	cl := model.Client{Enable: true, Name: "http-user", Config: cfg, Inbounds: json.RawMessage(`[1]`), Links: rawLinks}
+	if e := db.Create(&cl).Error; e != nil {
+		t.Fatal(e)
+	}
+	eng := gin.New()
+	NewSubHandler(eng.Group("/sub"))
+
+	// Plain link subscription preserves v2rayn://http/ for v2rayN.
+	wSub := httptest.NewRecorder()
+	eng.ServeHTTP(wSub, httptest.NewRequest("GET", "/sub/http-user", nil))
+	if wSub.Code != 200 {
+		t.Fatalf("sub status = %d", wSub.Code)
+	}
+	subBody := wSub.Body.String()
+	if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(subBody)); err == nil {
+		subBody = string(decoded)
+	}
+	if !strings.Contains(subBody, "v2rayn://http/") {
+		t.Fatalf("plain subscription missing v2rayn://http/ link: %q", subBody)
+	}
+
+	dedup := httptest.NewRecorder()
+	eng.ServeHTTP(dedup, httptest.NewRequest("GET", "/sub/http-user?format=v2rayn", nil))
+	if dedup.Code != 200 || util.SubscriptionText(dedup.Body.String()) != generated[0] {
+		t.Errorf("native subscription must prefer the matching profile")
+	}
+	// JSON format must emit exactly one HTTP outbound (no duplicate from v2rayn:// companion).
+	wJSON := httptest.NewRecorder()
+	eng.ServeHTTP(wJSON, httptest.NewRequest("GET", "/sub/http-user?format=json", nil))
+	if wJSON.Code != 200 {
+		t.Fatalf("json status = %d body=%s", wJSON.Code, wJSON.Body.String())
+	}
+	var parsed struct{ Outbounds []map[string]any }
+	if err := json.Unmarshal(wJSON.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	httpCount := 0
+	for _, ob := range parsed.Outbounds {
+		if ob["type"] == "http" {
+			httpCount++
+		}
+	}
+	if httpCount != 1 {
+		t.Fatalf("expected 1 HTTP outbound in sing-box JSON, got %d", httpCount)
 	}
 }

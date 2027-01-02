@@ -9,6 +9,7 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/config"
@@ -19,11 +20,15 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-var db *gorm.DB
+var currentDB atomic.Pointer[gorm.DB]
 
 func normalizeIPv4SharedInboundListeners() error {
+	return normalizeIPv4SharedInboundListenersDB(GetDB())
+}
+
+func normalizeIPv4SharedInboundListenersDB(target *gorm.DB) error {
 	var inbounds []model.Inbound
-	if err := db.Select("id", "options", "out_json").Find(&inbounds).Error; err != nil {
+	if err := target.Select("id", "options", "out_json").Find(&inbounds).Error; err != nil {
 		return err
 	}
 	for _, inbound := range inbounds {
@@ -45,18 +50,18 @@ func normalizeIPv4SharedInboundListeners() error {
 		if err != nil {
 			return err
 		}
-		if err = db.Model(&model.Inbound{}).Where("id = ?", inbound.Id).UpdateColumn("options", updated).Error; err != nil {
+		if err = target.Model(&model.Inbound{}).Where("id = ?", inbound.Id).UpdateColumn("options", updated).Error; err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func OpenDB(dbPath string) error {
+func openDatabase(dbPath string) (*gorm.DB, error) {
 	dir := path.Dir(dbPath)
 	err := os.MkdirAll(dir, 01740)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var gormLogger logger.Interface
@@ -77,14 +82,14 @@ func OpenDB(dbPath string) error {
 	// _cache_size=-200 caps each connection's page cache at about 200 KiB,
 	// reducing memory amplification if a connection escapes the pool.
 	dsn := dbPath + sep + "_busy_timeout=10000&_journal_mode=WAL&_cache_size=-200"
-	db, err = gorm.Open(sqlite.Open(dsn), c)
+	opened, err := gorm.Open(sqlite.Open(dsn), c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	sqlDB, err := db.DB()
+	sqlDB, err := opened.DB()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(maxOpenConnections(runtime.GOMAXPROCS(0)))
 	sqlDB.SetMaxIdleConns(2)
@@ -92,8 +97,17 @@ func OpenDB(dbPath string) error {
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 
 	if config.IsDebug() {
-		db = db.Debug()
+		opened = opened.Debug()
 	}
+	return opened, nil
+}
+
+func OpenDB(dbPath string) error {
+	opened, err := openDatabase(dbPath)
+	if err != nil {
+		return err
+	}
+	currentDB.Store(opened)
 	return nil
 }
 
@@ -104,26 +118,32 @@ func maxOpenConnections(processors int) int {
 	return 8
 }
 
-func InitDB(dbPath string) error {
-	err := OpenDB(dbPath)
+func initDatabase(dbPath string) (*gorm.DB, error) {
+	target, err := openDatabase(dbPath)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	closeOnError := func() {
+		if sqlDB, dbErr := target.DB(); dbErr == nil {
+			_ = sqlDB.Close()
+		}
 	}
 
 	// Default Outbounds
-	if !db.Migrator().HasTable(&model.Outbound{}) {
-		db.Migrator().CreateTable(&model.Outbound{})
+	if !target.Migrator().HasTable(&model.Outbound{}) {
+		target.Migrator().CreateTable(&model.Outbound{})
 		defaultOutbound := []model.Outbound{
 			{Type: "direct", Tag: "direct", Options: json.RawMessage(`{}`)},
 		}
-		db.Create(&defaultOutbound)
+		target.Create(&defaultOutbound)
 	}
 
-	if err = dedupStats(); err != nil {
-		return err
+	if err = dedupStats(target); err != nil {
+		closeOnError()
+		return nil, err
 	}
 
-	err = db.AutoMigrate(
+	err = target.AutoMigrate(
 		&model.Setting{},
 		&model.Tls{},
 		&model.TlsAuthority{},
@@ -146,19 +166,38 @@ func InitDB(dbPath string) error {
 		&model.ProxyClientNode{},
 	)
 	if err != nil {
+		closeOnError()
+		return nil, err
+	}
+	if err = normalizeIPv4SharedInboundListenersDB(target); err != nil {
+		closeOnError()
+		return nil, err
+	}
+	if err = migrateLegacySdwanMembersDB(target); err != nil {
+		closeOnError()
+		return nil, err
+	}
+	return target, nil
+}
+
+func InitDB(dbPath string) error {
+	target, err := initDatabase(dbPath)
+	if err != nil {
 		return err
 	}
-	if err = normalizeIPv4SharedInboundListeners(); err != nil {
-		return err
-	}
-	return migrateLegacySdwanMembers()
+	currentDB.Store(target)
+	return nil
 }
 
 // migrateLegacySdwanMembers turns members stored by the first SD-WAN version
 // (one uplink in the protocol/port/outbound columns) into a single path, so
 // they keep working until one-click tuning upgrades them.
 func migrateLegacySdwanMembers() error {
-	migrator := db.Migrator()
+	return migrateLegacySdwanMembersDB(GetDB())
+}
+
+func migrateLegacySdwanMembersDB(target *gorm.DB) error {
+	migrator := target.Migrator()
 	if !migrator.HasColumn(&model.SdwanMember{}, "outbound") || !migrator.HasColumn(&model.SdwanMember{}, "protocol") {
 		return nil
 	}
@@ -169,7 +208,7 @@ func migrateLegacySdwanMembers() error {
 		Outbound sql.NullString
 		Paths    sql.NullString
 	}
-	if err := db.Table("sdwan_members").Select("id, protocol, port, outbound, paths").Find(&rows).Error; err != nil {
+	if err := target.Table("sdwan_members").Select("id, protocol, port, outbound, paths").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -184,7 +223,7 @@ func migrateLegacySdwanMembers() error {
 		if err != nil {
 			return err
 		}
-		if err = db.Table("sdwan_members").Where("id = ?", row.Id).Update("paths", string(converted)).Error; err != nil {
+		if err = target.Table("sdwan_members").Where("id = ?", row.Id).Update("paths", string(converted)).Error; err != nil {
 			return err
 		}
 	}
@@ -193,13 +232,16 @@ func migrateLegacySdwanMembers() error {
 
 // dedupStats merges duplicate traffic buckets before AutoMigrate adds the
 // unique stats index introduced by newer upstream versions.
-func dedupStats() error {
-	if !db.Migrator().HasTable(&model.Stats{}) {
+func dedupStats(target *gorm.DB) error {
+	if !target.Migrator().HasTable(&model.Stats{}) {
+		return nil
+	}
+	if target.Migrator().HasIndex(&model.Stats{}, "idx_stats_bucket") {
 		return nil
 	}
 
 	var dupGroups int64
-	err := db.Raw("SELECT COUNT(*) FROM (SELECT 1 FROM stats GROUP BY resource, tag, date_time, direction HAVING COUNT(*) > 1)").Scan(&dupGroups).Error
+	err := target.Raw("SELECT COUNT(*) FROM (SELECT 1 FROM stats GROUP BY resource, tag, date_time, direction HAVING COUNT(*) > 1)").Scan(&dupGroups).Error
 	if err != nil {
 		return err
 	}
@@ -208,7 +250,7 @@ func dedupStats() error {
 	}
 	log.Printf("stats: collapsing %d duplicate group(s) before adding unique index", dupGroups)
 
-	return db.Transaction(func(tx *gorm.DB) error {
+	return target.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`CREATE TEMP TABLE stats_dedup AS
 			SELECT MIN(id) AS id, resource, tag, date_time, direction, SUM(traffic) AS traffic
 			FROM stats GROUP BY resource, tag, date_time, direction`).Error; err != nil {
@@ -226,7 +268,7 @@ func dedupStats() error {
 }
 
 func GetDB() *gorm.DB {
-	return db
+	return currentDB.Load()
 }
 
 func IsNotFound(err error) bool {

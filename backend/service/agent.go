@@ -122,6 +122,7 @@ func (s *AgentService) List() ([]AgentNodeView, error) {
 		return nil, err
 	}
 	now := time.Now()
+	warmPeriodTrafficCache(nodes, now)
 	result := make([]AgentNodeView, 0, len(nodes))
 	for _, node := range nodes {
 		result = append(result, agentNodeView(node, now, false))
@@ -267,6 +268,7 @@ func (s *AgentService) rotateToken(id uint, includePairing bool) (*AgentEnrollme
 	}).Error; err != nil {
 		return nil, err
 	}
+	s.DisconnectNode(node.Id, "agent token rotated")
 	node.TokenHash = hash
 	node.PairCodeHash = pairHash
 	node.PairExpiresAt = pairExpiresAt
@@ -314,6 +316,7 @@ func (s *AgentService) ConsumePairingCode(code string) (*AgentEnrollment, error)
 	if err != nil {
 		return nil, err
 	}
+	s.DisconnectNode(node.Id, "agent re-paired")
 	node.TokenHash = tokenHash
 	node.PairCodeHash = ""
 	node.PairExpiresAt = 0
@@ -507,6 +510,7 @@ func (s *AgentService) Delete(id uint) error {
 	if result.RowsAffected == 0 {
 		return common.NewError("agent node not found")
 	}
+	s.DisconnectNode(id, "agent deleted")
 	invalidateHostRequirementsCache()
 	forgetAgentMetrics(id)
 	agentHistoryMu.Lock()
@@ -520,6 +524,7 @@ func (s *AgentService) Delete(id uint) error {
 	agentCmdLogMu.Unlock()
 	agentLatencyMu.Lock()
 	delete(agentLatencies, id)
+	delete(agentLatencyViews, id)
 	agentLatencyMu.Unlock()
 	return nil
 }

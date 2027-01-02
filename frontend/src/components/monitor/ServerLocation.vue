@@ -4,7 +4,9 @@
       <RegionFlag v-if="!hideFlag" :region="regionCode(node)" decorative />
       <span>{{ place }}</span>
     </span>
-    <bdi v-if="!hideAddress" dir="ltr">{{ monitorAddresses(node)[0] }}</bdi>
+    <bdi v-if="!hideAddress" dir="ltr" :title="addresses.join(' · ')">
+      {{addresses[0]}}<span v-if="addresses.length>1"> +{{addresses.length-1}}</span>
+    </bdi>
   </div>
 </template>
 
@@ -17,6 +19,7 @@ import { monitorAddresses, regionName, regionCode } from '@/utils/monitor'
 
 const props = defineProps<{ node: AgentNode, hideFlag?: boolean, hideAddress?:boolean }>()
 const { locale } = useI18n()
+const addresses=computed(()=>monitorAddresses(props.node))
 const place = computed(() => {
   const country = regionName(regionCode(props.node), locale.value)
   const group = props.node.group?.trim()

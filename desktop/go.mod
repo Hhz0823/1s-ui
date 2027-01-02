@@ -8,6 +8,7 @@ require (
 	github.com/energye/systray v1.0.3
 	github.com/op/go-logging v0.0.0-20160315200505-970db520ece7
 	github.com/wailsapp/wails/v2 v2.13.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 )
@@ -172,7 +173,6 @@ require (
 	go.uber.org/zap/exp v0.3.0 // indirect
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba // indirect
-	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261020153306-9f2b28d4331a // indirect
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/mod v0.42.0 // indirect

@@ -7,6 +7,8 @@ import (
 	"github.com/Hhz0823/1s-ui/util/common"
 )
 
+const OpenWrtLite = false
+
 // xraySupportedInboundTypes is the complete set of inbound protocols this panel can
 // translate into valid Xray-core configuration.
 var xraySupportedInboundTypes = map[string]bool{

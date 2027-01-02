@@ -24,6 +24,9 @@ var privateRanges = []string{
 // inbounds route exactly as before.
 func applyProxyClientConfig(db *gorm.DB, config *SingBoxConfig) {
 	proxyClientRunning.Store("")
+	if proxyClientRuntimeDisabled.Load() {
+		return
+	}
 	settings := loadProxyClientSettings(db)
 	if !settings.Enabled {
 		return

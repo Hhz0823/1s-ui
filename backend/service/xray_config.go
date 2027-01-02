@@ -5,6 +5,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -590,43 +591,52 @@ func (s *InboundService) buildXrayWireGuardInbound(inbound *model.Inbound) (map[
 		return nil, common.NewErrorf("xray wireguard inbound <%s> requires at least one peer", inbound.Tag)
 	}
 	peers := make([]map[string]interface{}, 0, len(peersRaw))
-	for _, item := range peersRaw {
-		peerMap, ok := item.(map[string]interface{})
-		if !ok {
-			continue
-		}
+	for i, item := range peersRaw {
+		peerMap, _ := item.(map[string]any)
 		publicKey := stringValue(peerMap["public_key"], stringValue(peerMap["publicKey"], ""))
-		if publicKey == "" {
-			continue
+		if strings.TrimSpace(publicKey) == "" {
+			return nil, common.NewErrorf("WireGuard peer %d requires public_key", i+1)
 		}
-		peer := map[string]interface{}{
-			"publicKey": publicKey,
+		raw := peerMap["allowed_ips"]
+		if raw == nil {
+			raw = peerMap["allowedIPs"]
 		}
-		allowed := toStringSlice(peerMap["allowed_ips"])
-		if len(allowed) == 0 {
-			allowed = toStringSlice(peerMap["allowedIPs"])
-		}
-		if len(allowed) == 0 {
+		allowed := util.StringList(raw)
+		// Never widen a malformed route list to the default IPv4/IPv6 routes.
+		if raw == nil {
 			allowed = []string{"0.0.0.0/0", "::/0"}
+		} else if list, ok := raw.([]any); (ok && len(list) != len(allowed)) || (!ok && len(allowed) == 0) {
+			return nil, common.NewErrorf("invalid allowed_ips for WireGuard peer %d", i+1)
 		}
-		peer["allowedIPs"] = allowed
+		for j, addr := range allowed {
+			if ip, err := netip.ParseAddr(addr); err == nil && ip.Zone() == "" {
+				allowed[j] = netip.PrefixFrom(ip, ip.BitLen()).String()
+			} else if _, err := netip.ParsePrefix(addr); err != nil {
+				return nil, common.NewErrorf("invalid allowed_ips for WireGuard peer %d", i+1)
+			}
+		}
+		peer := map[string]any{"publicKey": publicKey, "allowedIPs": allowed}
 		if endpoint := stringValue(peerMap["endpoint"], ""); endpoint != "" {
 			peer["endpoint"] = endpoint
 		}
-		if keepAlive := toInt(peerMap["keep_alive"]); keepAlive > 0 {
-			peer["keepAlive"] = keepAlive
-		} else if keepAlive := toInt(peerMap["keepAlive"]); keepAlive > 0 {
-			peer["keepAlive"] = keepAlive
+		for _, field := range []string{"keep_alive", "keepAlive", "persistent_keepalive_interval"} {
+			if peerMap[field] == nil {
+				continue
+			}
+			seconds, ok := peerMap[field].(float64)
+			if !ok || seconds < 0 || seconds > 4294967295 || float64(uint32(seconds)) != seconds {
+				return nil, common.NewErrorf("invalid keep_alive for WireGuard peer %d", i+1)
+			}
+			if seconds > 0 {
+				peer["keepAlive"] = uint32(seconds)
+			}
+			break
 		}
 		if preShared := stringValue(peerMap["pre_shared_key"], stringValue(peerMap["preSharedKey"], "")); preShared != "" {
 			peer["preSharedKey"] = preShared
 		}
 		peers = append(peers, peer)
 	}
-	if len(peers) == 0 {
-		return nil, common.NewErrorf("xray wireguard inbound <%s> has no valid peers", inbound.Tag)
-	}
-
 	settings := map[string]interface{}{
 		"secretKey": secretKey,
 		"peers":     peers,
@@ -941,7 +951,7 @@ func buildXrayStreamSettings(inbound *model.Inbound, transport map[string]interf
 	}
 
 	if network == "xhttp" || network == "ws" || network == "grpc" || network == "httpupgrade" {
-		trustedHeaders := toStringSlice(transport["trusted_x_forwarded_for"])
+		trustedHeaders := util.StringList(transport["trusted_x_forwarded_for"])
 		if len(trustedHeaders) == 0 {
 			trustedHeaders = []string{"X-1S-UI-Trusted-XFF"}
 		}
@@ -1084,7 +1094,7 @@ func buildXrayRealitySettings(server map[string]interface{}, reality map[string]
 	if privateKey, _ := reality["private_key"].(string); privateKey != "" {
 		settings["privateKey"] = privateKey
 	}
-	if shortIds := toStringSlice(reality["short_id"]); len(shortIds) > 0 {
+	if shortIds := util.StringList(reality["short_id"]); len(shortIds) > 0 {
 		settings["shortIds"] = shortIds
 	}
 	if serverName, _ := server["server_name"].(string); serverName != "" {
@@ -1105,7 +1115,7 @@ func buildXrayTLSSettings(tlsConfig *model.Tls, server map[string]interface{}) (
 	if serverName, _ := server["server_name"].(string); serverName != "" {
 		settings["serverName"] = serverName
 	}
-	if alpn := toStringSlice(server["alpn"]); len(alpn) > 0 {
+	if alpn := util.StringList(server["alpn"]); len(alpn) > 0 {
 		settings["alpn"] = alpn
 	}
 	if minVersion, _ := server["min_version"].(string); minVersion != "" {
@@ -1138,8 +1148,8 @@ func buildXrayTLSSettings(tlsConfig *model.Tls, server map[string]interface{}) (
 }
 
 func writeXrayCertificateFiles(tlsConfig *model.Tls, server map[string]interface{}) (string, string, error) {
-	certificate := strings.Join(toStringSlice(server["certificate"]), "\n")
-	key := strings.Join(toStringSlice(server["key"]), "\n")
+	certificate := strings.Join(util.StringList(server["certificate"]), "\n")
+	key := strings.Join(util.StringList(server["key"]), "\n")
 	if certificate == "" || key == "" {
 		return "", "", nil
 	}
@@ -1173,28 +1183,6 @@ func toInt(value interface{}) int {
 		return int(i)
 	default:
 		return 0
-	}
-}
-
-func toStringSlice(value interface{}) []string {
-	switch v := value.(type) {
-	case []string:
-		return v
-	case []interface{}:
-		result := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok && s != "" {
-				result = append(result, s)
-			}
-		}
-		return result
-	case string:
-		if v == "" {
-			return nil
-		}
-		return []string{v}
-	default:
-		return nil
 	}
 }
 

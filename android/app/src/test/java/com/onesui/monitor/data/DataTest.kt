@@ -94,7 +94,12 @@ class DataTest {
 
     @Test
     fun normalizesPanelAddresses() {
-        assertEquals("http://1.2.3.4:2095/", PanelUrl.normalize("1.2.3.4:2095"))
+        assertEquals("https://1.2.3.4:2095/", PanelUrl.normalize("1.2.3.4:2095"))
+        assertEquals("http://127.0.0.1:22095/app/", PanelUrl.normalize("127.0.0.1:22095/app/settings"))
+        assertEquals("https://panel.example.com/office/app/", PanelUrl.normalize("panel.example.com/office/app/login?from=setup"))
+        assertEquals("http://[::1]:2095/", PanelUrl.normalize("[::1]:2095"))
+        assertNull(PanelUrl.normalize("https://user:pass@example.org/"))
+        assertNull(PanelUrl.normalize("https://example.org:65536"))
         assertEquals("https://panel.example.com/app/", PanelUrl.normalize(" https://panel.example.com/app/#/agents?x=1 "))
         assertEquals("http://[2001:db8::1]:2095/", PanelUrl.normalize("http://[2001:db8::1]:2095"))
         assertNull(PanelUrl.normalize("ftp://host/"))

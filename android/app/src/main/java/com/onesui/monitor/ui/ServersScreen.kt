@@ -64,8 +64,8 @@ fun ServersScreen(state: UiState, vm: MonitorController) {
     var group by rememberSaveable(state.panelId, panelFilter) { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
-    val inScope = remember(state.data, state.panels, state.panelId, panelFilter) {
-        val selected = panelFilter.takeIf { state.allPanels && state.panels.any { p -> p.id == it } }
+    val selected = panelFilter.takeIf { state.allPanels && state.panels.any { p -> p.id == it } }
+    val inScope = remember(state.data, state.panels, state.panelId, selected) {
         state.servers.filter { selected == null || it.panel.id == selected }
     }
     val groups = remember(inScope) { inScope.map { it.server.group }.filter { it.isNotBlank() }.distinct().sorted() }
@@ -85,7 +85,7 @@ fun ServersScreen(state: UiState, vm: MonitorController) {
                     .any { it.contains(needle, ignoreCase = true) })
         }
     }
-    val loaded = state.scopedPanels.any { state.data[it.id]?.overview != null }
+    val loaded = state.scopedPanels.any { (selected == null || selected == it.id) && state.data[it.id]?.liveOverview != null }
 
     Scaffold(
         topBar = {
@@ -120,8 +120,10 @@ fun ServersScreen(state: UiState, vm: MonitorController) {
             fullRow { SummaryCard(scopeServers, state, loaded) }
             state.panelErrors.forEach { (panel, error) ->
                 fullRow(key = "error-${panel.id}") {
+                    val cached = state.data[panel.id]?.overview?.servers.orEmpty()
+                    val previous = if (cached.isEmpty()) "" else "\n上次采样 ${cached.size} 台，已从实时统计中排除"
                     Text(
-                        "${panel.name}：$error",
+                        "${panel.name}：$error$previous",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -193,7 +195,7 @@ private fun SummaryCard(servers: List<Server>, state: UiState, loaded: Boolean) 
     val failures = state.panelErrors.size
     SignalBanner(state.settings.particleMotion) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("在线 ${online.size} / ${servers.size}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(if (loaded) "在线 ${online.size} / ${servers.size}" else "在线 —", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             val exits = servers.sumOf { it.landing?.count ?: 0 }
             if (exits > 0) Text(
                 "落地线路 $exits", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
@@ -214,12 +216,12 @@ private fun SummaryCard(servers: List<Server>, state: UiState, loaded: Boolean) 
             Column(Modifier.weight(1f)) {
                 Text("↑ 实时上传", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelMedium)
                 Text(if (loaded) networkRate(online.sumOf { it.netRate.sent }) else "—", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text("累计 " + Format.bytes(servers.sumOf { it.network.sent }), style = MaterialTheme.typography.labelSmall)
+                if (loaded) Text("累计 " + Format.bytes(servers.sumOf { it.network.sent }), style = MaterialTheme.typography.labelSmall)
             }
             Column(Modifier.weight(1f)) {
                 Text("↓ 实时下载", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
                 Text(if (loaded) networkRate(online.sumOf { it.netRate.recv }) else "—", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text("累计 " + Format.bytes(servers.sumOf { it.network.recv }), style = MaterialTheme.typography.labelSmall)
+                if (loaded) Text("累计 " + Format.bytes(servers.sumOf { it.network.recv }), style = MaterialTheme.typography.labelSmall)
             }
         }
     }

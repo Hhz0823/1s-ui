@@ -9,7 +9,6 @@ on:
       tag:
         description: "发布标签"
         required: true
-        default: "v1.9.0"
         type: string
 
 permissions:
@@ -24,24 +23,91 @@ env:
 jobs:
   release-state:
     name: 检查已上传的发布包
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       prepared: ${{ steps.check.outputs.prepared }}
+      tag: ${{ steps.parse.outputs.tag }}
+      channel: ${{ steps.parse.outputs.channel }}
     steps:
-      - id: check
+      - id: parse
+        name: 解析并校验发布标签
         env:
-          GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
           tag="v${tag#v}"
+          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(Q[1-9][0-9]?|-preview[.][1-9][0-9]?)?$ ]] || {
+            echo "::error::Invalid release tag: $tag"
+            exit 1
+          }
+          channel="stable"
+          if [[ "$tag" == *-preview.* ]]; then
+            channel="preview"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+      - name: 检出目标标签源码
+        uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ steps.parse.outputs.tag }}
+          fetch-depth: 1
+
+      - id: check
+        name: 校验版本一致性与已有发布清单
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.parse.outputs.tag }}
+          CHANNEL: ${{ steps.parse.outputs.channel }}
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          channel="$CHANNEL"
+          expected_version="${tag#v}"
+
+          [[ -f backend/config/version ]] || { echo "::error::Missing backend/config/version"; exit 1; }
+          [[ -f frontend/package.json ]] || { echo "::error::Missing frontend/package.json"; exit 1; }
+
+          backend_version="$(tr -d '[:space:]' < backend/config/version)"
+          frontend_version="$(jq -r '.version // empty' frontend/package.json)"
+
+          if [[ "$backend_version" != "$expected_version" || "$frontend_version" != "$expected_version" ]]; then
+            echo "::error::Tag/version mismatch: tag=$tag expected=$expected_version backend=$backend_version frontend=$frontend_version"
+            exit 1
+          fi
+
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+
           # Publishing a prepared draft can itself create the tag. Never replace
-          # its checked binaries or signed Android app with a second build.
-          prepared=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -r --arg tag "$tag" 'any(.[]; .tag_name == $tag and (.assets | any(.name == "SHA256SUMS" and .state == "uploaded")))')
+          # its checked binaries or signed Android app with a second build, but
+          # only skip building when the existing SHA256SUMS and uploaded assets
+          # pass full release manifest validation.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$tmp/releases.json"
+          jq -c --arg tag "$tag" '
+            [ .[] | select(.tag_name == $tag and (.assets | any(.name == "SHA256SUMS" and .state == "uploaded"))) ][0] // empty
+          ' "$tmp/releases.json" > "$tmp/release.json"
+
+          prepared=false
+          if [[ -s "$tmp/release.json" ]]; then
+            apk=1s-ui-monitor-android.apk
+            if [[ "$channel" == preview ]]; then apk=1s-ui-monitor-android-preview.apk; fi
+            for name in SHA256SUMS "$apk"; do
+              id=$(jq -r --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded") | .id' "$tmp/release.json")
+              [[ "$id" =~ ^[0-9]+$ ]] || break
+              gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$tmp/$name"
+            done
+            if python3 scripts/verify-release-manifest.py --version "$tag" --repo-root . \
+                 --manifest "$tmp/SHA256SUMS" --release-json "$tmp/release.json"; then
+              prepared=true
+            else
+              echo "::warning::Existing release is incomplete or inconsistent. Rebuilding $tag."
+            fi
+          fi
           echo "prepared=$prepared" >> "$GITHUB_OUTPUT"
-          if [[ $prepared == true ]]; then echo "保留已有的发布文件及校验清单。"; fi
 
   build-frontend:
     needs: release-state
@@ -51,7 +117,7 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.release-state.outputs.tag }}
           submodules: recursive
           fetch-depth: 1
 
@@ -63,9 +129,15 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: 构建前端
+        env:
+          RELEASE_REF: ${{ needs.release-state.outputs.tag }}
         run: |
           cd frontend
+          version=$(tr -d '[:space:]' < ../backend/config/version)
+          [[ "v$version" == "v${RELEASE_REF#v}" && "$version" == "$(node -p "require('./package.json').version")" ]] ||
+            { echo "Tag, panel and frontend versions must match"; exit 1; }
           npm ci
+          npm test
           npm run build
 
       - name: 打包独立前端
@@ -99,7 +171,7 @@ jobs:
       - name: 检出仓库
         uses: actions/checkout@v6.0.2
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.release-state.outputs.tag }}
 
       - name: 设置 Go
         uses: actions/setup-go@v6
@@ -199,12 +271,22 @@ jobs:
           [ "${{ matrix.naive }}" = "true" ] && BUILD_TAGS="${BUILD_TAGS},with_naive_outbound,with_musl"
           (cd backend && go build -trimpath -ldflags="-w -s -checklinkname=0 -linkmode external -extldflags '-static -s'" -tags "$BUILD_TAGS" -o ../sui .)
           (cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-w -s" -o ../sui-agent ./cmd/sui-agent)
+          (cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-w -s" -o ../sui-agent-monitor ./cmd/sui-agent-monitor)
           file sui
           file sui-agent
-          ldd sui 2>/dev/null || echo "已确认静态二进制文件"
+          file sui-agent-monitor
+          for bin in sui sui-agent sui-agent-monitor; do
+            if readelf -l "$bin" | grep -q INTERP; then
+              echo "$bin requires a dynamic loader"; exit 1
+            fi
+          done
+          if [[ "$GOARCH" == arm ]]; then
+            readelf -A sui | grep -E "Tag_CPU_arch: v$GOARM([^0-9]|$)" ||
+              { echo "ARM instructions do not match GOARM=$GOARM"; exit 1; }
+          fi
 
       - name: 打包双内核面板与独立 Agent
-        run: scripts/package-linux.sh "${{ matrix.platform }}" sui sui-agent linux-assets
+        run: scripts/package-linux.sh "${{ matrix.platform }}" sui sui-agent linux-assets sui-agent-monitor
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
@@ -219,53 +301,114 @@ jobs:
     uses: ./.github/workflows/android.yml
     secrets: inherit
     with:
-      tag: ${{ github.event.inputs.tag || github.ref_name }}
+      tag: ${{ needs.release-state.outputs.tag }}
 
   build-openwrt:
     needs: release-state
     if: needs.release-state.outputs.prepared == 'false'
     uses: ./.github/workflows/openwrt-lite.yml
     with:
-      tag: ${{ github.event.inputs.tag || github.ref_name }}
+      tag: ${{ needs.release-state.outputs.tag }}
       publish: false
 
+  build-desktop:
+    name: 生成 Linux 安装器及配套桌面包
+    needs: [release-state, build-linux, build-frontend]
+    if: ${{ success() && needs.release-state.outputs.prepared == 'false' && needs.build-linux.result == 'success' && needs.build-frontend.result == 'success' }}
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          ref: ${{ needs.release-state.outputs.tag }}
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            backend/go.sum
+            desktop/go.sum
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: s-ui-linux-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: s-ui-frontend
+          path: release-assets
+      - name: 生成同一批 Linux 安装器
+        env:
+          TAG: ${{ needs.release-state.outputs.tag }}
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64 386 armv5 armv6 armv7 s390x; do
+            scripts/package-installer.sh "$arch" "$TAG" release-assets install.sh
+          done
+          (cd release-assets && shasum -a 256 *.run > SHA256SUMS)
+      - name: 构建并打包桌面端
+        env:
+          TAG: ${{ needs.release-state.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < backend/config/version)"
+          if [[ "$version" != "${TAG#v}" ]]; then
+            echo "::error::backend/config/version ($version) does not match TAG ($TAG)"
+            exit 1
+          fi
+          command -v x86_64-w64-mingw32-gcc >/dev/null || brew install mingw-w64
+          export SUI_VPS_BUNDLE_DIR="$PWD/release-assets"
+          scripts/build-desktop.sh darwin arm64
+          DESKTOP_WEB_READY=1 scripts/build-desktop.sh windows amd64
+          prefix="$SUI_VPS_BUNDLE_DIR/1s-ui-desktop-$version"
+          ditto -c -k --norsrc --noextattr --keepParent desktop/build/darwin-arm64/1S-UI.app "$prefix-macos-arm64.zip"
+          (cd desktop/build/windows-amd64 && zip -q "$prefix-windows-x64.zip" 1S-UI.exe 1S-UI-Edge.cmd Resources/*.run)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: s-ui-installers
+          path: |
+            release-assets/*.run
+            release-assets/*.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   publish-linux:
-    name: 发布 Linux 产物
-    needs: [build-linux, build-frontend, build-android, build-openwrt]
-    # The Android app and the OpenWrt packages are optional: a failed build must not hold back the panel release.
-    if: ${{ !cancelled() && needs.build-linux.result == 'success' && needs.build-frontend.result == 'success' }}
+    name: 发布面板与桌面端
+    needs: [release-state, build-desktop, build-android, build-openwrt]
+    # A desktop build already requires Linux and the shared frontend.
+    if: ${{ !cancelled() && needs.release-state.outputs.prepared == 'false' && needs.build-desktop.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: 规范化发布标签
-        id: vars
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          TAG="${INPUT_TAG:-$REF_NAME}"
-          case "$TAG" in
-            v*) echo "tag=$TAG" >> "$GITHUB_OUTPUT" ;;
-            *) echo "tag=v$TAG" >> "$GITHUB_OUTPUT" ;;
-          esac
-
       # Checkout cleans the workspace, so it runs before the downloads.
-      - name: 检出发布说明
+      - name: 检出配套源码与发布说明
         uses: actions/checkout@v6.0.2
         with:
           fetch-depth: 1
-          ref: ${{ inputs.tag || github.ref }}
-          sparse-checkout: |
-            .github/release-notes
-            scripts
+          ref: ${{ needs.release-state.outputs.tag }}
+
+      - name: 正式版必须通过 Android 签名和 OpenWrt 构建
+        if: >-
+          needs.release-state.outputs.channel == 'stable' &&
+          (needs.build-android.result != 'success' || needs.build-android.outputs.signed != 'true' ||
+          needs.build-openwrt.result != 'success')
+        run: |
+          echo "::error::Stable release requires a signed Android app and every OpenWrt build."
+          exit 1
 
       - name: 查找发布说明
         id: notes
         env:
-          TAG: ${{ steps.vars.outputs.tag }}
+          TAG: ${{ needs.release-state.outputs.tag }}
         run: |
-          if [ -f ".github/release-notes/${TAG}.md" ]; then
-            echo "path=.github/release-notes/${TAG}.md" >> "$GITHUB_OUTPUT"
-          fi
+          notes=".github/release-notes/$TAG.md"
+          if [[ ! -f "$notes" && "$TAG" == *-preview.* ]]; then notes=".github/release-notes/${TAG%%-preview.*}.md"; fi
+          if [[ -f "$notes" ]]; then echo "path=$notes" >> "$GITHUB_OUTPUT"; fi
 
       - name: 下载 Linux 构建产物
         uses: actions/download-artifact@v8
@@ -281,46 +424,59 @@ jobs:
           path: release-assets
 
       - name: 下载安卓监控 App
-        if: ${{ needs.build-android.result == 'success' && needs.build-android.outputs.signed == 'true' }}
-        continue-on-error: true
+        if: ${{ needs.build-android.result == 'success' && ((needs.release-state.outputs.channel == 'stable' && needs.build-android.outputs.signed == 'true') || needs.release-state.outputs.channel == 'preview') }}
+        continue-on-error: ${{ needs.release-state.outputs.channel == 'preview' }}
         uses: actions/download-artifact@v8
         with:
           name: s-ui-android
           path: release-assets
 
-      # 个别架构构建失败时，其余架构照常发布
+      # 预览版个别架构构建失败时允许其余架构继续下载；正式版必须全部成功
       - name: 下载 OpenWrt 安装包
-        if: ${{ needs.build-openwrt.result == 'success' || needs.build-openwrt.result == 'failure' }}
-        continue-on-error: true
+        if: ${{ needs.build-openwrt.result == 'success' || (needs.release-state.outputs.channel == 'preview' && needs.build-openwrt.result == 'failure') }}
+        continue-on-error: ${{ needs.release-state.outputs.channel == 'preview' }}
         uses: actions/download-artifact@v8
         with:
           pattern: s-ui-lite-*
           path: release-assets
           merge-multiple: true
 
-      # 面板在 api.github.com 不可达时，经加速镜像下载也能按它校验；install-openwrt.sh 也按它校验 ipk
-      - name: 生成单文件安装器
-        env:
-          TAG: ${{ steps.vars.outputs.tag }}
-        run: |
-          cp scripts/deploy.sh release-assets/
-          for pkg in release-assets/s-ui-linux-*.tar.xz; do
-            arch=${pkg##*/s-ui-linux-}; arch=${arch%.tar.xz}
-            scripts/package-installer.sh "$arch" "$TAG" release-assets install.sh
-          done
+      # Regenerating a .run here would invalidate the desktop's embedded SHA-256.
+      - name: 下载已配对的安装器与桌面包
+        uses: actions/download-artifact@v8
+        with:
+          name: s-ui-installers
+          path: release-assets
 
-      - name: 生成 SHA256SUMS
-        working-directory: release-assets
+      - name: 打包并验证本次发布文件
+        env:
+          TAG: ${{ needs.release-state.outputs.tag }}
+          CHANNEL: ${{ needs.release-state.outputs.channel }}
+          ANDROID_SIGNED: ${{ needs.build-android.outputs.signed }}
         run: |
-          shopt -s nullglob
-          sha256sum -- *.tar.gz *.tar.xz *.run *.ipk *.apk deploy.sh > SHA256SUMS && cat SHA256SUMS
+          set -euo pipefail
+          version="${TAG#v}"
+          git archive --format=zip --prefix="1s-ui-$version/" -o "release-assets/1s-ui-$version-source.zip" HEAD
+          cp scripts/deploy.sh release-assets/
+          args=(--version "$TAG" --repo-root . --assets-dir release-assets --manifest release-assets/SHA256SUMS
+                --android-signed "${ANDROID_SIGNED:-false}")
+          if [[ "$CHANNEL" == stable ]] || python3 scripts/verify-release-manifest.py --bundle-ready release-assets --version "$TAG"; then
+            bash scripts/package-offline.sh release-assets
+          else
+            echo "::notice::Partial preview. Skipping the full offline bundle."
+            args+=(--allow-partial-preview)
+          fi
+          (cd release-assets && sha256sum -- *) > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" release-assets/
+          python3 scripts/verify-release-manifest.py "${args[@]}"
 
       - name: 发布到当前仓库 Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.vars.outputs.tag }}
-          name: 1S-UI ${{ steps.vars.outputs.tag }}
+          tag_name: ${{ needs.release-state.outputs.tag }}
+          name: 1S-UI ${{ needs.release-state.outputs.tag }}
           body_path: ${{ steps.notes.outputs.path }}
+          prerelease: ${{ needs.release-state.outputs.channel == 'preview' }}
           target_commitish: ${{ github.sha }}
           fail_on_unmatched_files: true
           overwrite_files: true

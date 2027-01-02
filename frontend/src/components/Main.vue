@@ -4,13 +4,65 @@
   <UsageStats v-if="usageStatsModal.visible" v-model:visible="usageStatsModal.visible" />
   <div class="dash">
     <header class="page-heading dash-heading">
-      <h1><v-icon icon="mdi-view-dashboard-outline" class="heading-icon"/>{{ $t('net.systemHealth') }}</h1>
+      <h1><v-icon icon="mdi-view-dashboard-outline" class="heading-icon"/>{{ $t('desk.serverPanel') }}</h1>
       <div class="dash-card__tools">
+        <v-btn v-if="canManage" id="dashboard-quick" size="small" variant="flat" color="primary" prepend-icon="mdi-plus" to="/inbounds?create=quick">{{ $t('pages.quickAddNode') }}</v-btn>
+        <v-btn v-if="canManage" size="small" variant="outlined" prepend-icon="mdi-chart-timeline-variant" to="/port-traffic">{{ $t('pages.portTraffic') }}</v-btn>
         <v-btn id="dashboard-logs" @click="logModal.visible = true" size="small" variant="outlined" prepend-icon="mdi-text-box-outline">{{ $t('basic.log.title') }}</v-btn>
         <v-btn id="dashboard-usage" @click="usageStatsModal.visible = true" size="small" variant="outlined" prepend-icon="mdi-chart-box-outline">{{ $t('main.stats.title') }}</v-btn>
         <v-btn id="dashboard-backup" @click="backupModal.visible = true" size="small" variant="outlined" prepend-icon="mdi-backup-restore">{{ $t('main.backup.title') }}</v-btn>
       </div>
     </header>
+
+    <section v-if="sys" class="dash-ribbon" :aria-label="$t('dash.system')">
+      <span class="ribbon-pill ribbon-pill--live">
+        <i class="ribbon-pulse" aria-hidden="true" />
+        <b>1S-UI v{{ sys.appVersion }}</b>
+      </span>
+      <span v-if="sys.hostName" class="ribbon-pill" :title="sys.os ? `${sys.os} ${sys.arch || ''}`.trim() : sys.hostName">
+        <v-icon icon="mdi-server-outline" size="14" />
+        <bdi>{{ sys.hostName }}</bdi>
+      </span>
+      <button
+        v-if="sys.ipv4?.length"
+        type="button"
+        class="ribbon-pill ribbon-pill--copy"
+        :title="$t('copyToClipboard') + ': ' + stripCidr(sys.ipv4[0])"
+        @click="copyHostIp(stripCidr(sys.ipv4[0]), 'v4')"
+      >
+        <v-icon :icon="copiedIp === 'v4' ? 'mdi-check' : 'mdi-ip-network-outline'" size="14" />
+        <bdi dir="ltr">{{ stripCidr(sys.ipv4[0]) }}</bdi>
+      </button>
+      <button
+        v-if="sys.ipv6?.length"
+        type="button"
+        class="ribbon-pill ribbon-pill--copy"
+        :title="$t('copyToClipboard') + ': ' + stripCidr(sys.ipv6[0])"
+        @click="copyHostIp(stripCidr(sys.ipv6[0]), 'v6')"
+      >
+        <v-icon :icon="copiedIp === 'v6' ? 'mdi-check' : 'mdi-earth'" size="14" />
+        <bdi dir="ltr">{{ shortIpv6(stripCidr(sys.ipv6[0])) }}</bdi>
+      </button>
+      <div class="ribbon-cores">
+        <span class="ribbon-core" :data-on="status.sbd?.running ? 'true' : 'false'">
+          <i aria-hidden="true" />sing-box
+        </span>
+        <span v-if="!isOpenWrtLite && status.xry" class="ribbon-core" :data-on="status.xry?.running ? 'true' : 'false'">
+          <i aria-hidden="true" />Xray
+        </span>
+        <span v-if="!isOpenWrtLite && status.hy2?.available" class="ribbon-core" :data-on="status.hy2?.active ? 'true' : 'false'">
+          <i aria-hidden="true" />HY2
+        </span>
+        <span v-if="tuning?.congestion" class="ribbon-pill ribbon-pill--mono">
+          <v-icon icon="mdi-speedometer" size="13" />
+          <bdi dir="ltr">{{ tuning.congestion.toUpperCase() }}</bdi>
+        </span>
+        <span v-if="sys.bootTime" class="ribbon-pill ribbon-pill--mono">
+          <v-icon icon="mdi-clock-outline" size="13" />
+          <bdi>{{ HumanReadable.formatSecond(Date.now() / 1000 - Number(sys.bootTime || 0)) }}</bdi>
+        </span>
+      </div>
+    </section>
 
     <v-alert v-if="fetchFailed" type="warning" variant="tonal" density="compact" role="status">
       {{ $t('fleet.pulse.paused') }} <v-btn variant="text" size="small" @click="loadStatus">{{ $t('actions.update') }}</v-btn>
@@ -20,14 +72,9 @@
       {{ status.sub.last_error }}
       <v-btn v-if="canManage" variant="text" size="small" to="/settings?tab=t2">{{ $t('setting.sub') }}</v-btn>
     </v-alert>
-    <NetworkPulse :up="rates.up ?? undefined" :down="rates.down ?? undefined"
-      :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :has-history="rows.length>1" :interval="$t('fleet.pulse.sample')">
-      <MonitorChart :labels="sampleLabels" :series="networkSeries" :format="rate" :suggested-max="1024" />
-    </NetworkPulse>
-
     <nav v-if="overview.length" class="dash-overview" :aria-label="$t('ops.proxyOverview')">
         <router-link v-for="item in overview" :key="item.key" :to="item.to" class="dash-card dash-stat" :data-stat="item.key">
-          <span class="dash-stat__label"><v-icon :icon="item.icon" size="16" />{{ item.label }}<v-icon icon="mdi-chevron-right" size="15" class="quick-arrow"/></span>
+          <span class="dash-stat__label"><i class="dash-stat__icon" aria-hidden="true"><v-icon :icon="item.icon" size="16" /></i>{{ item.label }}<v-icon icon="mdi-chevron-right" size="15" class="quick-arrow"/></span>
           <span class="dash-stat__value">{{ item.value }}</span>
         </router-link>
     </nav>
@@ -66,14 +113,14 @@
             <v-btn v-else-if="canManage && status.xry?.has_inbounds === false && !status.xry.running" size="small" variant="text" color="primary" prepend-icon="mdi-plus-circle-outline" @click="goXrayInbound">
               {{ $t('setting.xrayAddInbound') }}
             </v-btn>
-            <template v-else-if="canManage && status.xry">
+            <div v-else-if="canManage && status.xry" class="core-actions">
               <v-btn size="small" variant="text" :color="status.xry?.running ? 'warning' : 'success'" :prepend-icon="status.xry?.running ? 'mdi-restart' : 'mdi-play-circle-outline'" :loading="loading" @click="restartXray">
                 {{ status.xry?.running ? $t('actions.restartXray') : $t('setting.xrayStart') }}
               </v-btn>
               <v-btn v-if="status.xry?.running" size="small" variant="text" color="error" prepend-icon="mdi-stop-circle-outline" :loading="loading" @click="stopXray">
                 {{ $t('setting.xrayStop') }}
               </v-btn>
-            </template>
+            </div>
           </div>
           <div class="dash-core__stats">
             <span>{{ $t('main.info.uptime') }} <b>{{ uptime(status.xry) }}</b></span>
@@ -131,6 +178,11 @@
         </div>
       </section>
     </div>
+
+    <NetworkPulse :up="rates.up ?? undefined" :down="rates.down ?? undefined"
+      :sent="status.net?.sent" :recv="status.net?.recv" :paused="interrupted" :has-history="rows.length>1" :interval="$t('fleet.pulse.sample')">
+      <MonitorChart :labels="sampleLabels" :series="networkSeries" :format="rate" :suggested-max="1024" />
+    </NetworkPulse>
 
     <div class="dash-grid">
       <section class="dash-card dash-grid__main">
@@ -201,10 +253,13 @@
 </template>
 
 <script lang="ts" setup>
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import HttpUtils from '@/plugins/httputil'
 import { HumanReadable } from '@/plugins/utils'
 import Data from '@/store/modules/data'
 import {downloadBlob,fetchBackendObject} from '@/utils/backend'
+import { copyText } from '@/utils/clipboard'
+import { push } from 'notivue'
 import { rate } from '@/utils/monitor'
 import type {TunePlan} from '@/utils/tuning'
 import NetworkPulse from '@/components/dashboard/NetworkPulse.vue'
@@ -217,7 +272,6 @@ const UsageStats = defineAsyncComponent(() => import('@/layouts/modals/UsageStat
 import router from '@/router'
 
 const t = i18n.global.t
-const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 const loading = ref(false)
 const status = ref<any>({})
 const sys = ref<any>(null)
@@ -322,6 +376,7 @@ const profile = computed(() => Data().controllerMode.profile)
 const canManage = computed(() => profile.value !== 'monitor')
 const assigned = computed(() => {
   if (Data().overview) return Data().overview!
+  if (!Data().lastEditorSync) return { sing: '—', xray: '—' }
   const counts = { sing: 0, xray: 0 }
   for (const node of Data().inbounds || []) {
     if (node.core_type === 'xray') counts.xray++
@@ -337,11 +392,11 @@ const overview = computed(() => {
   const traffic = totals?.traffic ?? clients.reduce((sum, client) => sum + Number(client.up || 0) + Number(client.down || 0), 0)
   return [
     { key: 'inbounds', icon: 'mdi-arrow-down-bold-circle-outline', label: t('pages.inbounds'), value: totals?.inbounds ?? data.inbounds.length, to: '/inbounds' },
+    { key: 'outbounds', icon: 'mdi-arrow-up-bold-circle-outline', label: t('pages.outbounds'), value: totals?.outbounds ?? data.outbounds.length, to: '/outbounds' },
     { key: 'clients', icon: 'mdi-account-group-outline', label: t('pages.clients'), value: totals?.clients ?? clients.length, to: '/clients' },
     { key: 'online', icon: 'mdi-account-check-outline', label: t('dash.onlineUsers'), value: totals?.online ?? data.onlines?.user?.length ?? 0, to: '/clients?state=online' },
-    { key: 'outbounds', icon: 'mdi-arrow-up-bold-circle-outline', label: t('pages.outbounds'), value: totals?.outbounds ?? data.outbounds.length, to: '/outbounds' },
     { key: 'traffic', icon: 'mdi-swap-vertical-bold', label: t('dash.userTraffic'), value: traffic > 0 ? HumanReadable.sizeFormat(traffic) : '0 ' + t('stats.B'), to: '/user-traffic' },
-  ]
+  ].map(item => totals || data.lastEditorSync ? item : { ...item, value: '—' })
 })
 
 // ---- Status gauges ----
@@ -513,46 +568,138 @@ const shortText = (text?: string) => {
   if (!text) return '-'
   return text.length > 40 ? text.substring(0, 40) + '…' : text
 }
+
+const copiedIp = ref('')
+let copiedIpTimer: ReturnType<typeof setTimeout> | undefined
+const copyHostIp = async (ip: string, key: string) => {
+  try {
+    await copyText(ip)
+    clearTimeout(copiedIpTimer)
+    copiedIp.value = key
+    copiedIpTimer = setTimeout(() => { copiedIp.value = '' }, 1600)
+    push.success({ message: t('success') + ': ' + ip, duration: 2500 })
+  } catch {
+    push.error({ message: t('failed') + ': ' + t('copyToClipboard'), duration: 3000 })
+  }
+}
+const stripCidr = (ip: string) => String(ip || '').split('/')[0]
+const shortIpv6 = (ip: string) => ip.length > 22 ? `${ip.slice(0, 12)}…${ip.slice(-6)}` : ip
+onBeforeUnmount(() => clearTimeout(copiedIpTimer))
 </script>
 
 <style scoped>
-.dash, .dash-panels, .dash-grid { display:grid; gap:var(--dash-gap,16px); min-width:0; }
-.dash { --dash-gap:clamp(12px,1.15vw,19px); grid-template-columns:minmax(0,1fr); font-variant-numeric:tabular-nums; }
+.dash, .dash-panels, .dash-grid { display:grid; gap:var(--dash-gap,18px); min-width:0; }
+.dash { --dash-gap:clamp(14px,1.3vw,20px); grid-template-columns:minmax(0,1fr); font-variant-numeric:tabular-nums; }
 .dash-heading,.dash-card__head,.dash-card__tools,.dash-tabs,.sample-tools,.dash-core__head,.dash-core__stats,.kernel-meta {
   display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px;
 }
 .dash-heading { margin-bottom:0; }
+.dash-ribbon {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0;
+  padding:9px 13px; border-radius:var(--ops-radius,13px);
+  background:linear-gradient(112deg, color-mix(in srgb,var(--signal-cyan,#22d3ee) 7%,var(--card-glass,var(--ui-surface))), var(--card-glass,var(--ui-surface)) 54%, color-mix(in srgb,var(--signal-purple,#a78bfa) 6%,var(--card-glass,var(--ui-surface))));
+  border:1px solid var(--card-glass-border,var(--ops-border));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07), var(--ops-card-shadow);
+  backdrop-filter:var(--card-blur,none); -webkit-backdrop-filter:var(--card-blur,none);
+}
+.ribbon-pill {
+  display:inline-flex; align-items:center; gap:6px; min-height:26px; padding:3px 10px; max-width:100%;
+  border-radius:999px; font-size:.76rem; color:var(--ui-secondary);
+  background:color-mix(in srgb,var(--ui-control) 72%,transparent);
+  border:1px solid color-mix(in srgb,var(--ui-separator) 86%,transparent);
+}
+.ribbon-pill bdi { color:var(--ui-label); font-weight:560; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ribbon-pill--live {
+  color:var(--mint); font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:.74rem;
+  background:color-mix(in srgb,var(--mint) 12%,transparent);
+  border-color:color-mix(in srgb,var(--mint) 30%,transparent);
+}
+.ribbon-pulse {
+  width:7px; height:7px; border-radius:50%; background:var(--mint);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--mint) 24%,transparent);
+}
+.ribbon-pill--copy {
+  cursor:pointer; font-family:ui-monospace,"SFMono-Regular",Menlo,monospace;
+  transition:border-color var(--ui-duration) var(--ui-ease), color var(--ui-duration) var(--ui-ease);
+}
+.ribbon-pill--copy:hover { border-color:color-mix(in srgb,var(--signal-blue) 56%,var(--ui-separator)); color:var(--ui-link); }
+.ribbon-pill--mono { font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:.74rem; }
+.ribbon-cores { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-inline-start:auto; }
+.ribbon-core {
+  display:inline-flex; align-items:center; gap:6px; padding:3px 9px; border-radius:999px;
+  font-size:.74rem; font-weight:560; color:var(--ui-secondary);
+  background:color-mix(in srgb,var(--ui-control) 65%,transparent);
+  border:1px solid color-mix(in srgb,var(--ui-separator) 82%,transparent);
+}
+.ribbon-core i { width:6px; height:6px; border-radius:50%; background:var(--ui-secondary); opacity:.5; }
+.ribbon-core[data-on=true] { color:var(--ui-label); border-color:color-mix(in srgb,var(--mint) 32%,var(--ui-separator)); }
+.ribbon-core[data-on=true] i { background:var(--mint); opacity:1; box-shadow:0 0 8px color-mix(in srgb,var(--mint) 65%,transparent); }
+@media(max-width:780px) { .ribbon-cores { margin-inline-start:0; } }
 .dash-card__tools { gap:6px; }
-.dash-card__tools :deep(.v-btn) { background:var(--ui-surface); color:var(--ui-secondary); border-color:var(--ui-separator); }
-.dash-card { min-width:0; background:var(--ops-surface); border:1px solid var(--ops-border); border-radius:var(--ops-radius); box-shadow:var(--ops-card-shadow); }
+.dash .dash-card__tools :deep(.v-btn),.dash .dash-core__head :deep(.v-btn) { font-size:.82rem; }
+.dash-card__tools :deep(.v-btn--variant-outlined) { background:var(--ui-surface); color:var(--ui-secondary); border-color:var(--ui-separator); }
+.dash-card {
+  min-width:0;
+  background:linear-gradient(165deg,color-mix(in srgb,var(--signal-blue) 4%,var(--card-glass,var(--ops-surface,var(--ui-surface)))),var(--card-glass,var(--ops-surface,var(--ui-surface))) 58%);
+  border:1px solid var(--card-glass-border,var(--ops-border)); border-radius:var(--ops-radius); box-shadow:var(--ops-card-shadow);
+  backdrop-filter:var(--card-blur,none); -webkit-backdrop-filter:var(--card-blur,none);
+}
 :global(.ui-style--glass) .dash-card,:global(.ui-style--clear) .dash-card { background:rgba(var(--v-theme-surface),.7); backdrop-filter:blur(14px); }
-.dash-card__head { min-height:55px; padding:10px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
-.dash-card__title { font-size:1rem; flex:1 1 auto; min-width:0; }
+.dash-card__head { min-height:56px; padding:11px var(--ui-inset); border-bottom:1px solid var(--ui-separator); }
+.dash-card__title { font-size:.98rem; font-weight:640; letter-spacing:-.014em; flex:1 1 auto; min-width:0; }
 .dash-overview { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:var(--dash-gap); }
 .dash-overview .dash-stat {
-  --tone:var(--ui-link); display:grid; gap:8px; padding:14px var(--ui-inset); text-decoration:none !important;
+  --tone:var(--signal-blue); position:relative; overflow:hidden;
+  display:grid; gap:11px; padding:16px var(--ui-inset); text-decoration:none !important;
   color:inherit; min-width:0; align-content:start;
-  background-image:linear-gradient(115deg,color-mix(in srgb,var(--tone) 7%,transparent),transparent 85%);
+  background:radial-gradient(circle at 95% 8%,color-mix(in srgb,var(--tone) 13%,transparent),transparent 54%),
+    linear-gradient(145deg,color-mix(in srgb,var(--tone) 7%,var(--card-glass,var(--ui-surface))),var(--card-glass,var(--ui-surface)) 68%);
+  transition:border-color var(--ui-duration) var(--ui-ease),box-shadow var(--ui-duration) var(--ui-ease);
+}
+.dash-overview .dash-stat::before {
+  content:''; position:absolute; inset:0 0 auto; height:2px; pointer-events:none;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--tone) 72%,transparent),color-mix(in srgb,var(--tone) 18%,transparent) 54%,transparent 82%);
 }
 .dash-overview [data-stat=clients] { --tone:var(--violet); }
 .dash-overview [data-stat=online] { --tone:var(--mint); }
-.dash-overview [data-stat=outbounds] { --tone:rgb(var(--v-theme-info)); }
-.dash-stat__label { display:flex; align-items:center; gap:7px; color:var(--ui-secondary); font-size:.81rem; overflow-wrap:anywhere; }
-.dash-stat__label .v-icon { color:var(--tone); }
-.dash-stat__label .quick-arrow { margin-inline-start:auto; color:inherit; opacity:.56; }
+.dash-overview [data-stat=outbounds] { --tone:var(--signal-cyan,rgb(var(--v-theme-info))); }
+.dash-stat__label { display:flex; align-items:center; gap:8px; color:var(--ui-secondary); font-size:.82rem; font-weight:500; overflow-wrap:anywhere; }
+.dash-stat__icon {
+  display:grid; place-items:center; width:27px; height:27px; flex:none; border-radius:8px;
+  background:color-mix(in srgb,var(--tone) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--tone) 22%,transparent);
+  color:var(--tone);
+}
+.dash-stat__label .quick-arrow { margin-inline-start:auto; color:inherit; opacity:.48; transition:transform var(--ui-duration) var(--ui-ease),opacity var(--ui-duration); }
 [dir=rtl] .quick-arrow { transform:rotate(180deg); }
-.dash-stat__value { font-size:clamp(1.38rem,1.8vw,1.75rem); font-weight:610; line-height:1.22; letter-spacing:-.024em; overflow-wrap:anywhere; }
+.dash-stat__value { font-size:clamp(1.42rem,1.85vw,1.8rem); font-weight:630; line-height:1.18; letter-spacing:-.026em; overflow-wrap:anywhere; }
 .dash-panels { grid-template-columns:minmax(0,1.08fr) minmax(0,1fr); }
 .dash-grid { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); }
 .dash-grid__side { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); }
 .core-panel,.resource-panel { display:flex; flex-direction:column; }
-.engine-pair,.dash-gauges { flex:1; padding-inline:var(--ui-inset); display:grid; }
-.dash-core { padding-block:13px; align-content:center; }
-.engine + .engine,.kernel-meta { border-top:1px solid var(--ui-separator); }
+.engine-pair { flex:1; padding:14px var(--ui-inset); display:grid; gap:10px; align-content:center; }
+.dash-gauges { flex:1; padding-inline:var(--ui-inset); display:grid; }
+.dash-core.engine {
+  padding:13px 15px; align-content:center; border-radius:calc(var(--ui-radius-control,8px) + 2px);
+  background:color-mix(in srgb,var(--ui-control) 52%,transparent);
+  border:1px solid color-mix(in srgb,var(--ui-separator) 80%,transparent);
+  transition:border-color var(--ui-duration) var(--ui-ease);
+}
+.dash-core.engine:hover { border-color:color-mix(in srgb,var(--signal-blue) 36%,var(--ui-separator)); }
+.kernel-meta { border-top:1px solid var(--ui-separator); }
 .dash-core__head { gap:5px 8px; }
-.dash-core__name { display:inline-flex; align-items:center; gap:9px; font-weight:630; font-size:.97rem; }
-.dash-core__name .v-icon { color:rgb(var(--v-theme-success)); }
-.xray .dash-core__name .v-icon { color:rgb(var(--v-theme-info)); }
+.core-actions { display:flex; flex-wrap:wrap; gap:4px; }
+.dash-core__name { display:inline-flex; align-items:center; gap:9px; font-weight:630; font-size:.96rem; letter-spacing:-.01em; }
+.dash-core__name .v-icon {
+  color:var(--mint); width:28px; height:28px; border-radius:8px;
+  background:color-mix(in srgb,var(--mint) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--mint) 24%,transparent);
+}
+.xray .dash-core__name .v-icon {
+  color:var(--signal-blue);
+  background:color-mix(in srgb,var(--signal-blue) 12%,transparent);
+  border-color:color-mix(in srgb,var(--signal-blue) 24%,transparent);
+}
 .dash-core__stats { color:var(--ui-secondary); margin-top:5px; font-size:.8rem; gap:4px 17px; }
 .dash-core__stats b, .kernel-meta bdi { color:var(--ui-label); margin-inline-start:4px; font-weight:550; }
 .dash-core__head :deep(.v-btn) { padding-inline:6px!important; min-height:30px!important; min-width:0!important; }
@@ -560,19 +707,22 @@ const shortText = (text?: string) => {
 .dash-core__head :deep(.v-chip) { font-size:.72rem; height:auto; min-height:22px; padding:2px 9px; }
 .dash-core.hy2 { margin-inline:var(--ui-inset); padding:8px 0; border-top:1px solid var(--ui-separator); }
 .hy2 .dash-core__name { font-size:.82rem; font-weight:550; color:var(--ui-secondary); }
-.kernel-meta { padding:12px var(--ui-inset); color:var(--ui-secondary); font-size:.77rem; gap:4px 19px; line-height:1.5; overflow-wrap:anywhere; }
+.kernel-meta { padding:11px var(--ui-inset); color:var(--ui-secondary); font-size:.76rem; gap:6px 14px; line-height:1.45; overflow-wrap:anywhere; background:color-mix(in srgb,var(--ui-control) 36%,transparent); border-radius:0 0 var(--ops-radius) var(--ops-radius); }
 .kernel-meta bdi { font-family:ui-monospace,monospace; }
-.dash-gauges { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 7px; align-content:space-evenly; padding-block:16px; container-type:inline-size; }
-.gauge { display:grid; gap:6px 12px; align-items:center; grid-template-columns: minmax(75px,auto) minmax(36px,1fr) 3em 128px; font-size:.82rem; }
-.gauge:not(.dial) { grid-column:1/-1; }
+.dash-gauges { grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px 10px; align-content:space-evenly; padding-block:18px 16px; container-type:inline-size; }
+.gauge { display:grid; gap:6px 12px; align-items:center; grid-template-columns:auto minmax(60px,1fr) auto auto; font-size:.82rem; }
+.gauge:not(.dial) { grid-column:1/-1; padding-top:6px; border-top:1px dashed var(--ui-separator); }
 .dial {
-  order:-1; grid-template-columns:1fr; gap:1px; justify-items:center; text-align:center;
+  order:-1; grid-template-columns:1fr; gap:2px; justify-items:center; text-align:center;
   color:var(--ui-secondary); grid-template-rows:1fr auto 1fr;
 }
-.dial svg { grid-area:2/1; transform:rotate(122.4deg); width:clamp(68px,22cqw,94px); color:var(--start,var(--ui-link)); }
-.dial strong { grid-area:2/1; font-size:clamp(1rem,4.2cqw,1.25rem); color:var(--ui-label); }
+.dial svg {
+  grid-area:2/1; transform:rotate(122.4deg); width:clamp(78px,23cqw,102px); color:var(--start,var(--ui-link));
+  filter:drop-shadow(0 0 8px color-mix(in srgb,var(--start,var(--ui-link)) 34%,transparent));
+}
+.dial strong { grid-area:2/1; font-size:clamp(1.08rem,4.3cqw,1.32rem); color:var(--ui-label); letter-spacing:-.024em; }
 .dial small { text-align:center; align-self:start; overflow-wrap:anywhere; }
-.dial span { align-self:end; }
+.dial span { align-self:end; font-weight:500; }
 @media(prefers-reduced-motion:no-preference) {
   :root:not([data-motion=static]) .dial circle { transition:stroke-dasharray .4s ease; }
 }
@@ -605,12 +755,17 @@ const shortText = (text?: string) => {
 .sample-tools small { margin-inline-start:5px; }
 .dash-card__body { container-type:inline-size; }
 @container(max-width:425px) { .sample-tools small { display:none; } .sample-tools .dash-tab { padding-inline:5px; } }
-.dash-info dt { color:var(--ui-secondary); }
-.dash-info { display:grid; grid-template-columns:minmax(min-content,auto) minmax(0,1fr); gap:10px 16px; margin:0; padding:14px var(--ui-inset) 16px; font-size:.82rem; }
-.dash-info dd { min-width:0; margin:0; overflow:hidden; text-align:end; text-overflow:ellipsis; white-space:nowrap; }
+.dash-info dt { color:var(--ui-secondary); padding-block:4px; }
+.dash-info { display:grid; grid-template-columns:minmax(min-content,auto) minmax(0,1fr); gap:6px 16px; margin:0; padding:12px var(--ui-inset) 16px; font-size:.82rem; }
+.dash-info dd { min-width:0; margin:0; padding-block:4px; overflow:hidden; text-align:end; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,"SFMono-Regular",Menlo,monospace; font-size:.79rem; }
 .service-warning { overflow-wrap:anywhere; }
 @media (hover:hover) and (pointer:fine) {
-  .dash-stat:hover { border-color:var(--tone); }
+  .dash-stat:hover {
+    border-color:color-mix(in srgb,var(--tone) 54%,var(--ops-border));
+    box-shadow:0 8px 22px color-mix(in srgb,var(--tone) 12%,rgba(15,23,42,.06)),var(--ops-card-shadow);
+  }
+  .dash-stat:hover .quick-arrow { opacity:.95; transform:translateX(2px); }
+  [dir=rtl] .dash-stat:hover .quick-arrow { transform:rotate(180deg) translateX(2px); }
   .dash-stat:hover .dash-stat__value,.dash-tab:hover { color:var(--tone,var(--ui-link)); }
 }
 @media(max-width:1170px) and (min-width:960px), (max-width:860px) {

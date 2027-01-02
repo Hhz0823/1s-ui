@@ -21,13 +21,29 @@ export const i18n = createI18n({
   messages,
 })
 
+function mergeLocaleMessages(base: Record<string, any>, override: Record<string, any>): Record<string, any> {
+  const out: Record<string, any> = { ...base }
+  for (const [key, val] of Object.entries(override)) {
+    const prev = out[key]
+    if (
+      val && typeof val === 'object' && !Array.isArray(val) &&
+      prev && typeof prev === 'object' && !Array.isArray(prev)
+    ) {
+      out[key] = mergeLocaleMessages(prev, val)
+    } else {
+      out[key] = val
+    }
+  }
+  return out
+}
+
 async function translations(lang: string) {
   if (lang === 'zhHant') return { ...(await import('./zhtw')).default, ...chinese, atlas:atlasTw }
   const common = {routes:routesEn, fleet:deskEn, topo:topologyEn, networkCenter:networkCenterEn, flow:flowEn}
   const english = import('./en')
   if (lang === 'en') return { ...(await english).default, ...common, atlas:atlasEn }
   const [base, other] = await Promise.all([english, lang === 'fa' ? import('./fa') : lang === 'vi' ? import('./vi') : import('./ru')])
-  return { ...other.default, ...common, monitor:{...base.default.monitor,...other.default.monitor}, atlas:lang === 'fa' ? atlasFa : lang === 'vi' ? atlasVi : atlasRu }
+  return { ...mergeLocaleMessages(base.default, other.default), ...common, atlas:lang === 'fa' ? atlasFa : lang === 'vi' ? atlasVi : atlasRu }
 }
 
 let request = 0

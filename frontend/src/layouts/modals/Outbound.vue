@@ -139,6 +139,7 @@
 </template>
 
 <script lang="ts">
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import {blockedExits} from '@/utils/routing'
 import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import OutboundServer from '@/components/OutboundServer.vue'
@@ -172,7 +173,6 @@ import HttpUtils from '@/plugins/httputil'
 import AnyTls from '@/components/protocols/AnyTls.vue'
 import Data from '@/store/modules/data'
 
-const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
   props: ['openSettings', 'visible', 'data', 'id', 'tags', 'initialType'],

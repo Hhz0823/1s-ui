@@ -54,24 +54,8 @@ func GenerateSelfSignedTLS(serverName string, now, expire time.Time) ([]byte, []
 }
 
 func CertPEMFromTLS(tlsConfig map[string]interface{}) string {
-	if tlsConfig == nil {
-		return ""
-	}
-	switch c := tlsConfig["certificate"].(type) {
-	case string:
-		if c != "" {
-			return c
-		}
-	case []interface{}:
-		lines := make([]string, 0, len(c))
-		for _, l := range c {
-			if s, ok := l.(string); ok {
-				lines = append(lines, s)
-			}
-		}
-		if len(lines) > 0 {
-			return strings.Join(lines, "\n")
-		}
+	if lines := StringList(tlsConfig["certificate"]); len(lines) > 0 {
+		return strings.Join(lines, "\n")
 	}
 	if path, ok := tlsConfig["certificate_path"].(string); ok && path != "" {
 		if data, err := os.ReadFile(path); err == nil {

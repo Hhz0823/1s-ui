@@ -157,8 +157,8 @@
               <strong dir="auto">{{ item.name }}</strong>
               <v-chip v-if="!item.enabled" size="x-small" variant="tonal" label>{{ $t('proxyClient.disabled') }}</v-chip>
               <v-spacer />
-              <v-btn size="small" variant="text" icon="mdi-cloud-sync-outline" :title="$t('proxyClient.update')" :disabled="!!busy" @click="updateSubscription(item.id)" />
-              <v-btn size="small" variant="text" icon="mdi-pencil-outline" :title="$t('actions.edit')" :disabled="!!busy" @click="openSubscription(item)" />
+              <v-btn size="small" variant="text" icon="mdi-cloud-sync-outline" :aria-label="$t('proxyClient.update')" :title="$t('proxyClient.update')" :disabled="!!busy" @click="updateSubscription(item.id)" />
+              <v-btn size="small" variant="text" icon="mdi-pencil-outline" :aria-label="$t('actions.edit')" :title="$t('actions.edit')" :disabled="!!busy" @click="openSubscription(item)" />
               <v-btn size="small" variant="text" icon="mdi-delete-outline" color="error" :aria-label="$t('actions.del')" :title="$t('actions.del')" :disabled="!!busy" @click="deleteSubscription(item)" />
             </div>
             <div class="pc-sub-card__meta" dir="ltr">{{ maskUrl(item.url) }}</div>

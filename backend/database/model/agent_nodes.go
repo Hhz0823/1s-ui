@@ -39,8 +39,8 @@ type AgentNode struct {
 type AgentMetric struct {
 	Id          uint    `gorm:"primaryKey;autoIncrement"`
 	NodeId      uint    `gorm:"index:idx_agent_metric_node_time,priority:1;not null"`
-	Time        int64   `gorm:"index:idx_agent_metric_node_time,priority:2;not null"`
-	Resolution  int64   `gorm:"not null;default:60"`
+	Time        int64   `gorm:"index:idx_agent_metric_node_time,priority:2;index:idx_agent_metric_res_time,priority:2;index:idx_agent_metric_time;not null"`
+	Resolution  int64   `gorm:"index:idx_agent_metric_res_time,priority:1;not null;default:60"`
 	Samples     int     `gorm:"not null;default:0"`
 	CPU         float64 `gorm:"not null;default:0"`
 	Mem         float64 `gorm:"not null;default:0"`

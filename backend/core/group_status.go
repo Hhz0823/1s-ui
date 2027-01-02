@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -148,8 +149,23 @@ func ValidateInboundJSON(raw []byte) error {
 	if err := inbound.UnmarshalJSONContext(globalCtx, raw); err != nil {
 		return err
 	}
-	if naive, ok := inbound.Options.(*option.NaiveInboundOptions); ok && naive.Network != "tcp" {
-		return ValidateNaiveCongestion(naive.QUICCongestionControl)
+	switch opts := inbound.Options.(type) {
+	case *option.NaiveInboundOptions:
+		if opts.Network != "tcp" {
+			return ValidateNaiveCongestion(opts.QUICCongestionControl)
+		}
+	case *option.TunInboundOptions:
+		if !opts.AutoRoute && (opts.AutoRedirect || opts.StrictRoute) {
+			return errors.New("TUN strict_route and auto_redirect require auto_route")
+		}
+	case *option.ShadowTLSInboundOptions:
+		if strings.TrimSpace(opts.Handshake.Server) == "" || opts.Handshake.ServerPort == 0 {
+			return errors.New("ShadowTLS requires a handshake server and port")
+		}
+	case *option.HysteriaInboundOptions:
+		if opts.UpMbps < 0 || opts.DownMbps < 0 || opts.UpMbps == 0 && opts.Up.Value() == 0 || opts.DownMbps == 0 && opts.Down.Value() == 0 {
+			return errors.New("Hysteria requires positive upload and download rates")
+		}
 	}
 	return nil
 }

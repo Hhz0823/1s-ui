@@ -73,14 +73,13 @@ func (s *ClashService) GetClash(subId string) (*string, []string, error) {
 		return nil, nil, err
 	}
 
-	outbounds, outTags, err := s.getOutbounds(client.Config, inDatas, localLinks(client.Links))
+	outbounds, _, err := s.getOutbounds(client.Config, inDatas, localLinks(client.Links))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	extOutbounds, extTags := s.LinkService.GetExternalOutbounds(&client.Links)
+	extOutbounds, _ := s.LinkService.GetExternalOutbounds(&client.Links)
 	*outbounds = append(*outbounds, extOutbounds...)
-	*outTags = append(*outTags, extTags...)
 
 	basicConfig, err := s.getClashConfig()
 	if err != nil || len(basicConfig) == 0 {
@@ -131,12 +130,15 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 		case "vmess", "vless", "tuic":
 			proxy["uuid"] = obMap["uuid"]
 			if t == "vmess" {
-				if alterId, ok := obMap["alter_id"].(float64); ok {
-					proxy["alterId"] = int(alterId)
-				} else {
-					proxy["alterId"] = 0
+				proxy["alterId"] = 0
+				if id := obMap["alter_id"]; id != nil {
+					proxy["alterId"] = id
 				}
-				proxy["cipher"] = "auto"
+				cipher, _ := obMap["security"].(string)
+				if cipher == "" {
+					cipher = "auto"
+				}
+				proxy["cipher"] = cipher
 			}
 			if t == "vless" {
 				switch network := obMap["network"].(type) {
@@ -160,6 +162,9 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 				}
 			}
 			if t == "tuic" {
+				if mode, ok := obMap["udp_relay_mode"].(string); ok && mode != "" {
+					proxy["udp-relay-mode"] = mode
+				}
 				proxy["password"] = obMap["password"]
 				if congestion_control, ok := obMap["congestion_control"].(string); ok {
 					proxy["congestion-controller"] = congestion_control
@@ -169,15 +174,18 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 			proxy["password"] = obMap["password"]
 		case "socks", "http":
 			if t == "socks" {
+				if version, _ := obMap["version"].(string); version != "" && version != "5" {
+					continue
+				}
 				proxy["type"] = "socks5"
 			}
 			proxy["username"] = obMap["username"]
 			proxy["password"] = obMap["password"]
 		case "hysteria", "hysteria2":
-			if _, ok := obMap["up_mbps"].(float64); ok {
+			if obMap["up_mbps"] != nil {
 				proxy["up"] = obMap["up_mbps"]
 			}
-			if _, ok := obMap["down_mbps"].(float64); ok {
+			if obMap["down_mbps"] != nil {
 				proxy["down"] = obMap["down_mbps"]
 			}
 			if t == "hysteria" {
@@ -201,13 +209,8 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 				}
 			}
 
-			if portLists, ok := obMap["server_ports"].([]interface{}); ok {
-				var ports []string
-				for _, portList := range portLists {
-					portRange, _ := portList.(string)
-					ports = append(ports, strings.ReplaceAll(portRange, ":", "-"))
-				}
-				proxy["ports"] = strings.Join(ports, ",")
+			if portLists := util.StringList(obMap["server_ports"]); len(portLists) > 0 {
+				proxy["ports"] = strings.ReplaceAll(strings.Join(portLists, ","), ":", "-")
 				if v, ok := obMap["hop_interval"].(string); ok {
 					if n, e := strconv.Atoi(strings.TrimSuffix(v, "s")); e == nil {
 						proxy["hop-interval"] = n
@@ -216,18 +219,14 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 			}
 		case "anytls":
 			proxy["password"] = obMap["password"]
-			if tls, ok := obMap["tls"].(map[string]interface{}); ok {
-				proxy["sni"] = tls["server_name"]
-				proxy["skip-cert-verify"] = tls["insecure"]
-			}
 		case "shadowsocks":
 			proxy["type"] = "ss"
 			proxy["cipher"] = obMap["method"]
 			proxy["password"] = obMap["password"]
-			if network, ok := obMap["network"].(string); ok && network != "tcp" {
+			if util.InboundNetwork(obMap["network"]) != "tcp" {
 				proxy["udp"] = true
 			}
-			if uot, ok := obMap["udp_over_tcp"].(bool); ok && uot {
+			if uot, _ := obMap["udp_over_tcp"].(map[string]any); obMap["udp_over_tcp"] == true || uot["enabled"] == true {
 				proxy["udp-over-tcp"] = true
 			}
 		default:
@@ -235,27 +234,19 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 		}
 
 		// TLS params
-		tls, isTls := obMap["tls"].(map[string]interface{})
+		tls, _ := obMap["tls"].(map[string]any)
+		isTls := tls["enabled"] == true
 		if isTls {
-			tlsEnabled, ok := tls["enabled"].(bool)
-			if ok && !tlsEnabled {
-				isTls = false
-			}
-		}
-		if isTls {
-			proxy["tls"] = tls["enabled"]
-
-			switch t {
-			case "hysteria", "hysteria2", "tuic":
+			proxy["tls"] = true
+			if alpn := util.StringList(tls["alpn"]); len(alpn) > 0 {
+				proxy["alpn"] = alpn
+			} else if t == "hysteria" {
+				proxy["alpn"] = []string{"hysteria"}
+			} else if t == "tuic" || t == "hysteria2" {
 				proxy["alpn"] = []string{"h3"}
-			default:
-				if alpn, ok := tls["alpn"].([]interface{}); ok {
-					proxy["alpn"] = alpn
-				}
 			}
-
 			// Add reality if exists
-			if reality, ok := tls["reality"].(map[string]interface{}); ok && reality["enabled"].(bool) {
+			if reality, ok := tls["reality"].(map[string]interface{}); ok && reality["enabled"] == true {
 				reality_opts := make(map[string]interface{})
 				if pbk, ok := reality["public_key"].(string); ok {
 					reality_opts["public-key"] = pbk
@@ -293,15 +284,13 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 				}
 			}
 			// ech outbounds
-			if ech, ok := tls["ech"].(map[string]interface{}); ok && ech["enabled"].(bool) {
-				ech_config, _ := ech["config"].([]interface{})
-				ech_string := ""
-				for i := 1; i < len(ech_config)-1; i++ {
-					ech_string += ech_config[i].(string)
+			if ech, ok := tls["ech"].(map[string]any); ok && ech["enabled"] == true {
+				lines := util.StringList(ech["config"])
+				if len(lines) >= 2 && strings.HasPrefix(lines[0], "-----BEGIN") {
+					lines = lines[1 : len(lines)-1]
 				}
-				proxy["ech-opts"] = map[string]interface{}{
-					"enable": true,
-					"config": ech_string,
+				if len(lines) > 0 {
+					proxy["ech-opts"] = map[string]any{"enable": true, "config": strings.Join(lines, "")}
 				}
 			}
 		}
@@ -311,21 +300,27 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 			tt, _ := transport["type"].(string)
 			switch tt {
 			case "http":
-				httpOpts := make(map[string]interface{})
-				if path, ok := transport["path"].([]interface{}); ok {
-					httpOpts["path"] = path[0]
-				} else if path, ok := transport["path"].(string); ok {
-					httpOpts["path"] = path
-				}
-				if host, ok := transport["host"].([]interface{}); ok {
-					httpOpts["host"] = host[0]
-				}
+				paths := util.StringList(transport["path"])
+				hosts := util.StringList(transport["host"])
+				opts := map[string]any{}
 				if isTls {
 					proxy["network"] = "h2"
-					proxy["h2-opts"] = httpOpts
+					if len(paths) > 0 {
+						opts["path"] = paths[0]
+					}
+					if len(hosts) > 0 {
+						opts["host"] = hosts
+					}
+					proxy["h2-opts"] = opts
 				} else {
 					proxy["network"] = "http"
-					proxy["http-opts"] = map[string]interface{}{"path": []interface{}{httpOpts["path"]}, "host": httpOpts["host"]}
+					if len(paths) > 0 {
+						opts["path"] = paths
+					}
+					if len(hosts) > 0 {
+						opts["headers"] = map[string]any{"Host": hosts}
+					}
+					proxy["http-opts"] = opts
 				}
 			case "ws", "httpupgrade":
 				proxy["network"] = "ws"
@@ -356,6 +351,9 @@ func (s *ClashService) ConvertToClashMeta(outbounds *[]map[string]interface{}, b
 				}
 				if len(wsHeaders) > 0 {
 					wsOpts["headers"] = wsHeaders
+				}
+				if n := transport["max_early_data"]; n != nil {
+					wsOpts["max-early-data"] = n
 				}
 				if ed, ok := transport["early_data_header_name"].(string); ok {
 					wsOpts["early-data-header-name"] = ed

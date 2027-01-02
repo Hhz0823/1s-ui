@@ -5,15 +5,18 @@
         <h1><v-icon icon="mdi-pulse" class="heading-icon"/>{{ $t('proxyMonitor.title') }}</h1>
         <v-menu :close-on-content-click="false" max-width="360">
           <template #activator="{ props }">
-            <v-btn v-bind="props" variant="text" icon="mdi-information-outline" size="small" :aria-label="$t('proxyMonitor.title') + ' · ' + $t('ops.more')" />
+            <Button v-bind="props" size="icon-sm" variant="ghost" :aria-label="$t('proxyMonitor.title') + ' · ' + $t('ops.more')"><Icons.CircleHelp/></Button>
           </template>
           <v-card class="pa-4 text-body-2">{{ $t('proxyMonitor.hint') }}</v-card>
         </v-menu>
       </div>
       <div class="pm-actions">
         <slot name="navigation"/>
-        <v-btn icon="mdi-refresh" :aria-label="$t('actions.update')" variant="tonal" :disabled="!!checking || batch.active" :loading="refreshing" :title="$t('actions.update')" @click="load()" />
-        <v-btn v-if="!remote" color="primary" prepend-icon="mdi-plus" :disabled="!!checking || batch.active" @click="openEditor()">{{ $t('proxyMonitor.add') }}</v-btn>
+        <Button size="icon" variant="outline" :aria-label="$t('actions.update')" :disabled="!!checking || batch.active || refreshing"
+          :aria-busy="refreshing" :title="$t('actions.update')" @click="load()">
+          <Icons.RefreshCw :class="{'cn:motion-safe:animate-spin':refreshing}"/>
+        </Button>
+        <Button v-if="!remote" :disabled="!!checking || batch.active" @click="openEditor()"><Icons.Plus/>{{ $t('proxyMonitor.add') }}</Button>
       </div>
     </header>
 
@@ -25,7 +28,7 @@
       <router-link v-else to="/proxy-monitors">{{ $t('review.allChecks') }} <v-icon icon="mdi-chevron-right" size="15"/></router-link>
     </div>
     <template v-if="items.length">
-      <div class="pm-overview telemetry-panel">
+      <Card class="pm-overview cn:flex-row">
         <div class="pm-health" :title="$t('fleet.signals.coverage')">
           <svg viewBox="0 0 76 76" aria-hidden="true">
             <circle cx="38" cy="38" r="35" stroke-dasharray="1 3.4" opacity=".36"/>
@@ -41,23 +44,35 @@
         <div v-if="canCheck" class="pm-retry">
           <template v-if="batch.active">
             <span role="status">{{ $t('fleet.signals.progress',batch) }}</span>
-            <v-btn size="small" variant="tonal" prepend-icon="mdi-stop" :disabled="batch.stop" @click="batch.stop=true">{{ $t('fleet.signals.stop') }}</v-btn>
+            <Button size="sm" variant="outline" :disabled="batch.stop" @click="batch.stop=true"><Icons.Square/>{{ $t('fleet.signals.stop') }}</Button>
           </template>
-          <v-btn v-else class="pm-recheck" variant="tonal" prepend-icon="mdi-play-circle-outline" :disabled="!retryIds.length || !!checking || !!errorMessage" @click="recheck">
-            {{ $t('fleet.signals.recheck',{n:retryIds.length}) }}
-          </v-btn>
+          <Button v-else class="pm-recheck" variant="outline" :disabled="!retryIds.length || !!checking || !!errorMessage" @click="recheck">
+            <Icons.CirclePlay/>{{ $t('fleet.signals.recheck',{n:retryIds.length}) }}
+          </Button>
         </div>
-      </div>
-      <div class="pm-controls">
+      </Card>
+      <div class="pm-controls" ref="controls" tabindex="-1">
         <div class="telemetry-filters" role="group" :aria-label="$t('agent.status')">
-          <button v-for="status in statuses" :key="status" :data-state="status" type="button" :aria-pressed="statusFilter===status"
-            :title="status==='stale'?$t('fleet.signals.staleHelp'):undefined" @click="statusFilter=statusFilter===status?'all':status">
-            {{ statusName(status) }} <b>{{ status==='all'?candidates.length:count(status) }}</b>
+          <button v-for="status in statuses" :key="status" :data-state="status" type="button" :aria-pressed="groupStatus===status"
+            @click="statusFilter=groupStatus===status?'all':status">
+            {{ status==='issues'?$t('fleet.signals.problems'):statusName(status) }} <b>{{ counts[status] }}</b>
           </button>
         </div>
         <v-spacer/>
-        <v-text-field ref="searchField" v-model="search" class="pm-search" prepend-inner-icon="mdi-magnify" :placeholder="$t('fleet.signals.search')" :aria-label="$t('fleet.signals.search')" clearable density="compact" hide-details/>
+        <PanelSearch ref="searchField" v-model="search" class="pm-search" :label="$t('fleet.signals.search')" shortcut="/"/>
         <v-select v-model="order" class="pm-order" :items="orders" :aria-label="$t('fleet.signals.order')" prepend-inner-icon="mdi-sort-variant" density="compact" hide-details/>
+      </div>
+      <div v-if="narrowed && filteredItems.length" class="pm-context">
+        <span role="status">{{ $t('fleet.signals.subset') }} · {{ filteredItems.length }} / {{ items.length }}</span>
+        <button type="button" @click="clearFilters">{{ $t('fleet.resetFilters') }} <v-icon icon="mdi-close" size="15"/></button>
+      </div>
+      <div v-if="groupStatus==='issues'" class="telemetry-filters pm-breakdown" role="group" :aria-label="$t('fleet.signals.problems')">
+        <button type="button" :aria-pressed="statusFilter==='issues'" @click="statusFilter='issues'">{{ $t('fleet.signals.allProblems') }} <b>{{counts.issues}}</b></button>
+        <button v-for="key in problemStates" :key="key" type="button" :data-state="key"
+          :title="key==='stale'?$t('fleet.signals.staleHelp'):undefined"
+          :aria-pressed="statusFilter===key" @click="statusFilter=statusFilter===key?'issues':key">
+          {{ statusName(key) }} <b>{{ counts[key] }}</b>
+        </button>
       </div>
     </template>
     <v-alert v-if="batch.result" :type="batch.errors||batch.bad?'warning':'success'" role="status" variant="tonal" density="compact" closable @click:close="batch.result=''">{{batch.result}}</v-alert>
@@ -73,20 +88,25 @@
       </div>
     </div>
 
-    <v-btn v-if="items.length && !filteredItems.length" variant="text" @click="clearFilters">
-      {{ $t('panelUX.noMatch') }} · {{ $t('panelUX.clear') }}
-    </v-btn>
+    <div v-if="items.length && !filteredItems.length" class="pm-no-match" role="status">
+      <v-icon icon="mdi-magnify" size="22"/>{{ $t('panelUX.noMatch') }}
+      <v-btn variant="tonal" color="primary" size="small" @click="clearFilters">{{ $t('panelUX.clear') }}</v-btn>
+    </div>
+    <div v-if="pages > 1" class="monitor-pager">
+      <bdi dir="ltr" role="status">{{ range }}</bdi>
+      <v-pagination v-model="page" :length="pages" density="compact" :total-visible="$vuetify.display.width < 480 ? 1 : 5"/>
+    </div>
     <div class="pm-grid">
-      <article v-for="item in filteredItems" :key="item.id" :data-state="item.status" class="pm-card" @click="openDetail(item)">
+      <Card as="article" v-for="item in pageItems" :key="item.id" :data-state="item.status" class="pm-card" @click="openDetail(item)">
         <header>
           <span class="pm-dot" :class="'pm-dot--' + item.status" />
           <button type="button" class="pm-name" :title="item.name" @click.stop="openDetail(item)">{{ item.name }}</button>
-          <v-chip size="x-small" variant="tonal" label>{{ protocol(item) }}</v-chip>
+          <Badge variant="secondary" class="cn:rounded-md cn:px-1.5 cn:text-[11px]">{{ protocol(item) }}</Badge>
           <span class="pm-latency" :class="'text-' + statusColor(item.status)">
-            {{ item.status === 'up' && item.last?.ok ? item.last.latency_ms + ' ms' : statusName(item.status) }}
+            {{ item.status === 'up' && item.last?.ok ? ms(item.last.latency_ms) : statusName(item.status) }}
           </span>
         </header>
-        <div class="pm-meta pm-endpoint"><bdi dir="ltr">{{ endpoint(item) }}</bdi><span>{{ every(item.interval) }}</span></div>
+        <div class="pm-meta pm-endpoint"><bdi dir="ltr" :title="endpoint(item)">{{ endpoint(item) }}</bdi><span>{{ every(item.interval) }}</span></div>
         <div class="pm-meta pm-source">
           <span v-if="item.node_inbound_id">{{ nodeSource(item) }}</span>
           <span v-if="item.type === 'socks5' && item.last?.connect_ms != null">{{ $t('topo.tcp') }} {{ item.last.connect_ms }} ms</span>
@@ -111,12 +131,19 @@
           <time class="pm-last" :title="item.last?.time ? dateTime(item.last.time) : ''">
             {{ $t('review.lastProbe') }} · {{ item.last?.time ? shortTime(item.last.time) : '—' }}
           </time>
-          <v-btn v-if="canCheck" size="small" variant="text" icon="mdi-play-circle-outline" :disabled="!!checking || batch.active" :aria-label="$t('proxyMonitor.checkNow')+' '+item.name" :loading="checking === item.id" :title="$t('proxyMonitor.checkNow')" @click="checkNow(item)" />
-          <v-btn v-if="!remote" size="small" variant="text" icon="mdi-pencil-outline" :disabled="!!checking || batch.active" :aria-label="$t('actions.edit')+' '+item.name" :title="$t('actions.edit')" @click="openEditor(item)" />
-          <v-btn v-if="!remote" size="small" variant="text" icon="mdi-delete-outline" :disabled="!!checking || batch.active" :aria-label="$t('actions.del')+' '+item.name" color="error" :title="$t('actions.del')" @click="remove(item)" />
+          <Button v-if="canCheck" variant="ghost" size="icon-sm" :disabled="!!checking || batch.active"
+            :aria-label="$t('proxyMonitor.checkNow')+' '+item.name" :aria-busy="checking===item.id" :title="$t('proxyMonitor.checkNow')" @click="checkNow(item)">
+            <Icons.RefreshCw v-if="checking===item.id" class="cn:motion-safe:animate-spin"/><Icons.CirclePlay v-else/>
+          </Button>
+          <Button v-if="!remote" variant="ghost" size="icon-sm" :disabled="!!checking || batch.active"
+            :aria-label="$t('actions.edit')+' '+item.name" :title="$t('actions.edit')" @click="openEditor(item)"><Icons.Pencil/></Button>
+          <Button v-if="!remote" variant="ghost" size="icon-sm" class="cn:hover:text-destructive cn:focus-visible:text-destructive" :disabled="!!checking || batch.active"
+            :aria-label="$t('actions.del')+' '+item.name" :title="$t('actions.del')" @click="remove(item)"><Icons.Trash2/></Button>
         </div>
-      </article>
+      </Card>
     </div>
+    <v-pagination v-if="pages > 1" v-model="page" :length="pages" density="compact" :total-visible="$vuetify.display.width < 480 ? 3 : 5"
+      @update:model-value="controls?.focus({preventScroll:true}); controls?.scrollIntoView({block:'start'})"/>
 
     <v-dialog v-if="!remote" v-model="editor.visible" :persistent="editor.saving" max-width="600" scrollable>
       <v-card tag="form" autocomplete="off" @submit.prevent>
@@ -261,7 +288,13 @@
 </template>
 
 <script lang="ts" setup>
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import { Icons } from '@/components/ui/icons'
+import PanelSearch from '@/components/PanelSearch.vue'
 import IpCheckTarget from '@/components/IpCheckTarget.vue'
+import { useMonitorPage } from '@/utils/monitorPage'
 import RegionFlag from '@/components/RegionFlag.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -369,7 +402,6 @@ const statusName=(k:string)=>t(k==='all'||k==='stale'?'fleet.signals.'+k:'proxyM
 const statusColor = (status:string) => ({up:'success',down:'error',unknown:'warning',stale:'warning'} as Record<string,string>)[status] || 'medium-emphasis'
 const percent=(value?:number)=>value==null?'—':value.toFixed(2)+'%'
 const ms=(value?:number)=>value==null?'—':Math.round(value)+' ms'
-const summary=computed(()=>checkSummary(items.value))
 const statusFilter=ref('all')
 const search=ref('')
 const searchField=ref<{focus:()=>void}>()
@@ -381,11 +413,22 @@ const candidates=computed(()=>{
   return q?items.value.filter(item=>[item.name,endpoint(item),protocol(item),item.protocol,item.server_name,item.node_server_name,
     checkedBy(item),ipCheckHost(item.target),item.last?.exit_ip,item.last?.country].join(' ').toLowerCase().includes(q)):items.value
 })
-const count=(status:string)=>candidates.value.filter(item=>item.status===status).length
-const statuses=computed(()=>['all','up','down','stale','unknown','pending','paused'].filter(k=>
-  ['all','up','down'].includes(k)||count(k)||statusFilter.value===k))
+const problemStates=['down','stale','unknown']
+const groupStatus=computed(()=>problemStates.includes(statusFilter.value)?'issues':statusFilter.value)
+const narrowed=computed(()=>statusFilter.value!=='all' || !!search.value?.trim())
+const counts=computed(()=>{
+  const result:Record<string,number>={all:candidates.value.length,issues:0,up:0,down:0,stale:0,unknown:0,pending:0,paused:0}
+  for(const item of candidates.value) {
+    result[item.status]++
+    if(problemStates.includes(item.status))result.issues++
+  }
+  return result
+})
+const statuses=computed(()=>['all','up','issues','pending','paused'].filter(key=>
+  ['all','up','issues'].includes(key) || counts.value[key] || groupStatus.value===key))
 const filteredItems=computed(()=>{
-  const selected=candidates.value.filter(item=>statusFilter.value==='all'||item.status===statusFilter.value)
+  const selected=candidates.value.filter(item=>statusFilter.value==='all'||(statusFilter.value==='issues'
+    ? problemStates.includes(item.status) : item.status===statusFilter.value))
   switch(order.value){
     case 'health': return selected.sort((a,b)=>statusOrder.indexOf(a.status)-statusOrder.indexOf(b.status))
     case 'delay': return selected.sort((a,b)=>compareMetric(monitorLatency(a),monitorLatency(b)))
@@ -394,9 +437,12 @@ const filteredItems=computed(()=>{
     default: return selected
   }
 })
+const controls=ref<HTMLElement>()
+const { page, pages, pageItems, range } = useMonitorPage(filteredItems,[search,statusFilter,order,server,inbound,source,()=>route.query.scope])
+const summary=computed(()=>checkSummary(filteredItems.value))
 function clearFilters(){statusFilter.value='all'; search.value=''}
 const batch=reactive({active:false,stop:false,done:0,total:0,bad:0,errors:0,result:''})
-const retryIds=computed(()=>filteredItems.value.filter(m=>m.enabled && ['down','unknown','stale'].includes(m.status)).map(m=>m.id))
+const retryIds=computed(()=>filteredItems.value.filter(m=>m.enabled && problemStates.includes(m.status)).map(m=>m.id))
 watch([server,inbound,source,()=>route.query.scope,()=>route.query.status],()=>{
   batch.stop=true
   batch.result=''
@@ -425,7 +471,7 @@ const shortTime = (seconds:number) => {
   const time = new Date(seconds * 1000)
   return time.toDateString() === new Date().toDateString() ? time.toLocaleTimeString() : dateTime(seconds)
 }
-const strips=computed(()=>new Map(filteredItems.value.map(item=>{
+const strips=computed(()=>new Map(pageItems.value.map(item=>{
   const all=item.recent||[]
   const peak=Math.max(1,...all.map(p=>p.ok?p.latency_ms:0))
   const points=all.map(p=>({...p,height:`${25+75*p.latency_ms/peak}%`}))
@@ -765,14 +811,22 @@ onBeforeUnmount(() => {
 .remote-monitor .pm-actions {flex-wrap:wrap}
 .pm-header > div:first-child { display:flex; gap:4px; align-items:center; }
 .pm-actions { display: flex; align-items: center; gap: 10px; }
-.pm-overview { display:flex; align-items:center; gap:clamp(18px,4vw,70px); flex-wrap:wrap; padding:19px 24px; }
+.pm-overview { display:flex; align-items:center; gap:12px clamp(18px,4vw,70px); flex-wrap:wrap; padding:19px 24px; }
+.pm-context { display:flex;align-items:center;gap:12px;justify-content:space-between;color:var(--ui-secondary);margin-block:-5px;flex-wrap:wrap;font-size:.83rem }
+.pm-context button{display:flex;align-items:center;gap:4px;color:var(--ui-link);min-height:30px}
+.pm-controls .telemetry-filters {padding:3px;gap:2px;background:var(--ui-control);border-radius:var(--ui-radius-control)}
+.pm-controls .telemetry-filters button {border-radius:calc(var(--ui-radius-control) - 2px);min-height:34px}
+.pm-controls .telemetry-filters [aria-pressed=true]{background:var(--ui-surface);box-shadow:var(--ui-segment-shadow)}
+.pm-controls .telemetry-filters [data-state=issues] {--tone:rgb(var(--v-theme-warning))}
+.pm-breakdown {padding:5px 8px;border-inline-start:2px solid rgb(var(--v-theme-warning));background:var(--ui-surface);border-radius:var(--ui-radius-control)}
+.pm-no-match {display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:center;background:var(--ui-surface);border-radius:var(--ui-radius-card);padding:32px 16px;color:var(--ui-secondary)}
 .pm-overview .pm-health { display:flex; gap:15px; align-items:center; }
 .pm-health svg { width:74px; stroke:var(--ui-link); fill:none; flex:none; }
 .pm-overview span:not(.v-btn__content) { display:block; color:var(--ui-secondary); font-size:.8rem; }
 .pm-overview strong { display:block; font-size:clamp(1.32rem,2vw,1.84rem); line-height:1.32; font-weight:590; letter-spacing:-.035em; }
 .pm-retry { margin-inline-start:auto; }
 .pm-scope {display:flex;gap:12px;align-items:center;flex-wrap:wrap;color:var(--ui-secondary);font-size:.85rem;overflow-wrap:anywhere}
-.pm-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.pm-controls { scroll-margin-block-start:78px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .pm-search,.pm-order { min-width:0; }
 .pm-search { flex:3 1 206px; max-width:315px; }
 .pm-order { flex:1 1 164px; max-width:190px; }
@@ -785,21 +839,25 @@ onBeforeUnmount(() => {
 .pm-summary--detail strong { font-size: 1.05rem; }
 .pm-empty p{margin:0 0 14px;font-size:.91rem;color:var(--ui-secondary);line-height:1.6}
 .pm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(318px,100%), 1fr)); gap: 12px; }
-.pm-card { position:relative; display:flex; flex-direction:column; min-width:0; padding:16px 17px 8px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); cursor: pointer; }
-.pm-card[data-state=down] { border-color:rgba(var(--v-theme-error),.48); background-image:linear-gradient(120deg,rgba(var(--v-theme-error),.06),transparent); }
-.pm-card:is([data-state=stale],[data-state=unknown]) { background-image:linear-gradient(125deg,rgba(var(--v-theme-warning),.065),transparent 62%); }
+.pm-card {position:relative;min-width:0;gap:0;padding:16px 17px 8px;box-shadow:var(--ui-shadow);cursor:pointer;transition:border-color var(--ui-duration) var(--ui-ease)}
+.pm-card[data-state=down] {border-color:rgba(var(--v-theme-error),.48)}
+.pm-card:is([data-state=stale],[data-state=unknown]) {border-color:rgba(var(--v-theme-warning),.35)}
 .pm-card[data-state=up] .pm-dot { box-shadow:0 0 0 4px rgba(var(--v-theme-success),.085); }
 .pm-card[data-state=paused] .pm-strip,.pm-card[data-state=stale] .pm-strip { opacity:.55; }
 .pm-card .pm-target { display:flex; gap:4px; align-items:center; }
 .pm-card:hover { border-color: rgba(var(--v-theme-primary), .5); }
 .pm-card > header { display: flex; align-items: center; gap: 8px; }
+.pm-card:focus-within {border-color:var(--ui-link)}
 .pm-name { text-align:start; font-weight:600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pm-latency { font-weight: 600; font-size: .9rem; white-space: nowrap; }
 .pm-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: rgba(var(--v-theme-on-surface), .3); }
 .pm-dot--up { background: rgb(var(--v-theme-success)); }
 .pm-dot--down { background: rgb(var(--v-theme-error)); }
 .pm-dot--unknown,.pm-dot--stale { background: rgb(var(--v-theme-warning)); }
-.pm-meta { margin-top: 4px; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .6); overflow-wrap: anywhere; }
+.pm-meta { margin-top: 5px; font-size: .8rem; color:var(--ui-secondary); overflow-wrap: anywhere; }
+.pm-endpoint bdi {min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-meta bdi,.pm-meta a {max-width:100%}
+.pm-card-actions .pm-last {min-width:0; overflow-wrap:anywhere}
 .pm-meta a { display: inline-block; }
 .pm-strip { display: flex; align-items: flex-end; gap: 2px; height: 28px; margin: 10px 0 8px; }
 .pm-strip span { flex: 1; height: 100%; border-radius: 2px; background: rgba(var(--v-theme-on-surface), .08); }
@@ -807,15 +865,14 @@ onBeforeUnmount(() => {
 .pm-strip span.missed { background: rgb(var(--v-theme-warning)); }
 .pm-strip span.fail { background: rgb(var(--v-theme-error)); }
 .pm-card footer { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .78rem; color: rgba(var(--v-theme-on-surface), .62); }
-.pm-reason { margin-top: 4px; font-size: .78rem; overflow-wrap: anywhere; }
-.pm-card-actions { display:flex; align-items:center; gap:3px; margin-top:10px; padding-top:5px; border-top:1px solid var(--ui-separator); }
+.pm-reason {margin:-5px 0 10px; font-size: .78rem; overflow-wrap: anywhere; }
+.pm-card-actions { display:flex; align-items:center; gap:3px; margin-top:auto; padding-top:6px; border-top:1px solid var(--ui-separator);color:var(--ui-secondary); }
 .pm-last { margin-inline-end:auto; font-size:.75rem; color:rgba(var(--v-theme-on-surface),.68); }
 .pm-endpoint, .pm-source { display:flex; flex-wrap:wrap; justify-content:space-between; gap:2px 6px; }
 .pm-endpoint { margin-top:7px; }
-.pm-source { margin-bottom:auto; }
 .pm-source a { color:var(--ui-link); }
 .pm-card .pm-strip { height:27px; margin:13px 0 9px; }
-.pm-card footer { justify-content:space-between; }
+.pm-card footer {justify-content:space-between;padding-bottom:10px}
 .pm-card footer span { overflow-wrap:anywhere; }
 .pm-card footer .pm-exit { color:var(--ui-label); }
 .pm-editor :deep(.v-messages__message) { line-height: 1.5; overflow-wrap: anywhere; }
@@ -845,14 +902,17 @@ h3 { margin: 14px 0 4px; font-size: .95rem; }
   .pm-overview .pm-health {gap:9px; min-width:0;}
   .pm-health svg {width:54px}
   .pm-retry {grid-row:1;grid-column:2;justify-self:end;}
-  .pm-retry .v-btn {min-width:0;max-width:100%;height:auto;min-height:38px;white-space:normal;padding-inline:8px;font-size:.8rem;}
-  .pm-retry :deep(.v-btn__prepend){display:none}
+  .pm-retry [data-slot=button] {min-width:0;max-width:100%;height:auto;min-height:38px;white-space:normal;padding-inline:8px;font-size:.8rem;}
+  .pm-retry button svg {display:none}
   .pm-overview .pm-health {grid-column:1; grid-row:1;}
   .pm-search {flex-basis:140px}
-  .pm-order :deep(.v-field__input),.pm-search :deep(.v-field__input){font-size:.82rem}
+  .pm-order :deep(.v-field__input){font-size:.82rem}
   .pm-order {flex-basis:130px}
   .pm-controls .telemetry-filters {gap:2px}
-  .pm-controls .telemetry-filters button {padding:6px;flex:auto}
+  .pm-controls .telemetry-filters button {padding:5px 7px;gap:5px;flex:auto;min-height:39px}
+  .pm-breakdown button {flex:auto;font-size:.8rem}
+  .pm-retry {min-width:0}
+  .pm-retry button {overflow-wrap:anywhere}
 }
 @container(max-width:365px){
   .pm-overview {padding:12px}
@@ -860,13 +920,24 @@ h3 { margin: 14px 0 4px; font-size: .95rem; }
   .pm-health svg {display:none}
   .pm-retry {max-width:100%}
 }
+@container(max-width:16rem){
+  .pm-overview {grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+  .pm-retry {grid-area:auto;justify-self:stretch}
+  .pm-controls .pm-search,.pm-controls .pm-order {flex-basis:100%;max-width:none}
+  .pm-context,.pm-card-actions {flex-wrap:wrap}
+}
 @media (max-width: 600px) {
   .proxy-monitors { gap:12px; }
   .pm-detail .pm-summary.pm-summary--detail strong { font-size:1.1rem; overflow-wrap:anywhere; }
   .pm-header { gap:4px; flex-wrap:wrap; }
-  .pm-actions { gap:4px; margin-inline-start:auto; }
-  .pm-actions .v-btn:not(.v-btn--icon) { padding-inline:9px !important; }
-  .pm-actions :deep(.v-btn__prepend) { display:none; }
+  .pm-actions { gap:6px; margin-inline-start:auto; }
+  .pm-header h1 .heading-icon { display:none }
+  .pm-header h1 { font-size:1.25rem }
+  .pm-header>div:first-child {gap:0}
+  .pm-header [data-slot=button],.pm-card-actions [data-slot=button] {min-height:40px;min-width:40px}
+  .pm-order :deep(.v-select__selection-text) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .pm-actions [data-slot=button]:not([data-size=icon]) {padding-inline:10px}
+  .pm-actions [data-slot=button]:not([data-size=icon]) svg {display:none}
   .pm-grid { grid-template-columns:minmax(0,1fr); }
   .pm-card { padding-inline:13px; }
   .pm-exit { flex-basis:100%; }

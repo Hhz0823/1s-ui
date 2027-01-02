@@ -73,6 +73,15 @@
           prepend-inner-icon="mdi-home-outline" hide-details @update:model-value="nav.setHome"/>
       </v-col>
     </v-row>
+    <details class="mobile-shortcuts">
+      <summary><v-icon icon="mdi-monitor-cellphone" size="20" />{{ t('fleet.mobileDock') }}<v-icon icon="mdi-chevron-down" size="18"/></summary>
+      <p>{{ t('fleet.dockHint') }}</p>
+      <div class="shortcut-fields">
+        <v-select v-for="(slot,i) in nav.dock" :key="i" :label="t('fleet.slot',{n:i+1})" :model-value="slot.path"
+          :prepend-inner-icon="slot.icon" :items="dockOptions" hide-details @update:model-value="nav.setDock(i,$event)"/>
+      </div>
+      <v-btn v-if="nav.dockChanged" class="mt-2" variant="text" color="primary" size="small" prepend-icon="mdi-refresh" @click="nav.resetDock">{{ t('fleet.resetDock') }}</v-btn>
+    </details>
   </div>
 </template>
 
@@ -92,6 +101,7 @@ const startPages = computed(() => [
   ...nav.value.groups.flatMap(g => g.items.map(i => ({value:i.path, title:t(i.title)}))),
 ])
 
+const dockOptions = computed(() => startPages.value.filter(item => item.value && item.value !== '/settings'))
 const lightItems = computed(() => themeChoices.filter(th => !th.dark).map(th => ({ value: th.value, title: t('theme.' + th.value) })))
 const darkItems = computed(() => themeChoices.filter(th => th.dark).map(th => ({ value: th.value, title: t('theme.' + th.value) })))
 const customAccent = computed(() => appearance.accent !== '' && !accentChoices.includes(appearance.accent))
@@ -105,6 +115,13 @@ const radiusOptions = computed(() => [
 </script>
 
 <style scoped>
+.mobile-shortcuts { margin-top:20px; border-top:1px solid var(--ui-separator); padding-top:10px; }
+.mobile-shortcuts summary { display:flex;align-items:center;gap:9px;cursor:pointer;min-height:42px;font-weight:550;font-size:.9rem; }
+.mobile-shortcuts summary::-webkit-details-marker{display:none}
+.mobile-shortcuts summary .v-icon:last-child {margin-inline-start:auto}
+.mobile-shortcuts[open] summary .v-icon:last-child {transform:rotate(180deg)}
+.mobile-shortcuts p {color:var(--ui-secondary);font-size:.83rem;margin:2px 0 14px}
+.shortcut-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:12px}
 .theme-settings {
   margin-bottom: 20px;
   padding-bottom: 16px;

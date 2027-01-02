@@ -43,10 +43,10 @@
               <v-expansion-panel-title>{{ $t('agent.installCommands') }}</v-expansion-panel-title>
               <v-expansion-panel-text>
           <v-textarea v-if="enroll.pairURL" :model-value="enroll.pairURL" :label="$t('agent.simpleAddress')" :hint="$t('agent.simpleAddressHint')" persistent-hint readonly dir="ltr" rows="2" auto-grow class="mb-3">
-            <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.pairURL)" /></template>
+            <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" :aria-label="$t('copyToClipboard')" @click.stop="copy(enroll.pairURL)" /></template>
           </v-textarea>
                 <v-textarea v-if="enroll.cnManagedCommand" :model-value="enroll.cnManagedCommand" :label="$t('agent.cnManagedCommand')" readonly dir="ltr" rows="3" auto-grow hide-details class="mb-3">
-                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enroll.cnManagedCommand)" /></template>
+                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" :aria-label="$t('copyToClipboard')" @click.stop="copy(enroll.cnManagedCommand)" /></template>
                 </v-textarea>
               </v-expansion-panel-text>
             </v-expansion-panel>
@@ -60,19 +60,19 @@
             <v-expansion-panel-text>
               <p class="text-body-2 mb-3">{{ $t('agent.keyBindHint') }}</p>
               <v-text-field :model-value="enrollKey.panel_url" :label="$t('agent.keyPanelUrl')" readonly dir="ltr" density="compact" class="mb-2" hide-details>
-                <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enrollKey.panel_url)" /></template>
+                <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" :aria-label="$t('copyToClipboard')" @click.stop="copy(enrollKey.panel_url)" /></template>
               </v-text-field>
               <template v-if="enrollKey.key">
                 <v-alert type="warning" variant="tonal" density="compact" class="my-2">{{ $t('agent.keyShownOnce') }}</v-alert>
                 <v-text-field :model-value="enrollKey.key" :label="$t('agent.keyValue')" readonly dir="ltr" density="compact" class="mb-2" hide-details>
-                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(enrollKey.key)" /></template>
+                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" :aria-label="$t('copyToClipboard')" @click.stop="copy(enrollKey.key)" /></template>
                 </v-text-field>
                 <v-chip-group v-model="keyKind" mandatory column selected-class="text-primary" class="mt-1">
                   <v-chip v-for="kind in keyKinds" :key="kind.value" :value="kind.value" :prepend-icon="kind.icon" variant="outlined" filter>{{ $t(kind.title) }}</v-chip>
                 </v-chip-group>
                 <p class="text-body-2 text-medium-emphasis mb-3">{{ $t(keyKindHint) }}</p>
                 <v-textarea v-for="item in keyCommands" :key="item.label" :model-value="item.value" :label="$t(item.label)" :hint="item.hint ? $t(item.hint) : ''" :persistent-hint="!!item.hint" :hide-details="!item.hint" readonly dir="ltr" rows="2" auto-grow class="mb-3">
-                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" @click.stop="copy(item.value)" /></template>
+                  <template #append-inner><v-btn icon="mdi-content-copy" size="small" variant="text" :title="$t('copyToClipboard')" :aria-label="$t('copyToClipboard')" @click.stop="copy(item.value)" /></template>
                 </v-textarea>
               </template>
               <v-alert v-else-if="enrollKey.configured" type="info" variant="tonal" density="compact" class="my-2">{{ $t('agent.keyActive') }}</v-alert>
@@ -184,40 +184,46 @@
   <FleetWall v-if="wall && controllerMode.enabled" :paths="paths" :nodes="nodes" :issues="issues" :regions="regions" :timeline="timeline"
     :updated="updated" :sparks="sparks" :stale="!!loadError" :manual="!prefs.limits.refresh" :history-error="historyError" @retry="loadTimeline(true)" @close="wall=false"/>
   <section class="monitor-page">
-    <header class="page-heading monitor-heading">
+    <header class="page-heading monitor-heading" :class="{empty:controllerMode.enabled && loaded && !nodes.length && !commerce}">
       <div class="monitor-title">
         <h1><v-icon icon="mdi-server-network" class="heading-icon"/>{{ $t(commerce ? 'workspace.commerce' : controllerMode.monitor_only ? 'workspace.fleet' : 'pages.agents') }}</h1>
-        <time v-if="controllerMode.enabled && statVisible.time !== false && updated" :class="{stale:loadError}" :title="$t('atlas.updated')">
-          <i /><span>{{ $t(loadError?'atlas.stale':prefs.limits.refresh?'atlas.live':'fleet.manual') }} ·</span> {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}
-        </time>
-        <v-btn icon="mdi-refresh" variant="text" size="small" :loading="loading && !loaded" :disabled="loading" :aria-label="$t('actions.update')" :title="$t('actions.update')" @click="controllerMode.enabled ? refreshAll() : loadLocalConnection()" />
+        <div class="update-time">
+          <time v-if="controllerMode.enabled && statVisible.time !== false && updated" :class="{stale:loadError}" :title="$t('atlas.updated')">
+            <i /><span>{{ $t(loadError?'atlas.stale':prefs.limits.refresh?'atlas.live':'fleet.manual') }} ·</span> {{ new Date(updated).toLocaleTimeString([], {hourCycle:'h23'}) }}
+          </time>
+          <Button variant="ghost" size="icon-sm" :aria-busy="loading && !loaded" :disabled="loading" :aria-label="$t('actions.update')"
+            :title="$t('actions.update')" @click="controllerMode.enabled ? refreshAll() : loadLocalConnection()">
+            <Icons.RefreshCw :class="{'cn:motion-safe:animate-spin': loading && !loaded}"/>
+          </Button>
+        </div>
       </div>
       <div class="heading-actions">
-        <v-btn class="tune-action" v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" variant="outlined" prepend-icon="mdi-tune-variant" to="/settings?tab=t5">{{ t('networkCenter.tune.quick') }}</v-btn>
-        <v-btn v-if="controllerMode.enabled && nodes.length" class="wall-action" size="small" variant="outlined" icon="mdi-monitor-dashboard"
-          :title="t('atlas.wall')" :aria-label="t('atlas.wall')" @click="wall=true"/>
-        <v-btn v-if="controllerMode.enabled && nodes.length" variant="outlined" prepend-icon="mdi-chart-timeline-variant" @click="openReplay()">{{ t('atlas.compare') }}</v-btn>
+        <Button v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" class="tune-action" variant="outline" as-child>
+          <router-link to="/settings?tab=t5"><Icons.SlidersHorizontal/>{{ t('networkCenter.tune.quick') }}</router-link>
+        </Button>
+        <Button v-if="controllerMode.enabled && nodes.length" class="wall-action" size="icon" variant="outline"
+          :title="t('atlas.wall')" :aria-label="t('atlas.wall')" @click="wall=true"><Icons.Monitor/></Button>
+        <Button v-if="controllerMode.enabled && nodes.length" class="compare-action" variant="outline" @click="openReplay()">
+          <Icons.ChartLine/>{{ t('atlas.compare') }}
+        </Button>
         <v-chip v-if="localConnection.configured" color="success" prepend-icon="mdi-link-variant" size="small">
           {{ $t('agent.localConnected') }}
         </v-chip>
-        <v-btn
-          v-if="controllerMode.profile === 'client'"
-          color="primary"
-          prepend-icon="mdi-server-network"
-          :loading="controllerModeLoading"
-          :disabled="!controllerMode.can_enable"
-          :title="controllerMode.can_enable ? '' : serverRequirementText"
-          @click="enableControllerMode"
-        >{{ $t('setting.roleEnable') }}</v-btn>
-        <v-btn v-else-if="nodes.length || !loaded" :color="commerce ? undefined : 'primary'" :variant="commerce ? 'outlined' : 'flat'" prepend-icon="mdi-server-plus" :disabled="!serverMonitoringAvailable" :title="serverMonitoringAvailable ? '' : serverRequirementText" @click="openEnrollment">{{ $t('agent.enroll') }}</v-btn>
-        <v-btn v-if="commerce" color="primary" prepend-icon="mdi-playlist-plus" to="/inbounds?create=batch">{{ $t('desk.batch') }}</v-btn>
+        <Button v-if="nodes.length || !loaded" variant="default" class="enroll-action" @click="openEnrollment">
+          <Icons.Plus/>{{ $t('agent.enroll') }}
+        </Button>
+        <Button v-if="commerce" as-child><router-link to="/inbounds?create=batch"><Icons.ListPlus/>{{ $t('desk.batch') }}</router-link></Button>
         <v-menu>
           <template #activator="{ props }">
-            <v-btn v-bind="props" variant="outlined" icon="mdi-dots-horizontal" size="small" :aria-label="$t('ops.more')" />
+            <Button v-bind="props" variant="outline" size="icon" :aria-label="$t('ops.more')"><Icons.Ellipsis/></Button>
           </template>
           <v-list density="compact">
             <v-list-item v-if="!controllerMode.monitor_only&&(!controllerMode.enabled||nodes.length)" class="mobile-tune"
               prepend-icon="mdi-speedometer" to="/settings?tab=t5" :title="t('networkCenter.tune.quick')"/>
+            <v-list-item v-if="controllerMode.enabled && nodes.length" class="mobile-compare" prepend-icon="mdi-chart-timeline-variant"
+              :title="t('atlas.compare')" @click="openReplay()"/>
+            <v-list-item v-if="canControl && nodes.length" class="mobile-select" prepend-icon="mdi-checkbox-multiple-marked-outline"
+              :disabled="!filteredNodes.some(node => node.controllable)" :title="$t('agent.selectOnline')" @click="selectAllControllable"/>
             <v-list-item v-if="controllerMode.enabled" prepend-icon="mdi-tune-variant" :title="t('fleet.prefs')" @click="preferencesOpen=true"/>
             <v-list-item v-if="controllerMode.enabled && nodes.length" prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.book')" @click="renewals?.open()"/>
             <v-list-item prepend-icon="mdi-monitor-cellphone" to="/settings?tab=monitor" :title="t('monitorApp.title')"/>
@@ -233,33 +239,7 @@
     </header>
     <RelayPool v-if="commerce && relayTab" :visible="true" socks-import :initial-tab="relayTab" @close="relayTab = undefined" />
 
-    <template v-if="!controllerMode.enabled">
-      <div class="welcome-fleet">
-        <div>
-          <h2>{{ t(localConnection.configured ? 'agent.localConnected' : 'agent.connectController') }}</h2>
-          <p>{{ t('fleet.pulse.modes') }}</p>
-          <v-btn variant="flat" color="primary" prepend-icon="mdi-link-variant-plus" @click="openLocalConnect">{{ t('agent.connectController') }}</v-btn>
-        </div>
-        <FleetGlobe decorative />
-      </div>
-      <nav class="setup-actions" :aria-label="t('atlas.actions')">
-        <router-link to="/">
-          <v-icon icon="mdi-pulse"/><span><strong>{{t('fleet.pulse.local')}}</strong>{{t('dash.cores')}} · {{t('ops.localResources')}}</span><v-icon icon="mdi-chevron-right" size="19"/>
-        </router-link>
-        <router-link to="/settings?tab=t0">
-          <v-icon icon="mdi-server-network"/><span><strong>{{t('fleet.pulse.configure')}}</strong>{{t('setting.roleMonitor')}} · {{t('setting.roleFull')}}</span><v-icon icon="mdi-chevron-right" size="19"/>
-        </router-link>
-        <router-link to="/settings?tab=monitor">
-          <v-icon icon="mdi-monitor-cellphone"/><span><strong>{{t('networkCenter.tune.link')}}</strong>{{t('networkCenter.tune.monitorHint')}}</span><v-icon icon="mdi-chevron-right" size="19"/>
-        </router-link>
-      </nav>
-      <v-alert v-if="!controllerMode.can_enable" type="info" variant="tonal" density="comfortable">{{serverRequirementText}}</v-alert>
-    </template>
-    <v-alert v-else-if="hostRequirements && !serverMonitoringAvailable" type="error" variant="tonal" density="comfortable" border="start" icon="mdi-server-off">
-      {{ serverRequirementText }}
-    </v-alert>
-
-    <template v-if="controllerMode.enabled">
+    <template v-if="true">
     <v-alert v-if="loadError" type="warning" variant="tonal" density="compact" role="status">
       {{ loaded ? t('topo.failedLoad') + ' · ' : '' }}{{ loadError }}
       <template #append><v-btn variant="text" :loading="loading" @click="loadNodes">{{ $t('actions.update') }}</v-btn></template>
@@ -271,7 +251,7 @@
       :alerts="issues.size" :nodes="nodes" :regions="regions" :visible="statVisible" :timeline="timeline" :failed="historyError"
       @inspect="openReplay" @retry="loadTimeline(true)" />
 
-    <RenewalBook ref="renewals" :show="statVisible.upkeep!==false" :nodes="nodes" :now="updated" :lead="prefs.limits.lead" :save="saveBilling"/>
+    <RenewalBook ref="renewals" :show="statVisible.upkeep!==false && hasBilling" :nodes="nodes" :now="updated" :lead="prefs.limits.lead" :save="saveBilling"/>
     <div v-if="statusFilter === 'attention'" class="issues" role="group" :aria-label="t('atlas.issues')">
       <button type="button" :aria-pressed="!issueFilter" @click="issueFilter = ''">{{ t('monitor.all') }} · {{ issues.size }}</button>
       <button v-for="kind in issueKinds" :key="kind" type="button" :aria-pressed="issueFilter === kind" :disabled="!issueCounts[kind] && issueFilter !== kind"
@@ -279,7 +259,7 @@
       <button type="button" class="dismiss" :aria-label="t('actions.close')" @click="toggleAttention"><v-icon icon="mdi-close" size="18"/></button>
     </div>
 
-    <div v-if="nodes.length" class="control-bar">
+    <div v-if="nodes.length" ref="listToolbar" class="control-bar" role="region" :aria-label="$t('fleet.servers')" tabindex="-1">
       <div class="segments status-picker" role="group" :aria-label="$t('agent.status')">
         <button v-for="item in statuses" :key="item.key" type="button"
           :aria-pressed="statusFilter === item.key" @click="selectStatus(item.key)">
@@ -287,12 +267,7 @@
         </button>
         <button v-if="statusFilter === 'attention'" type="button" aria-pressed="true" @click="toggleAttention">{{ $t('monitor.attention') }} <v-icon icon="mdi-close" size="14" /></button>
       </div>
-      <label class="search-field">
-        <v-icon icon="mdi-magnify" size="18" />
-        <input ref="searchField" v-model="query" type="search" :aria-label="$t('ops.searchServers')"
-          :placeholder="$t('ops.searchServers')" aria-keyshortcuts="/" @keydown.esc="!$event.isComposing && (query = '')" />
-        <kbd v-if="!query">/</kbd>
-      </label>
+      <PanelSearch ref="searchField" v-model="query" class="search-field" :label="$t('ops.searchServers')" shortcut="/"/>
       <button class="tool filter-toggle" type="button" :aria-label="$t('desk.filters')" aria-controls="server-filters"
         :aria-expanded="showFilters" :class="{active: region || selectedGroup !== 'all' || showFilters}" @click="showFilters = !showFilters">
         <v-icon icon="mdi-filter-variant" size="20" />
@@ -332,21 +307,36 @@
       <div class="view-actions">
         <div class="segments view-picker" role="group" :aria-label="$t('monitor.viewMode')">
           <button v-for="mode in views" :key="mode.key" type="button" :aria-label="$t(mode.title)" :title="$t(mode.title)"
-            :aria-pressed="viewMode === mode.key" @click="setViewMode(mode.key)"><v-icon :icon="mode.icon" size="18"/></button>
+            :aria-pressed="viewMode === mode.key" @click="setViewMode(mode.key)"><component :is="mode.icon" :size="16" aria-hidden="true"/></button>
         </div>
         <button type="button" class="tool" :title="t('fleet.prefs')" :aria-label="t('fleet.prefs')" @click="preferencesOpen=true">
           <v-icon icon="mdi-tune-variant" size="19"/>
         </button>
-        <button v-if="canControl" type="button" class="tool" :title="$t('agent.selectOnline')" :aria-label="$t('agent.selectOnline')"
+        <button v-if="canControl" type="button" class="tool select-servers" :title="$t('agent.selectOnline')" :aria-label="$t('agent.selectOnline')"
           :disabled="!filteredNodes.some(node => node.controllable)" @click="selectAllControllable">
           <v-icon icon="mdi-checkbox-multiple-marked-outline" size="18" />
         </button>
       </div>
+      <div v-if="refined" class="filter-recap">
+        <span>{{ summaryText }}</span>
+        <button v-if="region" type="button" @click="region=''">
+          <RegionFlag :region="region" decorative/>{{ regionName(region,locale) || region }}<v-icon icon="mdi-close" size="14"/>
+        </button>
+        <button v-if="selectedGroup !== 'all'" type="button" :title="selectedGroup" @click="selectedGroup='all';saveGroup()">
+          <v-icon icon="mdi-folder-outline" size="15"/><bdi>{{ selectedGroup }}</bdi><v-icon icon="mdi-close" size="14"/>
+        </button>
+        <button type="button" class="reset" @click="resetList">{{ $t('fleet.resetFilters') }}</button>
+      </div>
     </div>
     <span class="d-sr-only" role="status">{{ summaryText }}</span>
 
+    <div v-if="pages > 1" class="monitor-pager">
+      <bdi dir="ltr" role="status">{{ range }}</bdi>
+      <v-pagination v-model="page" :length="pages" density="compact" :total-visible="$vuetify.display.width < 480 ? 1 : 5"/>
+    </div>
     <div v-if="canControl && selected.length" class="batch-bar">
       <strong>{{ $t('agent.batchSelected', { n: selected.length }) }}</strong>
+      <span v-if="outsidePage" class="text-warning" role="status">{{ t('fleet.outsidePage',{ n:outsidePage }) }}</span>
       <v-btn size="small" variant="text" @click="selected = []">{{ $t('agent.clearSelection') }}</v-btn>
       <v-btn size="small" variant="tonal" :loading="batch.loading" @click="batchCmd('report_now')">{{ $t('agent.cmdReportNow') }}</v-btn>
       <v-btn size="small" variant="tonal" :loading="batch.loading" @click="batchCmd('ping')">{{ $t('agent.cmdPing') }}</v-btn>
@@ -378,16 +368,16 @@
     <div v-else-if="!filteredNodes.length&&nodes.length" class="empty-state">
       <v-icon icon="mdi-magnify" size="30" />
       <strong>{{ $t(statusFilter === 'attention' && !issues.size ? 'atlas.healthy' : 'agent.noMatch') }}</strong>
-      <button type="button" @click="clearFilters">{{ $t('topo.clear') }}</button>
+      <button v-if="!refined" type="button" @click="clearFilters">{{ $t('topo.clear') }}</button>
     </div>
 
     <div
       v-else-if="viewMode === 'grid'"
       class="node-grid"
       :class="{ 'node-grid--fixed': gridColumns, 'node-grid--wide': gridColumns >= 5 }"
-      :style="{ '--columns': Math.min(gridColumns, filteredNodes.length) }"
+      :style="{ '--columns': Math.min(gridColumns, pageItems.length) }"
     >
-      <article v-for="node in filteredNodes" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online, 'node-card--selected': selected.includes(node.id) }" @click="openDetail(node)">
+      <Card as="article" v-for="node in pageItems" :key="node.id" class="node-card" :class="{ 'node-card--offline': !node.online, 'node-card--selected': selected.includes(node.id) }" @click="openDetail(node)">
         <header class="node-card__head">
           <div class="node-card__identity">
             <RegionFlag v-if="regionCode(node)" :region="regionCode(node)" decorative />
@@ -396,16 +386,16 @@
           </div>
           <div class="node-card__status" @click.stop>
             <v-checkbox-btn v-if="canControl && node.controllable" density="compact" :aria-label="node.name" :model-value="selected.includes(node.id)" @update:model-value="toggleSelect(node.id, $event)" />
-            <span class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</span>
+            <Badge class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</Badge>
             <v-menu location="bottom end">
-              <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :aria-label="$t('actions.action') + ' · ' + node.name" :title="$t('actions.action')" /></template>
+              <template #activator="{ props }"><Button v-bind="props" size="icon-sm" variant="ghost" :aria-label="$t('actions.action') + ' · ' + node.name" :title="$t('actions.action')"><Icons.Ellipsis/></Button></template>
               <v-list density="compact">
                 <v-list-item prepend-icon="mdi-information-outline" :title="$t('agent.detail')" @click="openDetail(node)" />
                 <v-list-item prepend-icon="mdi-lan" :title="$t('topo.link')" :to="{path:'/topology',query:{server:node.id}}" @click.stop />
                 <v-list-item prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.modify')" @click="renewals?.open(node)"/>
                   <v-list-item v-if="canControl&&remoteTuner(node).available" prepend-icon="mdi-tune-variant" :title="t('networkCenter.tuning')" :to="{path:'/settings',query:{tab:'t5',target:node.id}}"/>
                 <template v-if="canControl">
-                  <v-list-item v-if="supportsClient(node)" prepend-icon="mdi-router-network" :title="$t('proxyClient.title')" :to="{path:'/proxy-client',query:{server:node.id}}" />
+                  <v-list-item v-if="proxyClientAvailable && supportsClient(node)" prepend-icon="mdi-router-network" :title="$t('proxyClient.title')" :to="{path:'/proxy-client',query:{server:node.id}}" />
                   <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                   <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
                   <v-list-item prepend-icon="mdi-key-change" :title="$t('agent.rotate')" @click="rotateNode(node)" />
@@ -476,7 +466,7 @@
             </template>
           </div>
         </div>
-      </article>
+      </Card>
     </div>
 
     <div v-else class="node-table-wrap" role="region" :aria-label="$t('monitor.serverList')" tabindex="0">
@@ -495,7 +485,7 @@
           </tr>
         </thead>
         <tbody>
-          <template v-for="node in filteredNodes" :key="node.id">
+          <template v-for="node in pageItems" :key="node.id">
             <tr class="node-row" :class="{ 'node-row--open': expanded.includes(node.id), 'node-row--offline': !node.online }" @click="toggleExpand(node.id)">
               <td class="col-expand">
                 <button type="button" :aria-expanded="expanded.includes(node.id)" :aria-label="node.name" @click.stop="toggleExpand(node.id)">
@@ -520,7 +510,7 @@
                 </div>
               </td>
               <td><v-icon :icon="osIcon(node)" size="18" :title="osName(node)" /></td>
-              <td><span class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</span></td>
+              <td><Badge class="status-badge" :class="{ 'status-badge--off': !node.online }">{{ node.online ? $t('online') : $t('agent.offline') }}</Badge></td>
               <td class="col-bar"><UsageBar compact :value="node.online ? node.report.cpu_percent : undefined" /></td>
               <td class="col-bar"><UsageBar compact metric="memory" :value="node.online ? usagePercent(node.report.memory) : undefined" /></td>
               <td class="col-bar"><UsageBar compact metric="disk" :value="node.online ? usagePercent(node.report.disk) : undefined" /></td>
@@ -537,12 +527,12 @@
               <td dir="ltr" :class="latencyClass(node,sampledAt)">{{ latencyLabel(node) }}</td>
               <td class="col-menu" @click.stop>
                 <v-menu location="bottom end">
-                  <template #activator="{ props }"><v-btn v-bind="props" icon="mdi-dots-vertical" size="x-small" variant="text" :aria-label="$t('actions.action')" /></template>
+                  <template #activator="{ props }"><Button v-bind="props" size="icon-sm" variant="ghost" :aria-label="$t('actions.action')"><Icons.Ellipsis/></Button></template>
                   <v-list density="compact">
                     <v-list-item prepend-icon="mdi-calendar-clock-outline" :title="t('fleet.modify')" @click="renewals?.open(node)"/>
                   <v-list-item v-if="canControl&&remoteTuner(node).available" prepend-icon="mdi-tune-variant" :title="t('networkCenter.tuning')" :to="{path:'/settings',query:{tab:'t5',target:node.id}}"/>
                     <template v-if="canControl">
-                    <v-list-item v-if="supportsClient(node)" prepend-icon="mdi-router-network" :title="$t('proxyClient.title')" :to="{path:'/proxy-client',query:{server:node.id}}" />
+                    <v-list-item v-if="proxyClientAvailable && supportsClient(node)" prepend-icon="mdi-router-network" :title="$t('proxyClient.title')" :to="{path:'/proxy-client',query:{server:node.id}}" />
                   <v-list-item prepend-icon="mdi-tune-vertical" :title="$t('agent.manageInbounds')" :disabled="!node.managed" @click="manageInbounds(node)" />
                     <v-list-item prepend-icon="mdi-pencil-outline" :title="$t('agent.editNode')" @click="openEdit(node)" />
                     <v-list-item prepend-icon="mdi-key-change" :title="$t('agent.rotate')" @click="rotateNode(node)" />
@@ -567,12 +557,21 @@
         </tbody>
       </table>
     </div>
+    <v-pagination v-if="pages > 1" v-model="page" :length="pages" density="compact" :total-visible="$vuetify.display.width < 480 ? 3 : 5"
+      @update:model-value="listToolbar?.focus({preventScroll:true}); listToolbar?.scrollIntoView({block:'start'})"/>
     </template>
   </section>
 </template>
 
 <script lang="ts" setup>
+import { proxyClientAvailable } from '@/utils/panelRoles'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import { Icons } from '@/components/ui/icons'
+import PanelSearch from '@/components/PanelSearch.vue'
 import RegionFlag from '@/components/RegionFlag.vue'
+import { useMonitorPage } from '@/utils/monitorPage'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRefs, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { hasOpenOverlay } from '@/layouts/default/menu'
@@ -622,13 +621,14 @@ const sortKey = ref('default')
 const sortDesc = ref(false)
 const selected = ref<number[]>([])
 const expanded = ref<number[]>([])
-const searchField = ref<HTMLInputElement>()
+const searchField = ref<InstanceType<typeof PanelSearch>>()
 const showFilters = ref(false)
+const listToolbar = ref<HTMLElement>()
 const loaded = ref(false)
 const loadError = ref('')
 const views = [
-  { key:'grid', title:'monitor.viewGrid', icon:'mdi-view-grid-outline' },
-  { key:'table', title:'monitor.viewTable', icon:'mdi-view-list-outline' },
+  { key:'grid', title:'monitor.viewGrid', icon:Icons.LayoutGrid },
+  { key:'table', title:'monitor.viewTable', icon:Icons.Table2 },
 ] as const
 const updated = ref(0)
 const sampledAt = ref(Date.now())
@@ -641,12 +641,12 @@ function saveAnnotation(node:AgentNode){
 const hostRequirements = computed(() => dataStore.hostRequirements)
 const controllerModeLoading = ref(false)
 const controllerMode = computed(() => dataStore.controllerMode)
-const canControl = computed(() => controllerMode.value.profile === 'full' && controllerMode.value.can_control)
-const commerce = computed(() => canControl.value && controllerMode.value.configured === 'commerce')
+const canControl = computed(() => true)
+const commerce = computed(() => false)
 const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
 const relayTab = ref<'upstream' | 'pools'>()
 const localConnection = reactive({ supported: false, installed: false, configured: false, running: false, panel_url: '', public_url: '', insecure: false })
-const serverMonitoringAvailable = computed(() => controllerMode.value.enabled && (hostRequirements.value?.can_enable_agents ?? controllerMode.value.can_enable) === true)
+const serverMonitoringAvailable = computed(() => true)
 const currentHostMemoryGiB = computed(() => {
   const value = Number(hostRequirements.value?.mem_total_bytes || 0)
   return value > 0 ? (value / (1024 ** 3)).toFixed(2) : '?'
@@ -668,6 +668,7 @@ const preferencesOpen=ref(false),prefs=useFleetPreferences()
 const gridColumns=computed(()=>prefs.value.columns)
 const statVisible=computed(()=>prefs.value.visible)
 const renewals=ref<InstanceType<typeof RenewalBook>>()
+const hasBilling=computed(() => nodes.value.some(n => n.renewal_url || n.next_due_at || n.expire_at || n.monthly_due_day || n.price))
 async function saveBilling(id:number,before:Billing,billing:Billing){
   const saved=await api<AgentNode>('api/agents/'+id+'/billing',{method:'PATCH',body:JSON.stringify({before,billing})})
   if(!saved || saved.id!==id)throw Error(t('agent.updateFailed'))
@@ -740,7 +741,6 @@ const pairExpiryText = computed(() => enroll.pairExpiresAt
   : '')
 
 const groups = computed(() => [...new Set(nodes.value.map(node => node.group || '').filter(Boolean))].sort((a, b) => a.localeCompare(b)))
-const onlineNodes = computed(() => nodes.value.filter(node => node.online))
 const regions = computed(() => monitorRegions(nodes.value))
 const issueFilter = ref<IssueKind | ''>('')
 const issues = computed(() => {
@@ -760,11 +760,16 @@ function inspectReason(node:AgentNode, issue:ServerIssue) {
   if (canControl.value && issue.kind === 'quota') return openEdit(node)
   openDetail(node)
 }
-const statuses = computed(() => [
-  { key:'all', title:'monitor.all', count:nodes.value.length },
-  { key:'online', title:'online', count:onlineNodes.value.length },
-  { key:'offline', title:'agent.offline', count:nodes.value.length - onlineNodes.value.length },
-] as const)
+const refined = computed(() => !!query.value.trim() || !!region.value || selectedGroup.value !== 'all')
+const statuses = computed(() => {
+  const list = candidates.value
+  const online = list.reduce((n, node) => n + Number(node.online), 0)
+  return [
+    { key:'all', title:'monitor.all', count:list.length },
+    { key:'online', title:'online', count:online },
+    { key:'offline', title:'agent.offline', count:list.length - online },
+  ] as const
+})
 function validateFilters() {
   if (region.value && !regions.value.some(r => r.code === region.value)) region.value = ''
   if (selectedGroup.value !== 'all' && !groups.value.includes(selectedGroup.value)) selectedGroup.value = 'all'
@@ -775,6 +780,11 @@ function toggleAttention() {
   if (beforeAttention) return selectStatus(beforeAttention.statusFilter)
   beforeAttention = { ...filters }
   Object.assign(filters, { query: '', region: '', selectedGroup: 'all', statusFilter: 'attention' })
+  listToolbar.value?.scrollIntoView({block:'nearest'})
+}
+function resetList() {
+  clearFilters()
+  searchField.value?.focus({preventScroll:true})
 }
 function selectStatus(status: ServerStatus) {
   issueFilter.value = ''
@@ -833,21 +843,24 @@ const sortBy = (key: string) => {
   sortDesc.value = false
 }
 
-const filteredNodes = computed(() => {
+const candidates = computed(() => {
   const needle = query.value?.trim().toLowerCase() || ''
   const status = ['online', '在线', '在線'].includes(needle) ? true : ['offline', '离线', '離線'].includes(needle) ? false : undefined
-  const result = nodes.value.filter(node => {
-    if (statusFilter.value === 'attention') {
-      const reasons = issues.value.get(node.id)
-      if (!reasons || (issueFilter.value && !reasons.some(issue => issue.kind === issueFilter.value))) return false
-    } else if (statusFilter.value !== 'all' && node.online !== (statusFilter.value === 'online')) return false
+  return nodes.value.filter(node => {
     if (region.value && regionCode(node) !== region.value) return false
     if (selectedGroup.value !== 'all' && (node.group || '') !== selectedGroup.value) return false
     if (!needle) return true
     if (status !== undefined) return node.online === status
-    return [node.name, node.report.hostname, node.remote_ip, node.public_host, node.report.os, node.report.platform, node.report.arch,
+    return [node.name, node.report.hostname, node.remote_ip, node.public_host, ...node.report.ipv4??[], ...node.report.ipv6??[], node.report.os, node.report.platform, node.report.arch,
       regionCode(node), regionName(regionCode(node), locale.value), monitorAddresses(node).join(' '), flagEmoji(regionCode(node)), node.group, node.tags, node.remark, node.price ? String(node.price) : '']
       .some(value => String(value || '').toLowerCase().includes(needle))
+  })
+})
+const filteredNodes = computed(() => {
+  const result = candidates.value.filter(node => {
+    if (statusFilter.value !== 'attention') return statusFilter.value === 'all' || node.online === (statusFilter.value === 'online')
+    const reasons = issues.value.get(node.id)
+    return !!reasons && (!issueFilter.value || reasons.some(issue => issue.kind === issueFilter.value))
   })
   const value = (node: AgentNode): number | string | undefined => {
     switch (sortKey.value) {
@@ -877,6 +890,8 @@ const filteredNodes = computed(() => {
     return compareMetric(typeof av==='number'?av:undefined,typeof bv==='number'?bv:undefined,sortDesc.value)
   })
 })
+const { page, pages, pageItems, range } = useMonitorPage(filteredNodes, [query, statusFilter, issueFilter, region, selectedGroup, sortKey, sortDesc])
+const outsidePage = computed(() => selected.value.length - pageItems.value.filter(n=>selected.value.includes(n.id)).length)
 const summaryText = computed(() => {
   if (query.value?.trim()) return t('monitor.searchResults', { n: filteredNodes.value.length })
   const list = filteredNodes.value
@@ -1246,15 +1261,16 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 .monitor-title, .heading-actions, .batch-bar,
-.control-bar, .filters, .view-actions, .segments, .picker, .search-field, .sort-field {
+.control-bar, .filters, .view-actions, .segments, .picker, .sort-field {
   display: flex; align-items: center; gap: 8px;
 }
 .monitor-heading, .heading-actions, .batch-bar, .control-bar { flex-wrap: wrap; }
 .monitor-title { gap: 12px; flex-wrap:wrap; }
+.update-time {display:flex;align-items:center;gap:inherit}
 .monitor-title time { display:flex; align-items:center; gap:7px; color:var(--caption); font-size:.8rem; }
 .monitor-title time i { width:7px; height:7px; border-radius:50%; background:#10b981; box-shadow:0 0 0 4px #10b98118; }
 .monitor-title time.stale i { background:#e57935; box-shadow:none; }
-.monitor-title .v-btn { color:var(--caption); }
+.monitor-title [data-slot=button] {color:var(--caption)}
 .install-options{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));margin-bottom:14px}
 .install-options p{grid-column:1/-1;font-size:.84rem;color:var(--ui-secondary);line-height:1.6}
 .welcome-fleet {
@@ -1276,11 +1292,20 @@ onBeforeUnmount(() => {
 .issues button:is([aria-pressed=true],:enabled:hover) { background:rgba(var(--v-theme-primary),.1); color:var(--ui-link); }
 .reasons button { background:rgba(var(--v-theme-warning),.10); color:rgb(var(--v-theme-warning)); min-height:26px; padding:3px 6px; font-weight:500; font-size:.745rem; }
 .reasons button:hover { text-decoration:underline; }
-.heading-actions .v-btn--variant-outlined { background: var(--ops-surface) !important; border: 1px solid var(--line) !important; }
-.control-bar { gap: 10px; min-width: 0; margin-block: 5px 0; font-size: .84rem; }
+.control-bar { gap: 10px; min-width: 0; font-size: .84rem; scroll-margin-block:90px 180px; }
+.control-bar:focus { outline:none; }
+.control-bar button:focus-visible, .issues button:focus-visible { outline:2px solid var(--ui-link); outline-offset:1px; }
+.filter-recap { display:flex;align-items:center;gap:5px 10px;flex-wrap:wrap;order:3;width:100%;font-size:.81rem;color:var(--ui-secondary); }
+.filter-recap button {display:inline-flex;align-items:center;gap:5px;min-height:30px;max-width:100%;padding:3px 9px;color:var(--ui-link);background:rgba(var(--v-theme-primary),.08);border-radius:8px}
+.filter-recap bdi {max-width:16em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.filter-recap .reset {margin-inline-start:auto;background:transparent}
+.filter-recap button:hover {background:rgba(var(--v-theme-primary),.14)}
+@media (min-width:741px) { .mobile-select,.mobile-compare {display:none} }
+@media (min-width:741px) and (max-width:959px), (min-width:1131px) { .mobile-tune {display:none} }
+@media (min-width:960px) and (max-width:1130px) { .monitor-heading .tune-action {display:none} }
 .view-actions { margin-inline-start:auto; }
 .segments { gap: 2px; padding: 3px; background: rgba(var(--v-theme-on-surface),.065); border-radius: 11px; }
-:where(.monitor-page) button:where(:not(.v-btn, .tool)), .search-field input { border: 0; background: transparent; font: inherit; padding: 0; }
+:where(.monitor-page) button:where(:not(.v-btn, .tool, [data-slot])) { border: 0; background: transparent; font: inherit; padding: 0; }
 .control-bar button::before, .node-footer button::before, .node-table button::before { content: none; }
 .segments button, .tool, .sort-field button, .node-footer button, .col-expand button {
   display: inline-flex; justify-content: center; align-items: center; gap: 6px;
@@ -1295,15 +1320,12 @@ onBeforeUnmount(() => {
 }
 .segments button[aria-pressed=true] span, .view-picker button[aria-pressed=true],
 .control-bar .active, .empty-state button { color: var(--ui-link); }
-.search-field, .tool, .picker, .sort-field {
+.tool, .picker, .sort-field {
   height: var(--control-height); background: var(--ops-surface);
   border-radius: var(--ui-radius-control); border: 1px solid var(--line);
 }
-.search-field { margin-inline-start:auto; flex:1 1 140px; max-width:270px; padding-inline:11px; color:var(--caption); }
-.search-field input { flex: 1; min-width: 0; width: 100%; color: var(--ui-label); outline: none; }
-.search-field input::placeholder { color: var(--caption); opacity: 1; }
-.search-field kbd { padding: 0 6px; border-radius: 5px; border: 1px solid var(--line); font: inherit; font-size: 12px; }
-.search-field:focus-within, .picker:focus-within { outline: 2px solid var(--ui-accent); }
+.search-field { margin-inline-start:auto; flex:1 1 140px; max-width:270px; }
+.picker:focus-within { outline: 2px solid var(--ui-accent); }
 .picker { position: relative; min-width: 0; gap: 6px; padding-inline: 11px 8px; }
 .picker .v-icon { color: var(--caption); flex-shrink: 0; }
 .picker span { max-width: 8em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
@@ -1327,9 +1349,7 @@ onBeforeUnmount(() => {
 .node-grid--wide .node-card { padding-inline: 13px; }
 .node-card {
   container-type: inline-size;
-  min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 12px;
-  border: 1px solid var(--ops-border); border-radius: var(--ops-radius); background: var(--ops-surface);
-  background-image:linear-gradient(145deg,rgba(var(--v-theme-primary),.045),transparent 42%);
+  min-width:0;gap:8px;padding:16px 18px 12px;box-shadow:var(--ui-shadow);
   cursor:pointer; transition:border-color var(--ui-duration) var(--ui-ease);
 }
 .node-card:hover, .node-card:focus-within { border-color: rgba(var(--v-theme-primary), .38); }
@@ -1450,10 +1470,13 @@ onBeforeUnmount(() => {
   .issues button { font-size:.76rem; padding:4px 6px; }
   .monitor-page { gap: 12px; }
   .monitor-heading { gap: 10px; }
+  .monitor-heading.empty {flex-wrap:nowrap}
+  .monitor-heading.empty .heading-actions {width:auto;flex:none}
+  .monitor-heading.empty time:not(.stale) span {display:none}
   .monitor-title { width: 100%; gap: 6px; }
   .monitor-title h1 { margin-inline-end: auto; font-size: 1.45rem; }
   .heading-actions { gap: 6px; width: 100%; }
-  .heading-actions .v-btn:not(.v-btn--icon) { flex-grow: 1; padding-inline: 9px !important; font-size: .8rem; }
+  .heading-actions :is(.v-btn:not(.v-btn--icon), [data-slot=button]:not([data-size=icon])) { flex-grow: 1; padding-inline: 9px !important; font-size: .8rem; }
   .status-picker button { gap: 4px; padding-inline: 8px; }
   .search-field { order: 1; flex: 1 1 calc(100% - var(--control-height) - 12px); max-width:none; }
   .status-picker:has(button:nth-child(4)) { flex-wrap:wrap; }
@@ -1468,13 +1491,26 @@ onBeforeUnmount(() => {
   .view-picker button { min-width: 31px; padding-inline: 5px; }
   .search-field { min-width: 0; }
   .picker { min-width: 0; justify-content: center; }
-  .search-field kbd { display: none; }
   .status-picker button span { font-size: .735rem; }
   .sort-field button { width: 30px; }
 }
-@media(min-width:381px) { .mobile-tune { display:none; } }
+@media(max-width:740px) {
+  .monitor-heading .tune-action,.control-bar .select-servers { display:none; }
+  .heading-actions :is(.v-btn,[data-slot=button]) { min-height:40px; }
+  .monitor-heading [data-size^=icon],.node-card__status [data-size^=icon] {min-height:40px;min-width:40px}
+  .node-card__status [data-size^=icon] {margin-block:-6px}
+  .control-bar .segments { min-height:40px; }
+  .control-bar .segments button { min-height:34px; }
+  .filter-recap button { min-height:36px; }
+  .control-bar .tool, .search-field { min-height:40px; }
+  .control-bar .picker,.filters,.sort-field { min-width:0; }
+  .status-picker { min-width:0; flex-wrap:wrap; }
+  .status-picker button { height:auto; overflow-wrap:anywhere; }
+}
+@media(max-width:380px) { .heading-actions .compare-action {display:none;} }
+@media(min-width:381px) and (max-width:740px) { .mobile-compare {display:none;} }
 @media(max-width: 380px) {
-  .monitor-title time:not(.stale) span,.heading-actions .tune-action {display:none}
+  .monitor-heading.empty time:not(.stale), .monitor-title time:not(.stale) span {display:none}
   .monitor-title {gap:5px}
   .monitor-title h1 {font-size:1.22rem}
   .monitor-title time {font-size:.72rem;gap:4px}
@@ -1485,8 +1521,8 @@ onBeforeUnmount(() => {
   .tool { width: 34px; }
   .view-actions { gap: 3px; }
   .status-picker button:not([aria-pressed=true]) span { display: none; }
-  .heading-actions :deep(.v-btn__prepend), .filters > .picker .v-icon:first-child { display: none; }
-  .heading-actions .v-btn:not(.v-btn--icon) { padding-inline: 6px !important; }
+  .heading-actions :deep(.v-btn__prepend), .heading-actions [data-slot=button]:not([data-size=icon]) :deep(svg), .filters > .picker .v-icon:first-child { display: none; }
+  .heading-actions :is(.v-btn:not(.v-btn--icon), [data-slot=button]:not([data-size=icon])) { padding-inline: 6px !important; }
 }
 @media(max-width: 355px) {
   .status-picker button span { display: none; }
@@ -1494,9 +1530,8 @@ onBeforeUnmount(() => {
 }
 @media(pointer:coarse) {
   .monitor-page { --control-height: 44px; }
-  .search-field input { font-size: 1rem; }
   .node-footer button, .col-expand button { min-width: 40px; min-height: 40px; }
-  .monitor-page .node-card__status .v-btn--icon { margin-block: -6px; }
+  .monitor-page .node-card__status [data-slot=button] {margin-block:-6px}
 }
 
 /* Let the card adapt to the actual space left by the drawer and grid setting. */
@@ -1518,7 +1553,13 @@ onBeforeUnmount(() => {
 }
 @media(max-width:480px) {
   .heading-actions .v-btn :deep(.v-btn__prepend) { display:none }
-  .heading-actions .v-btn:not(.v-btn--icon) { padding-inline:6px !important; }
+  .heading-actions :is(.enroll-action,.compare-action) {
+    min-width:0;flex-basis:0;height:auto;white-space:normal;text-wrap:balance;overflow-wrap:anywhere;
+  }
+  .heading-actions:not(:lang(zh)) :is(.enroll-action,.compare-action) :deep(svg) {display:none}
+  .monitor-title:not(:lang(zh)) h1 {font-size:1.22rem}
+  .monitor-title:not(:lang(zh)) time {font-size:.73rem}
+  .heading-actions :is(.v-btn:not(.v-btn--icon), [data-slot=button]:not([data-size=icon])) { padding-inline:6px !important; }
 }
 
 </style>

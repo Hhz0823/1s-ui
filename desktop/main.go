@@ -40,15 +40,22 @@ var app *Desk
 // Remote kernel changes require a separate, short-lived desktop grant.
 // No panel, subscription or control socket is started.
 type Desk struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	home    string
-	mu      sync.Mutex
-	probeMu sync.Mutex
-	panels  panels
-	client  service.ProxyClientService
-	system  systemProxy
-	notice  string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	bgWG     sync.WaitGroup
+	home     string
+	mu       sync.Mutex
+	probeMu  sync.Mutex
+	servers  serverListCache
+	panels   panels
+	fleet    localFleet
+	history  metricStore
+	ssh      sshFleet
+	receiver receiver
+	mcp      mcpServer
+	client   service.ProxyClientService
+	system   systemProxy
+	notice   string
 }
 
 func initDesk(home string) (*Desk, error) {
@@ -76,6 +83,11 @@ func initDesk(home string) (*Desk, error) {
 		return nil, err
 	}
 	d := &Desk{home: home}
+	if err := database.GetDB().AutoMigrate(&desktopMinute{}); err == nil {
+		d.history.prior = make(map[string]resourceCounter)
+	} else {
+		d.history.issue = "无法初始化本机历史记录，实时监控仍可用"
+	}
 	d.client.ConfigService = *service.NewConfigService(core.NewCore())
 	if err := d.panels.load(home); err != nil {
 		return nil, err
@@ -91,6 +103,9 @@ func (d *Desk) start(ctx context.Context) {
 	defer d.mu.Unlock()
 	d.ctx, d.cancel = context.WithCancel(ctx)
 	d.client.Lifetime = d.ctx
+	d.loadSSH()
+	d.startFleet()
+	d.loadMCP()
 	state, err := d.client.Runtime()
 	if err != nil {
 		d.notice = err.Error()
@@ -109,7 +124,11 @@ func (d *Desk) start(ctx context.Context) {
 	if err != nil {
 		d.notice = "本机代理未启动，请检查端口与节点设置"
 	}
-	go d.background()
+	d.bgWG.Add(1)
+	go func() {
+		defer d.bgWG.Done()
+		d.background()
+	}()
 }
 func (d *Desk) background() {
 	tick := time.NewTicker(time.Minute)
@@ -117,18 +136,28 @@ func (d *Desk) background() {
 	for {
 		select {
 		case now := <-tick.C:
-			if !d.mu.TryLock() {
-				continue
+			if d.ctx.Err() != nil {
+				return
 			}
-			if d.ctx.Err() == nil {
-				d.client.UpdateDueSubscriptions(now)
-				if d.system.owned {
+			// Run history recording and subscription refresh outside d.mu so
+			// slow network downloads or SQLite compaction never freeze Wails IPC.
+			err := d.recordMinute(now)
+			d.history.mu.Lock()
+			if err != nil {
+				d.history.issue = "历史采样写入失败，实时监控仍可用"
+			} else if d.history.prior != nil {
+				d.history.issue = ""
+			}
+			d.history.mu.Unlock()
+			d.client.UpdateDueSubscriptions(now)
+			if d.mu.TryLock() {
+				if d.ctx.Err() == nil && d.system.owned {
 					if state, e := d.client.Runtime(); e == nil && !state.Applied {
 						d.releaseSystem()
 					}
 				}
+				d.mu.Unlock()
 			}
-			d.mu.Unlock()
 		case <-d.ctx.Done():
 			return
 		}
@@ -143,6 +172,11 @@ func (d *Desk) shutdown(_ context.Context) {
 	if d.cancel != nil {
 		d.cancel()
 	}
+	d.bgWG.Wait()
+	d.receiver.Lock()
+	d.receiver.stop()
+	d.receiver.Unlock()
+	d.stopMCP()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.system.owned {
@@ -150,8 +184,10 @@ func (d *Desk) shutdown(_ context.Context) {
 	}
 	_ = d.client.StopCore()
 	remoteClient.CloseIdleConnections()
-	if db, err := database.GetDB().DB(); err == nil {
-		_ = db.Close()
+	if gdb := database.GetDB(); gdb != nil {
+		if db, err := gdb.DB(); err == nil {
+			_ = db.Close()
+		}
 	}
 }
 
@@ -160,7 +196,8 @@ func (d *Desk) Info() map[string]any {
 	defer d.mu.Unlock()
 	v, _ := (&service.UpdateService{}).Current()
 	return map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "version": config.GetVersion(), "core": onecore.Version,
-		"xray": xengine.Version(), "notice": d.notice, "source": v.Source, "system": d.system.status()}
+		"paired_installers": pairedAMD64 != "" && pairedARM64 != "",
+		"xray":              xengine.Version(), "notice": d.notice, "source": v.Source, "system": d.system.status()}
 }
 func (d *Desk) Branches() ([]string, error) { return (&service.UpdateService{}).Branches() }
 func (d *Desk) CheckUpdate(source string) (service.VersionInfo, error) {
@@ -181,6 +218,31 @@ func (d *Desk) OpenWebsite(site string) error {
 	wr.BrowserOpenURL(d.ctx, u.String())
 	return nil
 }
+
+// Always use a native save panel. The renderer never supplies a local path.
+func (d *Desk) SaveMonitorCSV(csv string) error {
+	if !validMonitorCSV(csv) {
+		return errors.New("监控数据格式异常，无法导出")
+	}
+	path, err := wr.SaveFileDialog(d.ctx, wr.SaveDialogOptions{
+		Title: "导出监控数据", DefaultFilename: "1s-ui-" + time.Now().Format("20060102-150405") + ".csv",
+		Filters: []wr.FileFilter{{DisplayName: "CSV", Pattern: "*.csv"}},
+	})
+	if err != nil {
+		return errors.New("无法打开保存窗口")
+	}
+	if path == "" {
+		return nil
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".csv") {
+		return errors.New("请选择 CSV 文件")
+	}
+	if err = writePrivateFile(path, []byte(csv)); err != nil {
+		return errors.New("无法保存监控数据")
+	}
+	return nil
+}
+
 func (d *Desk) Confirm(message string) bool {
 	yes, no := "确定", "取消"
 	if runtime.GOOS == "windows" {
@@ -396,7 +458,63 @@ func startupError(stage string, err error) {
 	os.Exit(1)
 }
 
+func runBindSSH(home string, in io.Reader, out io.Writer) error {
+	var reqs []SSHRequest
+	if err := json.NewDecoder(io.LimitReader(in, 4<<20)).Decode(&reqs); err != nil {
+		return fmt.Errorf("invalid ssh bind payload: %w", err)
+	}
+	d, err := initDesk(home)
+	if err != nil {
+		return err
+	}
+	d.ctx, d.cancel = context.WithCancel(context.Background())
+	defer d.cancel()
+	d.loadSSH()
+	type bindOutcome struct {
+		ID    uint32 `json:"id,omitempty"`
+		IP    string `json:"ip"`
+		OK    bool   `json:"ok"`
+		Error string `json:"error,omitempty"`
+	}
+	results := make([]bindOutcome, 0, len(reqs))
+	for _, req := range reqs {
+		id, err := d.ConnectSSH(req)
+		if err != nil {
+			results = append(results, bindOutcome{IP: req.IP, OK: false, Error: err.Error()})
+			continue
+		}
+		results = append(results, bindOutcome{ID: id, IP: req.IP, OK: true})
+	}
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(results)
+}
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--mcp-stdio" {
+		home, err := resolveDesktopHome()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "1S-UI MCP:", err)
+			os.Exit(1)
+		}
+		if err := runMCPStdio(home, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "1S-UI MCP:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--bind-ssh" {
+		home, err := resolveDesktopHome()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "1S-UI SSH:", err)
+			os.Exit(1)
+		}
+		if err := runBindSSH(home, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "1S-UI SSH:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	edgeWindow := useEdgeWindow()
 	dir, err := os.UserConfigDir()
 	if err != nil {

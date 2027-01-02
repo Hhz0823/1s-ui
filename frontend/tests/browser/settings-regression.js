@@ -4,7 +4,7 @@ async page => {
   const url = new URL(page.url())
   if (!['localhost','127.0.0.1','[::1]'].includes(url.hostname) || !url.pathname.endsWith('/settings')) throw Error('Local settings only')
   let posts = 0, initial
-  const endpoint = /\/api\/save(?:\?.*)?$/
+  const endpoint = /\/api\/(?:save|restartApp)(?:\?.*)?$/
   const reject = route => { posts++; return route.abort() }
   const check = (ok, message) => { if (!ok) throw Error(message) }
   const age = page.getByRole('spinbutton', {name:'流量过期时限'})
@@ -13,6 +13,9 @@ async page => {
   await page.evaluate(() => { window._ask = window.confirm; window._checks=0; window.confirm=()=>{ window._checks++;return false } })
   try {
     await age.waitFor()
+    await page.locator('.settings-actions button').first().click()
+    await page.locator('.v-dialog:visible .v-card-actions button').first().click()
+    check(posts===0,'Panel restarted before confirmation')
     initial = await age.inputValue()
     check(initial !== '0', 'Use a panel with statistics enabled')
     for (const input of ['', '-1', '3.5']) {

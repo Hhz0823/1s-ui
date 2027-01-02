@@ -64,6 +64,7 @@ internal fun ThemeChoice(selected: ThemeMode, vm: MonitorController) {
 fun SettingsScreen(state: UiState, vm: MonitorController) {
     val settings = state.settings
     var deleting by remember { mutableStateOf<Panel?>(null) }
+    var confirming by remember { mutableStateOf<Panel?>(null) }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.updateSettings { it.copy(alertsEnabled = granted) }
     }
@@ -107,6 +108,9 @@ fun SettingsScreen(state: UiState, vm: MonitorController) {
                                     color = if (state.update.outdated(version)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                        if (panel.needsHttpConfirmation) {
+                            TextButton(onClick = { confirming = panel }) { Text("确认 HTTP") }
                         }
                         IconButton(onClick = { deleting = panel }) { Icon(Icons.Default.Delete, contentDescription = "解绑") }
                     }
@@ -167,6 +171,9 @@ fun SettingsScreen(state: UiState, vm: MonitorController) {
         }
     }
 
+    confirming?.let { panel ->
+        ConfirmHttp(panel.url, { confirming = null }) { vm.confirmHttp(panel) }
+    }
     deleting?.let { panel ->
         AlertDialog(
             onDismissRequest = { deleting = null },

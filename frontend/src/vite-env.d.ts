@@ -16,6 +16,8 @@ interface Window {
     backendUrl?: string
     basePath?: string
     panelName?: string
+    openWrtLite?: boolean
+    proxyClient?: boolean
   }
 }
 

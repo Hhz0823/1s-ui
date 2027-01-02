@@ -138,6 +138,7 @@ func (s *StatsService) SaveStats() (err error) {
 	if tx.Error != nil {
 		return tx.Error
 	}
+	var inboundDeltas map[string]trafficTotalsByDirection
 	defer func() {
 		if err != nil {
 			_ = tx.Rollback().Error
@@ -145,7 +146,7 @@ func (s *StatsService) SaveStats() (err error) {
 		}
 		err = tx.Commit().Error
 		if err == nil && enableTraffic {
-			invalidatePersistedInboundTraffic()
+			addPersistedInboundTraffic(inboundDeltas)
 		}
 	}()
 
@@ -154,12 +155,22 @@ func (s *StatsService) SaveStats() (err error) {
 	type traffic struct{ up, down int64 }
 	userTraffic := map[string]*traffic{}
 	inboundTraffic := map[string]int64{}
+	inboundDeltas = map[string]trafficTotalsByDirection{}
 	seenInbound := map[string]bool{}
 	seenOutbound := map[string]bool{}
 	for _, stat := range collected {
 		switch stat.Resource {
 		case "inbound":
 			inboundTraffic[stat.Tag] += stat.Traffic
+			if stat.Traffic > 0 {
+				delta := inboundDeltas[stat.Tag]
+				if stat.Direction {
+					delta.upload += stat.Traffic
+				} else {
+					delta.download += stat.Traffic
+				}
+				inboundDeltas[stat.Tag] = delta
+			}
 			if !seenInbound[stat.Tag] {
 				seenInbound[stat.Tag] = true
 				nextOnlines.Inbound = append(nextOnlines.Inbound, stat.Tag)
@@ -553,7 +564,7 @@ func (s *StatsService) DelOldStats() error {
 	}
 	oldTime := time.Now().AddDate(0, 0, -(days)).Unix()
 	db := database.GetDB()
-	if err := db.Where("date_time < ?", oldTime).Delete(model.Stats{}).Error; err != nil {
+	if err := db.Where("resource IN ? AND date_time < ?", []string{"inbound", "outbound", "user"}, oldTime).Delete(model.Stats{}).Error; err != nil {
 		return err
 	}
 	invalidatePersistedInboundTraffic()

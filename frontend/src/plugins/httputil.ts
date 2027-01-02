@@ -1,7 +1,7 @@
 import api from './api'
 import type { AxiosRequestConfig } from 'axios'
 import { i18n } from '@/locales'
-import router from '@/router'
+import router, { clearAccessCache } from '@/router'
 import { push } from 'notivue'
 
 export interface Msg {
@@ -18,6 +18,7 @@ function _handleMsg(msg: any, silent = false): void {
   }
   if(msg.msg){
     if (!msg.success && msg.msg == "Invalid login") {
+      clearAccessCache()
       push.error({
         title: i18n.global.t('invalidLogin'),
       })
@@ -39,6 +40,7 @@ function _handleMsg(msg: any, silent = false): void {
 }
 
 export const logout = async () => {
+  clearAccessCache()
   const response = await HttpUtils.get('api/logout')
   if(response.success){
     router.push('/login')

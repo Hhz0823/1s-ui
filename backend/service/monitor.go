@@ -65,6 +65,7 @@ type MonitorFeatures struct {
 	// The monitor key grants diagnostics only. Writes also need a short-lived, host-specific grant.
 	HostTuning    bool `json:"host_tuning,omitempty"`
 	Timeline      bool `json:"timeline,omitempty"`
+	MetricHistory bool `json:"metric_history,omitempty"`
 	Nodes         bool `json:"nodes"`
 	ProxyMonitors bool `json:"proxy_monitors"`
 	ManageProxies bool `json:"manage_proxies"`
@@ -125,10 +126,10 @@ func (s *MonitorService) Overview() (*MonitorOverview, error) {
 		ServerTime:   time.Now().Unix(),
 		Features: MonitorFeatures{
 			HostTuning: true,
-			Timeline:   enabled && len(nodes) > 0, Nodes: true, ProxyMonitors: true, ManageProxies: settings.Proxies,
+			Timeline:   enabled && len(nodes) > 0, MetricHistory: enabled && len(nodes) > 0, Nodes: true, ProxyMonitors: true, ManageProxies: settings.Proxies,
 			Speedtest: settings.Speedtest, SpeedtestPort: settings.SpeedtestPort,
 			NodeMonitors: true, RelaySpeedtest: settings.Speedtest,
-			Clients: true, ManageClients: settings.Client,
+			Clients: ProxyClientPanelAvailable(), ManageClients: ProxyClientPanelAvailable() && settings.Client,
 		},
 		Servers: make([]MonitorNode, 0, len(nodes)+1),
 	}

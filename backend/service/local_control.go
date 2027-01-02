@@ -89,7 +89,9 @@ func (s *LocalControlService) Capabilities() agent.PanelStatus {
 		"inbounds.cores.v1",
 		agent.CapabilitySpeedtestV1,
 		agent.CapabilitySpeedtestClientV1,
-		agent.CapabilityProxyClientV1,
+	}
+	if ProxyClientPanelAvailable() {
+		capabilities = append(capabilities, agent.CapabilityProxyClientV1)
 	}
 	if xrayAvailable {
 		capabilities = append(capabilities, "inbounds.xray.v1")

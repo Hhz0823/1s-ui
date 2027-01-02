@@ -199,17 +199,10 @@ func TestDNSLimitAndControllerTransitions(t *testing.T) {
 	domainDNS.RLock()
 	addr := domainDNS.servers[0].Listener.Addr().String()
 	domainDNS.RUnlock()
-	mode, err := settings.SetControllerProfile(ControllerProfileMonitor)
-	if err != nil {
-		t.Fatal(err)
-	}
 	q := new(dns.Msg).SetQuestion("demo.example.org.", dns.TypeSOA)
 	c := dns.Client{Net: "tcp", Timeout: time.Second}
-	if _, _, err := c.Exchange(q, addr); err == nil || s.DNSState().Listening || mode.CanControl {
-		t.Fatal("monitor retained DNS authority")
-	}
-	if _, err := settings.SetControllerProfile(ControllerProfileFull); err != nil || !s.DNSState().Listening {
-		t.Fatalf("resume DNS: %v", err)
+	if _, _, err := c.Exchange(q, addr); err != nil || !s.DNSState().Listening {
+		t.Fatalf("unified panel lost DNS authority: %v", err)
 	}
 	if _, err := s.SaveDNS(cfg); err == nil {
 		t.Fatal("accepted stale editor")

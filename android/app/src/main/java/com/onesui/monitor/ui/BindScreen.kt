@@ -63,15 +63,18 @@ fun BindScreen(state: UiState, vm: MonitorController) {
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var trustPrompt by remember { mutableStateOf<String?>(null) }
+    var httpPrompt by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
-    fun submit(pin: String = "") {
+    fun submit(pin: String = "", confirmedHttp: String? = null) {
+        if (busy) return
         busy = true
         error = null
         scope.launch {
-            when (val result = vm.bind(name, url, key, pin)) {
+            when (val result = vm.bind(name, url, key, pin, confirmedHttp = confirmedHttp)) {
                 BindResult.Success -> Unit
+                is BindResult.NeedsHttpConfirmation -> httpPrompt = result.url
                 is BindResult.NeedsTrust -> trustPrompt = result.fingerprint
                 is BindResult.Failure -> error = result.message
             }
@@ -182,6 +185,9 @@ fun BindScreen(state: UiState, vm: MonitorController) {
         }
     }
 
+    httpPrompt?.let { address ->
+        ConfirmHttp(address, { httpPrompt = null }) { submit(confirmedHttp = address) }
+    }
     trustPrompt?.let { fingerprint ->
         AlertDialog(
             onDismissRequest = { trustPrompt = null },
@@ -197,4 +203,15 @@ fun BindScreen(state: UiState, vm: MonitorController) {
             dismissButton = { TextButton(onClick = { trustPrompt = null }) { Text("取消") } },
         )
     }
+}
+
+@Composable
+internal fun ConfirmHttp(address: String, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("确认使用远程 HTTP？") },
+        text = { Text("连接和后续刷新会向以下地址明文发送监控密钥。建议改用 HTTPS。\n\n$address") },
+        confirmButton = { TextButton(onClick = { dismiss(); confirm() }) { Text("确认并连接") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+    )
 }

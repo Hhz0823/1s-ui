@@ -496,13 +496,14 @@ func (s *SdwanService) SaveSdwanSettings(settings SdwanSettings, actor string) (
 	if err := (&SettingService{}).RequireControllerControl(); err != nil {
 		return nil, err
 	}
-	if sdwanJobRunning() {
-		return nil, errSdwanJobRunning
-	}
 	if err := normalizeSdwanSettings(&settings); err != nil {
 		return nil, err
 	}
 	sdwanMu.Lock()
+	if sdwanJobRunning() {
+		sdwanMu.Unlock()
+		return nil, errSdwanJobRunning
+	}
 	db := database.GetDB()
 	if err := checkLandingIDs(db, settings); err != nil {
 		sdwanMu.Unlock()
@@ -615,10 +616,11 @@ func (s *SdwanService) AddSdwanMember(nodeID uint, actor string) (*SdwanState, e
 	if err := (&SettingService{}).RequireControllerControl(); err != nil {
 		return nil, err
 	}
+	sdwanMu.Lock()
 	if sdwanJobRunning() {
+		sdwanMu.Unlock()
 		return nil, errSdwanJobRunning
 	}
-	sdwanMu.Lock()
 	settings, _ := loadSdwanSettings(database.GetDB())
 	err := s.provisionLocked(nodeID, settings, actor, false)
 	if err == nil {
@@ -640,10 +642,11 @@ func (s *SdwanService) RemoveSdwanMember(nodeID uint, actor string) (*SdwanState
 	if err := (&SettingService{}).RequireControllerControl(); err != nil {
 		return nil, err
 	}
+	sdwanMu.Lock()
 	if sdwanJobRunning() {
+		sdwanMu.Unlock()
 		return nil, errSdwanJobRunning
 	}
-	sdwanMu.Lock()
 	db := database.GetDB()
 	result := db.Where("node_id = ?", nodeID).Delete(&model.SdwanMember{})
 	if result.Error != nil {
@@ -672,10 +675,11 @@ func (s *SdwanService) ResyncSdwan(actor string) (*SdwanState, error) {
 	if err := (&SettingService{}).RequireControllerControl(); err != nil {
 		return nil, err
 	}
+	sdwanMu.Lock()
 	if sdwanJobRunning() {
+		sdwanMu.Unlock()
 		return nil, errSdwanJobRunning
 	}
-	sdwanMu.Lock()
 	settings, _ := loadSdwanSettings(database.GetDB())
 	warnings := s.resyncLocked(settings, actor)
 	applyErr := s.apply()

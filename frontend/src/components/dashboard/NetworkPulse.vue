@@ -14,7 +14,7 @@
     <div class="rates">
       <div v-for="item in directions" :key="item.label" class="direction">
         <span><v-icon :icon="item.icon" size="16" /> {{ item.label }}</span>
-        <div dir="ltr" class="speed"><strong>{{item.number}}</strong><span>{{item.unit}}</span></div>
+        <div dir="ltr" class="speed"><strong :class="{pending:item.number==='—'}">{{item.number}}</strong><span>{{item.unit}}</span></div>
         <small v-if="item.total != null">{{ item.totalLabel }} <bdi>{{bytes(item.total)}}</bdi></small>
       </div>
     </div>
@@ -64,11 +64,17 @@ const directions = computed(() => [
 <style scoped>
 .network-pulse {
   position:relative; isolation:isolate; overflow:hidden; color:var(--ui-label);
-  border-radius:calc(var(--app-surface-radius,var(--ui-radius-card)) + 3px);
-  border:1px solid color-mix(in srgb,var(--signal-blue) 12%,var(--ui-separator));
-  background:var(--instrument); box-shadow:var(--ui-shadow);
-  padding:clamp(19px,2vw,28px) clamp(20px,2.4vw,32px); font-variant-numeric:tabular-nums;
+  border-radius:calc(var(--app-surface-radius,var(--ui-radius-card)) + 2px);
+  border:1px solid color-mix(in srgb,var(--signal-blue) 28%,var(--ui-separator));
+  background:var(--instrument);
+  backdrop-filter:var(--card-blur,none); -webkit-backdrop-filter:var(--card-blur,none);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--signal-blue) 28%,transparent),var(--ui-shadow);
+  padding:clamp(20px,2.2vw,30px) clamp(22px,2.6vw,34px); font-variant-numeric:tabular-nums;
   container-type:inline-size;
+}
+.network-pulse::after {
+  content:''; position:absolute; inset:0 0 auto; height:1.5px; pointer-events:none;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--signal-cyan,var(--signal-blue)) 65%,transparent) 32%,color-mix(in srgb,var(--signal-purple) 55%,transparent) 72%,transparent);
 }
 .signal-art { position:absolute; inset:0 0 0 auto; width:min(70%,calc(100% - 280px)); z-index:-1; mask-image:linear-gradient(90deg,transparent,#000 32%); }
 .signal-art::before { content:''; position:absolute; inset:0;
@@ -93,6 +99,7 @@ small { color:var(--ui-secondary); font-size:.76rem; line-height:1.45; }
 .speed { margin:5px 0 6px; align-items:baseline; gap:.44em; line-height:1.08; }
 [dir="rtl"] .speed { justify-content:flex-end; }
 .speed strong { font-size:clamp(2rem,3.8cqw,2.8rem); letter-spacing:-.046em; font-weight:610; }
+.speed strong.pending { font-size:clamp(1.35rem,2.4cqw,1.75rem); font-weight:450; color:var(--ui-secondary); opacity:.72; letter-spacing:0; }
 .speed span { font-size:.9rem; color:var(--ui-secondary); }
 bdi { color:var(--ui-secondary); margin-inline-start:4px; }
 .signal-trend { position:absolute; inset:48px 24px 15px auto; width:calc(100% - 440px); display:grid; place-items:center; }
@@ -100,8 +107,16 @@ bdi { color:var(--ui-secondary); margin-inline-start:4px; }
 .signal-trend :deep(.monitor-chart) { height:100%; }
 .signal-trend :deep(.svg-chart) { color:var(--ui-secondary); }
 .pulse-tools { position:absolute; inset-block-start:10px; inset-inline-end:12px; display:flex; gap:6px; }
-.pulse-tools button { border-radius:50%; width:34px; height:34px; display:grid; place-items:center; color:var(--ui-label); background:color-mix(in srgb,var(--ui-surface) 68%,transparent); border:1px solid #acc7f42b; }
-@media (hover:hover) and (pointer:fine) { .pulse-tools button:hover { color:var(--ui-link); background:var(--ui-surface); } }
+.pulse-tools button {
+  border-radius:10px; width:34px; height:34px; display:grid; place-items:center;
+  color:var(--ui-label); background:var(--hud-glass,color-mix(in srgb,var(--ui-surface) 74%,transparent));
+  border:1px solid color-mix(in srgb,var(--signal-blue) 24%,var(--ui-separator));
+  backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+  transition:border-color var(--ui-duration),color var(--ui-duration),background-color var(--ui-duration);
+}
+@media (hover:hover) and (pointer:fine) {
+  .pulse-tools button:hover { color:var(--ui-link); border-color:var(--ui-link); background:var(--ui-surface); }
+}
 @media (prefers-reduced-motion:reduce) { .motion { display:none; } }
 @container (max-width:760px) {
   .signal-art { width:62%; mask-image:linear-gradient(90deg,transparent 5%,#000 56%); }

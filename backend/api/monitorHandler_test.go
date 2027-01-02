@@ -49,6 +49,9 @@ func TestMonitorRoutesUseReadOnlyMonitorKey(t *testing.T) {
 		t.Fatalf("no key: status = %d, want 401", code)
 	}
 	settings := &service.SettingService{}
+	if code := get("/apiv2/monitor/servers/1/metrics", "").Code; code != http.StatusUnauthorized {
+		t.Fatal("metrics missing authentication")
+	}
 	if code := get("/apiv2/monitor/timeline", "").Code; code != http.StatusUnauthorized {
 		t.Fatal("timeline missing authentication")
 	}
@@ -80,10 +83,10 @@ func TestMonitorRoutesUseReadOnlyMonitorKey(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &overview); err != nil || !overview.Success {
 		t.Fatalf("overview: %s %v", response.Body.String(), err)
 	}
-	if !overview.Obj.Features.Timeline || len(overview.Obj.Servers) != 2 || !overview.Obj.Servers[0].Local || overview.Obj.Servers[1].Name != "hk-1" {
+	if !overview.Obj.Features.Timeline || !overview.Obj.Features.MetricHistory || len(overview.Obj.Servers) != 2 || !overview.Obj.Servers[0].Local || overview.Obj.Servers[1].Name != "hk-1" {
 		t.Fatalf("unexpected servers: %+v", overview.Obj.Servers)
 	}
-	for _, path := range []string{"/apiv2/monitor/servers/0", "/apiv2/monitor/servers/1", "/apiv2/monitor/timeline"} {
+	for _, path := range []string{"/apiv2/monitor/servers/0", "/apiv2/monitor/servers/1", "/apiv2/monitor/servers/1/metrics?range=21600", "/apiv2/monitor/timeline"} {
 		var detail Msg
 		if err := json.Unmarshal(get(path, key).Body.Bytes(), &detail); err != nil || !detail.Success {
 			t.Fatalf("%s: %+v %v", path, detail, err)
@@ -147,10 +150,23 @@ func TestMonitorAppNodesProxiesAndSpeedtest(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &overview); err != nil {
 		t.Fatal(err)
 	}
-	want := service.MonitorFeatures{HostTuning: true, Nodes: true, ProxyMonitors: true, ManageProxies: true, Speedtest: true, SpeedtestPort: 5201, NodeMonitors: true, RelaySpeedtest: true, Clients: true, ManageClients: true}
+	want := service.MonitorFeatures{HostTuning: true, Nodes: true, ProxyMonitors: true, ManageProxies: true, Speedtest: true, SpeedtestPort: 5201, NodeMonitors: true, RelaySpeedtest: true, Clients: false, ManageClients: false}
 	if got := overview.Obj.Features; got != want {
 		t.Fatalf("features: %+v", got)
 	}
+	if code, _ := call(http.MethodGet, "/apiv2/monitor/servers/0/client", ""); code != http.StatusNotFound {
+		t.Fatalf("VPS monitor client endpoint should be disabled: got %d", code)
+	}
+	t.Setenv("SUI_ENABLE_PROXY_CLIENT", "true")
+	_, enabledBody := call(http.MethodGet, "/apiv2/monitor/servers", "")
+	var enabledOverview struct{ Obj service.MonitorOverview }
+	if err := json.Unmarshal([]byte(enabledBody), &enabledOverview); err != nil {
+		t.Fatal(err)
+	}
+	if !enabledOverview.Obj.Features.Clients || !enabledOverview.Obj.Features.ManageClients {
+		t.Fatalf("SUI_ENABLE_PROXY_CLIENT=true did not re-enable monitor client features: %+v", enabledOverview.Obj.Features)
+	}
+	t.Setenv("SUI_ENABLE_PROXY_CLIENT", "")
 
 	_, body = call(http.MethodGet, "/apiv2/monitor/servers/0/nodes", "")
 	var nodes struct {

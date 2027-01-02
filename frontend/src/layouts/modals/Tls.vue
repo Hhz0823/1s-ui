@@ -281,6 +281,7 @@
 </template>
 
 <script lang="ts">
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import { tls, iTls, defaultInTls, oTls, defaultOutTls } from '@/types/tls'
 import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import AcmeVue from '@/components/tls/Acme.vue'
@@ -306,7 +307,7 @@ export default {
       showKey: false,
       tlsType: 0,
       usePath: 0,
-      isOpenWrtLite: import.meta.env.VITE_OPENWRT_LITE === 'true',
+      isOpenWrtLite,
       alpn: [
         { title: "H3", value: 'h3' },
         { title: "H2", value: 'h2' },

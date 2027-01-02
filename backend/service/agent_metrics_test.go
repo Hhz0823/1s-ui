@@ -160,11 +160,11 @@ func TestCompactAgentMetricsMergesOldMinutes(t *testing.T) {
 
 func TestTrafficPeriod(t *testing.T) {
 	loc := time.UTC
-	start, next := trafficPeriod(time.Date(2026, 3, 2, 10, 0, 0, 0, loc), 5)
+	start, next := TrafficPeriod(time.Date(2026, 3, 2, 10, 0, 0, 0, loc), 5)
 	if !start.Equal(time.Date(2026, 2, 5, 0, 0, 0, 0, loc)) || !next.Equal(time.Date(2026, 3, 5, 0, 0, 0, 0, loc)) {
 		t.Fatalf("period = %v - %v", start, next)
 	}
-	start, _ = trafficPeriod(time.Date(2026, 3, 5, 0, 0, 0, 0, loc), 5)
+	start, _ = TrafficPeriod(time.Date(2026, 3, 5, 0, 0, 0, 0, loc), 5)
 	if !start.Equal(time.Date(2026, 3, 5, 0, 0, 0, 0, loc)) {
 		t.Fatalf("reset day should start a new period, got %v", start)
 	}
@@ -259,7 +259,7 @@ func TestAgentMetricRetriesKeepMinuteAndTotals(t *testing.T) {
 
 func TestRelayMonthlyBilling(t *testing.T) {
 	now := time.Date(2028, 2, 29, 10, 15, 20, 0, time.FixedZone("CST", 28800))
-	start, end := trafficPeriod(now, 31)
+	start, end := TrafficPeriod(now, 31)
 	if start.Day() != 29 || end.Day() != 31 || end.Month() != 3 {
 		t.Fatal(start, end)
 	}

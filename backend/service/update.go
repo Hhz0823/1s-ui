@@ -296,6 +296,11 @@ func installedPanelExecutable() (string, error) {
 }
 
 func runPanelUpdate(release githubRelease, asset releaseAsset) {
+	defer func() {
+		if r := recover(); r != nil {
+			finishPanelUpdate("failed", fmt.Sprintf("panel update panicked: %v", r))
+		}
+	}()
 	archivePath, err := downloadReleaseAsset(asset)
 	if err != nil {
 		finishPanelUpdate("failed", err.Error())

@@ -2,20 +2,27 @@
   <section v-if="active && checksScope!==undefined" class="desktop-monitor">
     <ProxyMonitors :remote="remote" @all="checksScope=null">
       <template #navigation>
-        <v-btn variant="tonal" prepend-icon="mdi-arrow-left" @click="closeChecks">返回服务器</v-btn>
+        <Button variant="outline" @click="closeChecks"><ArrowLeft/>返回服务器</Button>
         <span class="muted">{{source.name}} · {{canCheck?'允许复测':'只读'}}</span>
       </template>
     </ProxyMonitors>
   </section>
   <section v-else-if="active" class="desktop-monitor">
     <header class="topline">
-      <div><h1><v-icon icon="mdi-monitor-dashboard"/>服务器监控</h1><p>{{source.id?source.name:'本机资源'}}<span v-if="version"> · v{{version}}</span><span v-if="updated">　<i class="signal" :class="{on:!error}"/>{{ error?'上次成功':prefs.limits.refresh?'实时':'手动' }} {{new Date(updated).toLocaleTimeString([], {hourCycle:'h23'})}}</span></p></div>
+      <div>
+        <h1>{{source.id?'服务器监控':'本机监控'}}</h1>
+        <p>
+          <span class="monitor-name" :title="source.name">{{source.id?source.name:nodes[0]?.name||'本机'}}</span>
+          <span v-if="version&&source.id"> · v{{version}}</span>
+          <span v-if="updated"><i class="signal" :class="{on:!error}"/>{{ error?'上次成功':prefs.limits.refresh?'实时':'手动' }} {{new Date(updated).toLocaleTimeString([], {hourCycle:'h23'})}}</span>
+        </p>
+      </div>
       <div class="top-tools">
-        <v-btn v-if="hasChecks" variant="tonal" prepend-icon="mdi-pulse" @click="checksScope=null">代理监测</v-btn>
-        <v-btn variant="tonal" size="small" icon="mdi-refresh" aria-label="刷新" title="刷新" @click="refresh(true)" :loading="loading"/>
-        <v-btn variant="tonal" size="small" icon="mdi-monitor-dashboard" aria-label="值守大屏" title="值守大屏" :disabled="!nodes.length" @click="wall=true"/>
-        <v-btn variant="tonal" size="small" icon="mdi-tune-variant" aria-label="监控设置" title="监控设置" @click="tune=true"/>
-        <v-btn color="primary" variant="flat" prepend-icon="mdi-plus" @click="emit('bind')">连接主控</v-btn>
+        <Button v-if="hasChecks" variant="outline" @click="checksScope=null"><Icons.Activity/>代理监测</Button>
+        <Button variant="outline" size="icon" aria-label="刷新" title="刷新" @click="refresh(true)" :disabled="loading" :aria-busy="loading"><Icons.RefreshCw/></Button>
+        <Button variant="outline" size="icon" aria-label="值守大屏" title="值守大屏" :disabled="!nodes.length" @click="wall=true"><Icons.Monitor/></Button>
+        <Button variant="outline" size="icon" aria-label="监控设置" title="监控设置" @click="tune=true"><Icons.SlidersHorizontal/></Button>
+        <Button @click="emit('bind')"><Icons.Plus/>连接主控</Button>
       </div>
     </header>
     <v-alert v-if="error" type="warning" density="compact" variant="tonal">{{error}}{{updated?'。保留上次采样。':''}}
@@ -25,24 +32,26 @@
     <FleetSummary v-if="nodes.length" :local="!source.id" v-model:region="region" :nodes="nodes" :regions="regions" :paths="paths"
       :alerts="issues.size" :attention="filter==='attention'" :visible="prefs.visible" :timeline="timeline" :failed="false"
       @routes="map=$event" @attention="source.id?toggleAttention():detail=nodes[0]?.id" @inspect="openReplay" @retry="refresh(true)"/>
-    <div v-if="!source.id" class="local-intro">
-      <v-icon icon="mdi-server-network" size="24"/>
-      <div><strong>将服务器接入桌面</strong><p>填入主控地址和监控密钥，即可查看中转、落地线路、资源告警和续费日期。</p></div>
-      <v-btn variant="text" color="primary" @click="emit('bind')">添加主控 ↗</v-btn>
-    </div>
     <RenewalBook ref="book" :nodes="nodes" :lead="prefs.limits.lead" :show="!!source.id && prefs.visible.upkeep!==false"
       :now="updated" :save="saveBilling" local :visit="website"/>
     <div v-if="source.id" class="selection">
-      <div class="switches">
+      <div class="switches" role="group" aria-label="服务器状态">
         <button v-for="(label,k) in filters" type="button" :key="k" :aria-pressed="filter===k" @click="filter=k">{{label}} <b>{{counts[k]}}</b></button>
       </div>
       <button type="button" class="chip" v-if="region" @click="region=''">{{regionName(region,'zhHans')}} ×</button>
       <v-spacer/>
       <button class="book-link" v-if="prefs.visible.upkeep===false" type="button" @click="book?.open()"><v-icon size="17" icon="mdi-calendar-clock-outline"/>续费管理</button>
-      <v-btn :icon="compact?'mdi-view-grid-outline':'mdi-view-list-outline'" size="small" variant="tonal"
-        :title="compact?'卡片视图':'精简列表'" :aria-label="compact?'卡片视图':'精简列表'" @click="compact=!compact"/>
-      <v-select v-model="order" :items="sortOrders" class="sort-order" aria-label="服务器排序" prepend-inner-icon="mdi-sort-variant" density="compact" hide-details/>
-      <v-text-field v-model="query" placeholder="搜索服务器、地区或分组" aria-label="搜索服务器" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="search"/>
+      <Button variant="outline" size="icon" :title="compact?'卡片视图':'精简列表'"
+        :aria-label="compact?'卡片视图':'精简列表'" @click="compact=!compact">
+        <Icons.LayoutGrid v-if="compact"/><Icons.Table2 v-else/>
+      </Button>
+      <label class="sort-order">
+        <select v-model="order" aria-label="服务器排序">
+          <option v-for="item in sortOrders" :key="item.value" :value="item.value">{{item.title}}</option>
+        </select>
+        <Icons.ChevronDown :size="15" aria-hidden="true"/>
+      </label>
+      <PanelSearch v-model="query" label="搜索服务器、地区或分组" class="search"/>
     </div>
     <div v-if="source.id && compact && shown.length" role="region" aria-label="精简服务器列表" class="metrics-table" tabindex="0">
       <table>
@@ -59,7 +68,7 @@
       </table>
     </div>
     <div v-else class="machines" :style="columnStyle" :class="{single:shown.length===1}">
-      <article class="machine" v-for="n in shown" :key="n.id" :class="{'is-offline':!n.online}">
+      <Card as="article" class="machine" v-for="n in shown" :key="n.id" :class="{'is-offline':!n.online}">
         <header>
           <RegionFlag v-if="regionCode(n)" :region="regionCode(n)" decorative/>
           <v-icon v-else :icon="osIcon(n)" size="20"/>
@@ -88,27 +97,42 @@
         <footer>
           <button v-if="source.id" type="button" @click="emit('tuning',n.id)">测试调优</button>
           <button v-if="source.id" type="button" @click="book?.open(n)">{{n.renewal_url?'编辑账单':'绑定续费网站'}}</button>
-          <button type="button" @click="detail=n.id">详情 ↗</button>
+          <span v-if="!source.id" class="muted">已运行 {{uptimeText(n.report.uptime,t)}}</span>
+          <button type="button" @click="detail=n.id">详情 <Icons.ChevronRight :size="14"/></button>
         </footer>
-      </article>
+      </Card>
     </div>
+    <Card v-if="!source.id&&fleetCount" class="local-intro">
+      <Icons.Network :size="20"/>
+      <div><strong>本机主控 · {{fleetCount}} 台服务器</strong><p>查看服务器的网络应答、SSH 和 Agent 指标。</p></div>
+      <Button variant="outline" @click="emit('fleet')">查看监控<Icons.ChevronRight/></Button>
+    </Card>
+    <Card v-else-if="!source.id" class="local-intro">
+      <Icons.Server :size="20"/>
+      <div><strong>将服务器接入桌面</strong><p>粘贴主控绑定码，查看中转、落地线路、资源告警和续费日期。</p></div>
+      <Button variant="outline" @click="emit('bind')">添加主控<Icons.Plus/></Button>
+    </Card>
     <div v-if="updated&&!shown.length" class="empty">没有匹配的服务器。<button type="button" @click="filter='all';region='';query=''">清除筛选</button></div>
     <p v-if="checksError" class="muted">尚未获取代理监测数据，服务器心跳照常显示。</p>
     <p v-if="updated" class="muted">{{history?'已同步主控最近一小时的子服务器趋势，空白处表示缺少采样。':'趋势按分钟记录，只保留当前窗口最近一小时的采样。'}}</p>
   </section>
   <FleetPreferences v-if="tune" v-model="prefs" grid desktop @close="tune=false"/>
   <FleetRoutes v-if="map" :initial="map" :nodes="nodes" :paths="paths" :editable="false" @close="map=undefined"/>
-  <FleetReplay v-if="replay" v-bind="replay" @close="replay=undefined"/>
+  <FleetReplay v-if="replay" v-bind="replay" :saveCSV="saveMonitorCSV" @close="replay=undefined"/>
   <FleetWall v-if="wall" :nodes="nodes" :paths="paths" :regions="regions" :issues="issues" :updated="updated" :sparks="sparks" :timeline="timeline" :stale="!!error" :manual="!prefs.limits.refresh" :history-error="false" @retry="refresh(true)" @close="wall=false"/>
-  <v-dialog :model-value="!!focused" :aria-label="focused?.name" max-width="540" scrollable @update:model-value="!$event&&(detail=undefined)">
-    <v-card v-if="focused" class="machine-dialog">
+  <v-dialog v-if="focused&&!charts" :model-value="true" :aria-label="focused?.name" max-width="540" scrollable @update:model-value="!$event&&(detail=undefined)">
+    <v-card class="machine-dialog">
       <v-card-title>{{focused.name}}</v-card-title>
       <v-card-text>
+        <template v-if="addresses.length">
+          <Button variant="ghost" size="sm" @click="reveal=!reveal">{{reveal?'隐藏 IP':'显示完整 IP'}} · {{addresses.length}}</Button>
+          <ServerIPs :server="focused" :ips="addresses" :reveal="reveal" class="mb-3"/>
+        </template>
         <div class="pairs"><span>操作系统</span><b>{{osName(focused)}} {{focused.report.arch}}</b>
           <span>在线时长</span><b>{{uptimeText(focused.report.uptime,t)}}</b>
           <span>内存</span><b>{{usageText(focused.report.memory)}}</b>
           <span>磁盘</span><b>{{usageText(focused.report.disk)}}</b>
-          <span>累计流量</span><b>↓ {{bytes(focused.report.network?.recv)}}　↑ {{bytes(focused.report.network?.sent)}}</b>
+          <span>累计流量</span><b v-if="focused.report.network">↓ {{bytes(focused.report.network.recv)}}　↑ {{bytes(focused.report.network.sent)}}</b><b v-else>—</b>
           <span>代理内核</span><b>{{!focused.online || !focused.report.cores ? '—' :
             'sing-box '+(focused.report.cores.singbox_running?'运行中':'未运行')+'　Xray '+(focused.report.cores.xray_running?'运行中':'未运行')}}</b>
           <span>采样时间</span><b>{{new Date(focused.last_seen*1000).toLocaleString()}}</b>
@@ -120,6 +144,7 @@
         </div>
       </v-card-text>
       <v-card-actions>
+        <v-btn v-if="source.id" variant="tonal" @click="charts=true">监控历史{{ports?'与端口流量':''}}</v-btn>
         <v-btn v-if="localBills[focused.id]" variant="text" @click="clearBilling(focused.id)">移除本机标注</v-btn>
         <v-spacer/>
         <v-btn @click="detail=undefined">关闭</v-btn>
@@ -127,16 +152,24 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+  <FleetHistory v-if="charts&&focused&&source.id" :key="focused.id" :node="focused" :source="source.name"
+    :panel="source.id" :ports="ports" :live-only="!metricHistory||!focused.id" :updated="updated" @close="charts=false"/>
 </template>
 <script setup lang="ts">
 import {computed,defineAsyncComponent,onMounted,onBeforeUnmount,ref,shallowRef,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
+import {ArrowLeft} from '@lucide/vue'
+import {Icons} from '@/components/ui/icons'
+import {Button} from '@/components/ui/button'
+import {Card} from '@/components/ui/card'
+import PanelSearch from '@/components/PanelSearch.vue'
+import ServerIPs from './ServerIPs.vue'
 import {useRouter} from 'vue-router'
-import {desk,message,website,sessionBills,type Panel} from './native'
+import {desk,message,website,saveMonitorCSV,sessionBills,type Panel} from './native'
 import type {AgentNode} from '@/types/agents'
 import {compareMetric,type RemoteChecks} from '@/utils/proxyPanel'
 import {checksByServer,currentLatency,regionCode,regionName,monitorRegions,usageText,usagePercent,uptimeText,serverIssues,bytes,rate,osIcon,osName,trafficUsed,trafficPercent,
-  type Billing,type Monitor,type ServerIssue} from '@/utils/monitor'
+  nextMonth,reportedIPs,type Billing,type Monitor,type ServerIssue} from '@/utils/monitor'
 import {useFleetPreferences} from '@/utils/fleetPreferences'
 import {buildTimeline,sparkSeries,type FleetTimeline,type Metric,type Minute} from '@/utils/fleetTimeline'
 import PathPreview from '@/components/monitor/PathPreview.vue'
@@ -151,20 +184,25 @@ import RenewalBook from '@/components/monitor/RenewalBook.vue'
 
 const ProxyMonitors=defineAsyncComponent(()=>import('@/views/ProxyMonitors.vue'))
 const FleetRoutes = defineAsyncComponent(() => import('@/components/monitor/FleetRoutes.vue'))
+const FleetHistory=defineAsyncComponent(()=>import('./FleetHistory.vue'))
 const FleetPreferences = defineAsyncComponent(() => import('@/components/monitor/FleetPreferences.vue'))
 const FleetReplay = defineAsyncComponent(() => import('@/components/monitor/FleetReplay.vue'))
 const FleetWall = defineAsyncComponent(() => import('@/components/monitor/FleetWall.vue'))
 
 
 const {t}=useI18n()
-const props=defineProps<{source:Panel,active:boolean}>()
-const emit=defineEmits<{bind:[],adjust:[],tuning:[id:number]}>()
+const props=defineProps<{source:Panel,active:boolean,fleetCount:number}>()
+const emit=defineEmits<{bind:[],adjust:[],tuning:[id:number],fleet:[],attention:[count:number]}>()
 const raw=shallowRef<AgentNode[]>([]),checks=shallowRef<Monitor[]>([])
 const compact=ref(false)
 const prefs=useFleetPreferences(),tune=ref(false),wall=ref(false),map=ref<MapFilter>()
 const error=ref(''),version=ref(''),checksError=ref(false),updated=ref(0),loading=ref(false)
 const book=ref<InstanceType<typeof RenewalBook>>()
-const detail=ref<number>(),query=ref(''),region=ref('')
+const detail=ref<number>(),charts=ref(false),ports=ref(false),metricHistory=ref(false)
+const reveal=ref(false)
+watch(detail,()=>{charts.value=false;reveal.value=false})
+watch(charts,()=>{reveal.value=false})
+const query=ref(''),region=ref('')
 const checksScope=ref<number|null>()
 const hasChecks=ref(false),canCheck=ref(false)
 const remote=computed<RemoteChecks>(()=>({
@@ -205,16 +243,6 @@ async function saveBilling(id:number,before:Billing,billing:Billing){
  if(!raw.value.some(n=>n.id===id))throw Error('服务器已变更')
  updateBilling({...localBills.value,[id]:billing})
 }
-function nextMonth(b:Billing,at:number){
- if(!b.monthly_due_day)return 0
- const now=new Date(at),[hour,min]=(b.monthly_due_time||'23:59').split(':').map(Number)
- for(const m of [now.getMonth(),now.getMonth()+1]){
-   const day=Math.min(b.monthly_due_day,new Date(now.getFullYear(),m+1,0).getDate())
-   const due=new Date(now.getFullYear(),m,day,hour,min).getTime()
-   if(due>=Math.floor(at/60000)*60000)return due/1000
- }
- return 0
-}
 const nodes=computed(()=>raw.value.map(n=>{
  const b=localBills.value[n.id]
  if(!b)return n
@@ -222,6 +250,7 @@ const nodes=computed(()=>raw.value.map(n=>{
  return {...n,...b,next_due_at:next,next_due:next?new Date(next*1000).toLocaleString():''}
 }))
 const focused=computed(()=>nodes.value.find(n=>n.id===detail.value))
+const addresses=computed(()=>focused.value&&props.source.id?reportedIPs(focused.value):[])
 const regions=computed(()=>monitorRegions(nodes.value))
 const paths=computed(()=>fleetPaths(nodes.value,checks.value,Math.floor(sampleTime.value/1000)))
 const nodePaths=computed(()=>pathsByServer(paths.value))
@@ -235,6 +264,12 @@ const issues=computed(()=>{
  }
  return out
 })
+watch(()=>issues.value.size,count=>emit('attention',count),{immediate:true})
+const inAlerts=computed(()=>filter.value==='attention')
+function openAlerts(){filter.value='attention';region.value='';query.value='';checksScope.value=undefined}
+function clearAlerts(){if(filter.value==='attention')filter.value='all'}
+function openWall(){checksScope.value=undefined;wall.value=true}
+defineExpose({inAlerts,openAlerts,clearAlerts,openWall})
 const counts=computed(()=>{
  const all=nodes.value.length,online=nodes.value.filter(n=>n.online).length
  return {all,online,offline:all-online,attention:issues.value.size}
@@ -243,7 +278,7 @@ const shown=computed(()=>{
  const text=query.value?.trim().toLowerCase()
  const list=nodes.value.filter(n=>(!region.value||region.value===regionCode(n))&&
   (filter.value==='all'||(filter.value==='attention'?issues.value.has(n.id):filter.value===(n.online?'online':'offline')))&&
-  (!text || [n.name,n.group,regionName(regionCode(n),'zhHans'),regionCode(n),n.tags,osName(n)].some(s=>s?.toLowerCase().includes(text))))
+  (!text || [n.name,n.group,regionName(regionCode(n),'zhHans'),regionCode(n),n.tags,osName(n),...reportedIPs(n)].some(s=>s?.toLowerCase().includes(text))))
  if(order.value==='default')return list
  const metric=(n:AgentNode)=>{
   if(order.value==='health')return issues.value.get(n.id)?.length??0
@@ -281,7 +316,7 @@ function sample(){
  const time=Math.floor(sampleTime.value/60000)*60
  for(const n of raw.value)if(n.online){
   const latency=currentLatency(n,sampleTime.value)
-  samples.set(n.id+'/'+time,{id:n.id,time,down:n.report.net_rate?.recv||0,up:n.report.net_rate?.sent||0,
+  samples.set(n.id+'/'+time,{id:n.id,time,down:n.report.net_rate?.recv??null,up:n.report.net_rate?.sent??null,
     cpu:n.report.cpu_percent??null,mem:usagePercent(n.report.memory)??null,ping:latency?.last_ms??null,loss:latency?.loss_pct??null})
  }
  const ids=new Set(raw.value.map(n=>n.id))
@@ -295,7 +330,7 @@ async function refresh(force=false){
  try{
   const state=await desk().Overview(props.source.id)
   if(closed)return
-  raw.value=props.source.id?state.servers:state.servers.map(n=>({...n,name:'本机 · '+osName(n)}))
+  raw.value=props.source.id?state.servers:state.servers.map(n=>({...n,name:'本机 · '+(n.report.os==='darwin'?'macOS':osName(n))}))
   if(region.value&&!regions.value.some(r=>r.code===region.value))region.value=''
   version.value=state.panel_version
   updated.value=Date.now()
@@ -303,6 +338,8 @@ async function refresh(force=false){
   error.value=''
   sample()
   if(state.features?.timeline)syncHistory(state.server_time)
+  ports.value=!!state.features?.nodes
+  metricHistory.value=!!state.features?.metric_history
   hasChecks.value=!!(props.source.id && state.features?.proxy_monitors)
   canCheck.value=!!state.features?.manage_proxies
   if(!hasChecks.value){checks.value=[];checksError.value=false}

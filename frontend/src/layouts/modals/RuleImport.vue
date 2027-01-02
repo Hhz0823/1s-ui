@@ -1,8 +1,8 @@
 <template>
-  <v-dialog transition="dialog-top-transition" width="800">
+  <v-dialog transition="dialog-top-transition" scrollable max-width="800">
     <v-card class="rounded-lg">
       <v-card-title>
-        <v-row>
+        <v-row align="center">
           <v-col>
             {{ $t('rule.import.rulesTitle') }} · {{engine==='xray'?'Xray':'sing-box'}}
           </v-col>
@@ -14,7 +14,7 @@
         </v-row>
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text style="padding: 0 16px; overflow-y: scroll;">
+      <v-card-text class="px-4 py-3">
         <v-tabs v-model="tab" @update:modelValue="tabChanged">
           <v-tab value="json">JSON</v-tab>
           <v-tab value="file">{{ $t('rule.import.uploadFile') }}</v-tab>
@@ -56,6 +56,8 @@
               variant="outlined"
               hide-details
               spellcheck="false"
+              :loading="fetching"
+              :disabled="fetching"
               placeholder="https://raw.githubusercontent.com/.../rules.json"
               append-icon="mdi-download"
               @keydown.enter="fetchFromUrl"
@@ -122,7 +124,8 @@
           </v-table>
         </template>
       </v-card-text>
-      <v-card-actions>
+      <v-divider />
+      <v-card-actions class="pa-3">
         <v-btn
           v-if="tab === 'json'"
           @click="parseJson"
@@ -132,6 +135,17 @@
           >
           {{ $t('rule.import.parse') }}
           <v-icon icon="mdi-magnify" />
+        </v-btn>
+        <v-btn
+          v-else-if="tab === 'url'"
+          @click="fetchFromUrl"
+          variant="tonal"
+          color="success"
+          :loading="fetching"
+          :disabled="fetchUrl.trim().length === 0 || fetching"
+          >
+          {{ $t('rule.import.parse') }}
+          <v-icon icon="mdi-download" />
         </v-btn>
         <v-spacer />
         <v-btn @click="close" variant="text">{{ $t('actions.close') }}</v-btn>
@@ -154,6 +168,7 @@ export default {
       rawJson: '',
       fetchUrl: '',
       fetching: false,
+      readVersion: 0,
       error: '',
       parsed: null as any,
       mode: 'merge' as 'merge' | 'replace',
@@ -172,6 +187,8 @@ export default {
   },
   methods: {
     tabChanged() {
+      ++this.readVersion
+      this.fetching = false
       this.rawJson = ''
       this.fetchUrl = ''
       this.error = ''
@@ -206,6 +223,8 @@ export default {
       }
     },
     async fetchFromUrl() {
+      if(this.fetching || !this.fetchUrl.trim()) return
+      const version = ++this.readVersion
       this.error = ''
       this.parsed = null
       this.fetching = true
@@ -213,15 +232,18 @@ export default {
         const resp = await fetch(this.fetchUrl)
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
         const block = this.extractRouteBlock(await resp.json())
+        if(version !== this.readVersion) return
         if (!block) this.error = this.$t('flow.invalidBlock')
         else this.setParsed(block)
       } catch (e: any) {
+        if(version !== this.readVersion) return
         this.error = this.$t('rule.import.errFetch', { message: e.message })
       } finally {
-        this.fetching = false
+        if(version === this.readVersion) this.fetching = false
       }
     },
     async onFileUpload(files: File | File[] | null) {
+      const version = ++this.readVersion
       this.error = ''
       this.parsed = null
       const file = Array.isArray(files) ? files[0] : files
@@ -231,12 +253,14 @@ export default {
       }
       try {
         const block = this.extractRouteBlock(JSON.parse(await file.text()))
+        if(version !== this.readVersion) return
         if (!block) {
           this.error = this.$t('flow.invalidBlock')
           return
         }
         this.setParsed(block)
       } catch (e: any) {
+        if(version !== this.readVersion) return
         this.error = this.$t('rule.import.errJsonParse', { message: e.message })
         return
       }

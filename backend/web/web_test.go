@@ -109,6 +109,7 @@ func TestRoutePathsDeduplicatesRootLegacyAlias(t *testing.T) {
 
 // The panel serves its own static files when a frontend directory is set.
 func TestServesFrontendFromDirectory(t *testing.T) {
+	t.Setenv("SUI_ENABLE_PROXY_CLIENT", "true")
 	initWebTestDB(t)
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
@@ -133,7 +134,7 @@ func TestServesFrontendFromDirectory(t *testing.T) {
 	if response := get("/app/assets/app.js"); !strings.Contains(response.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("assets are not cached: %q", response.Header().Get("Cache-Control"))
 	}
-	if response := get("/.well-known/1s-ui/config.js"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"basePath":"/app/"`) {
+	if response := get("/.well-known/1s-ui/config.js"); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"basePath":"/app/"`) || !strings.Contains(response.Body.String(), `"proxyClient":true`) {
 		t.Fatalf("config.js: %d %q", response.Code, response.Body.String())
 	}
 	if response := get("/"); response.Code != http.StatusFound || response.Header().Get("Location") != "/app/" {

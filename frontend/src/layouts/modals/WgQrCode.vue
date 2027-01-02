@@ -1,132 +1,78 @@
 <template>
   <v-dialog transition="dialog-bottom-transition" width="400">
-    <v-card class="rounded-lg" id="qrcode-modal" :loading="loading">
-      <v-card-title>
-        <v-row>
-          <v-col>Wireguard QrCode</v-col>
-          <v-spacer></v-spacer>
-          <v-col cols="auto"><v-icon icon="mdi-close-box" @click="$emit('close')" /></v-col>
-        </v-row>
+    <v-card class="rounded-lg" id="qrcode-modal">
+      <v-card-title class="d-flex align-center">
+        WireGuard
+        <v-spacer />
+        <v-btn icon="mdi-close" size="small" variant="text" :aria-label="t('actions.close')" @click="emit('close')" />
       </v-card-title>
-      <v-divider></v-divider>
-      <v-row v-for="l, i in wgLinks">
-        <v-col style="text-align: center;" v-if="l.length>0">
-          <v-chip>{{ $t('types.wg.peer') + ' ' + (i+1) }}</v-chip> <v-icon icon="mdi-download" @click="download(l,i)" /><br />
-          <QrcodeVue render-as="svg" :value="l" :size="size" @click="copyToClipboard(l)" :margin="1" style="border-radius: .5rem; cursor: copy;" />
-        </v-col>
-      </v-row>
+      <v-divider />
+      <v-card-text class="text-center">
+        <template v-if="current">
+          <v-select v-if="items.length>1" v-model="index" :items="items" :label="t('types.wg.peer')" density="compact" hide-details class="mb-4" />
+          <button v-if="level" type="button" :aria-label="t('copyToClipboard')" @click="copy">
+            <QrcodeVue render-as="svg" :value="current.config" :level="level" :size="size" :margin="4" />
+          </button>
+          <p v-else>{{ t('topo.qrTooLong') }}</p>
+          <div class="d-flex justify-center flex-wrap ga-2 mt-2">
+            <v-btn prepend-icon="mdi-download" variant="tonal" @click="download">.conf</v-btn>
+            <v-btn prepend-icon="mdi-content-copy" color="primary" @click="copy">{{ t('copyToClipboard') }}</v-btn>
+          </div>
+        </template>
+        <p v-else>{{ t('noData') }}</p>
+      </v-card-text>
     </v-card>
   </v-dialog>
 </template>
 
-<script lang="ts">
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import QrcodeVue from 'qrcode.vue'
-import Clipboard from 'clipboard'
-import { i18n } from '@/locales'
 import { push } from 'notivue'
+import type { WireGuard } from '@/types/endpoints'
+import { copyText } from '@/utils/clipboard'
+import { downloadBlob } from '@/utils/backend'
+import { qrLevel } from '@/utils/shareLinks'
 
-export default {
-  props: ['data', 'visible'],
-  data() {
-    return {
-      wgData: <any>{},
-      wgLinks: <string[]>[],
-      loading: false,
-    }
-  },
-  methods: {
-    async load() {
-      this.wgData = this.$props.data
-      this.wgLinks = []
-      const address = location.hostname
-      this.wgData.peers.forEach((_: any, index: number) => {
-        this.wgLinks.push(this.getWireguardLink(index, address))
-      })
-    },
-    getWireguardLink(peerId: number, address: string) {
-      const peerData = this.wgData.peers[peerId]
-      const keys = this.wgData.ext?.keys?.find((key: any) => key.public_key == peerData.public_key)
-      if (!keys || !this.wgData.ext?.public_key) return ''
-      let txt = `[Interface]\n`
-      txt += `PrivateKey = ${keys.private_key}\n`
-      txt += `Address = ${peerData.allowed_ips.join(',')}\n`
-      txt += `DNS = ${this.wgData.ext?.dns?.length>0 ? this.wgData.ext.dns : '1.1.1.1, 9.9.9.9'}\n`
-      if (this.wgData.mtu) {
-          txt += `MTU = ${this.wgData.mtu}\n`
-      }
-      txt += `\n# ${this.wgData.tag} - ${peerId}\n`
-      txt += `[Peer]\n`
-      txt += `PublicKey = ${this.wgData.ext.public_key}\n`
-      txt += `AllowedIPs = 0.0.0.0/0, ::/0\n`
-      txt += `Endpoint = ${address}:${this.wgData.listen_port}\n`
-      if (peerData.pre_shared_key) {
-          txt += `\nPresharedKey = ${peerData.pre_shared_key}`
-      }
-      if (peerData.persistent_keepalive_interval) {
-          txt += `\nPersistentKeepalive = ${peerData.persistent_keepalive_interval}\n`
-      }
-      return txt;
-    },
-    copyToClipboard(txt:string) {
-      const hiddenButton = document.createElement('button')
-      hiddenButton.className = 'clipboard-btn'
-      document.body.appendChild(hiddenButton)
-
-      const clipboard = new Clipboard('.clipboard-btn', {
-        text: () => txt,
-        container: document.getElementById('qrcode-modal')?? undefined
-      });
-
-      clipboard.on('success', () => {
-        clipboard.destroy()
-        push.success({
-          message: i18n.global.t('success') + ": " + i18n.global.t('copyToClipboard'),
-          duration: 5000,
-        })
-      })
-
-      clipboard.on('error', () => {
-        clipboard.destroy()
-        push.error({
-          message: i18n.global.t('failed') + ": " + i18n.global.t('copyToClipboard'),
-          duration: 5000,
-        })
-      })
-
-      // Perform click on hidden button to trigger copy
-      hiddenButton.click()
-      document.body.removeChild(hiddenButton)
-    },
-    download(text: string, i: number) {
-      let filename = this.wgData.tag + '_peer_' + (i+1) + '.conf';
-      let element = document.createElement('a');
-      element.setAttribute('href', 'data:application/json;charset=utf-8,' + encodeURIComponent(text));
-      element.setAttribute('download', filename);
-
-      element.style.display = 'none';
-      document.body.appendChild(element);
-
-      element.click();
-      document.body.removeChild(element);     
-    }
-  },
-  computed: {
-    size() {
-      if (window.innerWidth > 380) return 300
-      if (window.innerWidth > 330) return 280
-      return 250
-    }
-  },
-  watch: {
-    visible: {
-      immediate: true,
-      handler(v) {
-        if (v) {
-          this.load()
-        }
-      },
-    },
-  },
-  components: { QrcodeVue }
+const props=defineProps<{data: WireGuard, visible:boolean}>()
+const emit=defineEmits<{close:[]}>()
+const { t }=useI18n()
+const index=ref(0)
+const size=Math.min(300, Math.max(180,window.innerWidth-88))
+const items=computed(()=>{
+  const wg=props.data
+  if (!wg?.ext?.public_key || !wg.listen_port) return []
+  const keys=new Map<string,string>()
+  for (const key of wg.ext.keys ?? []) keys.set(key.public_key,key.private_key)
+  return wg.peers.flatMap((peer,i)=>{
+    const key=keys.get(peer.public_key)
+    if (!key || !peer.allowed_ips?.length) return []
+    const lines=[
+      '[Interface]', 'PrivateKey = '+key, 'Address = '+[peer.allowed_ips].flat().join(', '),
+      'DNS = '+(wg.ext.dns?.length ? wg.ext.dns : '1.1.1.1, 9.9.9.9'),
+      ...(wg.mtu ? ['MTU = '+wg.mtu] : []),
+      '', '[Peer]', 'PublicKey = '+wg.ext.public_key, 'AllowedIPs = 0.0.0.0/0, ::/0',
+      'Endpoint = '+location.hostname+':'+wg.listen_port,
+    ]
+    if(peer.pre_shared_key) lines.push('PresharedKey = '+peer.pre_shared_key)
+    if(peer.persistent_keepalive_interval) lines.push('PersistentKeepalive = '+peer.persistent_keepalive_interval)
+    if(lines.some(line=>/[\r\n]/.test(line)))return []
+    return [{peer:i+1,config:lines.join('\n')+'\n'}]
+  }).map((item,value)=>({...item,value,title:t('types.wg.peer')+' '+item.peer}))
+})
+const current=computed(()=>items.value[index.value])
+const level=computed(()=>qrLevel(current.value?.config))
+async function copy(){
+  try {
+    await copyText(current.value.config)
+    push.success({message:t('success')+' · '+t('copyToClipboard')})
+  } catch {
+    push.error({message:t('failed')+' · '+t('copyToClipboard')})
+  }
+}
+function download(){
+  const tag=props.data.tag.replace(/[\\/:*?"<>|\x00-\x1f]/g,'_')
+  downloadBlob(new Blob([current.value.config],{type:'text/plain;charset=utf-8'}),tag+'_peer_'+current.value.peer+'.conf')
 }
 </script>

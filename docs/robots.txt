@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://hhz0823.github.io/1s-ui/sitemap.xml

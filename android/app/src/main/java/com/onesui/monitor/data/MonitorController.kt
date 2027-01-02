@@ -42,7 +42,9 @@ data class PanelData(
     val updatedAt: Long = 0,
     val proxies: List<ProxyMonitor>? = null,
     val proxiesError: String? = null,
-)
+) {
+    val liveOverview: Overview? get() = overview.takeIf { error == null }
+}
 
 data class PanelServer(val panel: Panel, val server: Server) {
     val key: String get() = "${panel.id}:${if (server.local) "local" else server.id}"
@@ -210,7 +212,7 @@ data class UiState(
     val detailKey: String get() = "$detailPanelId:${if (detailLocal) "local" else detailId}"
 
     val servers: List<PanelServer>
-        get() = scopedPanels.flatMap { panel -> data[panel.id]?.overview?.servers.orEmpty().map { PanelServer(panel, it) } }
+        get() = scopedPanels.flatMap { panel -> data[panel.id]?.liveOverview?.servers.orEmpty().map { PanelServer(panel, it) } }
 
     val proxies: List<PanelProxy>
         get() = scopedPanels.flatMap { panel -> data[panel.id]?.proxies.orEmpty().map { PanelProxy(panel, it) } }
@@ -224,7 +226,7 @@ data class UiState(
     private fun devicesOf(panel: Panel): List<ClientDevice> {
         val features = features(panel.id)
         if (!features.clients) return emptyList()
-        return data[panel.id]?.overview?.servers.orEmpty()
+        return data[panel.id]?.liveOverview?.servers.orEmpty()
             .filter { it.can(Capability.PROXY_CLIENT) }
             .map { ClientDevice(panel, it, features.manageClients) }
     }
@@ -239,7 +241,7 @@ data class UiState(
 
     /** Servers of the open server's panel that can run a speed test to it. */
     val relaySources: List<Server>
-        get() = data[detailPanelId]?.overview?.servers.orEmpty().filter { server ->
+        get() = data[detailPanelId]?.liveOverview?.servers.orEmpty().filter { server ->
             server.online && server.can(Capability.SPEEDTEST_CLIENT) && (if (detailLocal) !server.local else server.local || server.id != detailId)
         }
 
@@ -250,6 +252,7 @@ data class UiState(
 
 sealed class BindResult {
     data object Success : BindResult()
+    data class NeedsHttpConfirmation(val url: String) : BindResult()
     data class NeedsTrust(val fingerprint: String) : BindResult()
     data class Failure(val message: String) : BindResult()
 }
@@ -347,7 +350,7 @@ class MonitorController(
                 Screen.DETAIL -> pollDetail(current)
                 Screen.PROXY_DETAIL -> pollProxyDetail(current)
                 Screen.PROXIES, Screen.PROXY_EDIT -> {
-                    pollOverviews(current.scopedPanels.filter { current.data[it.id]?.overview == null })
+                    pollOverviews(current.scopedPanels.filter { current.data[it.id]?.liveOverview == null })
                     pollProxies(current.scopedPanels)
                 }
                 Screen.CLIENTS -> {
@@ -358,7 +361,7 @@ class MonitorController(
                 }
                 Screen.CLIENT -> {
                     val device = current.openClient
-                    if (device == null) pollOverviews(current.panels.filter { current.data[it.id]?.overview == null })
+                    if (device == null) pollOverviews(current.panels.filter { current.data[it.id]?.liveOverview == null })
                     pollClients(listOfNotNull(device ?: _state.value.openClient))
                 }
                 else -> pollOverviews(current.scopedPanels)
@@ -376,7 +379,7 @@ class MonitorController(
                     val before = state.data[panel.id] ?: PanelData()
                     val after = result.fold(
                         { before.copy(overview = it, error = null, updatedAt = System.currentTimeMillis()) },
-                        { before.copy(error = message(it)) },
+                        { if (it is MonitorError.Unauthorized) PanelData(error = message(it)) else before.copy(error = message(it)) },
                     )
                     state.copy(data = state.data + (panel.id to after))
                 }
@@ -526,8 +529,8 @@ class MonitorController(
         return true
     }
 
-    suspend fun bind(name: String, rawUrl: String, key: String, certPin: String = "", editId: String? = null): BindResult {
-        val url = PanelUrl.normalize(rawUrl) ?: return BindResult.Failure("面板地址格式不对，例如 http://1.2.3.4:2095/")
+    suspend fun bind(name: String, rawUrl: String, key: String, certPin: String = "", editId: String? = null, confirmedHttp: String? = null): BindResult {
+        val url = PanelUrl.normalize(rawUrl) ?: return BindResult.Failure("请核对面板地址，例如 https://panel.example.com/app/")
         if (key.isBlank()) return BindResult.Failure("请填写监控密钥")
         val panel = Panel(
             id = editId ?: UUID.randomUUID().toString(),
@@ -535,7 +538,9 @@ class MonitorController(
             url = url,
             key = key.trim(),
             certPin = certPin,
+            confirmedHttp = confirmedHttp.orEmpty(),
         )
+        if (panel.needsHttpConfirmation) return BindResult.NeedsHttpConfirmation(url)
         return try {
             val overview = clientFor(panel).overview()
             store.savePanel(panel)
@@ -562,6 +567,15 @@ class MonitorController(
         } catch (e: Exception) {
             BindResult.Failure(message(e))
         }
+    }
+
+    fun confirmHttp(panel: Panel) {
+        if (!panel.needsHttpConfirmation || panel !in _state.value.panels) return
+        store.savePanel(panel.copy(confirmedHttp = panel.url))
+        val panels = store.panels()
+        _state.update { it.copy(panels = panels) }
+        restartPolling()
+        onPanelsChanged()
     }
 
     fun deletePanel(id: String) {
@@ -887,7 +901,7 @@ class MonitorController(
             )
         }
         val panel = _state.value.panels.firstOrNull { it.id == panelId } ?: return
-        if (_state.value.data[panelId]?.overview == null) scope.launch { pollOverviews(listOf(panel)) }
+        if (_state.value.data[panelId]?.liveOverview == null) scope.launch { pollOverviews(listOf(panel)) }
         if (kind == MonitorKind.INBOUND) loadInbounds(input.nodeServerId)
     }
 
@@ -1207,7 +1221,11 @@ class MonitorController(
             is java.net.UnknownHostException -> "找不到这个地址，请检查面板地址"
             is java.net.SocketTimeoutException -> "连接超时，请检查网络或端口"
             is java.net.ConnectException -> "连接被拒绝，请检查地址和端口"
+            is java.net.SocketException -> "连接中断，请检查网络或面板是否正在运行"
             is javax.net.ssl.SSLException -> "HTTPS 连接失败：${e.message.orEmpty()}"
+            is java.io.IOException -> if (e.cause is java.io.EOFException || e.message.orEmpty().startsWith("unexpected end of stream", true)) {
+                "连接已提前关闭，请检查网络或面板是否正在运行"
+            } else e.message ?: "网络读写失败，请稍后重试"
             else -> e.message ?: e.javaClass.simpleName
         }
 

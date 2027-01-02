@@ -55,14 +55,15 @@
     </button>
   </div>
   <ListToolbar v-model="query" class="resource-tools clients-tools">
-    <v-btn color="primary" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('actions.add') }}</v-btn>
-    <v-btn variant="outlined" prepend-icon="mdi-account-multiple-plus" @click="addBulk">{{ $t('actions.addbulk') }}</v-btn>
+    <Button @click="showModal(0)"><Icons.Plus/>{{ $t('actions.add') }}</Button>
+    <Button variant="outline" @click="addBulk"><Icons.UserRoundPlus/>{{ $t('actions.addbulk') }}</Button>
     <v-menu>
       <template #activator="{props}">
-        <v-btn v-bind="props" variant="outlined" append-icon="mdi-chevron-down">{{ $t('ops.more') }}</v-btn>
+        <Button v-bind="props" variant="outline">{{ $t('ops.more') }}<Icons.ChevronDown/></Button>
       </template>
       <v-list density="compact">
         <v-list-item prepend-icon="mdi-account-multiple-check" :title="$t('actions.editbulk')" @click="editBulk" />
+        <v-list-item prepend-icon="mdi-link-variant-plus" :title="$t('client.refreshAllLinks')" :disabled="refreshLinksLoading" @click="refreshAllLinks" />
         <v-list-item prepend-icon="mdi-restore" :title="$t('actions.resetTraffic')" class="text-warning" @click="confirmResetTraffic" />
       </v-list>
     </v-menu>
@@ -146,6 +147,8 @@
   </v-data-table>
 </template>
 <script lang="ts" setup>
+import { Button } from '@/components/ui/button'
+import { Icons } from '@/components/ui/icons'
 import ResourceName from '@/components/ResourceName.vue'
 import { useRoute } from 'vue-router'
 import { defineAsyncComponent } from 'vue'
@@ -317,6 +320,17 @@ const closeEditBulk = () => {
 
 const resetTrafficModal = ref(false)
 const resetTrafficLoading = ref(false)
+const refreshLinksLoading = ref(false)
+
+const refreshAllLinks = async () => {
+  if (refreshLinksLoading.value || !window.confirm(i18n.global.t('client.confirmRefreshAll'))) return
+  refreshLinksLoading.value = true
+  try {
+    await Data().refreshClientLinks('all')
+  } finally {
+    refreshLinksLoading.value = false
+  }
+}
 
 const confirmResetTraffic = () => {
   resetTrafficModal.value = true

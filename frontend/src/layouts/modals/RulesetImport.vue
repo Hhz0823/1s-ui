@@ -1,8 +1,8 @@
 <template>
-  <v-dialog transition="dialog-top-transition" width="800">
+  <v-dialog transition="dialog-top-transition" scrollable max-width="800">
     <v-card class="rounded-lg">
       <v-card-title>
-        <v-row>
+        <v-row align="center">
           <v-col>{{ $t('rule.import.title') }}</v-col>
           <v-col cols="auto" v-if="importPreview.length > 0">
             <v-chip size="small" color="primary" variant="tonal">
@@ -12,7 +12,7 @@
         </v-row>
       </v-card-title>
       <v-divider />
-      <v-card-text style="padding: 0 16px; overflow-y: scroll;">
+      <v-card-text class="px-4 py-3">
         <v-tabs v-model="tab" @update:modelValue="tabChanged">
           <v-tab value="text">
             {{ $t('rule.import.pasteUrls') }}
@@ -28,11 +28,12 @@
               v-model="importRawText"
               label="URLs"
               variant="outlined"
-              rows="10"
-              auto-grow
+              rows="8"
+              max-rows="10"
               hide-details
               spellcheck="false"
               placeholder="https://github.com/.../geoip-telegram.srs&#10;https://github.com/.../geosite-youtube.srs"
+              @update:model-value="clearPreview"
             ></v-textarea>
           </v-window-item>
           <v-window-item value="file">
@@ -43,7 +44,8 @@
               variant="outlined"
               hide-details
               prepend-icon="mdi-file-document"
-              @change="onFileUpload"
+              :model-value="importFile"
+              @update:model-value="onFileUpload($event)"
             ></v-file-input>
           </v-window-item>
         </v-window>
@@ -71,6 +73,13 @@
           </v-col>
         </v-row>
 
+        <v-alert v-if="parsedOnce && importPreview.length === 0" type="warning" variant="tonal" density="compact" class="mb-4">
+          {{ $t('rule.import.urlsHint') }}
+        </v-alert>
+        <v-alert v-else-if="importPreview.length > 0 && newCount === 0" type="info" variant="tonal" density="compact" class="mb-4">
+          {{ $t('rule.import.skipped') }} ({{ importSkipped }})
+        </v-alert>
+
         <template v-if="importPreview.length > 0">
           <v-divider class="my-4" />
           <span class="v-card-subtitle">
@@ -83,13 +92,15 @@
               <tr><th>{{ $t('objects.tag') }}</th><th>{{ $t('ruleset.format') }}</th><th>URL</th><th>{{ $t('actions.del') }}</th></tr>
             </thead>
             <tbody>
-              <tr v-for="(item, i) in importPreview" :key="i" :style="item.exists ? 'opacity:0.4' : ''">
+              <tr v-for="(item, i) in importPreview" :key="item.url" :style="item.exists ? 'opacity:0.4' : ''">
                 <td>
                   {{ item.tag }}
                 </td>
-                <td>{{ item.format }}</td>
+                <td>{{ importFormat }}</td>
                 <td v-tooltip:top="item.url" dir="ltr">.../{{ item.url.split('/').pop() ?? item.url }}</td>
-                <td><v-icon icon="mdi-delete" color="error" @click="importPreview.splice(i, 1)" /></td>
+                <td>
+                  <v-btn icon="mdi-delete" color="error" variant="text" density="compact" :aria-label="$t('actions.del')" @click="importPreview.splice(i, 1)" />
+                </td>
               </tr>
             </tbody>
           </v-table>
@@ -97,7 +108,7 @@
       </v-card-text>
       <v-divider />
       <v-card-actions class="pa-3">
-        <v-btn @click="parseImport" variant="tonal" :disabled="importRawText.trim().length === 0">
+        <v-btn v-if="tab === 'text'" @click="parseImport" variant="tonal" :disabled="importRawText.trim().length === 0">
           <v-icon icon="mdi-magnify" class="mr-1" />{{ $t('rule.import.parse') }}
         </v-btn>
         <v-spacer />
@@ -111,7 +122,7 @@
 </template>
 
 <script lang="ts">
-interface ImportItem { tag: string; url: string; format: string; exists: boolean }
+interface ImportItem { tag: string; url: string; exists: boolean }
 
 export default {
   props: ["outTags", "rsTags"],
@@ -120,10 +131,12 @@ export default {
     return {
       tab: 'text',
       importRawText: '',
+      importFile: null as File | null,
       importFormat: 'binary',
       importDetour: '',
       importInterval: 1,
       importPreview: [] as ImportItem[],
+      parsedOnce: false,
     }
   },
   computed: {
@@ -135,9 +148,14 @@ export default {
     },
   },
   methods: {
-    tabChanged() {
+    clearPreview() {
       this.importPreview = []
+      this.parsedOnce = false
+    },
+    tabChanged() {
+      this.clearPreview()
       this.importRawText = ''
+      this.importFile = null
     },
     urlToTag(url: string): string {
       try {
@@ -152,26 +170,31 @@ export default {
       this.$emit('close')
     },
     parseImport() {
+      this.parsedOnce = true
       const existingTags = new Set(this.rsTags)
       const seen = new Set<string>()
       this.importPreview = this.importRawText
-        .split('\n').map(l => l.trim()).filter(l => l.length > 0 && l.startsWith('http'))
+        .split('\n').map(l => l.trim()).filter(l => l.length > 0 && /^https?:\/\//i.test(l))
         .filter(url => { if (seen.has(url)) return false; seen.add(url); return true })
-        .map(url => ({ tag: this.urlToTag(url), url, format: this.importFormat, exists: existingTags.has(this.urlToTag(url)) }))
+        .map(url => ({ tag: this.urlToTag(url), url, exists: existingTags.has(this.urlToTag(url)) }))
     },
     save() {
       const toAdd = this.importPreview.filter(i => !i.exists).map(item => {
-        const rs: any = { type: 'remote', tag: item.tag, format: item.format, url: item.url }
+        const rs: any = { type: 'remote', tag: item.tag, format: this.importFormat, url: item.url }
         if (this.importDetour) rs.download_detour = this.importDetour
         if (this.importInterval > 0) rs.update_interval = this.importInterval + 'd'
         return rs
       })
       this.$emit('save', toAdd)
     },
-    async onFileUpload(event: Event) {
-      const file = (event.target as HTMLInputElement).files?.[0]
+    async onFileUpload(files: File | File[] | null | undefined) {
+      this.clearPreview()
+      const file = Array.isArray(files) ? files[0] : files
+      this.importFile = file ?? null
       if (!file) return
-      this.importRawText = await file.text()
+      const text = await file.text()
+      if (file !== this.importFile) return
+      this.importRawText = text
       this.parseImport()
     },
   },

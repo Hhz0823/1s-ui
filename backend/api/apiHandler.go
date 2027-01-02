@@ -48,6 +48,7 @@ func (a *APIHandler) initRouter(g *gin.RouterGroup) {
 	g.POST("/agents/:id/inbounds/save", a.ApiService.SaveAgentInbound)
 	g.POST("/agents/:id/inbounds/quick-add", a.ApiService.QuickAddAgentInbounds)
 	g.POST("/inbounds/quick-add", a.ApiService.QuickAddLocalInbounds)
+	g.POST("/clients/refresh-links", a.ApiService.RefreshClientLinks)
 	g.GET("/agents/:id/relay", a.ApiService.GetAgentRelayData)
 	g.POST("/agents/:id/relay/create", a.ApiService.CreateAgentRelay)
 	g.POST("/agents/:id/relay/:relayId/delete", a.ApiService.DeleteAgentRelay)
@@ -153,6 +154,9 @@ func (a *APIHandler) postHandler(c *gin.Context) {
 		a.ApiService.SubConvert(c)
 	case "importdb":
 		a.ApiService.ImportDb(c)
+		if a.apiv2 != nil {
+			a.apiv2.ReloadTokens()
+		}
 	case "addToken":
 		a.ApiService.AddToken(c)
 		a.apiv2.ReloadTokens()

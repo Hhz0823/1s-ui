@@ -302,7 +302,6 @@ func TestQuickAddVlessVariantsCarryTrafficWithRealXray(t *testing.T) {
 			}
 			pointRealityAt(t, realityPort)
 			link := quickAddClientLink(t, response.Created[0].ClientID)
-			t.Log(link)
 			passwall := checkVlessLinkForPassWall(t, link)
 			for _, fragment := range test.want {
 				if !strings.Contains(link, fragment) {
@@ -314,6 +313,22 @@ func TestQuickAddVlessVariantsCarryTrafficWithRealXray(t *testing.T) {
 			socks := startXrayClient(t, binary, link, "")
 			if err = fetchThroughSocks(socks, probe); err != nil {
 				t.Fatalf("no traffic through the %s node: %v\nlink: %s", test.variant, err, link)
+			}
+			if test.variant != VlessVariantRealityVision {
+				t.Setenv("SUI_ENGINE", "onecore")
+				if sharedXrayExits() {
+					nodes := parseClientLinks(link)
+					if len(nodes) != 1 || nodes[0].protocol != "xray-vless" {
+						t.Fatal("desktop did not retain the native VLESS link")
+					}
+					native, err := clientNativeExit(model.ProxyClientNode{Protocol: nodes[0].protocol, Outbound: nodes[0].outbound})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err = fetchThroughSocks(startXrayClientOutbound(t, binary, native.config), probe); err != nil {
+						t.Fatalf("desktop Xray route: %v", err)
+					}
+				}
 			}
 			for name, node := range passwall {
 				socks = startXrayClientOutbound(t, binary, passwallClientOutbound(t, binary, node))

@@ -246,9 +246,11 @@ func (s *SdwanService) StartSdwanJob(kind string, bandwidth bool, actor string) 
 	if err := (&SettingService{}).RequireControllerControl(); err != nil {
 		return nil, err
 	}
+	sdwanMu.Lock()
 	sdwanJobMu.Lock()
 	if sdwanJob != nil && sdwanJob.Status == SdwanJobStatusRunning {
 		sdwanJobMu.Unlock()
+		sdwanMu.Unlock()
 		return nil, errSdwanJobRunning
 	}
 	job := &SdwanJob{
@@ -257,6 +259,7 @@ func (s *SdwanService) StartSdwanJob(kind string, bandwidth bool, actor string) 
 	}
 	sdwanJob = job
 	sdwanJobMu.Unlock()
+	sdwanMu.Unlock()
 	go s.runSdwanJob(&sdwanJobRun{job: job, actor: actor})
 	return currentSdwanJob(), nil
 }

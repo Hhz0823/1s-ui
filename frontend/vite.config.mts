@@ -1,5 +1,6 @@
 // Plugins
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 
 // Utilities
@@ -62,6 +63,7 @@ export default defineConfig(({ mode }) => {
         }},
       },
       panelIcons(),
+      tailwindcss(),
       vue({
         template: { transformAssetUrls },
       }),
@@ -73,6 +75,7 @@ export default defineConfig(({ mode }) => {
     ],
     build: {
       manifest: false,
+      license: { fileName: 'frontend-licenses.txt' },
       outDir: mode==='desktop'?'../desktop/web':'dist',
       chunkSizeWarningLimit: 2000,
       rollupOptions: {

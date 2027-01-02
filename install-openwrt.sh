@@ -17,6 +17,8 @@ BUILTIN_MIRRORS="https://ghfast.top/ https://gh-proxy.com/ https://ghproxy.net/"
 SERVICE=/etc/init.d/s-ui-lite
 DATA_DIR=/etc/s-ui
 WEB_DIR=/usr/share/s-ui/web
+LUCI_MENU=/usr/share/luci/menu.d/luci-app-onesui.json
+LUCI_RES=/www/luci-static/resources
 
 panel=""
 key=""
@@ -64,7 +66,7 @@ while [ $# -gt 0 ]; do
 		--version) version="${2:-}"; shift 2 ;;
 		--mirror) line="${2:-}"; shift 2 ;;
 		--mirror=*) line="${1#--mirror=}"; shift ;;
-		--port) port="${2:-}"; shift 2 ;;
+		--port) port="${2:-}"; [ -n "$port" ] || die "missing --port"; shift 2 ;;
 		--no-web) web=0; shift ;;
 		--insecure) insecure=true; shift ;;
 		--uninstall) uninstall=1; shift ;;
@@ -95,7 +97,10 @@ if [ "$uninstall" = 1 ]; then
 		opkg remove s-ui-lite >/dev/null 2>&1 || true
 	fi
 	rm -f /usr/bin/sui "$SERVICE"
-	rm -rf "$WEB_DIR" /usr/lib/s-ui /var/run/s-ui
+	rm -f "$LUCI_MENU" "$LUCI_RES/view/onesui.js" "$LUCI_RES/onesui-port.json" "$DATA_DIR/.no-web"
+	rm -rf "$WEB_DIR"
+	rm -f /var/run/s-ui/control.sock /var/run/s-ui/api-port /var/run/s-ui/api-listen
+	rmdir /usr/lib/s-ui /var/run/s-ui 2>/dev/null || true
 	[ "$purge" = 1 ] && rm -rf "$DATA_DIR"
 	say "1S-UI removed.$( [ "$purge" = 1 ] || printf ' Settings are kept in %s (use --purge to delete them).' "$DATA_DIR")"
 	exit 0
@@ -106,9 +111,13 @@ if [ -n "$panel$key" ]; then
 		die "--key needs the controller address in --panel, for example https://panel.example.com:2095/app/"
 	echo "$key" | grep -Eq '^[A-Za-z0-9_-]{32,128}$' || die "invalid enrollment key; copy it again from the controller"
 fi
-if [ -n "$port" ]; then
-	echo "$port" | grep -Eq '^[0-9]+$' && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "invalid --port"
-fi
+validate_port() {
+	case "$1" in
+		""|0*|*[!0-9]*|??????*) die "invalid port" ;;
+	esac
+	[ "$1" -le 65535 ] || die "invalid port"
+}
+[ -z "$port" ] || validate_port "$port"
 
 # --- downloads ---------------------------------------------------------
 
@@ -223,6 +232,7 @@ fi
 # --- install -------------------------------------------------------------
 
 have sha256sum || die "sha256sum is required"
+[ "$check" = 1 ] || have jsonfilter || die "jsonfilter is required to validate the panel response"
 sums="$tmp/SHA256SUMS"
 release_get SHA256SUMS "$sums" || die "could not read SHA256SUMS"
 verify() {
@@ -246,6 +256,35 @@ if [ "$web" = 1 ]; then
 	fi
 fi
 
+# Inspect members without installing anything or running package scripts.
+check_ipk() {
+	[ "$(dd if="$1" bs=2 count=1 2>/dev/null)" = "$(printf '\037\213')" ] ||
+		die "invalid IPK: expected OpenWrt gzip tar"
+	members=$(tar -tzf "$1") || die "unreadable IPK"
+	[ "$members" = "$(printf '%s\n' ./debian-binary ./control.tar.gz ./data.tar.gz)" ] ||
+		die "unexpected IPK members"
+	[ "$(tar -xzOf "$1" ./debian-binary)" = 2.0 ] || die "invalid IPK format version"
+	for part in control data; do
+		tar -xzOf "$1" "./$part.tar.gz" > "$tmp/$part.tar.gz" || die "invalid IPK $part"
+		tar -tzf "$tmp/$part.tar.gz" > "$tmp/$part.list" || die "invalid IPK $part archive"
+	done
+	[ "$(grep -v '/$' "$tmp/control.list" | LC_ALL=C sort)" = "$(printf '%s\n' ./control ./postinst ./prerm)" ] ||
+		die "unexpected IPK control files"
+	[ "$(grep -v '/$' "$tmp/data.list" | LC_ALL=C sort)" = "$(printf '%s\n' ./etc/init.d/s-ui-lite ./usr/bin/sui \
+		./usr/share/luci/menu.d/luci-app-onesui.json ./www/luci-static/resources/view/onesui.js)" ] ||
+		die "unexpected IPK data files"
+	size=$(gunzip -c < "$tmp/data.tar.gz" | wc -c | tr -d '[:space:]')
+	[ "$size" -gt 0 ] || die "empty IPK data"
+	tar -xzOf "$tmp/control.tar.gz" ./control > "$tmp/control" || die "missing IPK control"
+	awk -v ver="${version#v}-1" -v cpu="$arch" -v bytes="$size" '
+		/^Package:/ { p++; if ($0 != "Package: s-ui-lite") bad=1 }
+		/^Version:/ { v++; if ($0 != "Version: " ver) bad=1 }
+		/^Architecture:/ { a++; if ($0 != "Architecture: " cpu) bad=1 }
+		/^Installed-Size:/ { n++; if ($0 != "Installed-Size: " bytes) bad=1 }
+		END { exit (bad || p!=1 || v!=1 || a!=1 || n!=1) }
+	' "$tmp/control" || die "wrong IPK package, version, architecture or installed size"
+}
+
 checked() {
 	if [ "$check" = 1 ]; then
 		say "Verified $version for $target. No changes made."
@@ -255,6 +294,7 @@ checked() {
 ipk="s-ui-lite_${version#v}-1_${arch}.ipk"
 if have opkg && [ "$target" = "$arch" ] && release_get "$ipk" "$tmp/$ipk" 2>/dev/null; then
 	verify "$ipk" "$tmp/$ipk"
+	check_ipk "$tmp/$ipk"
 	checked
 	[ -x "$SERVICE" ] && "$SERVICE" stop >/dev/null 2>&1 || true
 	opkg install --force-reinstall --force-downgrade "$tmp/$ipk" >/dev/null || die "opkg could not install $ipk"
@@ -263,6 +303,10 @@ else
 	release_get "$bundle" "$tmp/$bundle" || die "could not read $bundle"
 	verify "$bundle" "$tmp/$bundle"
 	tar -xzf "$tmp/$bundle" -C "$tmp"
+	luci="$tmp/s-ui-lite/luci"
+	if [ "$web_ready" = 1 ]; then
+		[ -s "$luci$LUCI_MENU" ] && [ -s "$luci$LUCI_RES/view/onesui.js" ] || die "missing LuCI files"
+	fi
 	[ -f "$tmp/s-ui-lite/sui" ] && [ -f "$tmp/s-ui-lite/s-ui-lite.init" ] || die "incomplete package"
 	if [ -n "$local_dir" ]; then
 		[ "$(cat "$tmp/s-ui-lite/VERSION")" = "${version#v}" ] || die "package version mismatch"
@@ -272,12 +316,22 @@ else
 	mkdir -p /usr/bin /etc/init.d "$DATA_DIR/db" /usr/lib/s-ui
 	cp "$tmp/s-ui-lite/sui" /usr/bin/sui.new && chmod 0755 /usr/bin/sui.new && mv -f /usr/bin/sui.new /usr/bin/sui
 	cp "$tmp/s-ui-lite/s-ui-lite.init" "$SERVICE" && chmod 0755 "$SERVICE"
+	if [ "$web_ready" = 1 ]; then
+		mkdir -p "${LUCI_MENU%/*}" "$LUCI_RES/view"
+		cp "$luci$LUCI_RES/view/onesui.js" "$LUCI_RES/view/onesui.js"
+		cp "$luci$LUCI_MENU" "$LUCI_MENU"
+	fi
 fi
 
+mkdir -p "$DATA_DIR"
 if [ "$web_ready" = 1 ]; then
 	rm -rf "$WEB_DIR.new" && mkdir -p "$WEB_DIR.new"
 	cp -R "$tmp/web/." "$WEB_DIR.new/"
 	rm -rf "$WEB_DIR" && mv "$WEB_DIR.new" "$WEB_DIR"
+	rm -f "$DATA_DIR/.no-web"
+else
+	touch "$DATA_DIR/.no-web"
+	rm -f "$LUCI_RES/onesui-port.json"
 fi
 
 # Kernel modules for the transparent proxy; the panel reports what is missing.
@@ -291,11 +345,10 @@ if [ -z "$local_dir" ] && { [ ! -e /dev/net/tun ] || [ ! -d /sys/module/nft_queu
 	[ -e /dev/net/tun ] || say "Note: kmod-tun is not installed; the transparent proxy needs it (opkg install kmod-tun)."
 fi
 
-mkdir -p "$DATA_DIR"
 if [ -n "$port" ]; then
 	touch "$DATA_DIR/env"
 	sed -i '/^SUI_API_PORT=/d' "$DATA_DIR/env"
-	echo "SUI_API_PORT=$port" >> "$DATA_DIR/env"
+	printf '\nSUI_API_PORT=%s\n' "$port" >> "$DATA_DIR/env"
 fi
 
 # --- controller ------------------------------------------------------------
@@ -324,24 +377,52 @@ fi
 "$SERVICE" enable >/dev/null 2>&1 || true
 "$SERVICE" restart >/dev/null 2>&1 || "$SERVICE" start
 
-lan=$(uci -q get network.lan.ipaddr 2>/dev/null | cut -d/ -f1)
-[ -n "$lan" ] || lan=192.168.1.1
-api_port="${port:-$(sed -n 's/^SUI_API_PORT=//p' "$DATA_DIR/env" 2>/dev/null | tail -n1)}"
-api_port="${api_port:-2095}"
-ok=0
-i=0
-while [ $i -lt 15 ]; do
-	if fetch "http://127.0.0.1:$api_port/api/setup-status" "$tmp/status" 3 2>/dev/null; then
-		ok=1
-		break
+api_port=$(cat /var/run/s-ui/api-port) || die "missing panel port"
+validate_port "$api_port"
+listen=$(cat /var/run/s-ui/api-listen) || die "missing panel address"
+case "$listen" in
+	0.0.0.0|::)
+		probe=127.0.0.1
+		[ "$listen" != :: ] || probe='[::1]'
+		lan=$(uci -q get network.lan.ipaddr 2>/dev/null | cut -d/ -f1)
+		[ -n "$lan" ] || lan=192.168.1.1 ;;
+	*)
+		# Never probe an arbitrary host from an override. Only use an assigned local IP.
+		ip addr show | awk -v addr="$listen" '
+			$1 == "inet" || $1 == "inet6" { split($2, a, "/"); if (a[1] == addr) found=1 }
+			END { exit !found }' || die "SUI_API_LISTEN must be an assigned local IP"
+		case "$listen" in *:*) probe="[$listen]" ;; *) probe="$listen" ;; esac
+		lan="$probe" ;;
+esac
+# setup-status also returns HTTP 200 on application errors. Check the
+# unauthenticated response for both a new panel and an existing installation.
+panel_ready() {
+	url="http://$probe:$api_port/api/setup-status"
+	if have curl; then
+		code=$(curl -q --noproxy '*' -sS --max-time 3 -o "$tmp/status" -w '%{http_code}' "$url") || return 1
+		[ "$code" = 200 ] || return 1
+	elif have uclient-fetch; then
+		uclient-fetch -q -Y off -T 3 -O "$tmp/status" "$url" || return 1
+	else
+		wget -q -Y off -T 3 -O "$tmp/status" "$url" || return 1
 	fi
+	[ "$(jsonfilter -i "$tmp/status" -e '@.success')" = true ] || return 1
+	[ "$(jsonfilter -i "$tmp/status" -e '@.obj.authenticated')" = false ] || return 1
+	case "$(jsonfilter -i "$tmp/status" -e '@.obj.required')" in
+		true|false) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+i=0
+until panel_ready 2>/dev/null; do
 	i=$((i + 1))
+	[ "$i" -lt 15 ] || die "1S-UI did not return a valid setup status on $probe:$api_port; see: logread -e sui"
 	sleep 1
 done
-[ "$ok" = 1 ] || die "1S-UI did not start; see: logread -e sui"
 
 say ""
 say "1S-UI $version is running."
-[ -f "$WEB_DIR/index.html" ] && say "  Web UI: http://$lan:$api_port/app/  (set the admin account on first visit)"
+[ "$web_ready" = 1 ] && say "  Web UI: http://$lan:$api_port/  (LuCI: 1S-UI)"
 [ -n "$panel" ] && say "  Bound to the controller: the router appears under its servers as \"$name\"."
 say "  Proxy client: open 客户端代理 (Proxy client) on the router or on the controller."

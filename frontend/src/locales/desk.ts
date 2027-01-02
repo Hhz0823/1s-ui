@@ -1,8 +1,9 @@
 export const deskZh = {
   units:{ bits:'以比特每秒显示带宽', bytes:'以字节每秒显示带宽', peak:'峰值', minutes:'{n} 分钟', range:'采样范围', csv:'导出当前时段采样数据', samples:'已采集 {n} 次' },
+  mobileDock:'手机底部导航', slot:'位置 {n}', dockHint:'选择常用页面。选到已有入口时会交换位置，仅保存在此浏览器。', resetDock:'恢复默认', restartHint:'重启会暂时中断面板访问，完成后将重新加载设置页。',
   channelVersion:'渠道版本', pinned:'常用页面', pin:'收藏本页', unpin:'取消收藏本页', homePage:'登录后打开', homeDefault:'使用角色默认页', otherVersion:'当前版本与渠道版本不同，暂无可用更新',
   signals:{
-    clearTests:'清除测速结果',peakDirection:'单向峰值',subset:'筛选小计',reportCount:'有统计 {n} / {total}',confirmReset:'要清零「{name}」本月已用流量吗？此操作无法撤销。',openTrend:'查看 {name} 的趋势',rankingLimit:'当前仅列出流量最高的 {n} 位用户，筛选和小计限于该范围。',exportRank:'导出匿名排行',rangeLimit:'请选择不超过 90 天的时间范围。',
+    problems:'异常', allProblems:'全部异常', clearTests:'清除测速结果',peakDirection:'单向峰值',subset:'筛选小计',reportCount:'有统计 {n} / {total}',confirmReset:'要清零「{name}」本月已用流量吗？此操作无法撤销。',openTrend:'查看 {name} 的趋势',rankingLimit:'当前仅列出流量最高的 {n} 位用户，筛选和小计限于该范围。',exportRank:'导出匿名排行',rangeLimit:'请选择不超过 90 天的时间范围。',
     invalidTarget:'检测点需为 HTTP 或 HTTPS 网址，请勿包含账号或密码。',forget:'移除已保存的密码',changedHost:'代理地址或账号已改变。请重新填写密码，或选择移除已保存的密码。',invalidProxy:'请填写有效的主机名或 IP，端口范围为 1 到 65535。',anotherLink:'请填写分享链接。',
     all:'全部',passed:'可用',failed:'失败',untested:'未测',locate:'定位当前节点',order:'排序',default:'默认顺序',delay:'低延迟优先',recent:'最近测试',name:'按名称',health:'异常优先',
     nodeSearch:'节点、协议、地址或订阅',source:'节点来源',test:'测速 {n} 个',testing:'测速中',tested:'测试于 {time}',
@@ -12,6 +13,7 @@ export const deskZh = {
     coverage:'仅统计实际完成的代理检测，探测服务器离线或缺测的时间不计入可用率。',unavailable:'暂时无法刷新代理检测数据',checks:'代理检测',load:'CPU 与内存',network:'时延与丢包',bandwidth:'带宽',
   },
   syncTime: '面板数据同步耗时',
+  outsidePage:'其中 {n} 台不在当前页', trendToggle:'趋势', hideTrend:'收起流量趋势', showTrend:'展开流量趋势', resetFilters:'清除筛选', servers:'服务器列表',
   foldOverview: '收起地图和流量趋势', expandOverview: '展开地图和流量趋势',
   cacheFile: '缓存文件',
   dnsLinked: 'DNS 服务器 {tag} 仍被 {source} 引用，请先调整引用再改名或删除。',
@@ -27,6 +29,7 @@ export const deskZh = {
   paths:{relays:'查看中转、上行线路和端口分配',diagnostics:'检查连接状态和转发路径',topology:'查看服务器与落地节点的连接'},
   empty:{
     "entry": "创建第一个入站",
+    "startProtocol": "选择协议预填表单，确认后才会创建。",
     "entryHint": "选择协议和内核，设置监听端口并分配用户。",
     "exit": "添加出站线路",
     "exitHint": "导入节点或创建出站，供路由规则选择。",
@@ -67,9 +70,10 @@ export const deskZh = {
 }
 export const deskEn:typeof deskZh = {
   units:{ bits:'Show bandwidth in bits per second', bytes:'Show bandwidth in bytes per second', peak:'Peak', minutes:'{n} min', range:'Sample window', csv:'Export samples in this window', samples:'{n} samples' },
+  mobileDock:'Mobile navigation', slot:'Slot {n}', dockHint:'Choose shortcuts for this browser. Choosing an existing shortcut swaps the two positions.', resetDock:'Reset to default', restartHint:'The panel will be unavailable briefly. Settings will reload after restart.',
   channelVersion:'Channel version', pinned:'Favorites', pin:'Add this page to favorites', unpin:'Remove this page from favorites', homePage:'Start page', homeDefault:'Default for role', otherVersion:'This channel offers a different version. No update is available.',
   signals:{
-    clearTests:'Clear results',peakDirection:'Peak in one direction',subset:'Filtered total',reportCount:'Reporting {n} / {total}',confirmReset:'Reset this month’s usage for {name}? This cannot be undone.',openTrend:'Show trend for {name}',rankingLimit:'Only the top {n} users are listed. Filters and totals below cover this group.',exportRank:'Export anonymous ranking',rangeLimit:'Choose a range of at most 90 days.',
+    problems:'Issues', allProblems:'All issues', clearTests:'Clear results',peakDirection:'Peak in one direction',subset:'Filtered total',reportCount:'Reporting {n} / {total}',confirmReset:'Reset this month’s usage for {name}? This cannot be undone.',openTrend:'Show trend for {name}',rankingLimit:'Only the top {n} users are listed. Filters and totals below cover this group.',exportRank:'Export anonymous ranking',rangeLimit:'Choose a range of at most 90 days.',
     invalidTarget:'Use an HTTP or HTTPS URL without credentials.',forget:'Remove saved password',changedHost:'The proxy endpoint or username changed. Enter the password again or remove the saved one.',invalidProxy:'Enter a valid hostname or IP and a port from 1 to 65535.',anotherLink:'Enter a share link.',
     all:'All',passed:'Passed',failed:'Failed',untested:'Untested',locate:'Locate selected node',order:'Sort',default:'Default order',delay:'Lowest latency',recent:'Recently tested',name:'Name',health:'Problems first',
     nodeSearch:'Node, protocol, address or subscription',source:'Node source',test:'Test {n}',testing:'Testing',tested:'Tested at {time}',
@@ -78,6 +82,7 @@ export const deskEn:typeof deskZh = {
     staleHelp:'No fresh result after two check intervals plus a 15-second grace period.',noData:'No samples yet',gap:'Missing sample',peak:'Peak',mean:'Mean latency',failedChecks:'Failed checks',export:'Export CSV',
     coverage:'Only completed proxy checks count towards availability. Missing samples and unavailable probes are excluded.',unavailable:'Could not refresh proxy checks',checks:'Proxy checks',load:'CPU and memory',network:'Latency and loss',bandwidth:'Bandwidth',
   },
+  outsidePage:'{n} selected outside this page', trendToggle:'Trend', hideTrend:'Collapse traffic trend', showTrend:'Show traffic trend', resetFilters:'Clear filters', servers:'Server list',
   foldOverview: 'Collapse map and traffic trend', expandOverview: 'Expand map and traffic trend',
   cacheFile: 'Cache file',
   dnsLinked: 'DNS server {tag} is used by {source}. Change that reference before renaming or deleting it.',
@@ -94,6 +99,7 @@ export const deskEn:typeof deskZh = {
   paths:{relays:'Review relays, uplinks and ports',diagnostics:'Check connections and forwarding paths',topology:'View servers and outbound destinations'},
   empty:{
     "entry": "Create your first inbound",
+    "startProtocol": "Choose a protocol to prefill the form. Review it before creating an inbound.",
     "entryHint": "Select a protocol and core, set a port and assign users.",
     "exit": "Add an outbound",
     "exitHint": "Import a node or create an outbound to use in rules.",

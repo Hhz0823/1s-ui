@@ -203,13 +203,9 @@ func (s *LocalControlService) quickAddInbounds(request RemoteQuickAddRequest, ch
 		}
 	}
 
-	inbounds, err := s.InboundService.Get("")
+	items, err := quickAddInventory(request, publicHost)
 	if err != nil {
 		return nil, err
-	}
-	items := []map[string]interface{}{}
-	if inbounds != nil {
-		items = *inbounds
 	}
 	ports, tags, err := allocateRemoteQuickAdd(items, request.Port, request.Count, request.Tag, request.Protocol)
 	if err != nil {
@@ -562,6 +558,43 @@ func normalizeRemoteActor(value string) (string, error) {
 	return value, nil
 }
 
+// Allocation needs tags and conflicting listeners only. Avoid loading the
+// user list and client bindings on every quick add.
+func quickAddInventory(r RemoteQuickAddRequest, host string) ([]map[string]any, error) {
+	listen, _ := r.Advanced["listen"].(string)
+	if listen == "" {
+		listen = quickAddListenAddress(host)
+	}
+	if r.Cloudflare != nil {
+		listen = "127.0.0.1"
+	}
+	tcp, udp := listenerNetworks(r.Protocol, r.Advanced)
+	if r.Protocol == "naive" {
+		tcp, udp = r.NaiveMode != "quic", r.NaiveMode == "quic"
+	} else if r.VlessVariant == VlessVariantTLSH3 && r.Protocol == "vless" {
+		tcp, udp = false, true
+	}
+	var rows []model.Inbound
+	if err := database.GetDB().Select("type", "tag", "options", "hop_ports").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	items := make([]map[string]any, 0, len(rows))
+	for _, in := range rows {
+		o := mapFromRaw(in.Options)
+		item := map[string]any{"tag": in.Tag}
+		if tcp {
+			item["cdn"] = o["cdn"]
+		}
+		other, _ := o["listen"].(string)
+		t, u := listenerNetworks(in.Type, o)
+		if sameListenAddress(listen, other) && (tcp && t || udp && u) {
+			item["listen_port"], item["hop_ports"] = o["listen_port"], in.HopPorts
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
 func allocateRemoteQuickAdd(inbounds []map[string]interface{}, start, count int, baseTag, protocol string) ([]int, []string, error) {
 	usedPorts := quickAddUsedPorts(inbounds)
 	usedTags := make(map[string]bool, len(inbounds))
@@ -571,24 +604,17 @@ func allocateRemoteQuickAdd(inbounds []map[string]interface{}, start, count int,
 		}
 	}
 	ports := make([]int, 0, count)
-	candidate := start
-	for len(ports) < count {
-		attempts := 0
-		for usedPorts[candidate] && attempts < 65535 {
-			candidate++
-			if candidate > 65535 {
-				candidate = 1
-			}
-			attempts++
-		}
-		if attempts >= 65535 {
+	// Explicitly requested low ports remain valid, but a batch wrapping at
+	// 65535 must not unexpectedly bind a privileged port.
+	for candidate, checked := start, 0; len(ports) < count; candidate, checked = candidate+1, checked+1 {
+		if checked >= 65536-min(start, 1024) {
 			return nil, nil, common.NewError("no available ports for quick add")
 		}
-		ports = append(ports, candidate)
-		usedPorts[candidate] = true
-		candidate++
 		if candidate > 65535 {
-			candidate = 1
+			candidate = 1024
+		}
+		if !usedPorts[candidate] {
+			ports = append(ports, candidate)
 		}
 	}
 	if baseTag == "" {

@@ -21,7 +21,7 @@
         <template v-else>
           <div class="text-medium-emphasis text-body-2 text-break mb-3" dir="ltr">{{ address }}</div>
           <button v-if="fits" ref="qr" class="entry-qr" type="button" :aria-label="t('topo.autoCopy')+' · '+current.tag" @click="copy">
-            <QrcodeVue :key="index" render-as="canvas" :value="link" :margin="4" level="M" :size="480" />
+            <QrcodeVue :key="index" render-as="canvas" :value="link" :margin="4" :level="fits" :size="480" />
           </button>
           <div class="mt-2 text-body-2" aria-live="polite">
             {{ t(message || (fits ? 'topo.qrHint' : 'topo.qrTooLong')) }}
@@ -52,6 +52,7 @@ import QrCards from './QrCards.vue'
 import QrcodeVue from 'qrcode.vue'
 import Data from '@/store/modules/data'
 import {copyText} from '@/utils/clipboard'
+import {qrLevel} from '@/utils/shareLinks'
 import {downloadBlob} from '@/utils/backend'
 
 const props = defineProps<{start?:number,items:{user?:number,entry?:number,tag:string,name?:string,link?:string}[]}>()
@@ -73,8 +74,7 @@ const address = computed(() => {
     return protocol==='VMESS' ? protocol : protocol+' · '+url.host
   } catch { return '' }
 })
-// QR version 40 at level M fits up to 2331 bytes in byte mode.
-const fits = computed(() => new TextEncoder().encode(link.value).length <= 2331)
+const fits = computed(() => qrLevel(link.value))
 
 watch([current,retry],async ([item],_,cleanup)=>{
   let active=true

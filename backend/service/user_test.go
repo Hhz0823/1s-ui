@@ -80,34 +80,18 @@ func TestSSHOnlyAdministrator(t *testing.T) {
 	}
 }
 
-func TestSetupCommitsWorkspaceWithFirstAdministrator(t *testing.T) {
+func TestSetupInitializesUnifiedPanelWithFirstAdministrator(t *testing.T) {
 	initProxyClientDB(t)
-	previous := controllerCapacity
-	controllerCapacity = func() (int, uint64) { return 1, 512 << 20 }
-	t.Cleanup(func() { controllerCapacity = previous })
-	db := database.GetDB()
 	users := UserService{}
-	if err := db.Exec(`CREATE TRIGGER refuse_mode BEFORE INSERT ON settings WHEN NEW.key='controllerMode' BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`).Error; err != nil {
+	if _, err := users.InitializePanel("store-admin", "", "ssh", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := users.InitializePanel("store-admin", "", "ssh", ControllerWorkspaceCommerce); err == nil {
-		t.Fatal("creation succeeded when saving the workspace failed")
-	}
-	if required, err := users.NeedsSetup(); err != nil || !required {
-		t.Fatal("setup could not be retried", err)
-	}
-	if err := db.Exec("DROP TRIGGER refuse_mode").Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := users.InitializePanel("store-admin", "", "ssh", ControllerWorkspaceCommerce); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := users.InitializePanel("other-admin", "", "ssh", ControllerProfileMonitor); !errors.Is(err, ErrSetupAlreadyComplete) {
-		t.Fatal("second setup", err)
+	if _, err := users.InitializePanel("other-admin", "", "ssh", ""); !errors.Is(err, ErrSetupAlreadyComplete) {
+		t.Fatal("second setup")
 	}
 	status, err := (&SettingService{}).GetControllerModeStatus()
-	if err != nil || status.Configured != ControllerWorkspaceCommerce || !status.CanControl || status.Profile != ControllerProfileFull {
-		t.Fatalf("commerce status: %+v, %v", status, err)
+	if err != nil || !status.Enabled || !status.CanControl || status.MonitorOnly || status.Profile != ControllerProfileFull {
+		t.Fatalf("unified status: %+v, %v", status, err)
 	}
 	if _, err := users.Login("store-admin", "", "127.0.0.1"); err == nil {
 		t.Fatal("accepted blank password on web login")

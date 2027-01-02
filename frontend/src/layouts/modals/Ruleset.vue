@@ -1,11 +1,11 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" scrollable max-width="800">
     <v-card class="rounded-lg">
       <v-card-title>
         {{ $t('actions.' + title) + " " + $t('objects.ruleset') }}
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text style="padding: 0 16px;">
+      <v-card-text class="px-4 py-3">
         <v-row>
           <v-col cols="12" sm="6" md="4">
             <v-select
@@ -52,7 +52,8 @@
           </v-col>
         </v-row>
       </v-card-text>
-      <v-card-actions>
+      <v-divider />
+      <v-card-actions class="pa-3">
         <v-spacer></v-spacer>
         <v-btn
           color="primary"

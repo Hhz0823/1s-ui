@@ -22,7 +22,8 @@ import (
 )
 
 type XrayRuntime struct {
-	mu         sync.Mutex
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
 	entries    map[string]bool
 	embedded   bool
 	native     *xengine.Runtime
@@ -299,11 +300,18 @@ func (r *XrayRuntime) Stop() error {
 		if cmd != nil && cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		return nil
+		select {
+		case <-done:
+			return nil
+		case <-time.After(3 * time.Second):
+			return fmt.Errorf("xray process did not exit after kill")
+		}
 	}
 }
 
 func (r *XrayRuntime) Restart(rawConfig []byte) error {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
 	if err := r.Stop(); err != nil {
 		logger.Warning("stop xray during restart: ", err)
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func TestAgentPublicEndpointsRequireControllerMode(t *testing.T) {
+func TestAgentPublicEndpointsRequireAuthenticationByDefault(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("SUI_DB_FOLDER", dir)
 	if err := database.InitDB(filepath.Join(dir, "agent-handler.db")); err != nil {
@@ -24,23 +24,12 @@ func TestAgentPublicEndpointsRequireControllerMode(t *testing.T) {
 	engine := gin.New()
 	NewAgentHandler(engine.Group("/app/agent/v1"))
 
-	disabled := httptest.NewRecorder()
-	disabledRequest := httptest.NewRequest(http.MethodPost, "/app/agent/v1/heartbeat", strings.NewReader(`{}`))
-	disabledRequest.Header.Set("Content-Type", "application/json")
-	engine.ServeHTTP(disabled, disabledRequest)
-	if disabled.Code != http.StatusServiceUnavailable {
-		t.Fatalf("disabled controller heartbeat status = %d, want %d", disabled.Code, http.StatusServiceUnavailable)
-	}
-
-	if err := database.GetDB().Create(&model.Setting{Key: "controllerMode", Value: "enabled"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	enabled := httptest.NewRecorder()
-	enabledRequest := httptest.NewRequest(http.MethodPost, "/app/agent/v1/heartbeat", strings.NewReader(`{}`))
-	enabledRequest.Header.Set("Content-Type", "application/json")
-	engine.ServeHTTP(enabled, enabledRequest)
-	if enabled.Code != http.StatusUnauthorized {
-		t.Fatalf("enabled controller did not reach Agent authentication: status = %d", enabled.Code)
+	unauth := httptest.NewRecorder()
+	unauthRequest := httptest.NewRequest(http.MethodPost, "/app/agent/v1/heartbeat", strings.NewReader(`{}`))
+	unauthRequest.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(unauth, unauthRequest)
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("default unified panel did not reach Agent authentication: status = %d", unauth.Code)
 	}
 }
 

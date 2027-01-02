@@ -107,7 +107,7 @@ export function quickAddPartialInfo(result: QuickAddResponse | null | undefined,
   } else if (created.length > 0) {
     const maxPort = Math.max(...created.map(item => Math.floor(Number(item.port) || 0)))
     if (maxPort >= 1 && maxPort <= 65535) {
-      retryPort = maxPort >= 65535 ? 1 : maxPort + 1
+      retryPort = maxPort >= 65535 ? 1024 : maxPort + 1
     }
   }
   return { created, remaining, partialError, isPartial, retryPort }

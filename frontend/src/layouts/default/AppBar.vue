@@ -15,17 +15,19 @@
       </v-menu>
     </nav>
     <div v-else-if="!isMobile" class="trail">
-      <v-btn icon="mdi-page-layout-sidebar-left" size="small" variant="text" :aria-label="$t('ops.navigation')"
-        :aria-expanded="expanded" aria-controls="panel-navigation" @click="emit('toggleDrawer')"/>
+      <Button variant="ghost" size="icon-sm" type="button" :aria-label="$t('ops.navigation')"
+        :aria-expanded="expanded" aria-controls="panel-navigation" @click="emit('toggleDrawer')"><Icons.PanelLeft /></Button>
+      <Separator orientation="vertical" class="cn:h-4 cn:mx-1"/>
       <span v-if="nav.trail.group">{{ $t(nav.trail.group.label) }}</span>
-      <v-icon v-if="nav.trail.group" class="crumb" icon="mdi-chevron-right" size="15" />
+      <Icons.ChevronRight v-if="nav.trail.group" class="crumb" :size="14" aria-hidden="true" />
       <router-link v-if="nested" to="/agents">{{ $t('pages.agents') }}</router-link>
-      <v-icon v-if="nested" class="crumb" icon="mdi-chevron-right" size="15"/>
+      <Icons.ChevronRight v-if="nested" class="crumb" :size="14" aria-hidden="true"/>
       <strong>{{ $t(nested || !nav.trail.item ? String(route.name) : nav.trail.item.title) }}</strong>
     </div>
-    <v-btn v-if="nav.active===route.path && !nested && nav.active!=='/settings'" class="pin-page"
-      :icon="nav.pinned?'mdi-star':'mdi-star-outline'" size="small" variant="text" :aria-pressed="nav.pinned"
-      :aria-label="pinTitle" :title="pinTitle" @click="nav.togglePin"/>
+    <Button v-if="nav.active===route.path && !nested && nav.active!=='/settings'" class="pin-page"
+      size="icon-sm" variant="ghost" type="button" :aria-pressed="nav.pinned" :aria-label="pinTitle" :title="pinTitle" @click="nav.togglePin">
+      <Icons.Star :fill="nav.pinned ? 'currentColor' : 'none'" />
+    </Button>
     <v-spacer/>
     <div class="bar-tools">
       <span v-if="!isMobile && menuPosition!=='top'" class="sync-time" :class="{stale:data.syncFailed}" :title="syncHint" :aria-label="syncHint">
@@ -33,13 +35,13 @@
         <bdi dir="ltr">{{ data.syncFailed || !data.lastSync ? '—' : data.syncMs+' ms' }}</bdi>
       </span>
       <button ref="findBtn" type="button" class="find-page" aria-keyshortcuts="Meta+K Control+K" :aria-label="prompt" @click="openModal(findBtn)">
-        <v-icon icon="mdi-magnify" size="19"/><span>{{ prompt }}</span><kbd>{{ shortcut }}</kbd>
+        <Icons.Search :size="16" aria-hidden="true"/><span>{{ prompt }}</span><Kbd>{{ shortcut }}</Kbd>
       </button>
-      <v-btn v-if="!isMobile" class="quick-actions" variant="text" size="small" icon="mdi-lightning-bolt-outline"
-        :aria-label="t('atlas.actions')" :title="t('atlas.actions')" @click="openModal($event.currentTarget,'atlas.actions')"/>
+      <Button v-if="!isMobile" type="button" class="quick-actions" variant="ghost" size="icon"
+        :aria-label="t('atlas.actions')" :title="t('atlas.actions')" @click="openModal($event.currentTarget,'atlas.actions')"><Icons.Zap/></Button>
       <v-menu location="bottom end" :offset="8">
         <template #activator="{props}">
-          <v-btn v-bind="props" icon="mdi-translate" variant="text" size="small" :aria-label="$t('ops.language')" :title="$t('ops.language')"/>
+          <Button v-bind="props" type="button" variant="ghost" size="icon" :aria-label="$t('ops.language')" :title="$t('ops.language')"><Icons.Languages/></Button>
         </template>
         <v-list nav min-width="164">
           <v-list-item v-for="language in languages" :key="language.value" :title="language.title" :active="language.value===locale" @click="changeLocale(language.value)"/>
@@ -48,48 +50,59 @@
       <ThemePicker v-if="!isMobile && menuPosition!=='top'" inline/>
       <v-menu :close-on-content-click="false" location="bottom end" :offset="8">
         <template #activator="{props}">
-          <v-btn v-bind="props" icon="mdi-palette-outline" variant="text" size="small" :aria-label="$t('ops.appearance')" :title="$t('ops.appearance')"/>
+          <Button v-bind="props" type="button" variant="ghost" size="icon" :aria-label="$t('ops.appearance')" :title="$t('ops.appearance')"><Icons.Palette/></Button>
         </template>
         <v-card class="pa-3" width="min(344px, 92vw)">
           <ThemePicker compact/>
-          <v-btn block variant="text" prepend-icon="mdi-tune-variant" to="/settings?tab=t1" class="mt-2">{{ $t('setting.themeMore') }}</v-btn>
+          <v-btn block variant="text" prepend-icon="mdi-tune-variant" to="/settings?tab=t1" class="mt-2 theme-more">{{ $t('setting.themeMore') }}</v-btn>
         </v-card>
       </v-menu>
       <v-btn v-if="menuPosition==='top' && !isMobile" variant="text" size="small" icon="mdi-logout" :aria-label="$t('menu.logout')" :title="$t('menu.logout')" @click="logout"/>
     </div>
   </v-app-bar>
 
-  <v-footer v-if="isMobile" app tag="nav" class="workspace-dock" name="mobile-navigation" :inert="drawerOpen" :aria-label="$t('ops.navigation')">
-    <router-link v-for="item in nav.dock" :key="item.path" :to="item.path" :class="{selected:nav.active===item.path}">
-      <v-icon :icon="item.icon" size="21"/><span>{{ $t(mobileLabels[item.path] || item.title) }}</span>
+  <v-footer v-if="isMobile" tag="nav" class="workspace-dock" name="mobile-navigation" :inert="drawerOpen" :aria-label="$t('ops.navigation')">
+    <router-link v-for="item in nav.dock" :key="item.path" :to="item.path" :class="{selected:nav.active===item.path}"
+      :title="$t(item.title)" :aria-label="$t(item.title)" :aria-current="nav.active===item.path?'page':undefined">
+      <component :is="navIcons[item.icon]" :size="20" aria-hidden="true"/><span>{{ $t(mobileLabels[item.path] || item.title) }}</span>
     </router-link>
     <button id="panel-navigation-toggle" type="button" aria-haspopup="dialog" aria-controls="panel-navigation" :aria-expanded="drawerOpen"
       :class="{selected:drawerOpen || !nav.dock.some(i => i.path===nav.active)}" @click="emit('toggleDrawer')">
-      <v-icon icon="mdi-dots-horizontal" size="21"/><span>{{ $t('ops.more') }}</span>
+      <Icons.Ellipsis :size="20" aria-hidden="true"/><span>{{ $t('ops.more') }}</span>
     </button>
   </v-footer>
 
   <v-dialog v-model="searching" max-width="620" scrollable :transition="{css:false}" :aria-label="prompt" @after-leave="onDialogLeft">
     <v-card class="page-search" @keydown.esc="onEscape">
-      <v-text-field ref="searchInput" v-model="query" :placeholder="prompt" :aria-label="prompt" autocomplete="off" hide-details clearable
-        prepend-inner-icon="mdi-magnify" @compositionstart="composing=true" @compositionend="composing=false" @blur="composing=false" @keydown="onInputKeydown"/>
+      <div class="command-query">
+        <Icons.Search :size="18" aria-hidden="true"/>
+        <Input ref="searchInput" v-model="query" :placeholder="prompt" :aria-label="prompt" autocomplete="off"
+          class="cn:border-0 cn:shadow-none cn:bg-transparent cn:dark:bg-transparent cn:focus-visible:ring-0 cn:px-0"
+          @compositionstart="composing=true" @compositionend="composing=false" @blur="composing=false" @keydown="onInputKeydown"/>
+        <Button v-if="query" variant="ghost" size="icon-sm" :aria-label="t('panelUX.clear')" @click="query='';searchInput?.focus()"><Icons.X/></Button>
+      </div>
       <div class="scopes" role="group" :aria-label="t('atlas.filter')">
         <button v-for="item in scopes" :key="item" type="button" :aria-pressed="scope===item" @click="scope=item; searchInput?.focus()">{{ t(item) }}</button>
       </div>
       <v-list ref="searchList" nav density="compact" class="search-results" aria-live="polite">
         <v-list-item v-for="(item, index) in results.slice(0,limit)" :key="item.path"
-          :prepend-icon="item.icon" :title="item.title" :to="item.path" :active="false"
+          :prepend-icon="item.icon" :title="item.title" :to="item.path" :active="false" :aria-label="item.title+' · '+item.label"
           @click="closeOnSelect" @keydown.up="onResultUp($event, index)">
           <template #append><small>{{ item.label }}</small><v-icon icon="mdi-arrow-top-right" size="16" /></template>
         </v-list-item>
-        <v-list-item v-if="!results.length" :title="t(loading ? 'loading' : 'panelUX.noMatch')"/>
+        <div v-if="!results.length" class="search-none" role="status">
+          <v-icon :icon="loading ? 'mdi-refresh' : 'mdi-magnify'" size="26"/>
+          <strong>{{ t(loading ? 'loading' : 'panelUX.noMatch') }}</strong>
+          <button v-if="!loading && (query || scope!=='monitor.all')" type="button"
+            @click="query='';scope='monitor.all';searchInput?.focus()">{{ t('fleet.resetFilters') }}</button>
+        </div>
         <v-list-item v-if="results.length>limit" :title="t('atlas.more')" @click="limit+=40" />
         <v-list-item v-if="serverError && (scope==='monitor.all' || scope==='ops.mobileServers')" :title="t('atlas.noServerSearch')" />
       </v-list>
       <footer class="search-help">
-        <span><kbd>↑</kbd><kbd>↓</kbd> {{ t('atlas.navigate') }}</span>
-        <span><kbd>↵</kbd> {{ t('atlas.open') }}</span>
-        <button type="button" @click="searching=false"><kbd>Esc</kbd> {{ t('actions.close') }}</button>
+        <span><Kbd>↑</Kbd><Kbd>↓</Kbd> {{ t('atlas.navigate') }}</span>
+        <span><Kbd>↵</Kbd> {{ t('atlas.open') }}</span>
+        <button type="button" @click="searching=false"><Kbd>Esc</Kbd> {{ t('actions.close') }}</button>
       </footer>
     </v-card>
   </v-dialog>
@@ -101,11 +114,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { changeLocale, languages } from '@/locales'
 import { logout } from '@/plugins/httputil'
-import { hasOpenOverlay, useNavigation } from './menu'
+import { hasOpenOverlay, navIcons, useNavigation } from './menu'
+import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
+import { Input } from '@/components/ui/input'
+import { Separator } from '@/components/ui/separator'
+import { Icons } from '@/components/ui/icons'
 import ThemePicker from '@/components/ThemePicker.vue'
 import PanelBrand from '@/components/PanelBrand.vue'
 import Data from '@/store/modules/data'
 import { remoteTuner } from '@/utils/tuning'
+import { quickProtocols } from '@/utils/quickAddDraft'
 import type { AgentNode } from '@/types/agents'
 import { fetchBackendObject } from '@/utils/backend'
 import { regionName } from '@/utils/monitor'
@@ -119,8 +138,8 @@ const nested = computed(() => route.path.startsWith('/agents/'))
 const { locale,t } = useI18n()
 const pinTitle = computed(() => t(nav.value.pinned ? 'fleet.unpin' : 'fleet.pin'))
 const mobileLabels:Record<string,string> = {
-  '/':'pages.home','/agents':'ops.mobileServers','/proxy-monitors':'ops.mobileMonitor',
-  '/sdwan/landings':'net.mobileRouting','/inbounds':'desk.entries','/clients':'pages.clients',
+  '/':'desk.shortPanel','/system/overview':'desk.shortPanel','/outbounds':'objects.outbound','/agents':'ops.mobileServers','/proxy-monitors':'ops.mobileMonitor',
+  '/sdwan/landings':'net.mobileRouting','/inbounds':'objects.inbound','/clients':'pages.clients',
 }
 
 const searching = ref(false)
@@ -179,7 +198,7 @@ const results = computed(() => {
       if (mode.value.can_enable) action('agent.enroll','mdi-server-plus','/agents?inspect=enroll')
     }
     action('setting.versionCheckTitle','mdi-update','/settings?tab=updates','GitHub release 分支 升级 下载')
-    action('setting.interface','mdi-palette-outline','/settings?tab=t1','theme appearance 外观 主题 白色 深色 首页')
+    action('setting.interface','mdi-palette-outline','/settings?tab=t1','theme appearance dock navigation 外观 主题 白色 深色 首页 底栏 导航 手机')
     action('networkCenter.cores','mdi-chip','/network-center?tab=cores','Xray sing-box')
     action('networkCenter.cloudflare','mdi-cloud-outline','/network-center?tab=cloudflare','Cloudflare nginx caddy tunnel')
     action('networkCenter.edge','mdi-access-point-network','/network-center?tab=edge','Cloudflare CN 大陆')
@@ -188,6 +207,14 @@ const results = computed(() => {
     if(mode.value.can_control)action('networkCenter.tune.batch','mdi-server-network','/network-center?tab=tuning','BBR 批量')
     if (mode.value.profile!=='monitor') {
       action('pages.quickAddNode','mdi-lightning-bolt-outline','/inbounds?create=quick')
+      if (terms.length) {
+        for (const { title,value,cores } of quickProtocols) {
+          if (mode.value.singbox_only && !cores.some(c=>c.value==='sing-box')) continue
+          const alias = value==='hysteria2' ? 'hy2' : value==='shadowsocks' ? 'ss' : ''
+          if (!terms.some(term => term.length>=2 && (value.startsWith(term) || term===alias))) continue
+          add(t('flow.quick')+' · '+title,'mdi-lightning-bolt-outline','/inbounds?create=quick&protocol='+value,t('atlas.actions'),alias+' '+t('pages.quickAddNode'))
+        }
+      }
       action('flow.newRule','mdi-transit-connection-variant','/rules?add=1','sing-box route')
       if (data.routing) action('flow.preview','mdi-vector-polyline','/rules?preview=1','route 路由 测试')
       if (data.routing && !mode.value.singbox_only) action('flow.newRule','mdi-source-branch','/rules?engine=xray&add=1','Xray route')
@@ -220,6 +247,11 @@ const results = computed(() => {
     if (all || scope.value==='pages.clients') for (const row of data.clients) {
       add(row.name, 'mdi-account-outline','/clients?focus='+row.id,t('pages.clients'),row.group)
     }
+  }
+  if (terms.length) {
+    const text = terms.join(' ')
+    const exact = items.findIndex(item => item.title.toLocaleLowerCase() === text)
+    if (exact>0) items.unshift(...items.splice(exact,1))
   }
   return items
 })
@@ -298,12 +330,31 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 
 <style scoped>
 .workspace-bar.v-app-bar,.workspace-dock.v-footer { background:var(--ops-chrome-fill); color:var(--ui-label); backdrop-filter:var(--ops-chrome-blur); -webkit-backdrop-filter:var(--ops-chrome-blur); }
-.workspace-bar.v-app-bar { border-bottom:1px solid var(--ops-chrome-edge); }
+.workspace-bar.v-app-bar {
+  border-bottom:1px solid var(--ops-chrome-edge);
+  box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--signal-blue) 12%,transparent);
+}
 .workspace-bar :deep(.v-toolbar__content) { padding-inline:clamp(12px,2.1vw,30px); gap:14px; }
 .wordmark,.sections,.trail,.bar-tools,.find-page { display:flex; align-items:center; gap:8px; }
 .wordmark { color:inherit; font-size:1.08rem; letter-spacing:-.035em; text-decoration:none; white-space:nowrap; }
 .trail { min-width:0; color:var(--ops-muted); font-size:.86rem; white-space:nowrap; }
-.trail strong { color:var(--ui-label); font-weight:550; overflow:hidden; text-overflow:ellipsis; }
+.trail strong { color:var(--ui-label); font-weight:610; overflow:hidden; text-overflow:ellipsis; }
+.trail .crumb {opacity:.65}
+.trail>span { overflow:hidden;text-overflow:ellipsis;min-width:0 }
+.trail>.v-btn {margin-inline-start:-6px}
+.bar-tools {min-width:0}
+.bar-tools .sync-time {
+  margin-inline-end:10px; padding:4px 10px;
+  border:1px solid color-mix(in srgb,var(--mint) 28%,var(--ui-separator));
+  background:color-mix(in srgb,var(--mint) 7%,var(--ui-surface));
+  border-radius:20px; white-space:nowrap;
+}
+.bar-tools .sync-time.stale {border-color:rgba(var(--v-theme-warning),.36);background:rgba(var(--v-theme-warning),.10)}
+@media(min-width:1151px){
+  .trail ~ .bar-tools .find-page {width:clamp(226px,20vw,324px);justify-content:flex-start;min-height:38px;margin-inline-end:4px}
+  .trail ~ .bar-tools .find-page kbd { margin-inline-start:auto; }
+  .trail ~ .bar-tools .find-page:hover {border-color:color-mix(in srgb,var(--ui-link) 40%,var(--ui-separator))}
+}
 .pin-page { color:var(--ops-muted); margin-inline-start:-10px; }
 .pin-page[aria-pressed=true],.pin-page:hover { color:var(--ui-link); }
 @media(max-width:959px){.pin-page{margin:0;min-width:44px;min-height:44px}}
@@ -315,14 +366,27 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 .sync-time .v-icon { color:rgb(var(--v-theme-success)); }
 .sync-time.stale .v-icon { color:rgb(var(--v-theme-warning)); }
 @media(max-width:1070px) { .sync-time { display:none; } }
-.bar-tools .quick-actions{color:var(--ui-link);margin-inline:3px}
+.bar-tools .quick-actions{margin-inline-start:3px}
 .bar-tools :is(button,a):focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
 .find-page { color:var(--ops-muted); background:var(--ops-control-fill); padding:6px 9px; border-radius:var(--ui-radius-control); font-size:.825rem; min-height:36px; margin-inline-end:8px; border:1px solid transparent; }
 .find-page:hover { border-color:var(--ops-border); }
 .find-page span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:clamp(125px,16vw,250px); }
 .find-page kbd,.search-help kbd { font:inherit; font-size:.72rem; padding:2px 5px; border-radius:5px; background:var(--ui-surface); border:1px solid var(--ui-separator); box-shadow:0 1px 2px rgba(0,0,0,.04); }
 .find-page kbd { margin-inline-start:24px; white-space:nowrap; }
-.page-search { padding:14px; }
+.page-search {padding:0 12px 6px}
+.command-query {
+  display:flex;align-items:center;gap:10px;min-height:55px;margin-inline:-12px;padding-inline:18px;
+  border-bottom:1px solid var(--ui-separator);color:var(--ui-secondary);
+}
+.command-query input {height:46px;font-size:1rem;color:var(--ui-label)}
+.command-query > svg {flex:none}
+.command-query:focus-within {border-color:var(--ui-tertiary)}
+
+.search-none { display:grid;justify-items:center;align-content:center;gap:10px;height:100%;color:var(--ui-secondary);text-align:center; }
+.search-none strong {font-size:.95rem;font-weight:550}
+.search-none button {color:var(--ui-link);font-size:.88rem;min-height:40px;padding-inline:14px;background:var(--ui-control);border-radius:var(--ui-radius-control)}
+.page-search .scopes button[aria-pressed=true] {font-weight:600}
+.page-search .search-results :deep(.v-list-item-title) { white-space:normal;overflow-wrap:anywhere;line-height:1.4;padding-block:5px; }
 .search-results { height:min(48dvh,380px); overflow-y:auto; padding:4px 0; }
 .search-results small,.search-help { color:rgba(var(--v-theme-on-surface),.67); }
 .search-results small { font-size:.77rem; margin-inline-end:10px; max-width:15em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -333,7 +397,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
 .search-results:not(:focus-within) :deep(a:first-child),.search-results :deep(a:focus-visible) { background:rgba(var(--v-theme-primary),.085); color:var(--ui-link); }
 .scopes,.search-help { display:flex; align-items:center; flex-wrap:wrap; gap:5px; border-bottom:1px solid var(--ui-separator); padding-block:10px; }
 .scopes button { min-height:32px; font-size:.8rem; border-radius:7px; padding:3px 10px; color:rgba(var(--v-theme-on-surface),.75); }
-.scopes button:is(:hover,[aria-pressed=true]) { background:rgba(var(--v-theme-primary),.10); color:var(--ui-link); }
+.scopes button:is(:hover,[aria-pressed=true]) {background:var(--ui-control);color:var(--ui-label)}
 .search-help { font-size:.76rem; gap:14px; border:none; border-top:1px solid var(--ui-separator); padding:12px 4px 0; }
 .search-help button { margin-inline-start:auto; }
 @media(max-width:600px){
@@ -343,9 +407,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
   .search-help button { min-height:36px; }
   .search-results small { max-width:8em; font-size:.7rem; }
 }
-.workspace-dock { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:5px 8px calc(5px + env(safe-area-inset-bottom)); border-top:1px solid var(--ops-chrome-edge); }
+/* In-flow sticky footer reserves its actual height without feeding measurements back into v-main. */
+.workspace-dock {
+  order:1; flex:none; position:sticky; bottom:0; z-index:2;
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:5px 8px calc(5px + env(safe-area-inset-bottom)); border-top:1px solid var(--ops-chrome-edge);
+}
 .workspace-dock a,.workspace-dock button { min-height:48px; min-width:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:2px; text-decoration:none; color:var(--ops-muted); border-radius:12px; font-size:.73rem; line-height:1.25; font-weight:500; overflow-wrap:anywhere; }
-.workspace-dock .selected { color:var(--ui-link); background:rgba(var(--v-theme-primary),.09); }
+.workspace-dock :is(a,button) span {max-width:100%;padding-inline:3px;text-align:center}
+.workspace-dock .selected { position:relative;color:var(--ui-link); background:linear-gradient(to bottom,rgba(var(--v-theme-primary),.11),transparent); font-weight:620; }
+.workspace-dock .selected::before { content:'';position:absolute;height:3px;width:26px;top:-5px;border-radius:0 0 4px 4px;background:currentColor; }
+.workspace-dock :focus-visible {outline:2px solid var(--ui-link);outline-offset:-2px}
 .mode-switch { margin-inline:5px 0; }
 @media(max-width:1199px){.mode-switch{display:none}}
 @media(max-width:1150px){.find-page span,.find-page kbd{display:none}.find-page{background:transparent;width:42px;min-height:42px;justify-content:center;margin:0}.bar-tools{gap:0}.sections{gap:0}}
@@ -357,5 +428,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', openSearch))
   .sections :deep(.v-btn) { padding-inline:8px; font-size:.8rem; }
   .workspace-bar :deep(.v-toolbar__content) { gap:6px; }
 }
-@media(max-width:600px){.bar-tools .v-btn,.find-page{min-width:44px;min-height:44px}.workspace-bar :deep(.v-toolbar__content){gap:2px}}
+@media(max-width:600px){
+  .bar-tools [data-slot=button],.find-page{min-width:44px;min-height:44px}
+  .workspace-bar :deep(.v-toolbar__content){gap:2px}
+  .workspace-bar :deep(.v-btn--icon .v-icon) {font-size:min(1.35rem,24px)}
+}
 </style>

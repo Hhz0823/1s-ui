@@ -208,7 +208,7 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 		if err != nil {
 			return nil, err
 		}
-		if inbound.Tag == "" || strings.TrimSpace(inbound.Tag) != inbound.Tag || (act == "new") != (inbound.Id == 0) {
+		if inbound.Tag == "" || strings.TrimSpace(inbound.Tag) != inbound.Tag || strings.ContainsAny(inbound.Tag, "\r\n\x00") || (act == "new") != (inbound.Id == 0) {
 			return nil, common.NewError("invalid inbound tag or ID")
 		}
 		if err = verifyCFOrigin(tx, &inbound); err != nil {
@@ -223,9 +223,6 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 		if err = checkLinkReferences(tx, inbound, false); err != nil {
 			return nil, err
 		}
-		if err = checkListenConflict(tx, &inbound, act == "edit"); err != nil {
-			return nil, err
-		}
 		if err = validateInboundRuntimeCore(&inbound); err != nil {
 			return nil, err
 		}
@@ -236,6 +233,9 @@ func (s *InboundService) prepareInboundSave(tx *gorm.DB, act string, data json.R
 		}
 		if inbound.RuntimeCore() == model.CoreTypeXray && inbound.HasSingBoxOnlyLimits() {
 			return nil, common.NewError("Xray inbound speed, traffic and IP limits are not supported; set upload_limit, download_limit, traffic_limit and ip_limit to 0")
+		}
+		if err = checkListenConflict(tx, &inbound, act == "edit"); err != nil {
+			return nil, err
 		}
 		if inbound.TlsId > 0 {
 			err = tx.Model(model.Tls{}).Where("id = ?", inbound.TlsId).First(&inbound.Tls).Error

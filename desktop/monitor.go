@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,11 +23,12 @@ import (
 )
 
 type Panel struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	URL      string `json:"url"`
-	Remember bool   `json:"remember"`
-	key      string
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	URL           string `json:"url"`
+	Remember      bool   `json:"remember"`
+	HTTPConfirmed bool   `json:"http_confirmed,omitempty"`
+	key           string
 }
 
 type panels struct {
@@ -44,17 +45,28 @@ var remoteClient = &http.Client{
 
 func panelAddress(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("请填写主控地址")
+	}
 	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
+		if isLoopbackOrigin("http://" + raw) {
+			raw = "http://" + raw
+		} else {
+			raw = "https://" + raw
+		}
 	}
 	u, e := url.Parse(raw)
-	if e != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || strings.ContainsAny(raw, " \\#\r\n") {
+	if e != nil || u.Hostname() == "" || (strings.Count(u.Host, ":") > 1 && !strings.HasPrefix(u.Host, "[")) || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || strings.ContainsAny(raw, " \\#\r\n") {
 		return "", errors.New("请填写主控地址，不要填写密码、查询参数或登录链接")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
-		return "", errors.New("远程主控需要 HTTPS，本机回环允许 HTTP")
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", errors.New("主控地址仅支持 HTTP 或 HTTPS 协议")
 	}
-	u.Path = strings.TrimSuffix(strings.TrimRight(u.Path, "/"), "/app") + "/"
+	cleanPath := strings.TrimRight(u.Path, "/")
+	for _, suffix := range []string{"/settings", "/login", "/app"} {
+		cleanPath = strings.TrimSuffix(cleanPath, suffix)
+	}
+	u.Path = cleanPath + "/"
 	u.RawPath = ""
 	return u.String(), nil
 }
@@ -70,35 +82,62 @@ func (p Panel) monitorRequest(ctx context.Context, route string, body any, grant
 	if err != nil {
 		return err
 	}
+	// Older saved HTTP bindings lack consent. Do not replay their key on startup.
+	if strings.HasPrefix(base, "http://") && !isLoopbackOrigin(base) {
+		if !p.HTTPConfirmed {
+			return errors.New("请改用 HTTPS，或重新绑定并确认远程 HTTP 的明文风险")
+		}
+		if grant != "" {
+			return errors.New("调优授权码只能通过 HTTPS 或本机 SSH 隧道发送")
+		}
+	}
+	var payloadBytes []byte
 	method := http.MethodGet
-	var payload io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil || len(b) > 16384 {
 			return errors.New("请求格式不正确")
 		}
 		method = http.MethodPost
-		payload = bytes.NewReader(b)
+		payloadBytes = b
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+"apiv2/monitor/"+route, payload)
-	if err != nil {
-		return errors.New("监控地址无效")
+	doRequest := func(endpoint string) (*http.Response, error) {
+		var payload io.Reader
+		if payloadBytes != nil {
+			payload = bytes.NewReader(payloadBytes)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, payload)
+		if err != nil {
+			return nil, errors.New("监控地址无效")
+		}
+		if grant != "" {
+			req.Header.Set("X-Desktop-Tuning", grant)
+		}
+		if payloadBytes != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("X-Monitor-Key", p.key)
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "1S-UI Desktop")
+		return remoteClient.Do(req)
 	}
-	if grant != "" {
-		req.Header.Set("X-Desktop-Tuning", grant)
+	res, err := doRequest(base + "apiv2/monitor/" + route)
+	if err == nil && res.StatusCode == http.StatusNotFound && !strings.HasSuffix(base, "/app/") {
+		// Some reverse proxies only forward the /app/ prefix instead of root /apiv2/.
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+		res.Body.Close()
+		res, err = doRequest(base + "app/apiv2/monitor/" + route)
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	req.Header.Set("X-Monitor-Key", p.key)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "1S-UI Desktop")
-	res, err := remoteClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errors.New("连接主控超时")
 		}
-		return errors.New("无法连接主控，请检查网络、地址和证书")
+		var unknownAuth x509.UnknownAuthorityError
+		var hostErr x509.HostnameError
+		if errors.As(err, &unknownAuth) || errors.As(err, &hostErr) {
+			return errors.New("HTTPS 证书不受信任，请核对主控地址并配置有效证书")
+		}
+		return errors.New("无法连接主控，请检查网络、地址和端口")
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 403 && body != nil {
@@ -117,7 +156,10 @@ func (p Panel) monitorRequest(ctx context.Context, route string, body any, grant
 		return errors.New("监控密钥已失效或权限不足，请重新绑定")
 	}
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		return errors.New("主控返回了重定向，请改填最终 HTTPS 地址")
+		if loc := strings.TrimSpace(res.Header.Get("Location")); loc != "" {
+			return fmt.Errorf("主控返回了重定向，请改填实际地址：%s", loc)
+		}
+		return errors.New("主控返回了重定向，请改填最终面板地址")
 	}
 	if res.StatusCode != 200 {
 		return fmt.Errorf("主控响应 HTTP %d，请检查面板路径", res.StatusCode)
@@ -195,7 +237,7 @@ func (d *Desk) Panels() []Panel {
 	defer d.panels.Unlock()
 	return append([]Panel{}, d.panels.list...)
 }
-func (d *Desk) Connect(name, address, key string, remember bool) (Panel, error) {
+func (d *Desk) Connect(name, address, key string, remember, confirmHTTP bool) (Panel, error) {
 	base, err := panelAddress(address)
 	if err != nil {
 		return Panel{}, err
@@ -212,7 +254,7 @@ func (d *Desk) Connect(name, address, key string, remember bool) (Panel, error) 
 		u, _ := url.Parse(base)
 		name = u.Host
 	}
-	p := Panel{Name: name, URL: base, Remember: remember, key: key}
+	p := Panel{Name: name, URL: base, Remember: remember, key: key, HTTPConfirmed: confirmHTTP && strings.HasPrefix(base, "http://") && !isLoopbackOrigin(base)}
 	if _, err = p.overview(d.ctx); err != nil {
 		return Panel{}, err
 	}
@@ -313,6 +355,37 @@ func (d *Desk) Timeline(id string) (service.AgentTimeline, error) {
 		err = p.request(d.ctx, "timeline", &result)
 	}
 	return result, err
+}
+
+// Requests are always scoped to a previously bound panel. Local inventory
+// identifiers are never interpreted as server IDs on that panel.
+func (d *Desk) PanelServer(id string, node uint32) (service.MonitorNode, error) {
+	var result service.MonitorNode
+	p, err := d.panel(id)
+	if err == nil {
+		err = p.request(d.ctx, fmt.Sprintf("servers/%d", node), &result)
+	}
+	result.Commands = nil
+	return result, err
+}
+func (d *Desk) PanelMetrics(id string, node uint32, seconds int64) ([]service.AgentMetricPoint, error) {
+	if node == 0 || !validHistoryRange(seconds) {
+		return nil, errors.New("无效的服务器或监控时间范围")
+	}
+	var points []service.AgentMetricPoint
+	p, err := d.panel(id)
+	if err == nil {
+		err = p.request(d.ctx, fmt.Sprintf("servers/%d/metrics?range=%d", node, seconds), &points)
+	}
+	return points, err
+}
+func (d *Desk) PanelPorts(id string, node uint32) (service.PortTrafficResponse, error) {
+	var status service.PortTrafficResponse
+	p, err := d.panel(id)
+	if err == nil {
+		err = p.request(d.ctx, fmt.Sprintf("servers/%d/nodes", node), &status)
+	}
+	return status, err
 }
 func (d *Desk) Checks(id string) ([]service.ProxyMonitorView, error) {
 	if id == "" {

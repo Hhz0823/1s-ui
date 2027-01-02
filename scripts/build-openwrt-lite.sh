@@ -6,6 +6,7 @@ VERSION="${VERSION:-$(tr -d '\r\n' < "$ROOT_DIR/backend/config/version")}"
 PKG_RELEASE="${PKG_RELEASE:-1}"
 OUT_DIR="${OUT_DIR:-$ROOT_DIR/dist/openwrt-lite}"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/dist/build/openwrt-lite}"
+STRIP="${STRIP:-strip}"
 TAGS="${SUI_LITE_TAGS:-openwrt_lite,with_quic,with_utls,badlinkname,tfogo_checklinkname0}"
 LDFLAGS="${SUI_LITE_LDFLAGS:-}"
 if [[ -z "$LDFLAGS" ]]; then
@@ -43,30 +44,6 @@ Notes:
   For cross builds, set CC to a musl cross compiler before running.
 EOF
 }
-
-targets=()
-while (($#)); do
-	case "$1" in
-		--skip-frontend)
-			echo "warning: --skip-frontend is obsolete; the web UI ships separately as s-ui-frontend.tar.gz" >&2
-			;;
-		-h|--help)
-			usage
-			exit 0
-			;;
-		all)
-			targets+=("${DEFAULT_TARGETS[@]}")
-			;;
-		*)
-			targets+=("$1")
-			;;
-	esac
-	shift
-done
-
-if ((${#targets[@]} == 0)); then
-	targets=(x86_64)
-fi
 
 set_target_env() {
 	OPENWRT_ARCH="$1"
@@ -141,7 +118,7 @@ build_binary() {
 		cd "$ROOT_DIR/backend"
 		go build -trimpath -buildvcs=false -tags "$TAGS" -ldflags "$LDFLAGS" -o "$bin_path" .
 	)
-	strip "$bin_path" 2>/dev/null || true
+	"$STRIP" "$bin_path" 2>/dev/null || true
 }
 
 gzip_tar_dir() {
@@ -176,8 +153,7 @@ EOF
 	cat > "$control_dir/postinst" <<'EOF'
 #!/bin/sh
 [ -n "$IPKG_INSTROOT" ] && exit 0
-/etc/init.d/s-ui-lite enable >/dev/null 2>&1 || true
-/etc/init.d/s-ui-lite restart >/dev/null 2>&1 || true
+# install-openwrt.sh starts procd after staging the web UI and overrides.
 exit 0
 EOF
 
@@ -186,9 +162,21 @@ EOF
 [ -n "$IPKG_INSTROOT" ] && exit 0
 /etc/init.d/s-ui-lite stop >/dev/null 2>&1 || true
 /etc/init.d/s-ui-lite disable >/dev/null 2>&1 || true
+rm -f /www/luci-static/resources/onesui-port.json
 exit 0
 EOF
 	chmod 0755 "$control_dir/postinst" "$control_dir/prerm"
+}
+
+# Require exactly the expected files and compare their uncompressed bytes.
+verify_tar() {
+	local archive="$1" dir="$2" member
+	shift 2
+	tar -tzf "$archive" | grep -v '/$' | LC_ALL=C sort |
+		cmp - <(printf '%s\n' "$@" | LC_ALL=C sort)
+	for member in "$@"; do
+		tar -xzOf "$archive" "$member" | cmp - "$dir/$member"
+	done
 }
 
 make_ipk() {
@@ -204,20 +192,24 @@ make_ipk() {
 	mkdir -p "$rootfs/usr/bin" "$rootfs/etc/init.d" "$rootfs/etc/s-ui/db" "$rootfs/usr/lib/s-ui" "$control_dir" "$archive_dir" "$OUT_DIR"
 	cp "$bin_path" "$rootfs/usr/bin/sui"
 	cp "$ROOT_DIR/packaging/openwrt-lite/files/s-ui-lite.init" "$rootfs/etc/init.d/s-ui-lite"
+	cp -R "$ROOT_DIR/packaging/openwrt-lite/files/luci/." "$rootfs/"
 	chmod 0755 "$rootfs/usr/bin/sui" "$rootfs/etc/init.d/s-ui-lite"
 
 	local installed_size
-	installed_size="$(du -sk "$rootfs" | awk '{print $1}')"
-	write_control_files "$control_dir" "$installed_size"
-
-	printf '2.0\n' > "$archive_dir/debian-binary"
-	gzip_tar_dir "$control_dir" "$archive_dir/control.tar.gz"
 	gzip_tar_dir "$rootfs" "$archive_dir/data.tar.gz"
-	(
-		cd "$archive_dir"
-		rm -f "$ipk"
-		ar -r "$ipk" debian-binary control.tar.gz data.tar.gz >/dev/null
-	)
+	installed_size="$(gzip -dc "$archive_dir/data.tar.gz" | wc -c | tr -d '[:space:]')"
+	write_control_files "$control_dir" "$installed_size"
+	gzip_tar_dir "$control_dir" "$archive_dir/control.tar.gz"
+	printf '2.0\n' > "$archive_dir/debian-binary"
+
+	verify_tar "$archive_dir/data.tar.gz" "$rootfs" ./usr/bin/sui ./etc/init.d/s-ui-lite \
+		./usr/share/luci/menu.d/luci-app-onesui.json ./www/luci-static/resources/view/onesui.js
+	verify_tar "$archive_dir/control.tar.gz" "$control_dir" ./control ./postinst ./prerm
+
+	# OpenWrt ipkg-build uses a gzip-compressed tar with these three names.
+	local members=(./debian-binary ./control.tar.gz ./data.tar.gz)
+	sh "$ROOT_DIR/scripts/package-tar.sh" -C "$archive_dir" -czf "$ipk" "${members[@]}"
+	verify_tar "$ipk" "$archive_dir" "${members[@]}"
 	echo "==> Wrote $ipk"
 }
 
@@ -232,12 +224,40 @@ make_tarball() {
 	mkdir -p "$stage" "$OUT_DIR"
 	cp "$bin_path" "$stage/sui"
 	cp "$ROOT_DIR/packaging/openwrt-lite/files/s-ui-lite.init" "$stage/s-ui-lite.init"
+	cp -R "$ROOT_DIR/packaging/openwrt-lite/files/luci" "$stage/"
 	chmod 0755 "$stage/sui" "$stage/s-ui-lite.init"
 	printf '%s\n' "$VERSION" > "$stage/VERSION"
 	rm -f "$tarball"
 	sh "$ROOT_DIR/scripts/package-tar.sh" -C "$BUILD_DIR/tar/$OPENWRT_ARCH" -czf "$tarball" s-ui-lite
 	echo "==> Wrote $tarball"
 }
+
+# Allow offline pack checks to reuse the real functions without compiling.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+
+targets=()
+while (($#)); do
+	case "$1" in
+		--skip-frontend)
+			echo "warning: --skip-frontend is obsolete; the web UI ships separately as s-ui-frontend.tar.gz" >&2
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		all)
+			targets+=("${DEFAULT_TARGETS[@]}")
+			;;
+		*)
+			targets+=("$1")
+			;;
+	esac
+	shift
+done
+
+if ((${#targets[@]} == 0)); then
+	targets=(x86_64)
+fi
 
 mkdir -p "$OUT_DIR" "$BUILD_DIR"
 

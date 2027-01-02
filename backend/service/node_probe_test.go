@@ -19,6 +19,7 @@ import (
 	"github.com/Hhz0823/1s-ui/util"
 
 	"github.com/op/go-logging"
+	"gorm.io/gorm"
 )
 
 const testNodeUUID = "9f1c3b5e-6a2d-4c8e-9b7a-1d2e3f4a5b6c"
@@ -148,6 +149,66 @@ func TestParseNodeLink(t *testing.T) {
 	}
 	if !IsNodeLink("trojan://x@h:1") || IsNodeLink("http://h:1") || IsNodeLink("h:1:u:p") {
 		t.Fatal("IsNodeLink")
+	}
+}
+
+func TestRefreshNodeLinksSnapshot(t *testing.T) {
+	initProxyClientDB(t)
+	db := database.GetDB()
+	inbound := model.Inbound{Type: "vless", Tag: "local"}
+	if err := db.Create(&inbound).Error; err != nil {
+		t.Fatal(err)
+	}
+	next := "vless://" + testNodeUUID + "@192.0.2.1:8443?type=tcp&security=none"
+	client := model.Client{Enable: true, Inbounds: mustJSON([]uint{inbound.Id}),
+		Links: mustJSON([]map[string]string{{"type": "local", "remark": inbound.Tag, "uri": next}})}
+	if err := db.Create(&client).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	base := model.ProxyMonitor{Type: proxyprobe.TypeNode, NodeInboundId: inbound.Id, Link: "old", LinkUpdatedAt: 1}
+	rows := []model.ProxyMonitor{base, base, base, base, base, base, base}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	history := model.ProxyMonitorResult{MonitorId: rows[0].Id, Time: 1, OK: true}
+	if err := db.Create(&history).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Commit edits after the batch is read, before its local lookups return.
+	rows[1].Name = "renamed"
+	rows[2].NodeServerId++
+	rows[3].NodeInboundId++
+	rows[4].Link = "replacement"
+	rows[5].LinkUpdatedAt++
+	rows[6].Type, rows[6].NodeInboundId, rows[6].Link = "socks5", 0, ""
+	const hook = "test:edit_node_monitors"
+	if err := db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]model.ProxyMonitor); ok {
+			tx.AddError(db.Save(&rows).Error)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Callback().Query().Remove(hook)
+
+	now := time.Unix(1000, 0)
+	(&ProxyMonitorService{}).RefreshNodeLinks(now)
+	var result model.ProxyMonitorResult
+	if err := db.First(&result, history.Id).Error; err != nil || result != history {
+		t.Fatal("automatic refresh changed probe history")
+	}
+	for i, want := range rows {
+		if i < 2 {
+			want.Link, want.Protocol, want.Host, want.Port, want.LinkUpdatedAt = next, "vless", "192.0.2.1", 8443, now.Unix()
+		}
+		var got model.ProxyMonitor
+		if err := db.First(&got, want.Id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("unexpected refresh result for monitor %d", want.Id)
+		}
 	}
 }
 

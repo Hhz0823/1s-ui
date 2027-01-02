@@ -2,12 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
 	"strconv"
 
 	"github.com/Hhz0823/1s-ui/service"
 
 	"github.com/gin-gonic/gin"
 )
+
+func proxyClientDisabled(c *gin.Context) {
+	c.JSON(http.StatusNotFound, Msg{Success: false, Msg: "proxy client is disabled on VPS deployments"})
+}
 
 // The proxy client page works on this panel (server=0) or, from a
 // controller, on a managed device over the agent channel.
@@ -38,6 +43,10 @@ func (a *ApiService) GetProxyClient(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if server == 0 && !service.ProxyClientPanelAvailable() {
+		proxyClientDisabled(c)
+		return
+	}
 	var clients service.ProxyClientService
 	raw, err := clients.CallProxyClient(server, service.ProxyClientCall{Action: "state"})
 	writeProxyClientResult(c, raw, err)
@@ -46,6 +55,10 @@ func (a *ApiService) GetProxyClient(c *gin.Context) {
 func (a *ApiService) CallProxyClient(c *gin.Context) {
 	server, ok := proxyClientServer(c)
 	if !ok {
+		return
+	}
+	if server == 0 && !service.ProxyClientPanelAvailable() {
+		proxyClientDisabled(c)
 		return
 	}
 	var call service.ProxyClientCall
@@ -59,6 +72,10 @@ func (a *ApiService) CallProxyClient(c *gin.Context) {
 }
 
 func (a *ApiService) GetProxyClientDevices(c *gin.Context) {
+	if !service.ProxyClientPanelAvailable() {
+		proxyClientDisabled(c)
+		return
+	}
 	var clients service.ProxyClientService
 	devices, err := clients.ProxyClientDevices()
 	jsonObj(c, devices, err)
@@ -75,6 +92,10 @@ func registerMonitorClientRoutes(group *gin.RouterGroup, monitor *service.Monito
 			jsonMsg(c, "", err)
 			return
 		}
+		if id == 0 && !service.ProxyClientPanelAvailable() {
+			proxyClientDisabled(c)
+			return
+		}
 		raw, err := clients.CallProxyClient(uint(id), service.ProxyClientCall{Action: "state"})
 		if err == nil {
 			raw, err = service.RedactProxyClientResult(raw)
@@ -85,6 +106,10 @@ func registerMonitorClientRoutes(group *gin.RouterGroup, monitor *service.Monito
 		id, err := strconv.ParseUint(c.Param("id"), 10, 32)
 		if err != nil {
 			jsonMsg(c, "", err)
+			return
+		}
+		if id == 0 && !service.ProxyClientPanelAvailable() {
+			proxyClientDisabled(c)
 			return
 		}
 		var call service.ProxyClientCall

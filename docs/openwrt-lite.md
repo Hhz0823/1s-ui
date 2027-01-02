@@ -40,7 +40,7 @@ shows. It looks like this:
 
 ```sh
 wget -O /tmp/1s-ui-openwrt.sh https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install-openwrt.sh \
-  && sh /tmp/1s-ui-openwrt.sh --panel 'https://controller.example.com/app/' --key 'KEY' --version '1.8.9'
+  && sh /tmp/1s-ui-openwrt.sh --panel 'https://controller.example.com/app/' --key 'KEY' --version '1.9.1'
 ```
 
 In mainland China, use the controller's mainland China command, which
@@ -73,6 +73,76 @@ architecture without its own `.ipk`) it unpacks
 transparent proxy uses (`kmod-tun`, `kmod-nft-queue`, `kmod-inet-diag`,
 `kmod-netlink-diag`) when they are missing.
 
+### Offline IPK checks
+
+For opkg, the IPK is a gzip-compressed tar containing `./debian-binary`,
+`./control.tar.gz` and `./data.tar.gz` in that order, following OpenWrt
+ipkg-build. Archive entries belong to UID and GID 0. Installed-Size is the
+byte count of the uncompressed data.tar, including tar headers and padding.
+
+After checking the release digest, the installer checks the IPK layout,
+package name, version, architecture, file lists and installed size before
+stopping any service. A legacy ar package fails this check. Use the matching
+rebuilt IPK and SHA256SUMS together. The local `--check` path uses temporary
+files only. It does not install packages, execute package hooks or test the
+router’s dependency resolution. Run `bash scripts/test-openwrt-ipk.sh` from
+the repository root to exercise packaging and preflight offline.
+
+## LuCI sidebar
+
+On routers with the standard LuCI menu, sign in to LuCI and select **1S-UI**
+below Dashboard. The panel opens in the content area with the sidebar still
+visible. Use **刷新** to retry or **另开面板** for a separate tab. Sign in to
+1S-UI independently. The view uses the current hostname and the validated
+panel port, then opens `/` so the panel can redirect to its configured path.
+
+The native panel serves HTTP. When LuCI uses HTTPS, the view explains the
+mixed-content restriction and leaves opening the HTTP panel to you. Only do
+this on a trusted network. The view never sends a login token or reads the
+service environment. It needs no new RPC permissions.
+
+The installer enables and starts the service after setting up the frontend,
+port and controller. A standalone IPK installation leaves startup to the
+administrator. Install the matching frontend and configure the service before
+enabling and starting it. The menu requires a frontend and a port published
+by the running service. Reload LuCI after an upgrade, start or stop.
+`--no-web` also disables a previously installed frontend without deleting it.
+Reinstall with the matching frontend to enable it again.
+
+The init script accepts `SUI_API_PORT` (1–65535), `SUI_SKIP_CORE` (default
+`false`) and `SUI_AGENT_EMBEDDED` (default `true`) in `/etc/s-ui/env`.
+Restart the service after changing these values. The LuCI resource
+`onesui-port.json` contains only the numeric port and is reused across
+restarts when unchanged. Stopping the service removes its runtime marker
+under `/var/run/s-ui`, which hides the menu. Skipping core startup
+does not disable the HTTP or subscription servers.
+
+## Panel and subscription listeners
+
+The panel and subscription endpoint use separate ports. To bind the **first**
+panel start to the router’s LAN address, create `/etc/s-ui/env` before running
+the installer, or edit the existing file without replacing unrelated settings.
+Set `SUI_API_LISTEN` to the router’s actual local IP. The installer checks
+readiness at that address and the selected port. Enter an IP without its
+network prefix, for example `SUI_API_LISTEN=192.168.1.1` if the LAN interface
+shows `192.168.1.1/24`. OpenWrt’s `jsonfilter` checks the anonymous
+`/api/setup-status` response for both new and configured panels.
+Without this setting the panel listens on
+`0.0.0.0` by default. Use LuCI on the same LAN address. The `--port` option
+changes the panel port only.
+
+On first start without `/etc/s-ui/db/s-ui.db`, init saves
+`SUI_SUB_LISTEN=127.0.0.1` in `/etc/s-ui/env` unless already set. Subscriptions
+on port 2096 are then accessible only from the router. Upgrades with an
+existing database and no override keep the saved subscription address.
+
+To allow LAN subscriptions, replace the value of `SUI_SUB_LISTEN` with the
+router’s specific LAN IP and run `/etc/init.d/s-ui-lite restart`. Do not set
+an empty value, a wildcard, a hostname or a port. The override takes
+precedence over the panel setting. Once the database exists, remove the
+entire line and restart to return control to the panel. Check the saved
+address first, as an empty database setting listens on all interfaces.
+
 ## Transparent proxy
 
 Turn on **Transparent proxy** under **Proxy client**. sing-box creates the TUN
@@ -104,6 +174,10 @@ removes the file and restarts dnsmasq, so the LAN keeps working.
 Logs go to the system log: `logread -e sui`.
 
 ## Build
+
+Test the LuCI menu and view offline from the repository root with
+`node scripts/test-openwrt-luci.mjs`. Pass an unpacked IPK data directory
+or the tarball’s `s-ui-lite/luci` directory to test packaged files.
 
 Build one target:
 

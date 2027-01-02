@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
@@ -682,6 +683,11 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 		}
 	}
 
+	configSaveMu.Lock()
+	defer configSaveMu.Unlock()
+	startCoreMu.Lock()
+	defer startCoreMu.Unlock()
+
 	db := database.GetDB()
 	tx := db.Begin()
 	if tx.Error != nil {
@@ -865,8 +871,9 @@ func (s *ConfigService) CreateRelay(req RelayCreateRequest, actor, publicHost st
 	committed = true
 	cleanup = false
 	LastUpdate.Store(time.Now().UnixMilli())
-	if corePtr != nil && !corePtr.IsRunning() {
-		if err := s.StartCore(); err != nil {
+	if corePtr != nil && !corePtr.IsRunning() && !config.IsSkipCore() &&
+		!xrayOwnsExclusiveRuntime(lowResourceExclusiveCoreMode(), xrayPtr != nil && xrayPtr.IsRunning()) {
+		if err := s.startCoreWithOpHeld(); err != nil {
 			pool.ApplyError = err.Error()
 		}
 	}
@@ -925,6 +932,10 @@ func applyRelaySourcePreset(req *RelayCreateRequest) error {
 func (s *ConfigService) DeleteRelay(id uint, actor string) error {
 	relayMu.Lock()
 	defer relayMu.Unlock()
+	configSaveMu.Lock()
+	defer configSaveMu.Unlock()
+	startCoreMu.Lock()
+	defer startCoreMu.Unlock()
 
 	var pool model.RelayPool
 	db := database.GetDB()

@@ -9,7 +9,10 @@ import (
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
 	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/proxyprobe"
 	"github.com/Hhz0823/1s-ui/util/common"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // nodeLinkRefresh is how often a node monitor picked from a server's
@@ -115,22 +118,31 @@ func hasCapability(capabilities []string, want string) bool {
 func (s *ProxyMonitorService) RefreshNodeLinks(now time.Time) {
 	var monitors []model.ProxyMonitor
 	cutoff := now.Add(-nodeLinkRefresh).Unix()
-	if err := database.GetDB().Where("node_inbound_id <> 0 AND link_updated_at < ?", cutoff).Find(&monitors).Error; err != nil {
+	if err := database.GetDB().Where("type = ? AND node_inbound_id <> 0 AND link_updated_at < ?", proxyprobe.TypeNode, cutoff).
+		Find(&monitors).Error; err != nil {
 		logger.Warning("load node monitors: ", err)
 		return
 	}
 	for _, monitor := range monitors {
 		resolved, err := s.resolveNodeLink(monitor.NodeServerId, monitor.NodeInboundId)
 		if err != nil {
-			logger.Debug("refresh node link of monitor ", monitor.Id, ": ", err)
+			logger.Debug("failed to refresh node link of monitor ", monitor.Id)
 			continue
 		}
 		updates := map[string]interface{}{
 			"link": resolved.Link, "protocol": resolved.Protocol, "host": resolved.Host,
 			"port": resolved.Port, "link_updated_at": now.Unix(),
 		}
-		if err := database.GetDB().Model(&model.ProxyMonitor{}).Where("id = ?", monitor.Id).Updates(updates).Error; err != nil {
-			logger.Warning("store node link: ", err)
+		// Resolution may wait on RPC. Match the original binding and link atomically,
+		// and keep both links out of debug SQL logs.
+		private := database.GetDB().Session(&gorm.Session{Logger: gormlogger.Discard})
+		err = private.Model(&model.ProxyMonitor{}).
+			Where("id = ? AND type = ?", monitor.Id, monitor.Type).
+			Where("node_server_id = ? AND node_inbound_id = ?", monitor.NodeServerId, monitor.NodeInboundId).
+			Where("link = ? AND link_updated_at = ?", monitor.Link, monitor.LinkUpdatedAt).
+			Updates(updates).Error
+		if err != nil {
+			logger.Warning("failed to store node link of monitor ", monitor.Id)
 		}
 	}
 }

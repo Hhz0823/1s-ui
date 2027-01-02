@@ -1,0 +1,14 @@
+{
+	"admin/onesui": {
+		"title": "1S-UI",
+		"order": 5,
+		"action": { "type": "view", "path": "onesui" },
+		"depends": {
+			"fs": {
+				"/var/run/s-ui/api-port": "file",
+				"/usr/share/s-ui/web/index.html": "file",
+				"/www/luci-static/resources/onesui-port.json": "file"
+			}
+		}
+	}
+}

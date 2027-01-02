@@ -107,10 +107,13 @@ func TestMasqueAccountIsIndependentAndStable(t *testing.T) {
 	user := &model.Client{Name: "test", Config: json.RawMessage(`{"http":{"username":"test","password":"testpass"}}`)}
 	in := &model.Inbound{Type: "masque", Tag: "masque", CoreType: model.CoreTypeXray, Options: json.RawMessage(`{"listen_port":28001}`)}
 	links, err := clientInboundLinks(user, in, "example.com")
-	if err != nil || len(links) != 1 {
-		t.Fatal("missing link", err)
+	if err != nil || len(links) != 2 {
+		t.Fatalf("expected v2rayN and masque:// links, got %d (%v)", len(links), err)
 	}
-	uri, err := url.Parse(links[0])
+	if !strings.HasPrefix(links[0], "v2rayn://masque/") {
+		t.Fatalf("missing v2rayN MASQUE link: %q", links[0])
+	}
+	uri, err := url.Parse(links[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +122,7 @@ func TestMasqueAccountIsIndependentAndStable(t *testing.T) {
 		t.Fatal("unusable MASQUE account")
 	}
 	again, err := clientInboundLinks(user, in, "example.com")
-	if err != nil || len(again) != 1 || links[0] != again[0] {
+	if err != nil || len(again) != 2 || links[0] != again[0] || links[1] != again[1] {
 		t.Fatal("MASQUE password changed on update")
 	}
 }

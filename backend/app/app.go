@@ -43,6 +43,9 @@ func (a *APP) Init() error {
 
 	// Init Setting
 	a.SettingService.GetAllSetting()
+	if !service.ProxyClientPanelAvailable() {
+		service.DisableProxyClientRuntime()
+	}
 
 	a.core = core.NewCore()
 
@@ -55,6 +58,13 @@ func (a *APP) Init() error {
 		return repairErr
 	} else if repaired > 0 {
 		log.Printf("repaired %d generated TLS certificate pin(s)", repaired)
+	}
+	if refreshed, refreshErr := (&service.ClientService{}).UpgradeLinks(); refreshErr != nil {
+		logger.Warning("refresh client share links on startup: ", refreshErr)
+	} else if len(refreshed.Skipped) > 0 {
+		logger.Warning("incomplete share link refresh for client IDs: ", refreshed.Skipped)
+	} else if refreshed.Updated > 0 {
+		log.Printf("refreshed share links for %d client(s)", refreshed.Updated)
 	}
 
 	return nil

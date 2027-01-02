@@ -505,9 +505,6 @@ func inboundChangeAffectsXray(tx *gorm.DB, act string, data json.RawMessage) (bo
 		if err := inbound.UnmarshalJSON(data); err != nil {
 			return false, err
 		}
-		if err := checkListenConflict(tx, &inbound, act == "edit"); err != nil {
-			return false, err
-		}
 		if inbound.RuntimeCore() == model.CoreTypeXray {
 			return true, nil
 		}

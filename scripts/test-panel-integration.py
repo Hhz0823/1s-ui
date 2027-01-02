@@ -190,6 +190,7 @@ def run(binary, dist, tmp):
             else:
                 raise RuntimeError("test panel did not start")
             api(a, "agents/timeline", status=401)
+            api(a, "clients/refresh-links", body={}, status=401)
             api(a, "network-center/cores", status=401)
             api(a, "routing/preview", body={}, status=401)
             api(a, "routing/groups/1", status=401)
@@ -331,6 +332,10 @@ def run(binary, dist, tmp):
                        "advanced": {"listen": "127.0.0.1", "tcp_keep_alive": "45s"}})["created"][0]
             saved = api(a, "inbounds?id=" + str(node["id"]))["inbounds"][0]
             assert (saved["listen"], saved["tcp_keep_alive"]) == ("127.0.0.1", "45s")
+            refreshed = api(a, "clients/refresh-links", body={"id": node["client_id"]})
+            assert not refreshed.get("skipped")
+            assert api(a, "clients/refresh-links", body={}) == {"updated": 0}
+            print("PASS: authenticated per-user refresh and idempotent full refresh")
             snapshot = api(a, "load")
             # Embedded Xray is the default even when the optional 1s-link client isn't under test.
             shared = bool(link_binary) or (center["onecore"] and not xray)
@@ -448,7 +453,9 @@ def run(binary, dist, tmp):
                             assert (role["cpu_cores"], role["memory_bytes"]) == (1, 512 << 20), role
                             print("PASS: full control on 1 CPU and 512 MiB")
                         if link_binary:
-                            check_agent_exits(binary, tmp, env, base, api, a, session())
+                            # Exercise rolling upgrades with an older panel and its matching agent.
+                            child_binary = Path(os.environ.get("PANEL_TEST_CHILD", binary)).resolve(strict=True)
+                            check_agent_exits(child_binary, tmp, env, base, api, a, session())
                         snapshot = api(a, "settings?snapshot=1")
                         api(a, "save", {"object": "outbounds", "action": "new", "expected_revision": snapshot["revision"],
                                         "data": json.dumps({"type": "socks", "tag": "test-fixed-exit", "server": "127.0.0.1", "server_port": 1})})

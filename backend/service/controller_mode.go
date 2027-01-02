@@ -1,13 +1,8 @@
 package service
 
 import (
-	"strings"
-
-	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
-	"github.com/Hhz0823/1s-ui/util/common"
-	"gorm.io/gorm"
 )
 
 const (
@@ -46,13 +41,10 @@ type ControllerModeStatus struct {
 // controllerCapacity reports the host's CPU cores and memory. Tests replace it.
 var controllerCapacity = currentClusterCapacity
 
+// GetControllerModeStatus reports the unified default proxy + monitoring panel
+// status. Runtime role switching has been removed; every standard panel
+// provides both proxy management and server monitoring out of the box.
 func (s *SettingService) GetControllerModeStatus() (*ControllerModeStatus, error) {
-	configured, err := s.getString(controllerModeKey)
-	if err != nil {
-		return nil, err
-	}
-	configured = strings.ToLower(strings.TrimSpace(configured))
-
 	agentCount := 0
 	if db := database.GetDB(); db != nil {
 		var count int64
@@ -61,40 +53,17 @@ func (s *SettingService) GetControllerModeStatus() (*ControllerModeStatus, error
 		}
 		agentCount = int(count)
 	}
-	enrollmentHash, _ := s.getString(agentEnrollmentKey)
-	legacyController := agentCount > 0 || len(strings.TrimSpace(enrollmentHash)) == 64 || config.IsControllerModeRequested()
-	profile := ControllerProfileClient
-	inherited := false
-	switch configured {
-	case ControllerProfileFull, controllerModeEnabled, ControllerWorkspaceCommerce:
-		profile = ControllerProfileFull
-	case ControllerProfileMonitor:
-		profile = ControllerProfileMonitor
-	case ControllerProfileClient, controllerModeDisabled:
-		profile = ControllerProfileClient
-	default:
-		configured = controllerModeAuto
-		if legacyController {
-			profile = ControllerProfileFull
-			inherited = true
-		}
-	}
-	enabled := profile != ControllerProfileClient
 	cpuCount, memoryBytes := controllerCapacity()
 
-	mode := "client"
-	if enabled {
-		mode = "controller"
-	}
 	return &ControllerModeStatus{
-		Mode:           mode,
-		Profile:        profile,
-		Enabled:        enabled,
-		MonitorOnly:    profile == ControllerProfileMonitor,
-		CanControl:     profile == ControllerProfileFull,
-		Configured:     configured,
-		Inherited:      inherited,
-		CanEnable:      meetsClusterRequirements(cpuCount, memoryBytes),
+		Mode:           "controller",
+		Profile:        ControllerProfileFull,
+		Enabled:        true,
+		MonitorOnly:    false,
+		CanControl:     true,
+		Configured:     ControllerProfileFull,
+		Inherited:      false,
+		CanEnable:      true,
 		AgentCount:     agentCount,
 		CPUCores:       cpuCount,
 		MemoryBytes:    memoryBytes,
@@ -109,102 +78,38 @@ func (s *SettingService) GetControllerModeStatus() (*ControllerModeStatus, error
 }
 
 func (s *SettingService) IsControllerModeEnabled() (bool, error) {
-	status, err := s.GetControllerModeStatus()
-	if err != nil {
-		return false, err
-	}
-	return status.Enabled, nil
+	return true, nil
 }
 
 func (s *SettingService) RequireControllerMode() error {
-	enabled, err := s.IsControllerModeEnabled()
-	if err != nil {
-		return err
-	}
-	if !enabled {
-		return common.NewError("controller mode is disabled; enable it in panel settings first")
-	}
 	return nil
 }
 
 func (s *SettingService) RequireControllerControl() error {
-	status, err := s.GetControllerModeStatus()
-	if err != nil {
-		return err
-	}
-	if !status.CanControl {
-		return common.NewError("controller profile does not allow remote control")
-	}
 	return nil
 }
 
-func (s *SettingService) SetControllerMode(enabled bool) (*ControllerModeStatus, error) {
-	profile := ControllerProfileClient
-	configured := controllerModeDisabled
-	if enabled {
-		profile = ControllerProfileFull
-		configured = controllerModeEnabled
-	}
-	return s.setControllerProfile(profile, configured)
+// SetControllerMode is retained as a backwards-compatible endpoint for older
+// clients; the panel always operates in unified proxy + monitor mode.
+func (s *SettingService) SetControllerMode(_ bool) (*ControllerModeStatus, error) {
+	return s.ensureUnifiedPanelMode()
 }
 
-func (s *SettingService) SetControllerProfile(profile string) (*ControllerModeStatus, error) {
-	profile = strings.ToLower(strings.TrimSpace(profile))
-	return s.setControllerProfile(profile, profile)
+// SetControllerProfile is retained as a backwards-compatible endpoint for older
+// clients; the panel always operates in unified proxy + monitor mode.
+func (s *SettingService) SetControllerProfile(_ string) (*ControllerModeStatus, error) {
+	return s.ensureUnifiedPanelMode()
 }
 
-func validateControllerProfile(profile string) error {
-	switch profile {
-	case ControllerProfileClient:
-		return nil
-	case ControllerProfileMonitor, ControllerProfileFull, ControllerWorkspaceCommerce:
-		cpu, memory := controllerCapacity()
-		return controllerHostError(cpu, memory)
-	default:
-		return common.NewError("unknown controller profile")
-	}
-}
-
-// Persist the role and invalidate outstanding enrollment credentials together.
-func storeControllerProfile(tx *gorm.DB, profile, configured string) error {
-	if err := tx.Where(&model.Setting{Key: controllerModeKey}).Assign(model.Setting{Value: configured}).FirstOrCreate(&model.Setting{}).Error; err != nil {
-		return err
-	}
-	if profile != ControllerProfileClient {
-		return nil
-	}
-	if err := tx.Model(&model.Setting{}).Where("key = ?", agentEnrollmentKey).Update("value", "").Error; err != nil {
-		return err
-	}
-	return tx.Model(&model.AgentNode{}).Where("1 = 1").Updates(map[string]interface{}{
-		"pair_code_hash": "", "pair_expires_at": 0,
-	}).Error
-}
-
-func (s *SettingService) setControllerProfile(profile, configured string) (*ControllerModeStatus, error) {
-	if err := validateControllerProfile(profile); err != nil {
-		return nil, err
-	}
-	if err := database.GetDB().Transaction(func(tx *gorm.DB) error { return storeControllerProfile(tx, profile, configured) }); err != nil {
-		return nil, err
-	}
-	s.CloseAgentAddressPairing()
+func (s *SettingService) ensureUnifiedPanelMode() (*ControllerModeStatus, error) {
 	invalidateHostRequirementsCache()
 	status, err := s.GetControllerModeStatus()
 	if err != nil {
 		return nil, err
 	}
-	if status.MonitorOnly {
-		StopTsubasa()
-		StopLinks()
-	}
-	if !status.CanControl {
-		domainDNS.change.Lock()
-		_ = domainDNS.configure(DNSConfig{}, false)
-		domainDNS.change.Unlock()
-	} else if !(&SdwanService{}).DNSState().Listening {
+	if !(&SdwanService{}).DNSState().Listening {
 		if err := StartDomainDNS(); err != nil {
-			return status, common.NewErrorf("profile saved; DNS startup failed: %v", err)
+			return status, err
 		}
 	}
 	return status, nil

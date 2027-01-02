@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -495,7 +497,7 @@ func TestProxyClientPerNodeSettings(t *testing.T) {
 	if len(parsed) != 2 {
 		t.Fatalf("parsed %d nodes", len(parsed))
 	}
-	if err := replaceProxyClientNodes(17, parsed); err != nil {
+	if err := replaceProxyClientNodes(database.GetDB(), 17, parsed); err != nil {
 		t.Fatal(err)
 	}
 	var nodes []model.ProxyClientNode
@@ -516,7 +518,7 @@ func TestProxyClientPerNodeSettings(t *testing.T) {
 	if _, err := s.SaveNodeOptions(nodes[1].Id, &empty, map[string]any{"server": "example.org"}); err == nil {
 		t.Fatal("accepted source-owned server")
 	}
-	if err := replaceProxyClientNodes(17, parsed); err != nil {
+	if err := replaceProxyClientNodes(database.GetDB(), 17, parsed); err != nil {
 		t.Fatal(err)
 	}
 	var a, b model.ProxyClientNode
@@ -635,5 +637,123 @@ func TestProxyClientTestSnapshot(t *testing.T) {
 	}
 	if after.Nodes[0].DelayMs != 1 || after.Nodes[0].TestError != "" || after.Nodes[1].TestedAt != 0 {
 		t.Fatal("lost a fast response or attributed an old result to a changed node")
+	}
+}
+
+func TestProxyClientPanelAvailabilityOnVPSAndOpenWrt(t *testing.T) {
+	initProxyClientDB(t)
+	oldPlatform := proxyClientPlatform
+	t.Cleanup(func() { proxyClientPlatform = oldPlatform })
+
+	// Default VPS host: proxy client is disabled and capability is omitted.
+	proxyClientPlatform = func() ProxyClientPlatform { return ProxyClientPlatform{OS: "linux", OpenWrt: false} }
+	t.Setenv("SUI_ENABLE_PROXY_CLIENT", "")
+	if ProxyClientPanelAvailable() {
+		t.Fatal("expected VPS deployment to disable proxy client by default")
+	}
+	if caps := (&LocalControlService{}).Capabilities().Capabilities; slices.Contains(caps, agent.CapabilityProxyClientV1) {
+		t.Fatalf("VPS capabilities must not advertise %s", agent.CapabilityProxyClientV1)
+	}
+	settings := defaultProxyClientSettings()
+	settings.Enabled = true
+	if err := saveProxyClientSettings(database.GetDB(), settings); err != nil {
+		t.Fatal(err)
+	}
+	if ProxyClientWantsCore() {
+		t.Fatal("VPS deployment must not start sing-box solely for disabled proxy client")
+	}
+
+	// OpenWrt router host: proxy client remains enabled.
+	proxyClientPlatform = func() ProxyClientPlatform { return ProxyClientPlatform{OS: "linux", OpenWrt: true} }
+	if !ProxyClientPanelAvailable() {
+		t.Fatal("expected OpenWrt host to keep proxy client available")
+	}
+	if caps := (&LocalControlService{}).Capabilities().Capabilities; !slices.Contains(caps, agent.CapabilityProxyClientV1) {
+		t.Fatalf("OpenWrt capabilities should advertise %s", agent.CapabilityProxyClientV1)
+	}
+	if !ProxyClientWantsCore() {
+		t.Fatal("OpenWrt host with enabled proxy client should want sing-box core")
+	}
+
+	// Explicit opt-in override on VPS.
+	proxyClientPlatform = func() ProxyClientPlatform { return ProxyClientPlatform{OS: "linux", OpenWrt: false} }
+	t.Setenv("SUI_ENABLE_PROXY_CLIENT", "true")
+	if !ProxyClientPanelAvailable() {
+		t.Fatal("SUI_ENABLE_PROXY_CLIENT=true should enable proxy client")
+	}
+	t.Setenv("SUI_ENABLE_PROXY_CLIENT", "false")
+	proxyClientPlatform = func() ProxyClientPlatform { return ProxyClientPlatform{OS: "linux", OpenWrt: true} }
+	if ProxyClientPanelAvailable() {
+		t.Fatal("SUI_ENABLE_PROXY_CLIENT=false should disable proxy client even on OpenWrt")
+	}
+}
+
+func TestCompanionLinksAndRepeatedSubscription(t *testing.T) {
+	setupQuickAddTest(t)
+	p := "v2rayn://http/" + base64.RawURLEncoding.EncodeToString([]byte(`{"ConfigType":10,"Address":"node.example","Port":8080,"Username":"a","Password":"pw","Remarks":"same"}`))
+	l := "http://a:pw@node.example:8080#same"
+	other := "http://b:pw@node.example:8080#same"
+	if nodes := parseClientLinks(p); len(nodes) != 1 || nodes[0].protocol != "http" {
+		t.Error("missing native HTTP node")
+	}
+	nodes := parseClientLinks(strings.Join([]string{l, p, p, other, "socks4a://legacy.example:1090"}, "\n"))
+	if len(nodes) != 3 || nodes[0].link != p || nodes[1].link != other || nodes[2].protocol != "socks" {
+		t.Fatalf("expected one profile per credential and SOCKS4a, got %d", len(nodes))
+	}
+	db := database.GetDB()
+	if err := replaceProxyClientNodes(database.GetDB(), 19, nodes); err != nil {
+		t.Fatal(err)
+	}
+	var before, after []model.ProxyClientNode
+	if err := db.Order("id").Find(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	nodes[0], nodes[1] = nodes[1], nodes[0]
+	if err := replaceProxyClientNodes(database.GetDB(), 19, nodes); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Order("id").Find(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != len(after) {
+		t.Fatal("subscription changed node count")
+	}
+	for i := range after {
+		if before[i].Id != after[i].Id || before[i].Link != after[i].Link {
+			t.Error("reorder replaced an existing identity")
+		}
+	}
+	if err := db.Exec("CREATE TRIGGER fail_redundant BEFORE UPDATE ON proxy_client_nodes BEGIN SELECT RAISE(FAIL, 'unchanged node was rewritten'); END;").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceProxyClientNodes(database.GetDB(), 19, nodes); err != nil {
+		t.Fatal(err)
+	}
+	if _, e := parseProxyClientSubscription([]byte(base64.StdEncoding.EncodeToString([]byte(`{"outbounds":[{"type":"socks","server":"node.example","server_port":1080,"tag":"n"}]}`)))); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestProxyClientStaleSubscription(t *testing.T) {
+	initProxyClientDB(t)
+	db := database.GetDB()
+	sub := model.ProxyClientSubscription{Name: "old", Enabled: true}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if err := db.Model(&model.ProxyClientSubscription{}).Where("id = ?", sub.Id).Update("url", "https://changed.example").Error; err != nil {
+			t.Error(err)
+		}
+		fmt.Fprint(w, "socks://proxy.example:1080#obsolete")
+	}))
+	defer source.Close()
+	sub.URL = source.URL
+	if err := db.Create(&sub).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := (&ProxyClientService{}).updateSubscription(sub.Id); err == nil {
+		t.Fatal("accepted stale subscription")
+	}
+	var count int64
+	if err := db.Model(&model.ProxyClientNode{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("saved old nodes", err)
 	}
 }

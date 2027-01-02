@@ -3,7 +3,6 @@ package sub
 import (
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -33,9 +32,13 @@ func (s *LinkService) GetLinks(linkJson *json.RawMessage, types string, clientIn
 		case "external":
 			result = append(result, link.Uri)
 		case "sub":
-			subLinks := util.GetExternalLink(link.Uri)
-			for _, subLink := range strings.Split(subLinks, "\n") {
-				if subLink = strings.TrimSpace(subLink); subLink != "" {
+			subLinks, err := util.GetExternalLink(link.Uri)
+			if err != nil {
+				logger.Warning("sub: ", err)
+				continue
+			}
+			for subLink := range strings.Lines(subLinks) {
+				if subLink = strings.TrimSpace(subLink); strings.Contains(subLink, "://") && !strings.HasPrefix(subLink, "{") {
 					result = append(result, subLink)
 				}
 			}
@@ -78,18 +81,6 @@ func (s *LinkService) GetExternalOutbounds(linkJson *json.RawMessage) ([]map[str
 					tags = append(tags, tag)
 				}
 			}
-		}
-	}
-
-	seen := make(map[string]int)
-	for i, tag := range tags {
-		if n := seen[tag]; n > 0 {
-			newTag := fmt.Sprintf("%s-%d", tag, n)
-			seen[tag] = n + 1
-			tags[i] = newTag
-			outbounds[i]["tag"] = newTag
-		} else {
-			seen[tag] = 1
 		}
 	}
 

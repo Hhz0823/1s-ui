@@ -11,7 +11,7 @@
         <span class="mode-label"><v-icon :icon="choice.icon" :size="inline ? 17 : 15"/><template v-if="!inline">{{ $t(choice.label) }}</template></span>
       </button>
     </div>
-    <v-btn v-if="allowPresets" variant="text" block class="mt-2" :append-icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" :aria-expanded="expanded" @click="expanded=!expanded">{{ $t('setting.themeMore') }}</v-btn>
+    <v-btn v-if="allowPresets" variant="text" block class="mt-2 theme-more" :append-icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" :aria-expanded="expanded" @click="expanded=!expanded">{{ $t('setting.themeMore') }}</v-btn>
     <template v-for="group in (allowPresets && expanded ? groups : [])" :key="group.key">
       <div class="theme-picker__label">{{ $t(group.label) }}</div>
       <div class="theme-picker__grid">
@@ -80,9 +80,10 @@ const choose = (name: string) => setAppearance('theme', name)
 </script>
 
 <style scoped>
+.theme-picker:not(.mode-switch) { container-type:inline-size; }
 .appearance-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; max-width:570px; }
 .appearance-quick button {
-  display:grid; gap:10px; appearance:none; border:1px solid var(--ui-separator); padding:7px 7px 10px;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:10px; appearance:none; border:1px solid var(--ui-separator); padding:7px 7px 10px;
   border-radius:var(--ui-radius-control); background:var(--ui-surface); cursor:pointer; color:var(--ui-secondary);
   transition:border-color .15s ease,background .15s ease; align-content:start;
 }
@@ -91,7 +92,7 @@ const choose = (name: string) => setAppearance('theme', name)
   border-color:var(--ui-link); color:var(--ui-link); background:rgba(var(--v-theme-primary),.055);
   box-shadow:0 0 0 1px var(--ui-link);
 }
-.mode-label { display:flex; align-items:center; justify-content:center; gap:6px; font:560 .84rem/1.3 var(--ui-font); text-wrap:balance; }
+.mode-label { display:flex; align-items:center; justify-content:center; gap:6px; font:560 .84rem/1.3 var(--ui-font); text-wrap:balance; overflow-wrap:anywhere; }
 .mode-preview {
   --view:#f4f8ff; --sheet:#fff; color:#265af0; position:relative; display:block;
   border:1px solid #93a6c34f; border-radius:6px; background:var(--view); height:74px; overflow:hidden;
@@ -109,7 +110,7 @@ const choose = (name: string) => setAppearance('theme', name)
 .theme-picker--compact .mode-preview { height:44px; }
 .theme-picker--compact .mode-label { font-size:.78rem; gap:4px; }
 .theme-picker--compact button { padding:5px; gap:6px; }
-.mode-switch .appearance-quick { display:flex; gap:2px; padding:3px; border:1px solid var(--ui-separator); border-radius:11px; background:var(--ui-control); }
+.mode-switch .appearance-quick { display:flex; width:fit-content; gap:2px; padding:3px; border:1px solid var(--ui-separator); border-radius:11px; background:var(--ui-control); }
 .mode-switch button { padding:0; place-content:center; min-height:28px; width:32px; border-radius:7px; color:var(--ui-secondary); border:none; background:none; }
 .mode-switch button:hover { color:var(--ui-link); background:rgba(var(--v-theme-primary),.07); }
 .mode-switch button[aria-pressed=true] { background:var(--ui-surface); box-shadow:0 1px 4px #08163318; }
@@ -118,6 +119,11 @@ const choose = (name: string) => setAppearance('theme', name)
   .appearance-quick button { padding:5px; }
   .mode-label { font-size:.77rem; flex-direction:column; }
   .mode-preview { height:42px; }
+}
+@container(max-width:15rem) {
+  .appearance-quick { grid-template-columns:minmax(0,1fr); }
+  .appearance-quick button { grid-template-columns:60px minmax(0,1fr); align-items:center; }
+  .mode-label { flex-direction:row; justify-content:flex-start; }
 }
 .theme-picker__label {
   margin: 4px 2px 6px;

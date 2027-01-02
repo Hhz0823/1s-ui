@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -94,8 +95,9 @@ var (
 	agentSessions  = map[uint]*agentSession{}
 	agentCmdLogMu  sync.RWMutex
 	agentCmdLogs   = map[uint][]agentCommandLog{}
-	agentLatencyMu sync.RWMutex
-	agentLatencies = map[uint][]agentLatencySample{}
+	agentLatencyMu    sync.RWMutex
+	agentLatencies    = map[uint][]agentLatencySample{}
+	agentLatencyViews = map[uint]AgentLatencyView{}
 )
 
 func (s *AgentService) RegisterSession(nodeID uint, conn *websocket.Conn, secure bool) (context.Context, func()) {
@@ -110,19 +112,21 @@ func (s *AgentService) RegisterSession(nodeID uint, conn *websocket.Conn, secure
 		cancel:     cancel,
 	}
 	agentHubMu.Lock()
-	if old, ok := agentSessions[nodeID]; ok {
+	old := agentSessions[nodeID]
+	agentSessions[nodeID] = session
+	agentHubMu.Unlock()
+	if old != nil {
 		old.cancel()
 		_ = old.conn.Close(websocket.StatusGoingAway, "replaced")
 	}
-	agentSessions[nodeID] = session
-	agentHubMu.Unlock()
 	s.SetWSConnected(nodeID, true)
 	go s.runLatencyProbe(ctx, session)
 
 	unregister := func() {
 		agentHubMu.Lock()
 		current, ok := agentSessions[nodeID]
-		if ok && current == session {
+		removed := ok && current == session
+		if removed {
 			delete(agentSessions, nodeID)
 		}
 		agentHubMu.Unlock()
@@ -130,10 +134,30 @@ func (s *AgentService) RegisterSession(nodeID uint, conn *websocket.Conn, secure
 		session.failRPCPending("agent disconnected")
 		session.failPings()
 		session.closeAllTerminals("agent disconnected")
-		s.SetWSConnected(nodeID, false)
+		if removed {
+			s.SetWSConnected(nodeID, false)
+		}
 		cancel()
 	}
 	return ctx, unregister
+}
+
+func (s *AgentService) DisconnectNode(nodeID uint, reason string) {
+	if reason == "" {
+		reason = "agent disconnected"
+	}
+	agentHubMu.Lock()
+	session := agentSessions[nodeID]
+	if session != nil {
+		delete(agentSessions, nodeID)
+	}
+	agentHubMu.Unlock()
+	if session == nil {
+		return
+	}
+	s.SetWSConnected(nodeID, false)
+	session.cancel()
+	_ = session.conn.Close(websocket.StatusGoingAway, reason)
 }
 
 func (s *AgentService) DisconnectAll(reason string) {
@@ -348,38 +372,17 @@ func (s *AgentService) runLatencyProbe(ctx context.Context, session *agentSessio
 
 func appendAgentLatency(nodeID uint, ms int64, ok bool) {
 	agentLatencyMu.Lock()
-	defer agentLatencyMu.Unlock()
 	samples := append(agentLatencies[nodeID], agentLatencySample{Time: time.Now().Unix(), MS: ms, OK: ok})
 	if len(samples) > agentLatencyHistory {
 		samples = samples[len(samples)-agentLatencyHistory:]
 	}
 	agentLatencies[nodeID] = samples
+	agentLatencyViews[nodeID] = computeAgentLatencyView(samples)
+	agentLatencyMu.Unlock()
 	recordAgentPing(nodeID, ms, ok)
 }
 
-// AgentLatencyPoint is one probe for the live latency chart; failed probes
-// have OK false.
-type AgentLatencyPoint struct {
-	Time int64 `json:"time"`
-	MS   int64 `json:"ms"`
-	OK   bool  `json:"ok"`
-}
-
-func getAgentLatencyLog(nodeID uint) []AgentLatencyPoint {
-	agentLatencyMu.RLock()
-	defer agentLatencyMu.RUnlock()
-	samples := agentLatencies[nodeID]
-	out := make([]AgentLatencyPoint, 0, len(samples))
-	for _, sample := range samples {
-		out = append(out, AgentLatencyPoint{Time: sample.Time, MS: sample.MS, OK: sample.OK})
-	}
-	return out
-}
-
-func getAgentLatency(nodeID uint) AgentLatencyView {
-	agentLatencyMu.RLock()
-	samples := append([]agentLatencySample(nil), agentLatencies[nodeID]...)
-	agentLatencyMu.RUnlock()
+func computeAgentLatencyView(samples []agentLatencySample) AgentLatencyView {
 	view := AgentLatencyView{Samples: len(samples)}
 	if len(samples) == 0 {
 		return view
@@ -409,6 +412,37 @@ func getAgentLatency(nodeID uint) AgentLatencyView {
 	}
 	view.P95MS = values[index]
 	return view
+}
+
+// AgentLatencyPoint is one probe for the live latency chart; failed probes
+// have OK false.
+type AgentLatencyPoint struct {
+	Time int64 `json:"time"`
+	MS   int64 `json:"ms"`
+	OK   bool  `json:"ok"`
+}
+
+func getAgentLatencyLog(nodeID uint) []AgentLatencyPoint {
+	agentLatencyMu.RLock()
+	defer agentLatencyMu.RUnlock()
+	samples := agentLatencies[nodeID]
+	out := make([]AgentLatencyPoint, 0, len(samples))
+	for _, sample := range samples {
+		out = append(out, AgentLatencyPoint{Time: sample.Time, MS: sample.MS, OK: sample.OK})
+	}
+	return out
+}
+
+func getAgentLatency(nodeID uint) AgentLatencyView {
+	agentLatencyMu.RLock()
+	view, ok := agentLatencyViews[nodeID]
+	if ok {
+		agentLatencyMu.RUnlock()
+		return view
+	}
+	samples := append([]agentLatencySample(nil), agentLatencies[nodeID]...)
+	agentLatencyMu.RUnlock()
+	return computeAgentLatencyView(samples)
 }
 
 // DispatchCommand sends a control command to an online agent and waits for the result.
@@ -445,9 +479,11 @@ func (s *AgentService) DispatchCommand(nodeID uint, cmdType string, args map[str
 	cancel()
 	if err != nil {
 		session.pendingMu.Lock()
-		delete(session.pending, id)
+		if ch, ok := session.pending[id]; ok {
+			delete(session.pending, id)
+			close(ch)
+		}
 		session.pendingMu.Unlock()
-		close(resultCh)
 		return nil, common.NewErrorf("failed to send command: %v", err)
 	}
 
@@ -538,9 +574,11 @@ func (s *AgentService) dispatchRPCContext(parent context.Context, nodeID uint, m
 	cancel()
 	if err != nil {
 		session.rpcPendingMu.Lock()
-		delete(session.rpcPending, id)
+		if ch, ok := session.rpcPending[id]; ok {
+			delete(session.rpcPending, id)
+			close(ch)
+		}
 		session.rpcPendingMu.Unlock()
-		close(resultCh)
 		return nil, common.NewErrorf("failed to send managed-node RPC: %v", err)
 	}
 	timer := time.NewTimer(agentRPCTimeout(method))
@@ -770,6 +808,13 @@ func (s *AgentService) DispatchBatch(ids []uint, cmdType string, args map[string
 		go func(idx int, nodeID uint) {
 			defer wg.Done()
 			item := BatchCommandResult{NodeID: nodeID, Name: nameByID[nodeID]}
+			defer func() {
+				if r := recover(); r != nil {
+					item.OK = false
+					item.Error = fmt.Sprintf("command dispatch panic: %v", r)
+					results[idx] = item
+				}
+			}()
 			res, err := s.DispatchCommand(nodeID, cmdType, args, actor)
 			if err != nil {
 				item.OK = false

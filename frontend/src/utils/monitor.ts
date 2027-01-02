@@ -110,10 +110,16 @@ export function publicHostForSave(input: string, original: string) {
   return host
 }
 
+// Different addresses can have the same visible prefix and suffix.
+export function reportedIPs(node:AgentNode) {
+  const ips=[node.public_host,...node.report.ipv4??[],...node.report.ipv6??[]]
+  const addresses=[...new Set(ips.filter((ip):ip is string=>typeof ip==='string'&&!!maskedAddress(ip)))]
+  if(!addresses.length&&maskedAddress(node.remote_ip))addresses.push(node.remote_ip)
+  return addresses
+}
 export function monitorAddresses(node: AgentNode) {
-  const ips = [node.public_host, ...(node.report.ipv4 ?? []), ...(node.report.ipv6 ?? [])]
-  const addresses = [...new Set(ips.map(maskedAddress).filter(Boolean))]
-  return addresses.length ? addresses : [maskedAddress(node.remote_ip) || '—']
+  const addresses=reportedIPs(node)
+  return addresses.length?addresses.map(maskedAddress):['—']
 }
 
 // Count before masking, since different addresses can share the same visible ends.
@@ -458,6 +464,26 @@ export function billingFields(n:AgentNode) {
     monthly_due_day:n.monthly_due_day||0,monthly_due_time:n.monthly_due_time||'',renewal_url:n.renewal_url||''}
 }
 export type Billing=ReturnType<typeof billingFields>
+export function nextMonth(b:Billing,at:number){
+ if(!b.monthly_due_day)return 0
+ const now=new Date(at),[hour,min]=(b.monthly_due_time||'23:59').split(':').map(Number)
+ for(const m of [now.getMonth(),now.getMonth()+1]){
+   const day=Math.min(b.monthly_due_day,new Date(now.getFullYear(),m+1,0).getDate())
+   const due=new Date(now.getFullYear(),m,day,hour,min).getTime()
+   if(due>=Math.floor(at/60000)*60000)return due/1000
+ }
+ return 0
+}
+
+export const metricRanges = [
+  { key: 'live', seconds: 0 },
+  { key: '1h', seconds: 3600 },
+  { key: '6h', seconds: 6 * 3600 },
+  { key: '1d', seconds: 86400 },
+  { key: '7d', seconds: 7 * 86400 },
+  { key: '30d', seconds: 30 * 86400 },
+]
+
 export function dateInput(unix?:number){
   if(!unix)return ''
   const d=new Date(unix*1000)
@@ -482,8 +508,8 @@ export function decodeBindCode(code:string){
     if(!/^https?:\/\//i.test(item.url)||/[\s\\?#]/.test(item.url))return
     const u=new URL(item.url)
     if(u.username||u.password||!u.hostname)return
-    if(u.protocol!=='https:' && !['localhost','127.0.0.1','[::1]'].includes(u.hostname))return
-    u.pathname=u.pathname.replace(/\/+$/,'').replace(/\/app$/,'')+'/'
+    if(u.protocol!=='https:' && u.protocol!=='http:')return
+    u.pathname=u.pathname.replace(/\/+$/,'').replace(/\/(settings|login)$/,'').replace(/\/app$/,'')+'/'
     return {url:u.href,key:item.key as string}
   }catch{return}
 }

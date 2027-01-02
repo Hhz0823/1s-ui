@@ -99,6 +99,7 @@ class MonitorClient(private val panel: Panel) : MonitorApi {
 
     /** Sends one request and returns the response's "obj": an object, an array or null. */
     private fun request(method: String, path: String, body: JSONObject? = null, readTimeout: Int = 10_000): Any? {
+        if (panel.needsHttpConfirmation) throw MonitorError.Failed("已暂停明文传输。请在设置中确认 HTTP 地址，或用 HTTPS 重新绑定")
         val connection = open(URL(panel.url + path))
         try {
             connection.requestMethod = method
@@ -114,6 +115,7 @@ class MonitorClient(private val panel: Panel) : MonitorApi {
                 val fingerprint = if (panel.certPin.isEmpty()) probeFingerprint(URL(panel.url)) else null
                 throw if (fingerprint != null) MonitorError.UntrustedCertificate(fingerprint) else e
             }
+            if (code in 300..399) throw MonitorError.Failed("面板地址发生跳转，请直接填写最终的 HTTPS 地址")
             val text = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code == 401) throw MonitorError.Unauthorized()
@@ -136,6 +138,7 @@ class MonitorClient(private val panel: Panel) : MonitorApi {
 
     private fun open(url: URL): HttpURLConnection {
         val connection = url.openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
         connection.connectTimeout = 8_000
         connection.readTimeout = 10_000
         connection.useCaches = false

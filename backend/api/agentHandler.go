@@ -218,6 +218,10 @@ func (h *AgentHandler) WebSocket(c *gin.Context) {
 			report.ConnMode = "ws"
 			if _, err := h.AgentService.Heartbeat(token, remoteIP, report); err != nil {
 				_ = write(map[string]interface{}{"type": agent.MsgTypeError, "error": err.Error()})
+				lower := strings.ToLower(err.Error())
+				if strings.Contains(lower, "token") || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "not found") {
+					return
+				}
 				continue
 			}
 			_ = write(map[string]interface{}{

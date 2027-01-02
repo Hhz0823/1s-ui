@@ -10,6 +10,7 @@ import (
 
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/logger"
+	"github.com/Hhz0823/1s-ui/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -29,7 +30,10 @@ func serveFrontend(engine *gin.Engine, webPath string) func(*gin.Context) bool {
 	if base == "//" {
 		base = "/"
 	}
-	runtime, _ := json.Marshal(map[string]string{"basePath": base, "backendUrl": ""})
+	runtime, _ := json.Marshal(gin.H{
+		"basePath": base, "backendUrl": "",
+		"openWrtLite": service.OpenWrtLite, "proxyClient": service.ProxyClientPanelAvailable(),
+	})
 	configJS := []byte("window.__SUI_CONFIG__ = Object.freeze(" + string(runtime) + ");\n")
 	engine.GET("/.well-known/1s-ui/config.js", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")

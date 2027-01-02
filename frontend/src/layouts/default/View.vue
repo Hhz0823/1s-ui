@@ -39,9 +39,9 @@
       <v-alert v-if="Data().saveWarning" type="warning" closable @click:close="Data().saveWarning = ''">{{ Data().saveWarning }}</v-alert>
       <header v-if="pageTitle" class="page-heading">
         <h1><v-icon v-if="nav.trail.item" class="heading-icon" :icon="nav.trail.item.icon"/>{{ $t(pageTitle) }}</h1>
-        <v-btn v-if="resource && Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-routes" to="/sdwan/landings">
-          {{ $t('net.routingDesk') }}
-        </v-btn>
+        <Button v-if="resource && Data().controllerMode.can_control" as-child variant="outline" class="route-shortcut">
+          <router-link to="/sdwan/landings"><Icons.Route/>{{ $t('net.routingDesk') }}</router-link>
+        </Button>
       </header>
       <FlowNav v-if="['/rules','/outbounds','/inbounds'].includes(route.path)" />
       <router-view :key="route.path" />
@@ -51,6 +51,8 @@
 
 <script lang="ts" setup>
 import { computed } from 'vue'
+import { Button } from '@/components/ui/button'
+import { Icons } from '@/components/ui/icons'
 import FlowNav from '@/components/routing/FlowNav.vue'
 import { useNavigation } from './menu'
 import { useRoute } from 'vue-router'
@@ -92,10 +94,11 @@ const hostWarningText = computed(() => {
 </script>
 
 <style>
-.app-main { min-width: 0; position: relative; }
+.app-main { min-width: 0; position: relative; z-index: 1; }
 .app-page {
+  position: relative; z-index: 1;
   max-width: 1540px; margin-inline: auto; min-width: 0;
-  padding: clamp(16px, 2vw, 30px) var(--ui-gutter) 40px;
+  padding: clamp(18px, 2.2vw, 32px) var(--ui-gutter) 44px;
 }
 .app-page > .v-row { margin-inline: 0; }
 .app-page > .v-row + .v-row { margin-top: 0; }
@@ -107,7 +110,4 @@ const hostWarningText = computed(() => {
 .app-page .page-heading > div { min-width:0; }
 .app-page h1 { margin: 0; font-size: var(--ui-title); font-weight: 600; letter-spacing: -.025em; line-height: 1.4; }
 .app-page > .v-alert { margin-bottom: 1rem; }
-@media (max-width: 959px) {
-  .app-page { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
-}
 </style>

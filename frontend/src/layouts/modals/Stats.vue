@@ -1,19 +1,21 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" scrollable max-width="800">
     <v-card class="rounded-lg" :loading="loading">
       <v-card-title>
-        <v-row>
+        <v-row align="center">
           <v-col cols="auto">
             {{ $t('stats.graphTitle') }}
           </v-col>
           <v-spacer></v-spacer>
-          <v-col cols="auto"><v-icon icon="mdi-close" @click="$emit('close')"></v-icon></v-col>
+          <v-col cols="auto">
+            <v-btn icon="mdi-close" variant="text" density="compact" :aria-label="$t('actions.close')" @click="$emit('close')" />
+          </v-col>
         </v-row>
       </v-card-title>
-      <v-card-subtitle style="margin-top: -20px">
+      <v-card-subtitle class="pt-2 pb-1">
         {{ $t('objects.' + resource) + " : " + tag }}
       </v-card-subtitle>
-      <v-card-text class="text-center" style="padding: 0">
+      <v-card-text class="text-center px-3 py-2">
         <v-btn-toggle
           v-model="limit"
           @update:model-value="selectPreset"
@@ -25,9 +27,11 @@
           group
           inline
           hide-details
+          class="flex-wrap"
+          style="height: auto;"
         >
-          <v-btn v-for="p in periods" :value="p.value">{{ p.title }}</v-btn>
-          <v-btn :value="0"><v-icon icon="mdi-calendar-range" /></v-btn>
+          <v-btn v-for="p in periods" :key="p.value" :value="p.value">{{ p.title }}</v-btn>
+          <v-btn :value="0" :aria-label="$t('stats.from') + ' - ' + $t('stats.to')"><v-icon icon="mdi-calendar-range" /></v-btn>
         </v-btn-toggle>
         <v-row dense align="center" justify="center" class="mt-2 mb-1 px-2" v-if="limit === 0">
           <v-col cols="12" sm="5">
@@ -80,16 +84,6 @@ export default {
       limit: 1,
       rangeStart: 0,
       rangeEnd: 0,
-      periods: [
-        { value: 1, title: i18n.global.n(1) + i18n.global.t('date.h') },
-        { value: 6, title: i18n.global.n(6) + i18n.global.t('date.h') },
-        { value: 12, title: i18n.global.n(12) + i18n.global.t('date.h') },
-        { value: 24, title: i18n.global.n(1) + i18n.global.t('date.d') },
-        { value: 48, title: i18n.global.n(2) + i18n.global.t('date.d') },
-        { value: 240, title: i18n.global.n(10) + i18n.global.t('date.d') },
-        { value: 480, title: i18n.global.n(20) + i18n.global.t('date.d') },
-        { value: 720, title: i18n.global.n(30) + i18n.global.t('date.d') },
-      ],
       baseOptions: {
         responsive: true,
         maintainAspectRatio: false,
@@ -129,6 +123,18 @@ export default {
     }
   },
   computed: {
+    periods() {
+      return [
+        { value: 1, title: i18n.global.n(1) + i18n.global.t('date.h') },
+        { value: 6, title: i18n.global.n(6) + i18n.global.t('date.h') },
+        { value: 12, title: i18n.global.n(12) + i18n.global.t('date.h') },
+        { value: 24, title: i18n.global.n(1) + i18n.global.t('date.d') },
+        { value: 48, title: i18n.global.n(2) + i18n.global.t('date.d') },
+        { value: 240, title: i18n.global.n(10) + i18n.global.t('date.d') },
+        { value: 480, title: i18n.global.n(20) + i18n.global.t('date.d') },
+        { value: 720, title: i18n.global.n(30) + i18n.global.t('date.d') },
+      ]
+    },
     options() {
       const onSurface = this.theme.current.colors['on-surface']
       return {
@@ -174,13 +180,20 @@ export default {
       if (data.success && data.obj?.stats) {
         const { stats, bucketSpan, startTime } = data.obj
         const count = data.obj.numBuckets ?? 360
-        const l = String(i18n.global.locale) == 'fa' ? 'fa-IR' : 'en-US'
+        const l = i18n.global.locale.value === 'fa' ? 'fa-IR' : 'en-US'
+        const formatter = new Intl.DateTimeFormat(l, {
+          month: span < 480 ? undefined : '2-digit',
+          day: span < 24 ? undefined : '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
         const labels = <string[]>[]
         const uplinkData = <(number | null)[]>[]
         const downlinkData = <(number | null)[]>[]
         for (let i = 0; i < count; i++) {
           const step = startTime + (i * bucketSpan)
-          labels.push(this.genLable(step * 1000, l, span))
+          labels.push(formatter.format(step * 1000))
           if (!stats[i]) {
             uplinkData.push(null)
             downlinkData.push(null)
@@ -228,7 +241,9 @@ export default {
           this.intervalId = 0
         }
       } else if (!this.intervalId) {
-        this.intervalId = setInterval(() => { this.loadData() }, 10000)
+        this.intervalId = setInterval(() => {
+          if (!document.hidden) this.loadData()
+        }, 10000)
       }
       this.loadData()
     },

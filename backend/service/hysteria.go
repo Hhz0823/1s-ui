@@ -27,6 +27,7 @@ import (
 
 	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"github.com/Hhz0823/1s-ui/util"
 	"gorm.io/gorm"
 )
 
@@ -52,9 +53,14 @@ type hyProcess struct {
 
 var hyManager = struct {
 	sync.Mutex
-	running map[uint]*hyProcess
-	failed  map[uint]hyFailure
+	running        map[uint]*hyProcess
+	failed         map[uint]hyFailure
+	lastDB         *gorm.DB
+	lastUpdate     int64
+	lastReconciled time.Time
 }{running: map[uint]*hyProcess{}, failed: map[uint]hyFailure{}}
+
+const hyReconcileSkipWindow = 60 * time.Second
 
 func hyHasTracked() bool {
 	hyManager.Lock()
@@ -83,7 +89,7 @@ func hyTLS(t *model.Tls) ([]byte, []byte, error) {
 		if path, _ := v[name+"_path"].(string); path != "" {
 			return os.ReadFile(path)
 		}
-		return []byte(strings.Join(toStringSlice(v[name]), "\n") + "\n"), nil
+		return []byte(strings.Join(util.StringList(v[name]), "\n") + "\n"), nil
 	}
 	cert, err := get("certificate")
 	if err != nil {
@@ -432,13 +438,39 @@ func reconcileHy(db *gorm.DB, run bool) error {
 	if db == nil || (!run && !hyHasTracked()) {
 		return nil
 	}
+	curUpdate := LastUpdate.Load()
+	hyManager.Lock()
+	if hyManager.lastDB == db && hyManager.lastUpdate == curUpdate &&
+		len(hyManager.failed) == 0 && time.Since(hyManager.lastReconciled) < hyReconcileSkipWindow {
+		allAlive := true
+		for _, p := range hyManager.running {
+			if !p.alive() {
+				allAlive = false
+				break
+			}
+		}
+		if allAlive {
+			hyManager.Unlock()
+			return nil
+		}
+	}
+	hyManager.Unlock()
+
 	specs, failures, err := buildHySpecs(db, nil)
 	if err != nil {
 		return err
 	}
 	hyManager.Lock()
 	defer hyManager.Unlock()
-	return applyHyLocked(specs, failures, nil)
+	applyErr := applyHyLocked(specs, failures, nil)
+	if applyErr == nil && len(hyManager.failed) == 0 {
+		hyManager.lastDB = db
+		hyManager.lastUpdate = curUpdate
+		hyManager.lastReconciled = time.Now()
+	} else {
+		hyManager.lastDB = nil
+	}
+	return applyErr
 }
 
 // Validate the affected rows before taking any listener down. Only the
@@ -457,6 +489,7 @@ func prepareHy(db *gorm.DB, ids map[uint]bool) (func() (func() error, error), er
 		}
 		hyManager.Lock()
 		defer hyManager.Unlock()
+		hyManager.lastDB = nil
 		old := map[uint]hySpec{}
 		oldFailures := map[uint]hyFailure{}
 		for id := range ids {
@@ -481,6 +514,7 @@ func prepareHy(db *gorm.DB, ids map[uint]bool) (func() (func() error, error), er
 func stopHy() {
 	hyManager.Lock()
 	defer hyManager.Unlock()
+	hyManager.lastDB = nil
 	_ = applyHyLocked(nil, nil, nil)
 }
 

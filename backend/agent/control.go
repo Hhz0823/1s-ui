@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,6 +59,39 @@ func HandleCommand(ctx context.Context, cmd Command) CommandResult {
 	return result
 }
 
+type limitedBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	remaining := l.limit - l.buf.Len()
+	if remaining > 0 {
+		if len(p) <= remaining {
+			_, _ = l.buf.Write(p)
+		} else {
+			_, _ = l.buf.Write(p[:remaining])
+			l.truncated = true
+		}
+	} else if len(p) > 0 {
+		l.truncated = true
+	}
+	return len(p), nil
+}
+
+func (l *limitedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.truncated {
+		return l.buf.String() + "\n...[truncated]"
+	}
+	return l.buf.String()
+}
+
 func runShell(ctx context.Context, command string) (string, int, error) {
 	command = strings.TrimSpace(command)
 	if command == "" {
@@ -76,14 +110,11 @@ func runShell(ctx context.Context, command string) (string, int, error) {
 	} else {
 		cmd = exec.CommandContext(execCtx, "sh", "-c", command)
 	}
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
+	buf := &limitedBuffer{limit: maxExecOutput}
+	cmd.Stdout = buf
+	cmd.Stderr = buf
 	err := cmd.Run()
 	out := buf.String()
-	if len(out) > maxExecOutput {
-		out = out[:maxExecOutput] + "\n...[truncated]"
-	}
 	code := 0
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {

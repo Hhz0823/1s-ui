@@ -170,8 +170,18 @@ func (s *AgentService) FlushAgentMetrics() error {
 		return err
 	}
 	agentPendingRows = nil
+	flushTime := time.Now()
 	agentTrafficMu.Lock()
-	agentTrafficCache = map[uint]agentTrafficCacheEntry{}
+	for _, row := range rows {
+		if entry, ok := agentTrafficCache[row.NodeId]; ok {
+			if row.Time >= entry.start {
+				entry.sent += row.NetSent
+				entry.recv += row.NetRecv
+				entry.at = flushTime
+				agentTrafficCache[row.NodeId] = entry
+			}
+		}
+	}
 	agentTrafficMu.Unlock()
 	return nil
 }
@@ -322,9 +332,9 @@ func bucketAgentMetrics(rows []model.AgentMetric, step int64) []AgentMetricPoint
 	return points
 }
 
-// trafficPeriod returns the start of the current monthly period and the next
+// TrafficPeriod returns the start of the current monthly period and the next
 // reset, for a reset on resetDay (1-31) at local midnight.
-func trafficPeriod(now time.Time, resetDay int) (time.Time, time.Time) {
+func TrafficPeriod(now time.Time, resetDay int) (time.Time, time.Time) {
 	if resetDay > 31 {
 		resetDay = 1
 	}
@@ -346,12 +356,63 @@ func nextMonthlyDue(now time.Time, day int, clock string) time.Time {
 	return d
 }
 
+// warmPeriodTrafficCache batch-loads missing/expired traffic totals for a node
+// list grouped by reset period start, avoiding N+1 SUM queries in AgentService.List.
+func warmPeriodTrafficCache(nodes []model.AgentNode, now time.Time) {
+	if len(nodes) == 0 {
+		return
+	}
+	agentFlushMu.RLock()
+	defer agentFlushMu.RUnlock()
+
+	missesByStart := map[int64][]uint{}
+	agentTrafficMu.Lock()
+	for _, node := range nodes {
+		start, _ := TrafficPeriod(now, node.TrafficResetDay)
+		periodStart := start.Unix()
+		cached, ok := agentTrafficCache[node.Id]
+		if !ok || cached.start != periodStart || now.Sub(cached.at) >= agentTrafficCacheTTL {
+			missesByStart[periodStart] = append(missesByStart[periodStart], node.Id)
+		}
+	}
+	agentTrafficMu.Unlock()
+
+	if len(missesByStart) == 0 {
+		return
+	}
+	db := database.GetDB()
+	for periodStart, ids := range missesByStart {
+		var rows []struct {
+			NodeId uint
+			Sent   uint64
+			Recv   uint64
+		}
+		if err := db.Model(&model.AgentMetric{}).
+			Select("node_id, COALESCE(SUM(net_sent), 0) AS sent, COALESCE(SUM(net_recv), 0) AS recv").
+			Where("node_id IN ? AND time >= ?", ids, periodStart).
+			Group("node_id").
+			Scan(&rows).Error; err != nil {
+			continue
+		}
+		found := make(map[uint]struct{ sent, recv uint64 }, len(rows))
+		for _, r := range rows {
+			found[r.NodeId] = struct{ sent, recv uint64 }{sent: r.Sent, recv: r.Recv}
+		}
+		agentTrafficMu.Lock()
+		for _, id := range ids {
+			sums := found[id]
+			agentTrafficCache[id] = agentTrafficCacheEntry{start: periodStart, sent: sums.sent, recv: sums.recv, at: now}
+		}
+		agentTrafficMu.Unlock()
+	}
+}
+
 // periodTraffic sums stored and not yet flushed traffic since the node's
 // last reset. Results are cached briefly because the list refreshes often.
 func periodTraffic(node model.AgentNode, now time.Time) AgentTrafficView {
 	agentFlushMu.RLock()
 	defer agentFlushMu.RUnlock()
-	start, next := trafficPeriod(now, node.TrafficResetDay)
+	start, next := TrafficPeriod(now, node.TrafficResetDay)
 	view := AgentTrafficView{PeriodStart: start.Unix(), NextReset: next.Unix()}
 	agentTrafficMu.Lock()
 	cached, ok := agentTrafficCache[node.Id]

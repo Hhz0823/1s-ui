@@ -8,7 +8,8 @@
 //   ui-radius--sharp / --round  corner override, see the end of settings.scss
 // so new pages (such as the server monitoring pages) follow the chosen theme
 // without their own theme code.
-import { reactive, watch } from 'vue'
+import { computed, reactive, watch } from 'vue'
+import { createSharedComposable, useIdle, useWindowFocus } from '@vueuse/core'
 import type { ThemeInstance } from 'vuetify'
 
 export const systemTheme = 'system'
@@ -105,6 +106,14 @@ const storageKeys: Record<keyof Appearance, string> = {
 }
 
 export const appearance = reactive<Appearance>(readAppearance())
+
+// Only pause decorative canvases. Telemetry and wall displays have their own lifecycle.
+export const useMotionActive = createSharedComposable(() => {
+  const focused = useWindowFocus()
+  const { idle, reset } = useIdle(15_000)
+  watch(focused, active => { if (active) reset() })
+  return computed(() => focused.value && (appearance.motion !== 'auto' || !idle.value))
+})
 
 export const setAppearance = (key: keyof Appearance, value: string) => {
   appearance[key] = value

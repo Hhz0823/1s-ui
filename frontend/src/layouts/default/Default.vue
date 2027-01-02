@@ -6,6 +6,7 @@
       `ui-density--${uiDensity}`,
     ]"
   >
+    <SciFiField v-if="!bgImage" class="app-ambient-field" />
     <div
       v-if="bgImage"
       class="app-bg-image"
@@ -40,6 +41,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import DefaultBar from './AppBar.vue'
 import Drawer from './Drawer.vue'
 import DefaultView from './View.vue'
+import SciFiField from '@/components/SciFiField.vue'
 import { useDisplay } from 'vuetify'
 import { readUiPrefs, uiPreferenceEvent } from '@/utils/uiPreferences'
 import bgAsset from '@/assets/panel-backdrop.svg'
@@ -152,6 +154,13 @@ watch([smAndDown, menuPosition], ([mobile, position]) => {
 
 .app-root.ui-density--compact {
   --ops-gap: 10px;
+}
+
+.app-ambient-field {
+  position: fixed !important;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
 }
 
 </style>

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/config"
@@ -60,11 +61,36 @@ func MigrateFile(path string) error {
 				return fmt.Errorf("migration to 1.3: %w", err)
 			}
 		}
-		if dbVersion < "1.5.2" {
+		if compareMigrationVersions(dbVersion, "1.5.2") < 0 {
 			if err := to1_5_2(tx); err != nil {
 				return fmt.Errorf("migration to 1.5.2: %w", err)
 			}
 		}
 		return tx.Exec("UPDATE settings SET value = ? WHERE key = ?", currentVersion, "version").Error
 	})
+}
+
+func compareMigrationVersions(a, b string) int {
+	parse := func(v string) [3]int {
+		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+		if idx := strings.IndexAny(v, "-+Q"); idx >= 0 {
+			v = v[:idx]
+		}
+		parts := strings.Split(v, ".")
+		var out [3]int
+		for i := 0; i < len(parts) && i < 3; i++ {
+			out[i], _ = strconv.Atoi(parts[i])
+		}
+		return out
+	}
+	pa, pb := parse(a), parse(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] < pb[i] {
+			return -1
+		}
+		if pa[i] > pb[i] {
+			return 1
+		}
+	}
+	return 0
 }

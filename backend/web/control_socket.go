@@ -185,12 +185,20 @@ func (s *Server) startControlSocket() error {
 				result, callErr = service.RunLocalSpeedtest(payload)
 			}
 		case agent.RPCMethodClientGet:
-			result, callErr = (&service.ProxyClientService{}).State()
+			if !service.ProxyClientPanelAvailable() {
+				callErr = errors.New("proxy client is disabled on VPS deployments")
+			} else {
+				result, callErr = (&service.ProxyClientService{}).State()
+			}
 		case agent.RPCMethodClientCall:
-			var payload service.ProxyClientCall
-			callErr = decodeLocalRPCPayload(request.Payload, &payload)
-			if callErr == nil {
-				result, callErr = (&service.ProxyClientService{}).Call(payload)
+			if !service.ProxyClientPanelAvailable() {
+				callErr = errors.New("proxy client is disabled on VPS deployments")
+			} else {
+				var payload service.ProxyClientCall
+				callErr = decodeLocalRPCPayload(request.Payload, &payload)
+				if callErr == nil {
+					result, callErr = (&service.ProxyClientService{}).Call(payload)
+				}
 			}
 		case agent.RPCMethodNodeLink:
 			var payload service.NodeLinkRequest

@@ -191,13 +191,25 @@ class ControllerTest {
         assertEquals(listOf("tokyo-main", "tokyo-hk", "tokyo-nas", "fra-main", "fra-hk", "fra-nas"), vm.state.value.servers.map { it.server.name })
         assertTrue(vm.state.value.features("a").speedtest)
 
-        apis.getValue("b").failing = true
+        val b = apis.getValue("b")
+        b.beforeOverview = { throw IOException("unexpected end of stream on com.android.okhttp.Address@1234") }
+        vm.poll()
+        assertTrue(vm.state.value.panelErrors.single().second.contains("连接已提前关闭"))
+        assertEquals(3, vm.state.value.servers.size)
+        assertNotNull(vm.state.value.data["b"]?.overview)
+        assertNull(vm.state.value.data["b"]?.liveOverview)
+        b.beforeOverview = {}
+        b.failing = true
         vm.poll()
         val state = vm.state.value
-        // The last good list stays on screen with the panel's error next to it.
-        assertEquals(6, state.servers.size)
+        assertNull(state.data["b"]?.overview)
+        assertEquals(listOf("tokyo-main", "tokyo-hk", "tokyo-nas"), state.servers.map { it.server.name })
         assertEquals(listOf("Frankfurt"), state.panelErrors.map { it.first.name })
         assertTrue(state.panelErrors.single().second.contains("密钥"))
+        b.failing = false
+        vm.poll()
+        assertEquals(6, vm.state.value.servers.size)
+        assertTrue(vm.state.value.panelErrors.isEmpty())
 
         vm.selectPanel("a")
         assertEquals(listOf("tokyo-main", "tokyo-hk", "tokyo-nas"), vm.state.value.servers.map { it.server.name })
@@ -487,6 +499,57 @@ class ControllerTest {
         vm.deleteProxy()
         assertEquals(Screen.PROXIES, vm.state.value.screen)
         assertEquals(listOf("new"), vm.state.value.proxies.map { it.monitor.name })
+    }
+
+    @Test
+    fun remoteHttpConfirmationIsBoundToOneAddress() = runBlocking {
+        val store = MemoryStore(emptyList())
+        var calls = 0
+        val vm = MonitorController(store, CoroutineScope(Dispatchers.Unconfined), { calls++; FakeApi("QA") }, latestRelease = { ReleaseInfo("v1.7.0") })
+        val base = "http://192.0.2.5:2095/app/"
+        assertEquals(BindResult.NeedsHttpConfirmation(base), vm.bind("QA", base + "settings", "k1"))
+        assertTrue(vm.bind("QA", "http://192.0.2.6/", "k1", confirmedHttp = base) is BindResult.NeedsHttpConfirmation)
+        assertEquals(0, calls)
+        assertTrue(store.panels().isEmpty())
+        assertEquals(BindResult.Success, vm.bind("QA", base + "settings", "k1", confirmedHttp = base))
+        assertEquals(base, store.panels().single().url)
+        assertFalse(store.panels().single().needsHttpConfirmation)
+        assertTrue(store.panels().single().copy(url = base + "other/").needsHttpConfirmation)
+    }
+
+    @Test
+    fun monitorKeyIsNeverForwardedOnRedirect() = runBlocking {
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 4000
+            val peer = async(Dispatchers.IO) {
+                server.accept().use { socket ->
+                    socket.soTimeout = 3000
+                    val input = socket.getInputStream().bufferedReader()
+                    assertTrue(input.readLine().startsWith("GET /app/apiv2/monitor/servers "))
+                    while (!input.readLine().isNullOrEmpty()) Unit
+                    socket.getOutputStream().write("HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                }
+                server.close()
+            }
+            val panel = tokyo.copy(url = "http://127.0.0.1:${server.localPort}/app/")
+            val error = runCatching { MonitorClient(panel).overview() }.exceptionOrNull()
+            peer.await()
+            assertTrue(error is MonitorError.Failed && error.message.orEmpty().contains("跳转"))
+        }
+    }
+
+    @Test
+    fun legacyHttpRequiresApprovalWithoutLosingTheBinding() = runBlocking {
+        val old = tokyo.copy(url = "http://192.0.2.5:2095/app/")
+        val store = MemoryStore(listOf(old))
+        val vm = controller(store, mapOf(old.id to FakeApi("test")))
+        val error = runCatching { MonitorClient(old).overview() }.exceptionOrNull()
+        assertTrue(error is MonitorError.Failed && error.message.orEmpty().contains("确认 HTTP"))
+        vm.confirmHttp(old.copy(url = "http://192.0.2.6/"))
+        assertEquals(old, store.panels().single())
+        vm.confirmHttp(old)
+        assertEquals(old.copy(confirmedHttp = old.url), store.panels().single())
+        assertFalse(vm.state.value.panels.single().needsHttpConfirmation)
     }
 
     @Test

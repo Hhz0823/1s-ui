@@ -18,7 +18,7 @@
           </div>
           <div v-if="inbound.type!==inTypes.Tun" class="inbound-basics listen-row" :class="{'no-tls':!hasTlsPanel}">
             <v-text-field v-model="inbound.listen" :label="$t('in.addr')" dir="ltr" hide-details />
-            <v-text-field v-model.number="inbound.listen_port" type="number" min="1" max="65535" :label="$t('in.port')" hide-details />
+            <v-text-field v-model.number="inbound.listen_port" type="number" min="1" max="65535" :label="$t('in.port')" :suffix="portNetwork" hide-details />
             <v-select v-if="hasTlsPanel" class="entry-tag" :model-value="inbound.tls_id||0"
               :label="$t('objects.tls')+(requiresTLS?' *':'')" :items="tlsItems"
               hide-details @update:model-value="inbound.tls_id=$event" />
@@ -155,7 +155,8 @@
 </template>
 
 <script lang="ts">
-import { inboundProblem, listensTCP } from '@/utils/protocolFields'
+import { isOpenWrtLite } from '@/utils/panelRoles'
+import { inboundProblem, listenNetwork, listensTCP } from '@/utils/protocolFields'
 import ProtocolFields from '@/components/ProtocolFields.vue'
 import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
@@ -176,7 +177,6 @@ import OutJsonVue from '@/components/OutJson.vue'
 import Data from '@/store/modules/data'
 import { xrayShadowsocksMethod, protocolCores, switchInboundCore, compatibleCores, coreLabel, fullCores, preferredCore } from '@/utils/quickAddDraft'
 
-const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
   props: ['initialType','xrayMissing','legacyMasque','legacyHy', 'openSettings', 'visible', 'id', 'inTags', 'tlsConfigs', 'dataSource', 'connectionHost', 'advancedAvailable', 'availableCores'],
@@ -441,6 +441,7 @@ export default {
     },
   },
   computed: {
+    portNetwork() { return listenNetwork(this.inbound.type,this.inbound) },
     formKey():string {
       return [this.inbound.type,this.inbound.core_type,this.formVersion].join('/')
     },

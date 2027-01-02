@@ -44,6 +44,7 @@
 </template>
 
 <script lang="ts">
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import HttpUtils from '@/plugins/httputil'
 import { push } from 'notivue'
 import { i18n } from '@/locales'
@@ -53,7 +54,7 @@ export default {
   data() {
     return {
       exclude: ["stats", "changes"],
-      isOpenWrtLite: import.meta.env.VITE_OPENWRT_LITE === 'true',
+      isOpenWrtLite,
     }
   },
   methods: {

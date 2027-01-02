@@ -582,12 +582,13 @@ func (s *server) handleUDP(conn *net.UDPConn, packet []byte, from netip.AddrPort
 		if duration <= 0 || duration > MaxDuration {
 			duration = MaxDuration
 		}
+		header := append([]byte(nil), packet[:UDPHeaderLen]...)
 		download := &udpDownload{lastHeard: now}
 		sess.sending[from] = download
 		s.active++
 		s.senders++
 		s.mu.Unlock()
-		go s.sendUDP(conn, sess, from, download, packet[:UDPHeaderLen], rateKbps, size, duration)
+		go s.sendUDP(conn, sess, from, download, header, rateKbps, size, duration)
 	case UDPKeepalive:
 		if download := sess.sending[from]; download != nil {
 			download.lastHeard = now

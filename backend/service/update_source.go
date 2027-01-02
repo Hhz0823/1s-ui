@@ -174,6 +174,26 @@ func verifiedPanelAsset(r githubRelease, a releaseAsset) bool {
 		a.BrowserDownloadURL == githubAssetURL(panelRepo, r.TagName, a.Name)
 }
 
+// PanelInstallerDigest accepts only the exact tagged release's GitHub asset
+// metadata. A mirror may supply the file but never its expected digest.
+func PanelInstallerDigest(parent context.Context, name string) (string, error) {
+	tag := "v" + config.GetVersion()
+	ctx, cancel := context.WithTimeout(parent, githubLookupTimeout)
+	defer cancel()
+	var r githubRelease
+	if err := panelAPIGet(ctx, "/releases/tags/"+url.PathEscape(tag), &r); err != nil {
+		return "", err
+	}
+	if r.TagName == tag && !r.Draft {
+		for _, a := range r.Assets {
+			if a.Name == name && verifiedPanelAsset(r, a) {
+				return strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:")), nil
+			}
+		}
+	}
+	return "", errors.New("no verified installer for this version and architecture")
+}
+
 func (s *UpdateService) Current() (VersionInfo, error) {
 	source, err := panelUpdateSource()
 	return VersionInfo{Source: source, Current: config.GetVersion(), Update: snapshotUpdateStatus()}, err

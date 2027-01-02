@@ -26,6 +26,62 @@ func saveSettingsInTx(payload map[string]string) error {
 	})
 }
 
+func TestOpenWrtSubListenOverride(t *testing.T) {
+	initProxyClientDB(t)
+	t.Setenv("SUI_SIGNED_SUB_URL", "")
+	t.Setenv("SUI_SUB_LISTEN", "127.0.0.1")
+	s := SettingService{}
+	check := func(want string) {
+		t.Helper()
+		got, err := s.GetSubListen()
+		if err != nil || got != want {
+			t.Fatalf("listener = %q, %v, want %q", got, err, want)
+		}
+		all, err := s.GetAllSetting()
+		if err != nil || (*all)["subListen"] != want {
+			t.Fatalf("settings should show %q: %v", want, err)
+		}
+	}
+	if !OpenWrtLite {
+		check("")
+		t.Setenv("SUI_SUB_LISTEN", "invalid")
+		check("")
+		return
+	}
+	check("127.0.0.1")
+	if err := s.saveSetting("subListen", "::1"); err != nil {
+		t.Fatal(err)
+	}
+	check("127.0.0.1")
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	port := strconv.Itoa(occupied.Addr().(*net.TCPAddr).Port)
+	if err := saveSettingsInTx(map[string]string{"subPort": port}); err == nil {
+		t.Fatal("port precheck ignored the effective listener")
+	}
+	if err := saveSettingsInTx(map[string]string{"subListen": "127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveSettingsInTx(map[string]string{"subListen": ""}); err == nil {
+		t.Fatal("accepted a conflicting listener")
+	}
+	for _, bad := range []string{"", " ", "localhost", "127.0.0.1:2096", "0.0.0.0", "::", "224.0.0.1"} {
+		t.Setenv("SUI_SUB_LISTEN", bad)
+		_, listenErr := s.GetSubListen()
+		_, uiErr := s.GetAllSetting()
+		if listenErr == nil || uiErr == nil || saveSettingsInTx(map[string]string{"subPort": "2096"}) == nil {
+			t.Fatalf("accepted invalid SUI_SUB_LISTEN %q", bad)
+		}
+	}
+	if err := os.Unsetenv("SUI_SUB_LISTEN"); err != nil {
+		t.Fatal(err)
+	}
+	check("::1")
+}
+
 func TestSaveBuiltInSubSettingsPrecheck(t *testing.T) {
 	dbDir := t.TempDir()
 	t.Setenv("SUI_DB_FOLDER", dbDir)

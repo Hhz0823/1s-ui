@@ -150,7 +150,12 @@ func hyHopRules(db *gorm.DB) (string, error) {
 
 // startCoreMu serializes updates. nft commits the complete batch atomically;
 // no other firewall table or externally managed HY2 range is touched.
-var activeHopRules string
+var (
+	activeHopRules   string
+	hopRulesSyncedDB *gorm.DB
+	hopRulesSyncedAt time.Time
+	hopRulesSyncedUp int64
+)
 
 func applyHopRules(rules string) error {
 	if rules == activeHopRules {
@@ -170,6 +175,7 @@ func applyHopRules(rules string) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		hopRulesSyncedDB = nil
 		return fmt.Errorf("HY2 端口转发失败，请检查 nftables 和 NET_ADMIN 权限: %w %s", err, strings.TrimSpace(stderr.String()))
 	}
 	activeHopRules = rules
@@ -177,9 +183,22 @@ func applyHopRules(rules string) error {
 }
 
 func syncHopRules(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	curUpdate := LastUpdate.Load()
+	if hopRulesSyncedDB == db && hopRulesSyncedUp == curUpdate && time.Since(hopRulesSyncedAt) < 60*time.Second {
+		return nil
+	}
 	rules, err := hyHopRules(db)
 	if err != nil {
 		return err
 	}
-	return applyHopRules(rules)
+	if err := applyHopRules(rules); err != nil {
+		return err
+	}
+	hopRulesSyncedDB = db
+	hopRulesSyncedUp = curUpdate
+	hopRulesSyncedAt = time.Now()
+	return nil
 }

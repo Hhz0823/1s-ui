@@ -12,25 +12,26 @@ data class Panel(
     val key: String,
     /** SHA-256 of a self-signed HTTPS certificate the user chose to trust. */
     val certPin: String = "",
-)
+    val confirmedHttp: String = "",
+) {
+    val needsHttpConfirmation: Boolean get() = confirmedHttp != url && PanelUrl.isRemoteHttp(url)
+}
 
 object PanelUrl {
-    /**
-     * Normalizes what the user typed into an API base ending in "/".
-     * A missing scheme means plain HTTP, the panel's default gateway. Hash
-     * routes and queries copied from the browser are dropped.
-     */
+    private val loopback = Regex("""localhost|127(?:\.\d{1,3}){3}|::1|0:0:0:0:0:0:0:1""", RegexOption.IGNORE_CASE)
+
+    fun isRemoteHttp(url: String) = url.startsWith("http://") && !loopback.matches(displayHost(url))
+
+    /** Keep reverse-proxy prefixes such as /office/app/ when pasting a panel page. */
     fun normalize(input: String): String? {
-        var value = input.trim()
+        val value = input.trim().substringBefore('#').substringBefore('?')
         if (value.isEmpty()) return null
-        if (!value.contains("://")) value = "http://$value"
-        value = value.substringBefore('#').substringBefore('?')
-        val uri = runCatching { URI(value) }.getOrNull() ?: return null
-        val scheme = uri.scheme?.lowercase()
+        val explicit = value.contains("://")
+        val uri = runCatching { URI(if (explicit) value else "https://$value") }.getOrNull() ?: return null
+        if (uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.port == 0 || uri.port > 65535) return null
+        val scheme = if (!explicit && loopback.matches(uri.host.trim('[', ']'))) "http" else uri.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") return null
-        if (uri.host.isNullOrBlank()) return null
-        var path = uri.rawPath.orEmpty()
-        if (!path.endsWith("/")) path += "/"
+        val path = uri.rawPath.orEmpty().trimEnd('/').replace(Regex("/(settings|login|setup)$"), "") + "/"
         val port = if (uri.port > 0) ":${uri.port}" else ""
         val host = if (uri.host.contains(':') && !uri.host.startsWith("[")) "[${uri.host}]" else uri.host
         return "$scheme://$host$port$path"

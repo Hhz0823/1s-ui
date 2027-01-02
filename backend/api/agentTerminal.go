@@ -68,10 +68,11 @@ func (a *ApiService) AgentTerminal(c *gin.Context) {
 			return
 		}
 		var msg struct {
-			Type string `json:"type"`
-			Data string `json:"data"`
-			Cols int    `json:"cols"`
-			Rows int    `json:"rows"`
+			Type     string `json:"type"`
+			Data     string `json:"data"`
+			Encoding string `json:"encoding"`
+			Cols     int    `json:"cols"`
+			Rows     int    `json:"rows"`
 		}
 		if json.Unmarshal(data, &msg) != nil {
 			continue
@@ -79,7 +80,7 @@ func (a *ApiService) AgentTerminal(c *gin.Context) {
 		switch msg.Type {
 		case agent.MsgTypeTerminalInput, "input":
 			payload := msg.Data
-			if payload != "" && !isLikelyBase64(payload) {
+			if payload != "" && msg.Encoding != "base64" {
 				payload = base64.StdEncoding.EncodeToString([]byte(payload))
 			}
 			_ = a.AgentService.ForwardTerminalInput(nodeID, termID, payload)
@@ -101,18 +102,4 @@ func writeBrowserTerm(conn *websocket.Conn, v interface{}) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return conn.Write(ctx, websocket.MessageText, data)
-}
-
-func isLikelyBase64(s string) bool {
-	if len(s) < 4 || len(s)%4 != 0 {
-		return false
-	}
-	for _, r := range s {
-		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '+' || r == '/' || r == '=' {
-			continue
-		}
-		return false
-	}
-	_, err := base64.StdEncoding.DecodeString(s)
-	return err == nil
 }

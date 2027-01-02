@@ -332,7 +332,7 @@ FORCE_SKIP_CORE=0
 FORCE_START_CORE=0
 resolve_install_profile
 apply_kind_defaults >/dev/null
-assert_eq "full" "$INSTALL_KIND" "default fresh management profile"
+assert_eq "client" "$INSTALL_KIND" "default fresh VPS server node profile"
 assert_eq 1 "$INSTALL_AGENT" "default client ships dormant Agent"
 assert_eq 0 "$CONFIGURE_AGENT" "default client does not bind Agent"
 assert_eq 0 "$SKIP_CORE" "single-core client starts sing-box with sufficient memory"

@@ -131,7 +131,7 @@ const routes = [
         path: '/sdwan/'+section, name:section==='domains'?'dnsSteer.title':section==='landings'?'net.routingDesk':'net.'+section, meta:{section}, component:()=>import('@/views/Sdwan.vue'),
       })),
       {
-        path: '/system/overview', name:'net.systemHealth', component:()=>import('@/components/Main.vue'),
+        path: '/system/overview', redirect: '/',
       },
     ],
   },
@@ -144,10 +144,19 @@ const router = createRouter({
 })
 
 const DATA_REFRESH_MS = 15000
+const ACCESS_CACHE_MS = 60000
 export type Access = { required: boolean, authenticated: boolean }
 let initialAccess: Access | undefined
+let cachedAccess: { value: Access, at: number } | undefined
 export function setInitialAccess(access: Access) {
   initialAccess = access
+  if (!access.required && access.authenticated) {
+    cachedAccess = { value: access, at: Date.now() }
+  }
+}
+export function clearAccessCache() {
+  initialAccess = undefined
+  cachedAccess = undefined
 }
 let intervalId: ReturnType<typeof setInterval> | undefined
 let view: 'overview' | 'shell' | 'editor'
@@ -177,9 +186,21 @@ router.beforeEach(async (to, from) => {
     ? {path:'/login',query:{tune:target}} : '/login'
   let access: Access
   try {
-    access = initialAccess ?? await fetchBackendObject<Access>('api/setup-status')
-    initialAccess = undefined
+    if (initialAccess) {
+      access = initialAccess
+      initialAccess = undefined
+    } else if (cachedAccess && Date.now() - cachedAccess.at < ACCESS_CACHE_MS && to.path !== '/login' && to.path !== '/setup') {
+      access = cachedAccess.value
+    } else {
+      access = await fetchBackendObject<Access>('api/setup-status')
+    }
+    if (!access.required && access.authenticated) {
+      cachedAccess = { value: access, at: Date.now() }
+    } else {
+      cachedAccess = undefined
+    }
   } catch {
+    cachedAccess = undefined
     stopDataInterval()
     if (to.path !== '/login') return login
     return
@@ -201,18 +222,14 @@ router.beforeEach(async (to, from) => {
 
   const data = Data()
   await data.loadControllerMode()
-  if (!data.controllerModeLoaded) return loadDataInterval(to.path)
-  const profile = data.controllerMode.profile
+  const profile = data.controllerMode.profile || 'full'
   if (to.path === '/' && (from === START_LOCATION || from.path === '/login' || from.path === '/setup')
     && !Object.keys(to.query).length && !to.hash) {
     const start = savedHome(profile)
     if (start && start !== '/') return start
   }
-  if (to.path === '/' && homePage(profile) !== '/') {
-    return { path: homePage(profile), query: to.query, hash: to.hash }
-  }
-  if (profile !== 'full' && to.path === '/system/overview') return '/'
-  if (!roleAllowsPage(profile,to.path)) return profile === 'monitor' || to.path.startsWith('/agents/') ? '/agents' : {path:'/settings',query:{tab:'t0'}}
+  const home = homePage(profile)
+  if (!roleAllowsPage(profile, to.name === 'pages.proxyClient' ? '/proxy-client' : to.path)) return home
   loadDataInterval(to.path)
 })
 

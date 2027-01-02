@@ -1,11 +1,11 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" scrollable max-width="800">
     <v-card class="rounded-lg">
       <v-card-title>
         {{ $t('actions.addbulk') }}
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text style="padding: 0 16px; overflow-y: scroll;">
+      <v-card-text class="px-4 py-3">
         <v-container style="padding: 0;">
           <v-row>
             <v-col cols="12" sm="6" md="4">
@@ -72,14 +72,15 @@
                 hide-details
               >
                 <template v-slot:append>
-                  <v-icon @click="setAllInbounds" icon="mdi-set-all" v-tooltip:top="$t('all')" />
+                  <v-btn icon="mdi-set-all" variant="text" density="compact" :aria-label="$t('all')" v-tooltip:top="$t('all')" @click="setAllInbounds" />
                 </template>
               </v-select>
             </v-col>
           </v-row>
         </v-container>
       </v-card-text>
-      <v-card-actions>
+      <v-divider />
+      <v-card-actions class="pa-3">
         <v-spacer></v-spacer>
         <v-btn
           color="primary"
@@ -128,17 +129,21 @@ export default {
         autoReset: false,
         resetDays: 0,
       },
-      patterns: [
-        { title: i18n.global.t("bulk.random"), value: "random" },
-        { title: i18n.global.t("bulk.order"), value: "order" },
-      ],
       loading: false,
     }
   },
+  computed: {
+    patterns() {
+      return [
+        { title: i18n.global.t("bulk.random"), value: "random" },
+        { title: i18n.global.t("bulk.order"), value: "order" },
+      ]
+    },
+  },
   methods: {
     resetData() {
-      this.count = 1,
-      this.clients = [],
+      this.count = 1
+      this.clients = []
       this.bulkData = {
         name: [this.patterns[1], "-", this.patterns[0]],
         desc: [],
@@ -161,14 +166,13 @@ export default {
         return
       }
       this.clients = []
-      this.loading = true
-      for(let i=0;i<this.count;i++){
+      for (let i = 0; i < this.count; i++) {
         const name = this.genByPattern(this.bulkData.name, i)
         this.clients.push(createClient({
           enable: true,
           name: name,
           config: randomConfigs(name),
-          inbounds: this.bulkData.clientInbounds.length > 0 ? this.bulkData.clientInbounds.sort() : [],
+          inbounds: this.bulkData.clientInbounds.length > 0 ? [...this.bulkData.clientInbounds].sort() : [],
           links: [],
           volume: this.bulkData.Volume*(1024 ** 3),
           expiry: (this.bulkData.delayStart && !this.bulkData.autoReset) ? 0 : this.bulkData.expiry,
@@ -181,12 +185,16 @@ export default {
           resetDays: this.bulkData.resetDays,
         }))
       }
-      // Check duplicate names
+      // Check duplicate names before entering loading state
       const isDuplicateName = Data().checkBulkClientNames(this.clients.map(c => c.name))
       if (isDuplicateName) return
-      const success = await Data().save("clients", "addbulk", this.clients, undefined, this.draftRevision)
-      if (success) this.closeModal()
-      this.loading = false
+      this.loading = true
+      try {
+        const success = await Data().save("clients", "addbulk", this.clients, undefined, this.draftRevision)
+        if (success) this.closeModal()
+      } finally {
+        this.loading = false
+      }
     },
     genByPattern(pattern: any[], order :number){
       if (pattern.length == 0) return RandomUtil.randomSeq(8)
@@ -215,7 +223,6 @@ export default {
       this.bulkData.clientInbounds = this.inboundTags.map((i:any) => i.value).sort()
     }
   },
-  computed: {},
   watch: {
     visible: {
       immediate: true,

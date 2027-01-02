@@ -1,12 +1,14 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/Hhz0823/1s-ui/config"
 	"github.com/Hhz0823/1s-ui/database"
 )
 
@@ -83,5 +85,34 @@ func TestPanelUpdateSources(t *testing.T) {
 	}
 	if compareVersions("1.8.9-rc.9", "1.8.9-rc.10") >= 0 || compareVersions("1.8.9-rc.1", "1.8.9") >= 0 {
 		t.Fatal("prerelease ordering")
+	}
+}
+
+func TestPanelInstallerDigest(t *testing.T) {
+	const name = "1s-ui-linux-arm64.run"
+	tag := "v" + config.GetVersion()
+	asset := releaseAsset{Name: name, Size: 123, BrowserDownloadURL: githubAssetURL(panelRepo, tag, name), Digest: "sha256:" + strings.Repeat("a", 64)}
+	release := githubRelease{TagName: tag, Assets: []releaseAsset{asset}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/releases/tags/"+tag {
+			t.Errorf("unexpected lookup path %s", r.URL.Path)
+		}
+		json.NewEncoder(w).Encode(release)
+	}))
+	defer server.Close()
+	old := panelRepoAPI
+	panelRepoAPI = server.URL
+	defer func() { panelRepoAPI = old }()
+	if pin, err := PanelInstallerDigest(t.Context(), name); err != nil || pin != strings.Repeat("a", 64) {
+		t.Fatal(pin, err)
+	}
+	release.TagName = "v1.9.0"
+	if _, err := PanelInstallerDigest(t.Context(), name); err == nil {
+		t.Fatal("accepted another version")
+	}
+	release.TagName = tag
+	release.Assets[0].Digest = ""
+	if _, err := PanelInstallerDigest(t.Context(), name); err == nil {
+		t.Fatal("accepted missing digest")
 	}
 }

@@ -65,6 +65,15 @@ func TestMonitorBinding(t *testing.T) {
 		switch r.URL.Path {
 		case "/panel/apiv2/monitor/servers":
 			fmt.Fprint(w, `{"success":true,"obj":{"server_time":1,"servers":[{"name":"QA","id":1}]}}`)
+		case "/panel/apiv2/monitor/servers/1":
+			fmt.Fprint(w, `{"success":true,"obj":{"id":1,"name":"test"}}`)
+		case "/panel/apiv2/monitor/servers/1/nodes":
+			fmt.Fprint(w, `{"success":true,"obj":{"sampled_at":120,"items":[{"id":3,"port":8080}]}}`)
+		case "/panel/apiv2/monitor/servers/1/metrics":
+			if r.Method != "GET" || r.URL.Query().Get("range") != "86400" {
+				t.Error("unexpected history request")
+			}
+			fmt.Fprint(w, `{"success":true,"obj":[{"time":30,"cpu":34.5}]}`)
 		case "/panel/apiv2/monitor/timeline":
 			fmt.Fprint(w, `{"success":true,"obj":{"end":120,"points":[{"id":1,"time":60,"up":800,"down":1024}]}}`)
 		case "/panel/apiv2/monitor/proxies":
@@ -86,18 +95,46 @@ func TestMonitorBinding(t *testing.T) {
 		}
 	}))
 	defer svc.Close()
-	for _, s := range []string{"http://public.example", "https://example.invalid?key=abc", "https://a:b@example.invalid", "javascript://host"} {
-		if _, e := panelAddress(s); e == nil {
-			t.Fatal("unsafe panel URL")
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"http://192.0.2.10:2095/", "http://192.0.2.10:2095/"},
+		{"http://192.0.2.10:2095/app/", "http://192.0.2.10:2095/"},
+		{"http://192.0.2.10:2095/app/settings", "http://192.0.2.10:2095/"},
+		{"192.0.2.10:2095", "https://192.0.2.10:2095/"},
+		{"panel.example.org:2095", "https://panel.example.org:2095/"},
+		{"127.0.0.1:2095", "http://127.0.0.1:2095/"},
+		{"[::1]:2095", "http://[::1]:2095/"},
+		{"[2001:db8::1]:2095", "https://[2001:db8::1]:2095/"},
+		{"panel.example.org", "https://panel.example.org/"},
+		{"https://panel.example.org/prefix/app/", "https://panel.example.org/prefix/"},
+	} {
+		got, err := panelAddress(tc.in)
+		if err != nil || got != tc.want {
+			t.Fatalf("panelAddress(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 		}
 	}
-	if _, e := d.Connect("redirect", svc.URL, key, false); e == nil || forwarded.Load() != 0 {
+	for _, s := range []string{"https://example.invalid?key=abc", "https://a:b@example.invalid", "javascript://host", "file:///etc/passwd"} {
+		if _, e := panelAddress(s); e == nil {
+			t.Fatalf("unsafe panel URL accepted: %q", s)
+		}
+	}
+	remote := Panel{URL: "http://panel.example.invalid:2095/", key: key}
+	if err := remote.request(d.ctx, "servers", nil); err == nil || !strings.Contains(err.Error(), "重新绑定") {
+		t.Fatal("remote HTTP requires explicit consent", err)
+	}
+	remote.HTTPConfirmed = true
+	if err := remote.monitorRequest(d.ctx, "tuning", struct{}{}, "grant", nil); err == nil || !strings.Contains(err.Error(), "调优授权码") {
+		t.Fatal("remote HTTP must never carry a tuning grant", err)
+	}
+	if _, e := d.Connect("redirect", svc.URL, key, false, false); e == nil || forwarded.Load() != 0 {
 		t.Fatal("redirect followed")
 	}
-	if _, e := d.Connect("bad", svc.URL+"/panel", "wrong"+key, false); e == nil {
+	if _, e := d.Connect("bad", svc.URL+"/panel", "wrong"+key, false, false); e == nil {
 		t.Fatal("wrong key accepted")
 	}
-	p, e := d.Connect("test", svc.URL+"/panel/app/", key, false)
+	p, e := d.Connect("test", svc.URL+"/panel/app/", key, false, false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -108,6 +145,18 @@ func TestMonitorBinding(t *testing.T) {
 	}
 	if v, e := d.Overview(p.ID); e != nil || len(v.Servers) != 1 || v.Servers[0].Name != "QA" {
 		t.Fatal("overview", e)
+	}
+	if v, e := d.PanelServer(p.ID, 1); e != nil || v.Name != "test" {
+		t.Fatal("bound server", e)
+	}
+	if v, e := d.PanelMetrics(p.ID, 1, 86400); e != nil || len(v) != 1 || v[0].CPU != 34.5 {
+		t.Fatal("bound metrics", e)
+	}
+	if _, e := d.PanelMetrics(p.ID, 0, 86400); e == nil {
+		t.Fatal("wrong node")
+	}
+	if v, e := d.PanelPorts(p.ID, 1); e != nil || len(v.Items) != 1 || v.Items[0].Port != 8080 {
+		t.Fatal("bound ports", e)
 	}
 	if history, e := d.Timeline(p.ID); e != nil || len(history.Points) != 1 || history.Points[0].Down != 1024 {
 		t.Fatal("timeline", e)

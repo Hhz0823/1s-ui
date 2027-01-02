@@ -20,6 +20,7 @@ class Store(context: Context) : AppStore {
                 url = obj.optString("url"),
                 key = obj.optString("key"),
                 certPin = obj.optString("cert_pin"),
+                confirmedHttp = obj.optString("confirmed_http"),
             )
         }
     }
@@ -50,6 +51,7 @@ class Store(context: Context) : AppStore {
                     .put("url", it.url)
                     .put("key", it.key)
                     .put("cert_pin", it.certPin)
+                    .put("confirmed_http", it.confirmedHttp)
             )
         }
         prefs.edit().putString(KEY_PANELS, array.toString()).apply()

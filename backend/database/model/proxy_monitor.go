@@ -34,7 +34,7 @@ type ProxyMonitor struct {
 type ProxyMonitorResult struct {
 	Id          uint   `gorm:"primaryKey;autoIncrement"`
 	MonitorId   uint   `gorm:"index:idx_proxy_monitor_result,priority:1;not null"`
-	Time        int64  `gorm:"index:idx_proxy_monitor_result,priority:2;not null"`
+	Time        int64  `gorm:"index:idx_proxy_monitor_result,priority:2;index:idx_proxy_monitor_result_time;not null"`
 	OK          bool   `gorm:"not null;default:false"`
 	LatencyMs   int64  `gorm:"not null;default:0"`
 	ConnectMs   int64  `gorm:"not null;default:0"`

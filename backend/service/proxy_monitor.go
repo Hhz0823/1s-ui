@@ -165,7 +165,55 @@ var proxyMonitorState = struct {
 	sync.Mutex
 	lastRun map[uint]time.Time
 	busy    map[uint]bool
+	nextGen uint64
+	// gen tracks a monotonic generation only for existing monitors and is
+	// deleted on Delete so its size stays bounded by proxyMonitorMax.
+	gen map[uint]uint64
 }{busy: map[uint]bool{}}
+
+type proxyMonitorCheck struct {
+	monitor    model.ProxyMonitor
+	generation uint64
+}
+
+func proxyMonitorGenLocked(id uint) uint64 {
+	if proxyMonitorState.gen == nil {
+		proxyMonitorState.gen = map[uint]uint64{}
+	}
+	if gen, ok := proxyMonitorState.gen[id]; ok {
+		return gen
+	}
+	proxyMonitorState.nextGen++
+	proxyMonitorState.gen[id] = proxyMonitorState.nextGen
+	return proxyMonitorState.nextGen
+}
+
+func bumpProxyMonitorGenLocked(id uint) uint64 {
+	if proxyMonitorState.gen == nil {
+		proxyMonitorState.gen = map[uint]uint64{}
+	}
+	proxyMonitorState.nextGen++
+	proxyMonitorState.gen[id] = proxyMonitorState.nextGen
+	return proxyMonitorState.nextGen
+}
+
+// proxyMonitorTargetChanged reports whether two monitor snapshots represent
+// different proxy/node endpoints or probe configurations. Metadata-only edits
+// (such as Name, Interval, Enabled, SortOrder) return false so existing check
+// history is preserved.
+func proxyMonitorTargetChanged(before, after model.ProxyMonitor) bool {
+	return before.Type != after.Type ||
+		before.Host != after.Host ||
+		before.Port != after.Port ||
+		before.Username != after.Username ||
+		before.Password != after.Password ||
+		before.Target != after.Target ||
+		before.ServerId != after.ServerId ||
+		before.Link != after.Link ||
+		before.Protocol != after.Protocol ||
+		before.NodeServerId != after.NodeServerId ||
+		before.NodeInboundId != after.NodeInboundId
+}
 
 // InboundCheckTimes returns only the last check, without loading probe history or credentials.
 func (s *ProxyMonitorService) InboundCheckTimes(source uint64) (map[uint]int64, error) {
@@ -224,6 +272,28 @@ func proxyMonitorViews(id uint) ([]ProxyMonitorView, error) {
 	for _, item := range summaries {
 		byID[item.MonitorId] = item
 	}
+	recentByMonitor := make(map[uint][]model.ProxyMonitorResult, len(monitors))
+	if len(monitors) > 0 {
+		var recentRows []model.ProxyMonitorResult
+		if id != 0 {
+			if err := db.Where("monitor_id = ?", id).Order("time DESC, id DESC").Limit(proxyMonitorRecent).Find(&recentRows).Error; err != nil {
+				return nil, err
+			}
+		} else {
+			if err := db.Raw(`SELECT id, monitor_id, time, ok, latency_ms, connect_ms, handshake_ms, tls_ms, ttfb_ms, status, exit_ip, country, stage, error
+				FROM (
+					SELECT *, ROW_NUMBER() OVER (PARTITION BY monitor_id ORDER BY time DESC, id DESC) AS rn
+					FROM proxy_monitor_results
+				) ranked
+				WHERE rn <= ?
+				ORDER BY monitor_id ASC, time DESC, id DESC`, proxyMonitorRecent).Scan(&recentRows).Error; err != nil {
+				return nil, err
+			}
+		}
+		for _, row := range recentRows {
+			recentByMonitor[row.MonitorId] = append(recentByMonitor[row.MonitorId], row)
+		}
+	}
 	views := make([]ProxyMonitorView, 0, len(monitors))
 	for _, monitor := range monitors {
 		view := newProxyMonitorView(monitor, names)
@@ -233,10 +303,7 @@ func proxyMonitorViews(id uint) ([]ProxyMonitorView, error) {
 			view.Uptime = float64(item.Good) * 100 / float64(item.Checks)
 			view.AvgLatency = item.Latency
 		}
-		var rows []model.ProxyMonitorResult
-		if err := db.Where("monitor_id = ?", monitor.Id).Order("time DESC, id DESC").Limit(proxyMonitorRecent).Find(&rows).Error; err != nil {
-			return nil, err
-		}
+		rows := recentByMonitor[monitor.Id]
 		for i := len(rows) - 1; i >= 0; i-- {
 			view.Recent = append(view.Recent, ProxyMonitorPoint{Time: rows[i].Time, OK: rows[i].OK, Stage: rows[i].Stage, LatencyMs: rows[i].LatencyMs})
 		}
@@ -550,55 +617,110 @@ func (s *ProxyMonitorService) Save(input ProxyMonitorInput) (*ProxyMonitorView, 
 	if err != nil {
 		return nil, err
 	}
-	if existing == nil {
-		monitor.CreatedAt = time.Now().Unix()
-		// GORM fills zero booleans from the column default on insert. Keep
-		// a requested pause inside the transaction so the scheduler cannot run it.
-		enabled := monitor.Enabled
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Create(&monitor).Error; err != nil {
-				return err
-			}
-			if !enabled {
-				return tx.Model(&monitor).UpdateColumn("enabled", false).Error
-			}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-	} else {
-		if err := db.Save(&monitor).Error; err != nil {
-			return nil, err
-		}
-		changed := existing.Host != monitor.Host || existing.Port != monitor.Port || existing.Type != monitor.Type ||
-			existing.ServerId != monitor.ServerId || existing.Username != monitor.Username || existing.Password != monitor.Password ||
-			existing.Target != monitor.Target || existing.Link != monitor.Link ||
-			existing.NodeServerId != monitor.NodeServerId || existing.NodeInboundId != monitor.NodeInboundId
-		if changed {
-			// Old results describe another proxy.
-			if err := db.Where("monitor_id = ?", monitor.Id).Delete(&model.ProxyMonitorResult{}).Error; err != nil {
-				return nil, err
-			}
+
+	targetChanged, err := commitProxyMonitorSave(existing, &monitor)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && !targetChanged {
+		if views, viewErr := proxyMonitorViews(monitor.Id); viewErr == nil && len(views) > 0 {
+			return &views[0], nil
 		}
 	}
-	// Check a new or changed monitor on the next tick.
-	proxyMonitorState.Lock()
-	if proxyMonitorState.lastRun != nil {
-		delete(proxyMonitorState.lastRun, monitor.Id)
-	}
-	proxyMonitorState.Unlock()
 	names, _ := managedServerNames()
 	view := newProxyMonitorView(monitor, names)
 	view.Status = proxyMonitorStatus(monitor, nil)
 	return &view, nil
 }
 
+func commitProxyMonitorSave(existing *model.ProxyMonitor, monitor *model.ProxyMonitor) (bool, error) {
+	db := database.GetDB()
+	var targetChanged, resumed bool
+	proxyMonitorState.Lock()
+	defer proxyMonitorState.Unlock()
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if existing == nil {
+			var count int64
+			if err := tx.Model(&model.ProxyMonitor{}).Count(&count).Error; err != nil {
+				return err
+			}
+			if count >= proxyMonitorMax {
+				return common.NewErrorf("at most %d proxy monitors", proxyMonitorMax)
+			}
+			monitor.CreatedAt = time.Now().Unix()
+			// GORM fills zero booleans from the column default on insert. Keep
+			// a requested pause inside the transaction so the scheduler cannot run it.
+			enabled := monitor.Enabled
+			if err := tx.Create(monitor).Error; err != nil {
+				return err
+			}
+			if !enabled {
+				monitor.Enabled = false
+				return tx.Model(monitor).UpdateColumn("enabled", false).Error
+			}
+			return nil
+		}
+
+		var current model.ProxyMonitor
+		if err := tx.Where("id = ?", monitor.Id).First(&current).Error; err != nil {
+			return common.NewError("proxy monitor not found")
+		}
+		if proxyMonitorTargetChanged(*existing, current) {
+			return common.NewError("monitor changed concurrently; please retry")
+		}
+		targetChanged = proxyMonitorTargetChanged(current, *monitor)
+		resumed = !current.Enabled && monitor.Enabled
+		monitor.CreatedAt = current.CreatedAt
+		monitor.SortOrder = current.SortOrder
+		updates := map[string]interface{}{
+			"name": monitor.Name, "type": monitor.Type, "host": monitor.Host, "port": monitor.Port,
+			"username": monitor.Username, "password": monitor.Password, "target": monitor.Target,
+			"server_id": monitor.ServerId, "interval": monitor.Interval, "enabled": monitor.Enabled,
+			"link": monitor.Link, "protocol": monitor.Protocol,
+			"node_server_id": monitor.NodeServerId, "node_inbound_id": monitor.NodeInboundId,
+			"link_updated_at": monitor.LinkUpdatedAt,
+		}
+		res := tx.Model(&model.ProxyMonitor{}).Where("id = ?", monitor.Id).Updates(updates)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return common.NewError("proxy monitor not found")
+		}
+		if targetChanged {
+			// Old results describe another proxy; clear them atomically with the update.
+			return tx.Where("monitor_id = ?", monitor.Id).Delete(&model.ProxyMonitorResult{}).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if existing == nil || targetChanged {
+		bumpProxyMonitorGenLocked(monitor.Id)
+		delete(proxyMonitorState.lastRun, monitor.Id)
+	} else if resumed {
+		delete(proxyMonitorState.lastRun, monitor.Id)
+	}
+	return targetChanged, nil
+}
+
 func (s *ProxyMonitorService) Delete(id uint) error {
 	db := database.GetDB()
-	if err := db.Where("id = ?", id).Delete(&model.ProxyMonitor{}).Error; err != nil {
+	proxyMonitorState.Lock()
+	defer proxyMonitorState.Unlock()
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", id).Delete(&model.ProxyMonitor{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("monitor_id = ?", id).Delete(&model.ProxyMonitorResult{}).Error
+	}); err != nil {
 		return err
 	}
-	return db.Where("monitor_id = ?", id).Delete(&model.ProxyMonitorResult{}).Error
+	delete(proxyMonitorState.gen, id)
+	delete(proxyMonitorState.lastRun, id)
+	return nil
 }
 
 // Test checks a proxy once without saving it. With an Id and no password it
@@ -619,14 +741,24 @@ func (s *ProxyMonitorService) Test(input ProxyMonitorInput) (*proxyprobe.Result,
 	return &results[0], nil
 }
 
-// CheckNow checks a saved monitor immediately and records the result.
-func (s *ProxyMonitorService) CheckNow(id uint) (*proxyprobe.Result, error) {
+func snapshotProxyMonitorCheck(id uint) (proxyMonitorCheck, error) {
+	proxyMonitorState.Lock()
+	defer proxyMonitorState.Unlock()
 	var monitor model.ProxyMonitor
 	if err := database.GetDB().Where("id = ?", id).First(&monitor).Error; err != nil {
-		return nil, common.NewError("proxy monitor not found")
+		return proxyMonitorCheck{}, common.NewError("proxy monitor not found")
 	}
-	results := s.probe(monitor.ServerId, []model.ProxyMonitor{monitor})
-	recordProxyResults([]model.ProxyMonitor{monitor}, results)
+	return proxyMonitorCheck{monitor: monitor, generation: proxyMonitorGenLocked(monitor.Id)}, nil
+}
+
+// CheckNow checks a saved monitor immediately and records the result.
+func (s *ProxyMonitorService) CheckNow(id uint) (*proxyprobe.Result, error) {
+	check, err := snapshotProxyMonitorCheck(id)
+	if err != nil {
+		return nil, err
+	}
+	results := s.probe(check.monitor.ServerId, []model.ProxyMonitor{check.monitor})
+	recordProxyResults([]proxyMonitorCheck{check}, results)
 	return &results[0], nil
 }
 
@@ -729,26 +861,62 @@ func truncate(value string, max int) string {
 	return value[:max]
 }
 
-func recordProxyResults(monitors []model.ProxyMonitor, results []proxyprobe.Result) {
-	rows := make([]model.ProxyMonitorResult, 0, len(results))
-	for i, result := range results {
-		if i >= len(monitors) {
-			break
-		}
-		if result.Time == 0 {
-			result.Time = time.Now().Unix()
-		}
-		rows = append(rows, model.ProxyMonitorResult{
-			MonitorId: monitors[i].Id, Time: result.Time, OK: result.OK, LatencyMs: result.LatencyMs,
-			ConnectMs: result.ConnectMs, HandshakeMs: result.HandshakeMs, TLSMs: result.TLSMs, TTFBMs: result.TTFBMs,
-			Status: result.Status, ExitIP: truncate(result.ExitIP, 64), Country: truncate(result.Country, 8),
-			Stage: truncate(result.Stage, 16), Error: truncate(result.Error, 255),
-		})
+func recordProxyResults(checks []proxyMonitorCheck, results []proxyprobe.Result) {
+	n := len(checks)
+	if len(results) < n {
+		n = len(results)
 	}
-	if len(rows) == 0 {
+	if n == 0 {
 		return
 	}
-	if err := database.GetDB().CreateInBatches(rows, 50).Error; err != nil {
+	ids := make([]uint, 0, n)
+	seen := make(map[uint]struct{}, n)
+	for i := 0; i < n; i++ {
+		id := checks[i].monitor.Id
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+
+	proxyMonitorState.Lock()
+	defer proxyMonitorState.Unlock()
+	if err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		var currentRows []model.ProxyMonitor
+		if err := tx.Where("id IN ?", ids).Find(&currentRows).Error; err != nil {
+			return err
+		}
+		currentByID := make(map[uint]model.ProxyMonitor, len(currentRows))
+		for _, row := range currentRows {
+			currentByID[row.Id] = row
+		}
+		rows := make([]model.ProxyMonitorResult, 0, n)
+		for i := 0; i < n; i++ {
+			check := checks[i]
+			gen, ok := proxyMonitorState.gen[check.monitor.Id]
+			if !ok || gen != check.generation {
+				continue
+			}
+			current, ok := currentByID[check.monitor.Id]
+			if !ok || proxyMonitorTargetChanged(check.monitor, current) {
+				continue
+			}
+			result := results[i]
+			if result.Time == 0 {
+				result.Time = time.Now().Unix()
+			}
+			rows = append(rows, model.ProxyMonitorResult{
+				MonitorId: check.monitor.Id, Time: result.Time, OK: result.OK, LatencyMs: result.LatencyMs,
+				ConnectMs: result.ConnectMs, HandshakeMs: result.HandshakeMs, TLSMs: result.TLSMs, TTFBMs: result.TTFBMs,
+				Status: result.Status, ExitIP: truncate(result.ExitIP, 64), Country: truncate(result.Country, 8),
+				Stage: truncate(result.Stage, 16), Error: truncate(result.Error, 255),
+			})
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(rows, 50).Error
+	}); err != nil {
 		logger.Warning("store proxy checks: ", err)
 	}
 }
@@ -756,12 +924,13 @@ func recordProxyResults(monitors []model.ProxyMonitor, results []proxyprobe.Resu
 // RunDue starts the checks whose interval has passed, one request per
 // server at a time. The cron job calls it every few seconds.
 func (s *ProxyMonitorService) RunDue(now time.Time) {
+	proxyMonitorState.Lock()
 	var monitors []model.ProxyMonitor
 	if err := database.GetDB().Where("enabled = ?", true).Order("id ASC").Find(&monitors).Error; err != nil {
+		proxyMonitorState.Unlock()
 		logger.Warning("load proxy monitors: ", err)
 		return
 	}
-	proxyMonitorState.Lock()
 	if proxyMonitorState.lastRun == nil {
 		// After a restart, keep each monitor on its schedule.
 		proxyMonitorState.lastRun = map[uint]time.Time{}
@@ -774,7 +943,7 @@ func (s *ProxyMonitorService) RunDue(now time.Time) {
 			proxyMonitorState.lastRun[item.MonitorId] = time.Unix(item.Time, 0)
 		}
 	}
-	groups := map[uint][]model.ProxyMonitor{}
+	groups := map[uint][]proxyMonitorCheck{}
 	for _, monitor := range monitors {
 		if proxyMonitorState.busy[monitor.ServerId] || len(groups[monitor.ServerId]) >= maxProxyProbes {
 			continue
@@ -783,27 +952,39 @@ func (s *ProxyMonitorService) RunDue(now time.Time) {
 		if last, ok := proxyMonitorState.lastRun[monitor.Id]; ok && now.Sub(last) < interval {
 			continue
 		}
-		groups[monitor.ServerId] = append(groups[monitor.ServerId], monitor)
+		groups[monitor.ServerId] = append(groups[monitor.ServerId], proxyMonitorCheck{
+			monitor:    monitor,
+			generation: proxyMonitorGenLocked(monitor.Id),
+		})
 	}
 	for serverID, list := range groups {
 		proxyMonitorState.busy[serverID] = true
-		for _, monitor := range list {
-			proxyMonitorState.lastRun[monitor.Id] = now
+		for _, item := range list {
+			proxyMonitorState.lastRun[item.monitor.Id] = now
 		}
-		go func(serverID uint, list []model.ProxyMonitor) {
+	}
+	proxyMonitorState.Unlock()
+
+	for serverID, list := range groups {
+		go func(serverID uint, list []proxyMonitorCheck) {
 			defer func() {
 				proxyMonitorState.Lock()
 				delete(proxyMonitorState.busy, serverID)
 				proxyMonitorState.Unlock()
 			}()
-			recordProxyResults(list, s.probe(serverID, list))
+			targets := make([]model.ProxyMonitor, len(list))
+			for i, item := range list {
+				targets[i] = item.monitor
+			}
+			recordProxyResults(list, s.probe(serverID, targets))
 		}(serverID, list)
 	}
-	proxyMonitorState.Unlock()
 }
 
 // CleanupProxyResults drops checks older than the retention window.
 func (s *ProxyMonitorService) CleanupProxyResults() error {
 	cutoff := time.Now().Add(-proxyMonitorRetention).Unix()
+	proxyMonitorState.Lock()
+	defer proxyMonitorState.Unlock()
 	return database.GetDB().Where("time < ?", cutoff).Delete(&model.ProxyMonitorResult{}).Error
 }

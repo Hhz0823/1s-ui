@@ -36,7 +36,7 @@ func (s *UserService) InitializeAdmin(username string, password string) (string,
 func (s *UserService) InitializeSSHAdmin(username string) (string, error) {
 	return s.InitializePanel(username, "", "ssh", "")
 }
-func (s *UserService) InitializePanel(username, password, authMode, profile string) (string, error) {
+func (s *UserService) InitializePanel(username, password, authMode, _ string) (string, error) {
 	username = strings.TrimSpace(username)
 	usernameLength := utf8.RuneCountInString(username)
 	if usernameLength < 3 || usernameLength > 64 || strings.IndexFunc(username, unicode.IsControl) >= 0 {
@@ -60,11 +60,6 @@ func (s *UserService) InitializePanel(username, password, authMode, profile stri
 	default:
 		return "", common.NewError("unsupported administrator login mode")
 	}
-	if profile != "" {
-		if err := validateControllerProfile(profile); err != nil {
-			return "", err
-		}
-	}
 
 	// A single conditional INSERT makes first-run initialization atomic. Two
 	// concurrent setup submissions cannot replace or create a second admin.
@@ -77,18 +72,12 @@ func (s *UserService) InitializePanel(username, password, authMode, profile stri
 		if result.RowsAffected != 1 {
 			return ErrSetupAlreadyComplete
 		}
-		if profile == "" {
-			return nil
-		}
-		return storeControllerProfile(tx, profile, profile)
+		return nil
 	})
 	if err != nil {
 		return "", err
 	}
-	if profile != "" {
-		(&SettingService{}).CloseAgentAddressPairing()
-		invalidateHostRequirementsCache()
-	}
+	invalidateHostRequirementsCache()
 	return username, nil
 }
 
@@ -188,6 +177,13 @@ func (s *UserService) GetUsers() (*[]model.User, error) {
 }
 
 func (s *UserService) ChangePass(id string, oldPass string, newUser string, newPass string) error {
+	newUser = strings.TrimSpace(newUser)
+	if newUser == "" {
+		return common.NewError("username cannot be empty")
+	}
+	if newPass == "" {
+		return common.NewError("password cannot be empty")
+	}
 	db := database.GetDB()
 	user := &model.User{}
 	err := db.Model(model.User{}).Where("id = ?", id).First(user).Error
@@ -242,6 +238,9 @@ func (s *UserService) AddToken(username string, expiry int64, desc string) (stri
 	err := db.Model(model.User{}).Where("username = ?", username).Select("id").Scan(&userId).Error
 	if err != nil {
 		return "", err
+	}
+	if userId == 0 {
+		return "", common.NewError("user not found")
 	}
 	if expiry > 0 {
 		expiry = expiry*86400 + time.Now().Unix()

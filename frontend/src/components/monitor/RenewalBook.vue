@@ -124,7 +124,12 @@ async function submit(){
 </script>
 <style scoped>
 .renewals,.renewals button,.totals,.site-list{display:flex;align-items:center;flex-wrap:wrap}
-.renewals {background:var(--ui-surface);border:1px solid var(--ui-separator);border-radius:var(--app-surface-radius,14px);font-size:.84rem;padding:7px 12px;gap:0 10px}
+.renewals {
+  background:linear-gradient(95deg,color-mix(in srgb,var(--signal-blue) 4.5%,var(--card-glass,var(--ui-surface))),var(--card-glass,var(--ui-surface)) 48%);
+  border:1px solid var(--card-glass-border,var(--ui-separator));border-radius:var(--app-surface-radius,var(--ui-radius-card,13px));
+  backdrop-filter:var(--card-blur,none);-webkit-backdrop-filter:var(--card-blur,none);
+  box-shadow:var(--ui-shadow);font-size:.84rem;padding:8px 14px;gap:0 10px
+}
 .renewals button,.bind,.site-list button {gap:7px;min-height:36px;padding:5px 9px;color:inherit;border-radius:9px}
 .renewals .open,.bind,.site a,.site-list button {color:rgb(var(--v-theme-primary));font-weight:600;text-decoration:none}
 .renewals button:hover,.bind:hover,.site-list button:hover {background:rgba(var(--v-theme-primary),.07)}

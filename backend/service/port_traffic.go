@@ -3,12 +3,14 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
 	"github.com/Hhz0823/1s-ui/core"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/database/model"
+	"gorm.io/gorm"
 )
 
 type PortTrafficResponse struct {
@@ -70,25 +72,25 @@ func (s *PortTrafficService) GetPortTraffic() (*PortTrafficResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if trafficAge > 0 {
-		statsPersistenceMu.Lock()
-		defer statsPersistenceMu.Unlock()
-	}
 	sampledAt := time.Now().Unix()
 	traffic := make(map[string]core.InboundTrafficSnapshot)
 	activeIPs := make(map[string]int)
+	persisted := make(map[string]trafficTotalsByDirection)
+	if trafficAge > 0 {
+		statsPersistenceMu.Lock()
+	}
 	if instance := corePtr.GetInstance(); instance != nil && instance.StatsTracker() != nil {
 		sampledAt, traffic = instance.StatsTracker().InboundTrafficSnapshot()
 		activeIPs = instance.StatsTracker().InboundActiveIPs()
 	}
-	now := time.Now().In(trafficLocation())
-	persisted := make(map[string]trafficTotalsByDirection)
 	if trafficAge > 0 {
 		persisted, err = persistedInboundTraffic()
+		statsPersistenceMu.Unlock()
 		if err != nil {
 			return nil, err
 		}
 	}
+	now := time.Now().In(trafficLocation())
 	onlines, err := (&StatsService{}).GetOnlines()
 	if err != nil {
 		return nil, err
@@ -149,7 +151,7 @@ func persistedInboundTraffic() (map[string]trafficTotalsByDirection, error) {
 	persistedInboundTrafficCache.Lock()
 	defer persistedInboundTrafficCache.Unlock()
 	if persistedInboundTrafficCache.valid {
-		return persistedInboundTrafficCache.value, nil
+		return maps.Clone(persistedInboundTrafficCache.value), nil
 	}
 	var rows []struct {
 		Tag       string
@@ -176,7 +178,24 @@ func persistedInboundTraffic() (map[string]trafficTotalsByDirection, error) {
 	}
 	persistedInboundTrafficCache.value = result
 	persistedInboundTrafficCache.valid = true
-	return result, nil
+	return maps.Clone(result), nil
+}
+
+func addPersistedInboundTraffic(deltas map[string]trafficTotalsByDirection) {
+	if len(deltas) == 0 {
+		return
+	}
+	persistedInboundTrafficCache.Lock()
+	defer persistedInboundTrafficCache.Unlock()
+	if !persistedInboundTrafficCache.valid || persistedInboundTrafficCache.value == nil {
+		return
+	}
+	for tag, delta := range deltas {
+		total := persistedInboundTrafficCache.value[tag]
+		total.upload += delta.upload
+		total.download += delta.download
+		persistedInboundTrafficCache.value[tag] = total
+	}
 }
 
 func invalidatePersistedInboundTraffic() {
@@ -185,6 +204,15 @@ func invalidatePersistedInboundTraffic() {
 	persistedInboundTrafficCache.value = nil
 	persistedInboundTrafficCache.Unlock()
 }
+
+var inboundSecurityCache = struct {
+	sync.Mutex
+	db         *gorm.DB
+	lastUpdate int64
+	loadedAt   time.Time
+	reality    map[uint]bool
+	users      map[uint]int
+}{}
 
 func portTrafficTotals(persisted trafficTotalsByDirection, current core.InboundTrafficSnapshot, persistenceEnabled bool) (int64, int64) {
 	if persistenceEnabled {
@@ -196,9 +224,20 @@ func portTrafficTotals(persisted trafficTotalsByDirection, current core.InboundT
 // inboundSecurityAndUsers reads which TLS configs are REALITY and how many
 // enabled users each inbound has.
 func inboundSecurityAndUsers() (map[uint]bool, map[uint]int) {
+	db := database.GetDB()
+	curUpdate := LastUpdate.Load()
+	inboundSecurityCache.Lock()
+	if inboundSecurityCache.db == db && inboundSecurityCache.lastUpdate == curUpdate &&
+		time.Since(inboundSecurityCache.loadedAt) < 5*time.Second {
+		r, u := inboundSecurityCache.reality, inboundSecurityCache.users
+		inboundSecurityCache.Unlock()
+		return r, u
+	}
+	inboundSecurityCache.Unlock()
+
 	reality := map[uint]bool{}
 	var configs []model.Tls
-	if err := database.GetDB().Select("id", "server").Find(&configs).Error; err == nil {
+	if err := db.Select("id", "server").Find(&configs).Error; err == nil {
 		for _, config := range configs {
 			var server struct {
 				Reality struct {
@@ -215,12 +254,19 @@ func inboundSecurityAndUsers() (map[uint]bool, map[uint]int) {
 		InboundId uint
 		Users     int
 	}
-	if err := database.GetDB().Raw(`SELECT je.value AS inbound_id, COUNT(*) AS users
+	if err := db.Raw(`SELECT je.value AS inbound_id, COUNT(*) AS users
 		FROM clients, json_each(clients.inbounds) AS je WHERE clients.enable = 1 GROUP BY je.value`).Scan(&counts).Error; err == nil {
 		for _, count := range counts {
 			users[count.InboundId] = count.Users
 		}
 	}
+	inboundSecurityCache.Lock()
+	inboundSecurityCache.db = db
+	inboundSecurityCache.lastUpdate = curUpdate
+	inboundSecurityCache.loadedAt = time.Now()
+	inboundSecurityCache.reality = reality
+	inboundSecurityCache.users = users
+	inboundSecurityCache.Unlock()
 	return reality, users
 }
 
@@ -276,11 +322,10 @@ func inboundListenPort(raw json.RawMessage) (string, int) {
 	var options struct {
 		Listen     string `json:"listen"`
 		ListenPort int    `json:"listen_port"`
-		Port       int    `json:"port"`
 	}
-	_ = json.Unmarshal(raw, &options)
-	if options.ListenPort == 0 {
-		options.ListenPort = options.Port
+	// Dokodemo-door's "port" is the forwarding target, never the listener.
+	if json.Unmarshal(raw, &options) != nil {
+		return "", 0
 	}
 	return options.Listen, options.ListenPort
 }

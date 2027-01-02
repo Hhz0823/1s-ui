@@ -347,21 +347,28 @@ func (c *StatsTracker) RoutedConnection(ctx context.Context, conn net.Conn, meta
 }
 
 // admit applies the traffic cap and IP limit to a new connection. It returns
-// the error to fail the connection with, or nil once source is registered.
-func admit(limiter *inboundLimiter, source netip.Addr) error {
+// the exact tracked address to release on close (zero when IP limiting was off)
+// or the error to fail the connection with.
+func admit(limiter *inboundLimiter, source netip.Addr) (netip.Addr, error) {
 	if limiter.exhausted() {
-		return ErrInboundTrafficExhausted
+		return netip.Addr{}, ErrInboundTrafficExhausted
 	}
-	if limiter.maxIPs.Load() > 0 && !limiter.acquireIP(source) {
-		return ErrInboundIPLimit
+	if limiter.maxIPs.Load() > 0 {
+		if !limiter.acquireIP(source) {
+			return netip.Addr{}, ErrInboundIPLimit
+		}
+		return source, nil
 	}
-	return nil
+	return netip.Addr{}, nil
 }
 
 func (c *StatsTracker) wrapConnection(ctx context.Context, conn net.Conn, inbound, outbound, user string, source netip.Addr) net.Conn {
 	readCounter, writeCounter, limiter := c.tracking(inbound, outbound, user)
+	var tracked netip.Addr
 	if limiter != nil {
-		if err := admit(limiter, source); err != nil {
+		var err error
+		tracked, err = admit(limiter, source)
+		if err != nil {
 			_ = conn.Close()
 			return &rejectedConn{Conn: conn, err: err}
 		}
@@ -371,7 +378,7 @@ func (c *StatsTracker) wrapConnection(ctx context.Context, conn net.Conn, inboun
 		return counted
 	}
 	limitCtx, cancel := context.WithCancel(ctx)
-	return &limitedConn{ExtendedConn: counted, limiter: limiter, ctx: limitCtx, cancel: cancel, source: sourceIfTracked(limiter, source)}
+	return &limitedConn{ExtendedConn: counted, limiter: limiter, ctx: limitCtx, cancel: cancel, source: tracked}
 }
 
 func (c *StatsTracker) RoutedPacketConnection(ctx context.Context, conn network.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchOutbound adapter.Outbound) network.PacketConn {
@@ -403,8 +410,11 @@ func (c *flowCounters) CountReverse(n int) {
 
 func (c *StatsTracker) wrapPacketConnection(ctx context.Context, conn network.PacketConn, inbound, outbound, user string, source netip.Addr) network.PacketConn {
 	readCounter, writeCounter, limiter := c.tracking(inbound, outbound, user)
+	var tracked netip.Addr
 	if limiter != nil {
-		if err := admit(limiter, source); err != nil {
+		var err error
+		tracked, err = admit(limiter, source)
+		if err != nil {
 			_ = conn.Close()
 			return &rejectedPacketConn{PacketConn: conn, err: err}
 		}
@@ -414,16 +424,7 @@ func (c *StatsTracker) wrapPacketConnection(ctx context.Context, conn network.Pa
 		return counted
 	}
 	limitCtx, cancel := context.WithCancel(ctx)
-	return &limitedPacketConn{PacketConn: counted, limiter: limiter, ctx: limitCtx, cancel: cancel, source: sourceIfTracked(limiter, source)}
-}
-
-// sourceIfTracked returns the address admit registered, so Close releases
-// exactly what was acquired even if the IP limit changes meanwhile.
-func sourceIfTracked(limiter *inboundLimiter, source netip.Addr) netip.Addr {
-	if limiter.maxIPs.Load() > 0 {
-		return source
-	}
-	return netip.Addr{}
+	return &limitedPacketConn{PacketConn: counted, limiter: limiter, ctx: limitCtx, cancel: cancel, source: tracked}
 }
 
 type rejectedConn struct {

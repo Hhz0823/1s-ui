@@ -45,18 +45,21 @@ func TestAppendLinkRemarkUpdatesEncodedProfiles(t *testing.T) {
 		t.Fatalf("vmess remark = %#v (%v)", vmessProfile, err)
 	}
 
-	profile, _ := json.Marshal(map[string]interface{}{"Remarks": "naive", "Address": "198.51.100.1", "Port": 443})
-	got = AppendLinkRemark("v2rayn://naive/"+base64.RawURLEncoding.EncodeToString(profile), " 1GB")
-	if !strings.HasPrefix(got, "v2rayn://naive/") {
-		t.Fatalf("v2rayN prefix changed: %q", got)
-	}
-	decoded, err = base64.RawURLEncoding.DecodeString(strings.TrimPrefix(got, "v2rayn://naive/"))
-	if err != nil {
-		t.Fatalf("v2rayN payload must stay valid base64url: %v", err)
-	}
-	var naiveProfile map[string]interface{}
-	if err = json.Unmarshal(decoded, &naiveProfile); err != nil || naiveProfile["Remarks"] != "naive 1GB" {
-		t.Fatalf("v2rayN remark = %#v (%v)", naiveProfile, err)
+	for _, kind := range []string{"naive", "masque", "http", "outbound"} {
+		profile, _ := json.Marshal(map[string]interface{}{"Remarks": kind, "Address": "198.51.100.1", "Port": 443})
+		prefix := "v2rayn://" + kind + "/"
+		got = AppendLinkRemark(prefix+base64.RawURLEncoding.EncodeToString(profile), " 1GB")
+		if !strings.HasPrefix(got, prefix) {
+			t.Fatalf("v2rayN prefix changed: %q", got)
+		}
+		decoded, err = base64.RawURLEncoding.DecodeString(strings.TrimPrefix(got, prefix))
+		if err != nil {
+			t.Fatalf("v2rayN payload must stay valid base64url: %v", err)
+		}
+		var updated map[string]interface{}
+		if err = json.Unmarshal(decoded, &updated); err != nil || updated["Remarks"] != kind+" 1GB" {
+			t.Fatalf("v2rayN remark = %#v (%v)", updated, err)
+		}
 	}
 }
 

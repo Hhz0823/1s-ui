@@ -53,7 +53,7 @@ fun DetailScreen(state: UiState, vm: MonitorController) {
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (server != null) {
+                        if (server != null && state.detailError == null) {
                             StatusDot(server.online)
                             Spacer(Modifier.width(8.dp))
                         }
@@ -139,7 +139,7 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
         state.detailError?.let {
             Text("连接中断：$it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        Section(if (server.online) "实时状态" else "离线 · 最后一次上报") {
+        Section(if (state.detailError != null) "上次采样" else if (server.online) "实时状态" else "离线 · 最后一次上报") {
             UsageBar("CPU", server.cpuPercent, if (server.cpuCores > 0) "${server.cpuCores} 核" else "")
             Spacer(Modifier.height(8.dp))
             UsageBar("内存", server.memory.percent, "${Format.bytes(server.memory.used)} / ${Format.bytes(server.memory.total)}")
@@ -180,7 +180,7 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
                 }
             }
         }
-        Section("系统配置") { SystemInfo(server, versionText(server.version, state.update)) }
+        Section("系统配置") { SystemInfo(server, versionText(server.version, state.update), state.detailError == null) }
 
         state.detailClient?.let { device ->
             Section("客户端代理") {
@@ -255,7 +255,7 @@ private fun OverviewTab(state: UiState, vm: MonitorController, server: Server) {
 }
 
 @Composable
-private fun SystemInfo(server: Server, version: String) {
+private fun SystemInfo(server: Server, version: String, connected: Boolean) {
     SelectionContainer {
         Column {
             Row {
@@ -274,7 +274,7 @@ private fun SystemInfo(server: Server, version: String) {
             }
             Row {
                 LabelValue("运行时间", Format.uptime(server.uptime), Modifier.weight(1f))
-                LabelValue("最后上报", if (server.local) "实时" else Format.ago(server.lastSeen), Modifier.weight(1f))
+                LabelValue("最后上报", if (server.local && connected) "实时" else Format.ago(server.lastSeen), Modifier.weight(1f))
             }
             Row {
                 LabelValue("sing-box", if (server.singBoxRunning) "运行中" else "未运行", Modifier.weight(1f))

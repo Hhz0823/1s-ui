@@ -49,7 +49,8 @@
                   <RegionFlag :region="node.region" decorative />
                   <span>{{ node.name }}</span>
                 </label>
-                <router-link :to="'/agents/'+node.id" :aria-label="t('atlas.openServer')+' · '+node.name" @click="emit('close')"><v-icon icon="mdi-arrow-top-right" size="16" /></router-link>
+                <button v-if="openServer" type="button" :aria-label="t('atlas.openServer')+' · '+node.name" @click="emit('close');openServer(node.id)"><v-icon icon="mdi-arrow-top-right" size="16"/></button>
+                <router-link v-else :to="'/agents/'+node.id" :aria-label="t('atlas.openServer')+' · '+node.name" @click="emit('close')"><v-icon icon="mdi-arrow-top-right" size="16" /></router-link>
               </th>
               <td v-for="key in metrics" :key="key" :class="{active:key===metric}" :data-label="t(titles[key])">
                 <bdi dir="ltr">{{ format(point?.[key],key) }}</bdi>
@@ -72,7 +73,7 @@ import { metrics, timelineValues, timelineCsv, type Metric, type FleetTimeline }
 import { percent,rate } from '@/utils/monitor'
 import { downloadBlob } from '@/utils/backend'
 
-const props = defineProps<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number,metric?:Metric}>()
+const props = defineProps<{nodes:AgentNode[],timeline:FleetTimeline,index?:number,server?:number,metric?:Metric,openServer?:(id:number)=>void,saveCSV?:(csv:string)=>void}>()
 const emit = defineEmits<{close:[]}>()
 const { t } = useI18n()
 const {times,series,totals} = props.timeline
@@ -87,7 +88,7 @@ const colors = ['var(--ui-accent)','#0ead8f','#e37b1d','#a267f4']
 function format(value:number|null|undefined, key:Metric) {
   if (value == null) return '—'
   if (key==='down' || key==='up') return rate(value)
-  if (key==='ping') return value+' ms'
+  if (key==='ping') return Number(value.toFixed(1))+' ms'
   return percent(value)
 }
 const chart = computed(()=>{
@@ -121,6 +122,7 @@ const ranking = computed(()=>{
 function download() {
   const ids = selected.value.length ? selected.value : props.nodes.map(n=>n.id).filter(id=>series.has(id))
   const csv=timelineCsv(props.timeline,ids)
+  if(props.saveCSV)return props.saveCSV(csv)
   downloadBlob(new Blob([csv],{type:'text/csv;charset=utf-8'}),'1s-ui-'+times[0]+'.csv')
 }
 </script>

@@ -1,7 +1,7 @@
 export const metrics = ['down', 'up', 'cpu', 'mem', 'ping', 'loss'] as const
 export type Metric = typeof metrics[number]
 export type Minute = {
-  id: number, time: number, down: number, up: number, cpu: number|null, mem: number|null,
+  id: number, time: number, down: number|null, up: number|null, cpu: number|null, mem: number|null,
   ping: number | null, loss: number | null
 }
 export type Timeline = { end: number, points: Minute[] }
@@ -11,7 +11,7 @@ export type Series = (Minute | undefined)[]
 export function buildTimeline({end, points}: Timeline) {
   const times = Array.from({length:60}, (_,i) => end - (60-i)*60)
   const series = new Map<number, Series>()
-  const totals = times.map(() => ({ down:0, up:0, count:0 }))
+  const totals = times.map(() => ({ down:null as number|null, up:null as number|null, count:0 }))
   for (const point of points) {
     const i = (point.time - times[0])/60
     if (!Number.isInteger(i) || !totals[i]) continue
@@ -19,8 +19,9 @@ export function buildTimeline({end, points}: Timeline) {
     const row = series.get(point.id)!
     if (row[i]) continue
     row[i] = point
-    totals[i].down += point.down
-    totals[i].up += point.up
+    for(const key of ['down','up'] as const){
+      if(point[key]!=null)totals[i][key]=(totals[i][key]??0)+point[key]
+    }
     totals[i].count++
   }
   return {times, series, totals}
@@ -41,10 +42,11 @@ export function timelineValues(data:FleetTimeline,key:Metric,id?:number) {
   return values
 }
 
-export function sparkSeries(row:Series) {
-  return {datasets:(['down','up'] as const).map(key=>({
+export function sparkSeries(row:Series, probes=false) {
+  const keys:Metric[]=probes&&!row.some(p=>p?.down!=null)?['ping']:['down','up']
+  return {datasets:keys.map(key=>({
     data:row.map(point => point?.[key] ?? null),
-    borderColor:key==='down'?'var(--chart-down,var(--ui-accent))':'var(--chart-up,#0fbd99)',
+    borderColor:key!=='up'?'var(--chart-down,var(--ui-accent))':'var(--chart-up,#0fbd99)',
     tension:.28, fill:true, fade:true, borderWidth:1.7,
   }))}
 }

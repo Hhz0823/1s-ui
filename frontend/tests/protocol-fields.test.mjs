@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import {qrLevel, linkProtocol, subscriptionURL} from '../src/utils/shareLinks.ts'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import { manualProtocols, quickProtocols, switchInboundCore } from '../src/utils/quickAddDraft.ts'
-import {nativeForm, nativeProtocols, newNativeExit, nativeProblem, basicField, basicProblem, applicable, badOverride, hyTransportProblem, inboundProblem, optionDefault, protocolFields, readOption, writeOption} from '../src/utils/protocolFields.ts'
+import {listenNetwork, nativeForm, nativeProtocols, newNativeExit, nativeProblem, basicField, basicProblem, applicable, badOverride, hyTransportProblem, inboundProblem, optionDefault, protocolFields, readOption, writeOption} from '../src/utils/protocolFields.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 test('every editor type and one-click protocol has dedicated fields', () => {
@@ -175,4 +176,37 @@ test('Xray forms patch one field, preserve stream options, and leave legacy layo
   assert.equal(nativeForm({protocol:'vmess',settings:{vnext:[{}]}}),'')
   assert.equal(nativeForm({protocol:'masque',settings:{},streamSettings:{masqueSettings:{warp:{}}}}),'')
   assert.throws(()=>newNativeExit('invalid'))
+})
+
+test('the 20 protocols show the server listener, including transport overrides', () => {
+  const tcp=['mixed','socks','http','vmess','vless','trojan','anytls','shadowtls','redirect']
+  const udp=['hysteria','hysteria2','tuic','wireguard','masque']
+  const both=['shadowsocks','naive','direct','tproxy','dokodemo-door']
+  assert.deepEqual([...quickProtocols,...manualProtocols].map(p=>p.value).sort(),[...tcp,...udp,...both,'tun'].sort())
+  for(const name of tcp)assert.equal(listenNetwork(name,{}),'TCP')
+  for(const name of udp)assert.equal(listenNetwork(name,{}),'UDP')
+  for(const name of both){
+    assert.equal(listenNetwork(name,{}),'TCP + UDP')
+    assert.equal(listenNetwork(name,{network:['udp']}),'UDP')
+    assert.equal(listenNetwork(name,{network:'tcp'}),'TCP')
+  }
+  assert.equal(listenNetwork('tun',{}),'')
+  assert.equal(listenNetwork('masque',{masque_alpn:'h2'}),'TCP')
+  assert.equal(listenNetwork('naive',{},'quic'),'UDP')
+  assert.equal(listenNetwork('naive',{},'https'),'TCP')
+  assert.equal(listenNetwork('socks',{transport:{type:'kcp'}}),'UDP')
+  assert.equal(listenNetwork('vless',{},'tls-xhttp-h3'),'UDP')
+  assert.equal(inboundProblem('dokodemo-door',{follow_redirect:false,address:'localhost',port:70000}),'forwardPair')
+  assert.equal(inboundProblem('hysteria',{up_mbps:-1,down_mbps:5}),'hyRates')
+})
+
+test('share links preserve existing query parameters and respect the QR byte limit', () => {
+  assert.equal(subscriptionURL('https://a.example/sub/test?token=123&format=json#ok','v2rayn'),'https://a.example/sub/test?token=123&format=v2rayn#ok')
+  assert.equal(linkProtocol('v2rayn://naive/token'),'v2rayN Naive')
+  assert.equal(linkProtocol('socks4a://user@example.com:1080'),'SOCKS4a')
+  assert.equal(qrLevel('a'.repeat(2331)),'M')
+  assert.equal(qrLevel('中'.repeat(778)),'L')
+  assert.equal(qrLevel('a'.repeat(2953)),'L')
+  assert.equal(qrLevel('中'.repeat(985)),undefined)
+  assert.equal(qrLevel(''),undefined)
 })

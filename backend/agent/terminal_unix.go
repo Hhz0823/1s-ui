@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 
 	"github.com/creack/pty"
 )
@@ -71,6 +72,9 @@ func (t *localTerminal) Close() {
 			_ = t.ptmx.Close()
 		}
 		if t.cmd != nil && t.cmd.Process != nil {
+			if pid := t.cmd.Process.Pid; pid > 0 {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
 			_ = t.cmd.Process.Kill()
 			_, _ = t.cmd.Process.Wait()
 		}

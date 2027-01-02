@@ -85,6 +85,35 @@ export function arcCenter(from:string,to:string) {
   const [a,b]=countryCenter(from)!,[c,d]=countryCenter(to)!
   return {lon:wrap(a-180+wrap(c-a)/2),lat:90-(b+d)/2}
 }
+// Pick a stable view that shows entire routes instead of centering whichever
+// server happened to report the most sessions. Ignore the far side of Earth.
+export function fleetLongitude(arcs: Arc[]) {
+  const displayed = arcs.slice(0,48)
+  const positions = new Map<string,number>()
+  for (const {from,to} of displayed) {
+    for (const code of [from,to]) {
+      const location = countryCenter(code)
+      if (location) positions.set(code,location[0]-180)
+    }
+  }
+  let best = 0, bestScore = -1
+  for (let angle = -180; angle < 180; angle += 15) {
+    const visible = new Map<string,number>()
+    let score = 0
+    for (const [code, lon] of positions) {
+      const depth = Math.cos((lon-angle)*rad)
+      if (depth > 0) {
+        visible.set(code,depth)
+        score += depth
+      }
+    }
+    for (const {from,to} of displayed) {
+      score += 2 * Math.min(visible.get(from) ?? 0,visible.get(to) ?? 0)
+    }
+    if (score > bestScore) { bestScore = score; best = angle }
+  }
+  return best
+}
 type Point={x:number,y:number,z:number}
 type View={project:(lon:number,lat:number)=>Point,mapWidth:number,r:number,cx:number,cy:number,w:number,h:number}
 const xy=(x:number,y:number)=>x.toFixed(1)+' '+y.toFixed(1)

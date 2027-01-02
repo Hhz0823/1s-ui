@@ -95,13 +95,13 @@
   <DeleteConfirm v-model="deleteDialog.visible" :target="deleteDialog.tag" :loading="deleteDialog.loading" @confirm="confirmDelete" />
   <EntryQr v-if="qr.length" :items="qr" @close="qr=[]" />
   <AutoVless v-if="autoExit !== null && Data().controllerMode.can_control" :exit="autoExit" :batch="batchImport" @close="autoExit=null; batchImport=false" @saved="loadBindings" />
-  <ListToolbar v-model="inboundQuery" class="resource-tools inbounds-tools" :search-label="$t('inboundList.search')">
-    <v-btn color="primary" prepend-icon="mdi-lightning-bolt" @click="openQuickAdd()">{{ $t('flow.quick') }}</v-btn>
-    <v-btn variant="outlined" prepend-icon="mdi-plus" @click="showModal(0)">{{ $t('networkCenter.manualAdd') }}</v-btn>
-    <v-btn v-if="Data().controllerMode.can_control" variant="outlined" prepend-icon="mdi-playlist-plus" @click="batchImport=true; autoExit=0">{{ $t('flow.batch') }}</v-btn>
+  <ListToolbar v-model="inboundQuery" :hide-search="firstEntry" class="resource-tools inbounds-tools" :search-label="$t('inboundList.search')">
+    <Button @click="openQuickAdd()"><Icons.Zap/>{{ $t('flow.quick') }}</Button>
+    <Button variant="outline" @click="showModal(0)"><Icons.Plus/>{{ $t('networkCenter.manualAdd') }}</Button>
+    <Button v-if="Data().controllerMode.can_control" variant="outline" @click="batchImport=true; autoExit=0"><Icons.ListPlus/>{{ $t('flow.batch') }}</Button>
     <v-menu>
       <template #activator="{ props }">
-        <v-btn v-bind="props" variant="outlined" append-icon="mdi-chevron-down">{{ $t('ops.more') }}</v-btn>
+        <Button v-bind="props" variant="outline">{{ $t('ops.more') }}<Icons.ChevronDown/></Button>
       </template>
       <v-list density="compact">
         <v-list-item v-if="Data().controllerMode.can_control" prepend-icon="mdi-lan-connect" :title="$t('topo.autoVless')" @click="autoExit=0" />
@@ -112,8 +112,21 @@
       </v-list>
     </v-menu>
   </ListToolbar>
-  <FlowFilters v-model="entryFilter" :items="entryFilters"/>
-  <v-data-table
+  <Card as="section" v-if="firstEntry" class="entry-start" aria-labelledby="first-entry-title">
+    <CardHeader>
+      <CardTitle id="first-entry-title">{{ $t('fleet.empty.entry') }}</CardTitle>
+      <CardDescription>{{ $t('fleet.empty.startProtocol') }}</CardDescription>
+    </CardHeader>
+    <CardContent class="entry-options">
+      <Button v-for="option in starters" :key="option.value" variant="outline" @click="openQuickAdd(option.value)">
+        <span class="entry-glyph"><component :is="starterIcons[option.value]" aria-hidden="true" class="cn:size-5"/></span>
+        <span><strong>{{ option.title }}</strong>{{ $t('networkCenter.protocols.'+option.value) }}</span>
+        <Icons.ChevronRight aria-hidden="true" />
+      </Button>
+    </CardContent>
+  </Card>
+  <FlowFilters v-if="!firstEntry" v-model="entryFilter" :items="entryFilters"/>
+  <v-data-table v-if="!firstEntry"
     class="list-table resource-table inbounds-table"
     :headers="inboundHeaders"
     :hide-default-footer="!filteredInbounds.length"
@@ -182,12 +195,16 @@
 </template>
 
 <script lang="ts" setup>
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import ResourceName from '@/components/ResourceName.vue'
 import { defineAsyncComponent } from 'vue'
 import FlowLinks from '@/components/routing/FlowLinks.vue'
 import FlowFilters from '@/components/routing/FlowFilters.vue'
 import {ruleLinks} from '@/utils/routing'
 import ListEmpty from '@/components/ListEmpty.vue'
+import { Button } from '@/components/ui/button'
+import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
+import { Icons } from '@/components/ui/icons'
 import ListToolbar from '@/components/ListToolbar.vue'
 import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import {onMounted} from 'vue'
@@ -204,7 +221,7 @@ import RandomUtil from '@/plugins/randomUtil'
 import { i18n } from '@/locales'
 import { push } from 'notivue'
 import { fetchBackendObject } from '@/utils/backend'
-import { compatibleCores, protocolCores, manualProtocols, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
+import { compatibleCores, protocolCores, manualProtocols, quickProtocols, type QuickAddCreatedItem, type QuickAddResponse } from '@/utils/quickAddDraft'
 import { useInboundChecks } from '@/utils/inboundChecks'
 const QuickAdd = defineAsyncComponent(() => import('@/layouts/modals/QuickAdd.vue'))
 const AutoVless = defineAsyncComponent(() => import('@/components/AutoVless.vue'))
@@ -214,7 +231,6 @@ const Stats = defineAsyncComponent(() => import('@/layouts/modals/Stats.vue'))
 const RelayPool = defineAsyncComponent(() => import('@/layouts/modals/RelayPool.vue'))
 
 
-const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 const appConfig = computed((): Config => {
   return <Config> Data().config
@@ -275,6 +291,11 @@ const matchesEntry=(item:any,key:string)=>{
     default:return (item.core_type || 'sing-box')===key
   }
 }
+const firstEntry = computed(() => Data().revision !== null && !inbounds.value.length && !inboundQuery.value && !entryFilter.value && !focused.value)
+const starterIcons: Record<string, typeof Icons.Zap> = {
+  vless:Icons.ShieldCheck, hysteria2:Icons.Gauge, shadowsocks:Icons.KeyRound, mixed:Icons.Network,
+}
+const starters = Object.keys(starterIcons).flatMap(key => quickProtocols.filter(p => p.value===key && p.cores.some(c=>c.value===CoreTypes.SingBox)))
 const entryFilters=computed(()=>{
   const t=i18n.global.t
   const cores=[...new Set(inbounds.value.map(i=>i.core_type || 'sing-box'))]
@@ -493,8 +514,27 @@ const closeStats = () => {
 </script>
 
 <style scoped>
-</style>
-<style scoped>
+.entry-start {container-type:inline-size;gap:18px;box-shadow:var(--ui-shadow)}
+.entry-start h2 {margin:0;font-size:1.2rem;letter-spacing:-.025em}
+.entry-start p {margin:0;line-height:1.5}
+.entry-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.entry-options button {
+  min-width:0;gap:14px;height:auto;justify-content:flex-start;padding:18px;text-align:start;
+  line-height:1.55;white-space:normal;color:var(--ui-secondary);font-weight:400;
+}
+.entry-options button:hover {border-color:var(--ui-tertiary)}
+.entry-glyph {display:grid;place-items:center;width:38px;height:38px;flex:none;border:1px solid var(--ui-separator);border-radius:var(--ui-radius-control);color:var(--ui-label);background:var(--ui-surface)}
+.entry-options button>svg {margin-inline-start:auto}
+.entry-options span {overflow-wrap:anywhere}
+.entry-options strong {display:block;color:var(--ui-label);font-size:.98rem;font-weight:600;margin-bottom:3px}
+:dir(rtl) .entry-options button>svg {transform:scaleX(-1)}
+@container(max-width:640px) {
+  .entry-start > div {padding-inline:15px}
+  .entry-options {grid-template-columns:minmax(0,1fr);gap:0}
+  .entry-options button {gap:11px;padding:14px 0;background:transparent;border:0;box-shadow:none;border-radius:0}
+  .entry-options button+button {border-top:1px solid var(--ui-separator)}
+  .entry-glyph {width:34px;height:34px}
+}
 .xray-capability-groups {
   display: grid;
   gap: 12px;

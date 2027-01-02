@@ -4,9 +4,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/database/model"
@@ -25,9 +27,13 @@ type LinkParam struct {
 }
 
 const (
-	v2rayNNaiveConfigType = 12
-	v2rayNSingBoxCoreType = 24
-	v2rayNConfigVersion   = 4
+	v2rayNHttpConfigType     = 10
+	v2rayNNaiveConfigType    = 12
+	v2rayNOutboundConfigType = 13
+	v2rayNMasqueConfigType   = 14
+	v2rayNXrayCoreType       = 2
+	v2rayNSingBoxCoreType    = 24
+	v2rayNConfigVersion      = 4
 )
 
 func removeLinkParam(params []LinkParam, key string) []LinkParam {
@@ -62,20 +68,32 @@ func AccountKeys(protocol, coreType string) []string {
 	return nil
 }
 
+type LinkAccounts map[string]map[string]any
+
 func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname string, clientRemark string) []string {
+	var accounts LinkAccounts
+	if json.Unmarshal(clientConfig, &accounts) != nil {
+		return nil
+	}
+	return accounts.Links(i, hostname, clientRemark)
+}
+
+// Links reuses the same decoded credentials across all inbounds of one client.
+func (userConfig LinkAccounts) Links(i *model.Inbound, hostname, clientRemark string) []string {
 	inbound, err := i.MarshalFull()
 	if err != nil {
 		return []string{}
 	}
 
 	var tls map[string]interface{}
-	if i.TlsId > 0 && i.Tls != nil {
+	if i.TlsId > 0 {
+		if i.Tls == nil {
+			return nil
+		}
 		tls = prepareTls(i.Tls)
-	}
-
-	var userConfig map[string]map[string]interface{}
-	if err := json.Unmarshal(clientConfig, &userConfig); err != nil {
-		return []string{}
+		if tls == nil {
+			return nil
+		}
 	}
 
 	var Addrs []map[string]interface{}
@@ -85,35 +103,30 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 		}
 	}
 	if len(Addrs) == 0 {
-		Addrs = append(Addrs, map[string]interface{}{
-			"server":      hostname,
-			"server_port": (*inbound)["listen_port"],
-			"remark":      joinRemark(clientRemark, i.Tag),
-		})
-		if tls != nil {
-			Addrs[0]["tls"] = tls
+		Addrs = []map[string]interface{}{{}}
+	}
+	for _, addr := range Addrs {
+		// Returning a partial set here would silently drop the other published addresses.
+		if addr == nil {
+			return nil
 		}
-	} else {
-		for index, addr := range Addrs {
-			addrRemark, _ := addr["remark"].(string)
-			Addrs[index]["remark"] = joinRemark(clientRemark, i.Tag+addrRemark)
-			if _, hasServer := addr["server"].(string); !hasServer {
-				Addrs[index]["server"] = hostname
+		if linkServer(addr) == "" {
+			addr["server"] = strings.TrimSpace(hostname)
+		}
+		if addr["server_port"] == nil {
+			addr["server_port"] = (*inbound)["listen_port"]
+		}
+		if NormalizeServer(addr) != nil {
+			return nil
+		}
+		addrRemark, _ := addr["remark"].(string)
+		addr["remark"] = joinRemark(clientRemark, i.Tag+addrRemark)
+		if tls != nil {
+			newTLS := maps.Clone(tls)
+			if override, ok := addr["tls"].(map[string]interface{}); ok {
+				maps.Copy(newTLS, override)
 			}
-			if tls != nil {
-				newTls := map[string]interface{}{}
-				for k, v := range tls {
-					newTls[k] = v
-				}
-
-				// Override tls
-				if addrTls, ok := addr["tls"].(map[string]interface{}); ok {
-					for k, v := range addrTls {
-						newTls[k] = v
-					}
-				}
-				Addrs[index]["tls"] = newTls
-			}
+			addr["tls"] = newTLS
 		}
 	}
 
@@ -127,9 +140,11 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 			case "socks":
 				return socksLink(cfg, Addrs)
 			case "http":
-				return httpLink(cfg, Addrs)
+				return append(httpV2rayNLinks(cfg, *inbound, Addrs), httpLink(cfg, Addrs)...)
 			default:
-				return append(socksLink(cfg, Addrs), httpLink(cfg, Addrs)...)
+				links := socksLink(cfg, Addrs)
+				links = append(links, httpV2rayNLinks(cfg, *inbound, Addrs)...)
+				return append(links, httpLink(cfg, Addrs)...)
 			}
 		}
 		return nil
@@ -146,7 +161,7 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 		case "trojan":
 			return xrayTrojanLink(userConfig["trojan"], *inbound, Addrs)
 		case "masque":
-			return masqueLink(userConfig["masque"], *inbound, Addrs)
+			return append(masqueV2rayNLinks(userConfig["masque"], *inbound, Addrs), masqueLink(userConfig["masque"], *inbound, Addrs)...)
 		case "hysteria2":
 			return hysteria2Link(userConfig["hysteria2"], *inbound, Addrs)
 		}
@@ -163,7 +178,7 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 		}
 		return append(v2rayNLinks, naiveLink(userConfig["naive"], *inbound, Addrs)...)
 	case "hysteria":
-		return hysteriaLink(userConfig["hysteria"], *inbound, Addrs)
+		return append(hysteriaV2rayNLinks(userConfig["hysteria"], *inbound, Addrs), hysteriaLink(userConfig["hysteria"], *inbound, Addrs)...)
 	case "hysteria2":
 		return hysteria2Link(userConfig["hysteria2"], *inbound, Addrs)
 	case "tuic":
@@ -183,31 +198,33 @@ func LinkGenerator(clientConfig json.RawMessage, i *model.Inbound, hostname stri
 
 func prepareTls(t *model.Tls) map[string]interface{} {
 	var iTls, oTls map[string]interface{}
-	if err := json.Unmarshal(t.Client, &oTls); err != nil {
+	if err := json.Unmarshal(t.Client, &oTls); err != nil || oTls == nil {
 		return nil
 	}
-	if err := json.Unmarshal(t.Server, &iTls); err != nil {
+	if err := json.Unmarshal(t.Server, &iTls); err != nil || iTls == nil {
 		return nil
 	}
 
-	if oTls["certificate_public_key_sha256"] != nil {
-		if pin := CertSha256Hex(CertPEMFromTLS(iTls)); pin != "" {
-			oTls["pinSHA256"] = pin
+	if rawCert := CertPEMFromTLS(iTls); rawCert != "" {
+		privateRoot := PrivateRootPEM(rawCert)
+		if oTls["certificate_public_key_sha256"] != nil || privateRoot != "" || CertIsSelfSigned(rawCert) {
+			if pin := CertSha256Hex(rawCert); pin != "" {
+				oTls["pinSHA256"] = pin
+			}
 		}
-	}
-	if certificate := CertPEMFromTLS(iTls); certificate != "" {
-		// Public certificate only. v2rayN's Naive importer needs the PEM to
+		// Public certificate only. v2rayN's Naive/MASQUE/HTTP importers need the PEM to
 		// validate generated certificates without disabling TLS verification;
 		// for a generated chain that is its CA, which outlives renewals.
-		if root := PrivateRootPEM(certificate); root != "" {
-			certificate = root
+		certificate := rawCert
+		if privateRoot != "" {
+			certificate = privateRoot
 		}
 		oTls["certificate"] = certificate
 	}
 
 	for k, v := range iTls {
 		switch k {
-		case "enabled", "server_name", "alpn":
+		case "enabled", "server_name", "alpn", "ech":
 			oTls[k] = v
 		case "reality":
 			reality, _ := v.(map[string]interface{})
@@ -221,6 +238,12 @@ func prepareTls(t *model.Tls) map[string]interface{} {
 			clientReality["enabled"] = reality["enabled"]
 			if shortIDs, hasSIds := reality["short_id"].([]interface{}); hasSIds && len(shortIDs) > 0 {
 				clientReality["short_id"] = shortIDs[common.RandomInt(len(shortIDs))]
+			}
+			if spiderX, ok := reality["spider_x"].(string); ok && spiderX != "" {
+				clientReality["spider_x"] = spiderX
+			}
+			if pqv, ok := reality["mldsa65_verify"].(string); ok && pqv != "" {
+				clientReality["mldsa65_verify"] = pqv
 			}
 			oTls["reality"] = clientReality
 		}
@@ -259,6 +282,89 @@ func httpLink(userConfig map[string]interface{}, addrs []map[string]interface{})
 			userInfo = escapeLinkUserInfo(username) + ":" + escapeLinkUserInfo(password) + "@"
 		}
 		links = append(links, addRawParams(protocol+"://"+userInfo+linkHostPort(addr), nil, linkRemark(addr)))
+	}
+	return links
+}
+
+func encodeV2rayNProfile(kind string, profile map[string]interface{}) string {
+	encoded, err := json.Marshal(profile)
+	if err != nil {
+		return ""
+	}
+	return "v2rayn://" + kind + "/" + base64.RawURLEncoding.EncodeToString(encoded)
+}
+
+func applyV2rayNTLSProfile(profile map[string]interface{}, tls map[string]interface{}, defaultSNI string) {
+	if tls == nil || !tlsEnabled(tls) {
+		return
+	}
+	profile["StreamSecurity"] = "tls"
+	if sni, _ := tls["server_name"].(string); sni != "" {
+		profile["Sni"] = sni
+	} else if defaultSNI != "" {
+		profile["Sni"] = defaultSNI
+	}
+	if alpn := StringList(tls["alpn"]); len(alpn) > 0 {
+		profile["Alpn"] = strings.Join(alpn, ",")
+	}
+	if utls, ok := tls["utls"].(map[string]interface{}); ok {
+		if fp, _ := utls["fingerprint"].(string); fp != "" {
+			profile["Fingerprint"] = fp
+		}
+	}
+	if certificate := CertPEMFromTLS(tls); certificate != "" {
+		profile["Cert"] = certificate
+	}
+	if pcs := tlsPinHexForLink(tls); pcs != "" {
+		profile["CertSha"] = pcs
+	}
+	if tlsNeedsInsecureCompat(tls) && profile["Cert"] == nil {
+		profile["AllowInsecure"] = "true"
+	}
+}
+
+// httpV2rayNLinks emits v2rayN's native HTTP profile URI (EConfigType.HTTP=10).
+// v2rayN's FmtHandler has no http:// proxy parser and treats pasted http(s)://
+// links as subscription URLs rather than servers.
+func httpV2rayNLinks(userConfig map[string]interface{}, inbound map[string]interface{}, addrs []map[string]interface{}) []string {
+	username, _ := userConfig["username"].(string)
+	password, _ := userConfig["password"].(string)
+	outOptions := decodeOutJSON(inbound)
+	var httpHeaders string
+	if headers, ok := outOptions["headers"].(map[string]interface{}); ok && len(headers) > 0 {
+		if raw, err := json.Marshal(headers); err == nil {
+			httpHeaders = string(raw)
+		}
+	}
+	links := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		host := strings.Trim(linkServer(addr), "[]")
+		port := linkPortInt(addr)
+		if host == "" || port <= 0 {
+			continue
+		}
+		profile := map[string]interface{}{
+			"ConfigType":    v2rayNHttpConfigType,
+			"ConfigVersion": v2rayNConfigVersion,
+			"Address":       host,
+			"Port":          port,
+			"Remarks":       linkRemark(addr),
+		}
+		if username != "" {
+			profile["Username"] = username
+		}
+		if password != "" {
+			profile["Password"] = password
+		}
+		if httpHeaders != "" {
+			profile["ProtoExtraObj"] = map[string]interface{}{"HttpHeaders": httpHeaders}
+		}
+		if tls, ok := addr["tls"].(map[string]interface{}); ok && tlsEnabled(tls) {
+			applyV2rayNTLSProfile(profile, tls, host)
+		}
+		if uri := encodeV2rayNProfile("http", profile); uri != "" {
+			links = append(links, uri)
+		}
 	}
 	return links
 }
@@ -355,7 +461,8 @@ func decodeOutJSON(inbound map[string]interface{}) map[string]interface{} {
 	return result
 }
 
-func stringList(value interface{}) []string {
+// StringList reads either the native or JSON-decoded form of a sing-box list.
+func StringList(value interface{}) []string {
 	switch values := value.(type) {
 	case []interface{}:
 		result := make([]string, 0, len(values))
@@ -378,7 +485,7 @@ func stringList(value interface{}) []string {
 // InboundNetwork accepts sing-box's scalar and list forms. With no
 // restriction the listener uses both transports, as does Xray's default.
 func InboundNetwork(value any) string {
-	if names := stringList(value); len(names) > 0 {
+	if names := StringList(value); len(names) > 0 {
 		return strings.Join(names, ",")
 	}
 	return "tcp,udp"
@@ -408,6 +515,7 @@ func naiveLink(
 	outboundOptions := decodeOutJSON(inbound)
 	quicModes := naiveQUICModes(inbound["network"], outboundOptions)
 	extraHeaders := naiveExtraHeadersForLink(outboundOptions["extra_headers"])
+	insecureConcurrency := naivePositiveInt(outboundOptions["insecure_concurrency"])
 	var links []string
 
 	for _, addr := range addrs {
@@ -431,6 +539,9 @@ func naiveLink(
 			params = append(params, LinkParam{"tfo", "1"})
 		} else {
 			params = append(params, LinkParam{"tfo", "0"})
+		}
+		if insecureConcurrency > 0 {
+			params = append(params, LinkParam{"insecure-concurrency", strconv.Itoa(insecureConcurrency)})
 		}
 		if extraHeaders != "" {
 			params = append(params, LinkParam{"extra-headers", extraHeaders})
@@ -468,16 +579,21 @@ func naiveV2rayNLinks(
 	insecureConcurrency := naivePositiveInt(options["insecure_concurrency"])
 	links := make([]string, 0, len(addrs)*len(quicModes))
 	for _, addr := range addrs {
+		host := strings.Trim(linkServer(addr), "[]")
+		port := linkPortInt(addr)
+		if host == "" || port <= 0 {
+			continue
+		}
 		for _, quic := range quicModes {
 			profile := map[string]interface{}{
 				"ConfigType":     v2rayNNaiveConfigType,
 				"CoreType":       v2rayNSingBoxCoreType,
 				"ConfigVersion":  v2rayNConfigVersion,
-				"Address":        strings.Trim(addr["server"].(string), "[]"),
-				"Port":           int(addr["server_port"].(float64)),
+				"Address":        host,
+				"Port":           port,
 				"Username":       username,
 				"Password":       password,
-				"Remarks":        addr["remark"].(string),
+				"Remarks":        linkRemark(addr),
 				"StreamSecurity": "tls",
 			}
 			protocolExtra := map[string]interface{}{
@@ -496,18 +612,18 @@ func naiveV2rayNLinks(
 				if sni, _ := tls["server_name"].(string); sni != "" {
 					profile["Sni"] = sni
 				} else {
-					profile["Sni"] = profile["Address"]
+					profile["Sni"] = host
 				}
 				if certificate := CertPEMFromTLS(tls); certificate != "" {
 					profile["Cert"] = certificate
+				} else if pcs := tlsPinHexForLink(tls); pcs != "" {
+					profile["CertSha"] = pcs
 				}
 			}
 
-			encoded, err := json.Marshal(profile)
-			if err != nil {
-				continue
+			if uri := encodeV2rayNProfile("naive", profile); uri != "" {
+				links = append(links, uri)
 			}
-			links = append(links, "v2rayn://naive/"+base64.RawURLEncoding.EncodeToString(encoded))
 		}
 	}
 	return links
@@ -626,9 +742,7 @@ func hysteriaLink(
 		} else {
 			params = append(params, LinkParam{"fastopen", "0"})
 		}
-		if mport := serverPortsForLink(decodeOutJSON(inbound)); mport != "" {
-			params = append(params, LinkParam{"mport", mport})
-		}
+		params = appendHopParams(params, decodeOutJSON(inbound))
 
 		uri := baseUri + linkHostPort(addr)
 		links = append(links, addParams(uri, params, linkRemark(addr)))
@@ -637,10 +751,96 @@ func hysteriaLink(
 	return links
 }
 
+// hysteriaV2rayNLinks emits v2rayN's native sing-box custom outbound URI
+// (EConfigType.Outbound=13, ECoreType.sing_box=24) because v2rayN has no
+// hysteria:// (v1) URI parser.
+func hysteriaV2rayNLinks(
+	userConfig map[string]interface{},
+	inbound map[string]interface{},
+	addrs []map[string]interface{}) []string {
+
+	authStr, _ := userConfig["auth_str"].(string)
+	outOptions := decodeOutJSON(inbound)
+	links := make([]string, 0, len(addrs))
+
+	for _, addr := range addrs {
+		host := strings.Trim(linkServer(addr), "[]")
+		port := linkPortInt(addr)
+		if host == "" || port <= 0 {
+			continue
+		}
+		outbound := map[string]interface{}{
+			"type":        "hysteria",
+			"tag":         "proxy",
+			"server":      host,
+			"server_port": port,
+		}
+		if authStr != "" {
+			outbound["auth_str"] = authStr
+		}
+		if upmbps := naivePositiveInt(inbound["up_mbps"]); upmbps > 0 {
+			outbound["down_mbps"] = upmbps
+		}
+		if downmbps := naivePositiveInt(inbound["down_mbps"]); downmbps > 0 {
+			outbound["up_mbps"] = downmbps
+		}
+		if obfs, ok := inbound["obfs"].(string); ok && obfs != "" {
+			outbound["obfs"] = obfs
+		}
+		if ports := StringList(outOptions["server_ports"]); len(ports) > 0 {
+			outbound["server_ports"] = ports
+			if interval, ok := outOptions["hop_interval"].(string); ok && interval != "" {
+				outbound["hop_interval"] = interval
+			}
+		}
+		tlsOut := map[string]interface{}{"enabled": true}
+		if tls, ok := addr["tls"].(map[string]interface{}); ok {
+			if sni, _ := tls["server_name"].(string); sni != "" {
+				tlsOut["server_name"] = sni
+			} else {
+				tlsOut["server_name"] = host
+			}
+			if alpn := StringList(tls["alpn"]); len(alpn) > 0 {
+				tlsOut["alpn"] = alpn
+			}
+			if cert := CertPEMFromTLS(tls); cert != "" {
+				tlsOut["certificate"] = strings.Split(strings.TrimSpace(cert), "\n")
+			} else if tlsNeedsInsecureCompat(tls) {
+				tlsOut["insecure"] = true
+			}
+		} else {
+			tlsOut["server_name"] = host
+		}
+		outbound["tls"] = tlsOut
+
+		profile := map[string]interface{}{
+			"ConfigType":        v2rayNOutboundConfigType,
+			"CoreType":          v2rayNSingBoxCoreType,
+			"ConfigVersion":     v2rayNConfigVersion,
+			"Remarks":           linkRemark(addr),
+			"CustomOutboundObj": outbound,
+		}
+		if uri := encodeV2rayNProfile("outbound", profile); uri != "" {
+			links = append(links, uri)
+		}
+	}
+	return links
+}
+
+func appendHopParams(params []LinkParam, out map[string]any) []LinkParam {
+	if ports := serverPortsForLink(out); ports != "" {
+		params = append(params, LinkParam{"mport", ports})
+		if interval, _ := out["hop_interval"].(string); interval != "" {
+			params = append(params, LinkParam{"hopinterval", strings.TrimSuffix(interval, "s")})
+		}
+	}
+	return params
+}
+
 // serverPortsForLink converts sing-box port hopping ranges (1000:2000) to the
 // share-link form (1000-2000) understood by v2rayN, Shadowrocket and Hysteria.
 func serverPortsForLink(outJson map[string]interface{}) string {
-	ports := stringList(outJson["server_ports"])
+	ports := StringList(outJson["server_ports"])
 	if len(ports) == 0 {
 		return ""
 	}
@@ -696,13 +896,7 @@ func hysteria2Link(
 		} else {
 			params = append(params, LinkParam{"fastopen", "0"})
 		}
-		out := decodeOutJSON(inbound)
-		if mport := serverPortsForLink(out); mport != "" {
-			params = append(params, LinkParam{"mport", mport})
-			if interval, ok := out["hop_interval"].(string); ok && interval != "" {
-				params = append(params, LinkParam{"hopinterval", strings.TrimSuffix(interval, "s")})
-			}
-		}
+		params = appendHopParams(params, decodeOutJSON(inbound))
 
 		uri := fmt.Sprintf("hysteria2://%s@%s", escapeLinkUserInfo(password), linkHostPort(addr))
 		links = append(links, addRawParams(uri, params, linkRemark(addr)))
@@ -744,6 +938,10 @@ func tuicLink(
 		var params []LinkParam
 		if tls, ok := addr["tls"].(map[string]interface{}); ok {
 			getTlsParams(&params, tls, "insecure")
+			if tlsNeedsInsecureCompat(tls) {
+				// v2rayN's TuicFmt only reads allow_insecure=1, while other clients read insecure=1.
+				params = append(params, LinkParam{"allow_insecure", "1"})
+			}
 			if !hasLinkParam(params, "alpn") {
 				params = append(params, LinkParam{"alpn", "h3"})
 			}
@@ -785,12 +983,64 @@ func vlessLink(
 			if flow, ok := userConfig["flow"].(string); ok && flow != "" && isTcpTransport(params) {
 				params = append(params, LinkParam{"flow", flow})
 			}
+		} else {
+			params = append(params, LinkParam{"security", "none"})
 		}
 		uri := fmt.Sprintf("vless://%s@%s", uuid, linkHostPort(addr))
 		uri = addParams(uri, params, linkRemark(addr))
 		links = append(links, uri)
 	}
 
+	return links
+}
+
+// masqueV2rayNLinks emits v2rayN's native MASQUE profile URI (EConfigType.MASQUE=14,
+// ECoreType.Xray=2) because v2rayN's FmtHandler does not parse masque:// URLs.
+func masqueV2rayNLinks(user, in map[string]any, addrs []map[string]any) []string {
+	name, _ := user["username"].(string)
+	pass, _ := user["password"].(string)
+	if name == "" || pass == "" {
+		return nil
+	}
+	path, _ := in["masque_path"].(string)
+	if path == "" {
+		path = MasqueDefaultPath
+	}
+	alpn, _ := in["masque_alpn"].(string)
+	if alpn == "" {
+		alpn = "h3"
+	}
+	links := make([]string, 0, len(addrs))
+	for _, addr := range addrs {
+		host := strings.Trim(linkServer(addr), "[]")
+		port := linkPortInt(addr)
+		if host == "" || port <= 0 {
+			continue
+		}
+		profile := map[string]interface{}{
+			"ConfigType":     v2rayNMasqueConfigType,
+			"ConfigVersion":  v2rayNConfigVersion,
+			"Address":        host,
+			"Port":           port,
+			"Username":       name,
+			"Password":       pass,
+			"Remarks":        linkRemark(addr),
+			"StreamSecurity": "tls",
+			"Alpn":           alpn,
+			"ProtoExtraObj": map[string]interface{}{
+				"MasquePath": path,
+			},
+		}
+		if tls, ok := addr["tls"].(map[string]any); ok {
+			applyV2rayNTLSProfile(profile, tls, host)
+			profile["Alpn"] = alpn
+		} else {
+			profile["Sni"] = host
+		}
+		if uri := encodeV2rayNProfile("masque", profile); uri != "" {
+			links = append(links, uri)
+		}
+	}
 	return links
 }
 
@@ -944,7 +1194,7 @@ func xrayVmessLink(
 		"type": "none",
 	}
 
-	var net, host, path, serviceName, mode string
+	var net, host, path, serviceName, authority, mode, headerType, seed string
 	for _, p := range transportParams {
 		switch p.Key {
 		case "type":
@@ -955,8 +1205,14 @@ func xrayVmessLink(
 			path = p.Value
 		case "serviceName":
 			serviceName = p.Value
+		case "authority":
+			authority = p.Value
 		case "mode":
 			mode = p.Value
+		case "headerType":
+			headerType = p.Value
+		case "seed":
+			seed = p.Value
 		}
 	}
 	if net == "" || net == "raw" {
@@ -972,8 +1228,25 @@ func xrayVmessLink(
 	if serviceName != "" {
 		baseParams["path"] = serviceName
 	}
+	if net == "grpc" && authority != "" {
+		baseParams["host"] = authority
+	}
+	if net == "kcp" {
+		if headerType != "" {
+			baseParams["type"] = headerType
+		}
+		if seed != "" {
+			baseParams["path"] = seed
+		}
+	} else if net == "tcp" && headerType != "" {
+		baseParams["type"] = headerType
+	}
 	if mode != "" {
 		baseParams["mode"] = mode
+		// v2rayN's VmessFmt reads XHTTP and gRPC modes from VmessQRCode.type.
+		if net == "xhttp" || net == "grpc" {
+			baseParams["type"] = mode
+		}
 	}
 
 	for _, addr := range addrs {
@@ -1055,7 +1328,7 @@ func populateVmessTlsParams(obj map[string]interface{}, tlsConfig interface{}) {
 		getTlsParams(&tlsParams, tlsMap, "allowInsecure")
 		populateVmessTLSObject(obj, tlsParams)
 	} else {
-		obj["tls"] = "none"
+		obj["tls"] = ""
 	}
 }
 
@@ -1070,7 +1343,7 @@ func populateXrayVmessTlsParams(obj map[string]interface{}, tlsConfig interface{
 			obj["pinSHA256"] = pcs
 		}
 	} else {
-		obj["tls"] = "none"
+		obj["tls"] = ""
 	}
 }
 
@@ -1080,14 +1353,17 @@ func populateVmessTLSObject(obj map[string]interface{}, tlsParams []LinkParam) {
 		case "security":
 			// "tls" is already set
 		case "allowInsecure":
-			// Same shape as 3x-ui/v2rayN exports: a JSON boolean.
+			// 3x-ui/Shadowrocket read allowInsecure:true; v2rayN's VmessFmt reads insecure:"1".
 			obj["allowInsecure"] = true
+			obj["insecure"] = "1"
 		case "sni":
 			obj["sni"] = p.Value
 		case "fp":
 			obj["fp"] = p.Value
 		case "alpn":
 			obj["alpn"] = p.Value
+		case "vcn":
+			obj["vcn"] = p.Value
 		case "pcs":
 			obj["pcs"] = p.Value
 		}
@@ -1096,27 +1372,15 @@ func populateVmessTLSObject(obj map[string]interface{}, tlsParams []LinkParam) {
 
 func linkServer(addr map[string]interface{}) string {
 	server, _ := addr["server"].(string)
-	return server
+	return strings.TrimSpace(server)
+}
+
+func linkPortInt(addr map[string]interface{}) int {
+	return anyToInt(addr["server_port"])
 }
 
 func linkPort(addr map[string]interface{}) string {
-	switch port := addr["server_port"].(type) {
-	case float64:
-		return fmt.Sprintf("%.0f", port)
-	case int:
-		return fmt.Sprintf("%d", port)
-	case uint:
-		return fmt.Sprintf("%d", port)
-	case int64:
-		return fmt.Sprintf("%d", port)
-	case uint64:
-		return fmt.Sprintf("%d", port)
-	case json.Number:
-		return port.String()
-	case string:
-		return port
-	}
-	return "0"
+	return strconv.Itoa(linkPortInt(addr))
 }
 
 func toBase64(d []byte) string {
@@ -1229,6 +1493,21 @@ func getXrayTransportParams(t interface{}) []LinkParam {
 	}
 	params = append(params, LinkParam{"type", transportType})
 	if transportType == "tcp" || transportType == "raw" {
+		headerType, _ := transport["header_type"].(string)
+		if header, ok := transport["header"].(map[string]interface{}); ok {
+			if ht, _ := header["type"].(string); ht != "" {
+				headerType = ht
+			}
+		}
+		if headerType == "http" {
+			params = append(params, LinkParam{"headerType", "http"})
+			if host, ok := transport["host"].(string); ok && host != "" {
+				params = append(params, LinkParam{"host", host})
+			}
+			if path, ok := transport["path"].(string); ok && path != "" {
+				params = append(params, LinkParam{"path", path})
+			}
+		}
 		return params
 	}
 
@@ -1251,11 +1530,34 @@ func getXrayTransportParams(t interface{}) []LinkParam {
 			params = append(params, LinkParam{"path", path})
 		}
 	case "grpc":
-		if serviceName, ok := transport["service_name"].(string); ok {
+		if serviceName, ok := transport["service_name"].(string); ok && serviceName != "" {
 			params = append(params, LinkParam{"serviceName", serviceName})
+		}
+		if authority, ok := transport["authority"].(string); ok && authority != "" {
+			params = append(params, LinkParam{"authority", authority})
+		}
+		if multiMode, ok := transport["multi_mode"].(bool); ok && multiMode {
+			params = append(params, LinkParam{"mode", "multi"})
+		} else if mode, ok := transport["mode"].(string); ok && mode != "" {
+			params = append(params, LinkParam{"mode", mode})
 		}
 	case "kcp", "mkcp":
 		params[0].Value = "kcp"
+		headerType, _ := transport["header_type"].(string)
+		if header, ok := transport["header"].(map[string]interface{}); ok {
+			if ht, _ := header["type"].(string); ht != "" {
+				headerType = ht
+			}
+		}
+		if headerType != "" && headerType != "none" {
+			params = append(params, LinkParam{"headerType", headerType})
+		}
+		if seed, ok := transport["seed"].(string); ok && seed != "" {
+			params = append(params, LinkParam{"seed", seed})
+		}
+		if mtu := naivePositiveInt(transport["mtu"]); mtu > 0 {
+			params = append(params, LinkParam{"mtu", strconv.Itoa(mtu)})
+		}
 	case "hysteria":
 		params[0].Value = "hysteria"
 	}
@@ -1304,6 +1606,12 @@ func getTlsParams(params *[]LinkParam, tls map[string]interface{}, insecureKey s
 		if sid, ok := reality["short_id"].(string); ok {
 			*params = append(*params, LinkParam{"sid", sid})
 		}
+		if spx, ok := reality["spider_x"].(string); ok && spx != "" {
+			*params = append(*params, LinkParam{"spx", spx})
+		}
+		if pqv, ok := reality["mldsa65_verify"].(string); ok && pqv != "" {
+			*params = append(*params, LinkParam{"pqv", pqv})
+		}
 	} else {
 		*params = append(*params, LinkParam{"security", "tls"})
 		if tlsNeedsInsecureCompat(tls) {
@@ -1321,12 +1629,32 @@ func getTlsParams(params *[]LinkParam, tls map[string]interface{}, insecureKey s
 	if sni, ok := tls["server_name"].(string); ok && sni != "" {
 		*params = append(*params, LinkParam{"sni", sni})
 	}
-	if alpn := stringList(tls["alpn"]); len(alpn) > 0 {
+	if alpn := StringList(tls["alpn"]); len(alpn) > 0 {
 		*params = append(*params, LinkParam{"alpn", strings.Join(alpn, ",")})
 	}
-	if pcs := getPinnedPeerCertSha256(tls); pcs != "" {
-		*params = append(*params, LinkParam{"pcs", pinnedPeerCertSha256ForLink(pcs)})
+	if ech, ok := tls["ech"].(map[string]interface{}); ok {
+		if enabled, _ := ech["enabled"].(bool); enabled {
+			if cfgs := StringList(ech["config"]); len(cfgs) > 0 {
+				*params = append(*params, LinkParam{"ech", strings.Join(cfgs, "\n")})
+			}
+		}
 	}
+	if vcn, ok := tls["verify_peer_cert_by_name"].(string); ok && vcn != "" {
+		*params = append(*params, LinkParam{"vcn", vcn})
+	}
+	if pcs := tlsPinHexForLink(tls); pcs != "" {
+		*params = append(*params, LinkParam{"pcs", pcs})
+	}
+}
+
+func tlsPinHexForLink(tls map[string]interface{}) string {
+	if pcs := getPinnedPeerCertSha256(tls); pcs != "" {
+		return pinnedPeerCertSha256ForLink(pcs)
+	}
+	if pin, ok := tls["pinSHA256"].(string); ok && pin != "" {
+		return xrayPinSHA256ForLink(pin)
+	}
+	return ""
 }
 
 func getXrayTlsParams(params *[]LinkParam, tls map[string]interface{}, insecureKey string) {
@@ -1383,7 +1711,7 @@ func firstHeaderValue(headers map[string]interface{}, name string) string {
 		if !strings.EqualFold(key, name) {
 			continue
 		}
-		if values := stringList(value); len(values) > 0 {
+		if values := StringList(value); len(values) > 0 {
 			return values[0]
 		}
 	}

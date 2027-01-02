@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/util/common"
@@ -86,7 +87,11 @@ func reverseProxyStatusPlatform(_ *ReverseProxyService) (*ReverseProxyStatus, er
 	return status, nil
 }
 
+var reverseProxyMu sync.Mutex
+
 func applyReverseProxyPlatform(s *ReverseProxyService, proxy ReverseProxyConfig) (*ReverseProxyStatus, error) {
+	reverseProxyMu.Lock()
+	defer reverseProxyMu.Unlock()
 	status, err := reverseProxyStatusPlatform(s)
 	if err != nil {
 		return nil, err
@@ -186,6 +191,9 @@ func applyReverseProxyPlatform(s *ReverseProxyService, proxy ReverseProxyConfig)
 		_ = settings.SetWebURI(oldURI)
 		_, _ = exec.Command("nginx", "-t").CombinedOutput()
 		_, _ = exec.Command("systemctl", "reload", "nginx").CombinedOutput()
+		if proxy.Engine == "caddy" {
+			_, _ = exec.Command("systemctl", "reload", "caddy").CombinedOutput()
+		}
 	}
 
 	if err := writeAtomicFile(nginxFrontendConfigPath, []byte(frontendConfig), 0644); err != nil {

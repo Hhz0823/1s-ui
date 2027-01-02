@@ -98,6 +98,22 @@ func TestOnlineResourcesReturnsSnapshot(t *testing.T) {
 
 func TestPortTrafficListenerAndHopMetadata(t *testing.T) {
 	for _, tc := range []struct{ kind, options, network string }{
+		{"tun", `{}`, ""},
+		{"mixed", `{"udp":true}`, "tcp"},
+		{"socks", `{"udp":true,"transport":{"type":"kcp"}}`, "udp"},
+		{"http", `{}`, "tcp"},
+		{"shadowtls", `{}`, "tcp"},
+		{"hysteria", `{}`, "udp"},
+		{"wireguard", `{}`, "udp"},
+		{"redirect", `{}`, "tcp"},
+		{"tproxy", `{"network":["udp"]}`, "udp"},
+		{"direct", `{"network":"tcp"}`, "tcp"},
+		{"dokodemo-door", `{"network":"udp"}`, "udp"},
+		{"naive", `{}`, "tcp,udp"},
+		{"shadowsocks", `{"network":["tcp","udp"]}`, "tcp,udp"},
+		{"vmess", `{"transport":{"type":"quic"}}`, "udp"},
+		{"trojan", `{"transport":{"type":"ws"}}`, "tcp"},
+		{"anytls", `{}`, "tcp"},
 		{"hysteria2", `{"obfs":{"type":"gecko","password":"never-share"}}`, "udp"},
 		{"vless", `{"transport":{"type":"xhttp","http_version":"h3"}}`, "udp"},
 		{"masque", `{"masque_alpn":"h2"}`, "tcp"},
@@ -112,7 +128,7 @@ func TestPortTrafficListenerAndHopMetadata(t *testing.T) {
 		var item PortTrafficItem
 		describeInbound(&item, in, nil)
 		if item.Network != tc.network {
-			t.Fatalf("%s expected %s, got %s", tc.kind, tc.network, item.Network)
+			t.Errorf("%s expected %s, got %s", tc.kind, tc.network, item.Network)
 		}
 		raw, err := json.Marshal(item)
 		if err != nil || bytes.Contains(raw, []byte("never-share")) {
@@ -120,6 +136,30 @@ func TestPortTrafficListenerAndHopMetadata(t *testing.T) {
 		}
 		if tc.kind == "hysteria2" && (item.HopPorts != 20 || item.HopInterval != 15 || item.ObfsType != "gecko") {
 			t.Fatal("missing HY2 details")
+		}
+	}
+}
+
+func TestListenerPreflight(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SUI_DB_FOLDER", dir)
+	if err := database.InitDB(filepath.Join(dir, "listener.db")); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{`{"port":443}`, `{"listen_port":0,"port":443}`, `{"listen_port":1.9}`, `{"listen_port":65536}`} {
+		in := model.Inbound{Type: "dokodemo-door", Options: json.RawMessage(raw)}
+		if err := checkListenConflict(database.GetDB(), &in, false); err == nil {
+			t.Errorf("invalid listen port accepted: %s", raw)
+		}
+	}
+	for _, raw := range []string{
+		`{"type":"tun","address":"192.0.2.1/30","auto_redirect":true}`,
+		`{"type":"tun","address":"192.0.2.1/30","strict_route":true}`,
+		`{"type":"hysteria","up_mbps":-1,"down_mbps":5}`,
+		`{"type":"shadowtls","handshake":{"server":"localhost","server_port":0}}`,
+	} {
+		if err := core.ValidateInboundJSON([]byte(raw)); err == nil {
+			t.Errorf("invalid manual settings accepted: %s", raw)
 		}
 	}
 }

@@ -10,7 +10,7 @@
         <button type="button" :aria-label="t('actions.close')" @click="emit('close')"><v-icon icon="mdi-close" size="20"/></button>
       </header>
       <div class="board">
-        <FleetSummary v-model:region="region" :nodes="nodes" :paths="paths" :regions="regions" :alerts="issues.size" :attention="attention"
+        <FleetSummary :probes="probes" v-model:region="region" :nodes="nodes" :paths="paths" :regions="regions" :alerts="issues.size" :attention="attention"
           :timeline="timeline" :failed="historyError" :visible="{}" wall @retry="emit('retry')" @attention="toggleIssues" />
         <div class="monitors">
           <div class="toolbar">
@@ -30,7 +30,7 @@
               <div class="identity">
                 <RegionFlag :region="regionCode(n)" decorative />
                 <strong>{{ names ? n.name : t('list.server') + ' ' + String(n.id).padStart(2,'0') }}</strong>
-                <small><i/>{{ reason(n.id) }}</small>
+                <small><i/>{{ reason(n) }}</small>
               </div>
               <div class="plot">
                 <Line v-if="sparks.has(n.id)" spark :data="sparks.get(n.id)!" />
@@ -70,7 +70,7 @@ import FleetSummary from './FleetSummary.vue'
 import UsageBar from './UsageBar.vue'
 
 const props=defineProps<{
-  paths:FleetPath[], nodes:AgentNode[], regions:ReturnType<typeof monitorRegions>, issues:Map<number,ServerIssue[]>,
+  probes?:boolean, paths:FleetPath[], nodes:AgentNode[], regions:ReturnType<typeof monitorRegions>, issues:Map<number,ServerIssue[]>,
   timeline?:FleetTimeline, sparks:Map<number,ReturnType<typeof sparkSeries>>, historyError:boolean, updated:number, stale:boolean, manual?:boolean
 }>()
 const emit=defineEmits<{close:[],retry:[]}>()
@@ -82,14 +82,15 @@ const columns=computed(()=>Math.max(1,Math.min(6,Math.floor((width.value-(width.
 const size=computed(()=>columns.value*Math.max(2,Math.floor((height.value-146)/172)))
 const pages=computed(()=>Math.ceil(filtered.value.length/size.value))
 const shown=computed(()=>filtered.value.slice(page.value*size.value,(page.value+1)*size.value))
-function reason(id:number) {
-  const issue=props.issues.get(id)?.[0]
+function reason(n:AgentNode) {
+  const issue=props.issues.get(n.id)?.[0]
+  if(props.probes&&!issue&&n.report.cpu_percent==null)return n.online?'网络应答':'无采样'
   if (issue?.kind==='billing') return t(issue.label)
   return issue ? [t(issue.label),issue.value].join(' ') : t('online')
 }
 function ping(n:AgentNode) {
   const ms = currentLatency(n,props.updated)?.last_ms
-  return ms==null?'—':ms+' ms'
+  return ms==null?'—':Number(ms.toFixed(1))+' ms'
 }
 function toggleIssues() {
   attention.value=!attention.value

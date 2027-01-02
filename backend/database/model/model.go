@@ -4,7 +4,7 @@ import "encoding/json"
 
 type Setting struct {
 	Id    uint   `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`
-	Key   string `json:"key" form:"key"`
+	Key   string `json:"key" form:"key" gorm:"index"`
 	Value string `json:"value" form:"value"`
 }
 
@@ -36,7 +36,7 @@ type Client struct {
 	SubscriptionURL string          `json:"subscription_url,omitempty" gorm:"-"`
 	Id              uint            `json:"id" form:"id" gorm:"primaryKey;autoIncrement"`
 	Enable          bool            `json:"enable" form:"enable"`
-	Name            string          `json:"name" form:"name"`
+	Name            string          `json:"name" form:"name" gorm:"index"`
 	Config          json.RawMessage `json:"config,omitempty" form:"config"`
 	Inbounds        json.RawMessage `json:"inbounds" form:"inbounds"`
 	Links           json.RawMessage `json:"links,omitempty" form:"links"`

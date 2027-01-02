@@ -21,6 +21,7 @@ import { h, ref, render } from 'vue'
 import { useI18n } from 'vue-i18n'
 import QrcodeVue from 'qrcode.vue'
 import { downloadBlob } from '@/utils/backend'
+import { qrLevel } from '@/utils/shareLinks'
 
 const props=defineProps<{items: {tag:string,link:string}[],disabled?:boolean}>()
 const {t,locale}=useI18n()
@@ -51,10 +52,11 @@ async function save() {
     const size = Math.ceil(480 / (window.devicePixelRatio || 1))
     for (const [i, item] of props.items.entries()) {
       if (i % 8 === 0) await new Promise(resolve => setTimeout(resolve, 0))
-      if (!item.link || new TextEncoder().encode(item.link).length>2331) throw Error('QR size')
+      const level=qrLevel(item.link)
+      if (!level) throw Error('QR size')
       const code=doc.createElement('article')
       code.appendChild(doc.createElement('strong')).textContent=item.tag
-      render(h(QrcodeVue,{value:item.link,renderAs:'canvas',size,margin:4,level:'M'}),holder)
+      render(h(QrcodeVue,{value:item.link,renderAs:'canvas',size,margin:4,level}),holder)
       const image=code.appendChild(doc.createElement('img'))
       image.alt=item.tag
       image.src=holder.querySelector('canvas')!.toDataURL('image/png')

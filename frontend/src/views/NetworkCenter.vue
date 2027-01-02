@@ -446,8 +446,15 @@ th {color:var(--ui-secondary);font-weight:500}
 .network-center.withTsubasa:not(.extended) .summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px) {
  .network-center {gap:12px}
- .split,.summary {grid-template-columns:minmax(0,1fr)}
- .summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .split {grid-template-columns:minmax(0,1fr)}
+ .network-center .summary,
+ .network-center.extended .summary,
+ .network-center.withTsubasa .summary,
+ .network-center.withTsubasa:not(.extended) .summary,
+ .network-center.extended.withTsubasa .summary,
+ .network-center.extended.withCore .summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .network-center.extended .summary button,
+ .network-center.extended .summary button:nth-child(n+5) {grid-column:auto}
  .summary button {padding:12px;gap:4px}
  .extended .summary button{font-size:.76rem;padding:8px 2px}
  .domain{gap:5px}.domain .v-checkbox{flex-basis:100%}

@@ -12,9 +12,14 @@ import (
 
 // Compare the listening transport, not the traffic carried inside the tunnel.
 func listenNetworks(in *model.Inbound) (tcp, udp bool) {
-	o := mapFromRaw(in.Options)
+	return listenerNetworks(in.Type, mapFromRaw(in.Options))
+}
+
+func listenerNetworks(kind string, o map[string]any) (tcp, udp bool) {
 	transport, _ := o["transport"].(map[string]any)
-	switch in.Type {
+	switch kind {
+	case "tun":
+		return false, false
 	case "masque":
 		return o["masque_alpn"] == "h2", o["masque_alpn"] != "h2"
 	case "hysteria", "hysteria2", "tuic", "wireguard":
@@ -27,9 +32,8 @@ func listenNetworks(in *model.Inbound) (tcp, udp bool) {
 			return false, true
 		}
 		return true, true
-	case "socks", "mixed":
-		return true, in.RuntimeCore() == model.CoreTypeXray && o["udp"] != false
 	}
+	// SOCKS and Mixed allocate an ephemeral UDP port per association.
 	switch transport["type"] {
 	case "xhttp":
 		if transport["http_version"] == "h3" {
@@ -52,9 +56,12 @@ func sameListenAddress(a, b string) bool {
 }
 
 func checkListenConflict(db *gorm.DB, in *model.Inbound, editing bool) error {
-	host, port := inboundListenPort(in.Options)
-	if port <= 0 {
+	if in.Type == "tun" {
 		return nil
+	}
+	host, port := inboundListenPort(in.Options)
+	if port < 1 || port > 65535 {
+		return common.NewError("监听端口必须是 1–65535 的整数 / invalid listen_port")
 	}
 	tcp, udp := listenNetworks(in)
 	var rows []model.Inbound
@@ -64,6 +71,11 @@ func checkListenConflict(db *gorm.DB, in *model.Inbound, editing bool) error {
 	for _, row := range rows {
 		if editing && row.Id == in.Id {
 			continue
+		}
+		if tcp && row.Type == "vless" {
+			if cdn, ok := mapFromRaw(row.Options)["cdn"].(map[string]any); ok && intFromInterface(cdn["port"]) == port {
+				return common.NewErrorf("TCP %d is used by the CDN listener of %s", port, row.Tag)
+			}
 		}
 		other, p := inboundListenPort(row.Options)
 		if !sameListenAddress(host, other) || p == 0 {

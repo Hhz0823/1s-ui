@@ -115,6 +115,7 @@ func SendOnce(ctx context.Context, cfg ClientConfig) error {
 	if err != nil {
 		return err
 	}
+	defer client.CloseIdleConnections()
 	_, err = sendHeartbeat(ctx, client, endpoint, cfg.Token, cfg.LocalSocket, cfg.PublicURL)
 	return err
 }
@@ -124,6 +125,7 @@ func runHTTP(ctx context.Context, cfg ClientConfig) error {
 	if err != nil {
 		return err
 	}
+	defer client.CloseIdleConnections()
 	if _, err := sendHeartbeat(ctx, client, endpoint, cfg.Token, cfg.LocalSocket, cfg.PublicURL); err != nil {
 		return err
 	}
@@ -175,6 +177,7 @@ func runWebSocket(ctx context.Context, cfg ClientConfig) error {
 				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}, //nolint:gosec
 			},
 		}
+		defer dialOpts.HTTPClient.CloseIdleConnections()
 	}
 
 	conn, _, err := websocket.Dial(ctx, wsURL.String(), dialOpts)
@@ -204,6 +207,7 @@ func runWebSocket(ctx context.Context, cfg ClientConfig) error {
 	errCh := make(chan error, 1)
 	restartAgent := make(chan struct{}, 1)
 	rpcSlots := make(chan struct{}, 4)
+	cmdSlots := make(chan struct{}, 4)
 
 	var termMu sync.Mutex
 	terminals := map[string]*localTerminal{}
@@ -267,23 +271,39 @@ func runWebSocket(ctx context.Context, cfg ClientConfig) error {
 					default:
 					}
 				}
-				result := handleCommand(ctx, cfg, cmd)
-				_ = write(map[string]interface{}{
-					"type":       MsgTypeCommandResult,
-					"id":         result.ID,
-					"command":    result.Type,
-					"ok":         result.OK,
-					"output":     result.Output,
-					"error":      result.Error,
-					"code":       result.Code,
-					"elapsed_ms": result.Elapsed,
-					"time":       time.Now().Unix(),
-				})
-				if cmd.Type == CmdRestartAgent || result.Code == 77 {
-					select {
-					case restartAgent <- struct{}{}:
-					default:
-					}
+				select {
+				case cmdSlots <- struct{}{}:
+					go func(cmd Command) {
+						defer func() { <-cmdSlots }()
+						result := handleCommand(ctx, cfg, cmd)
+						_ = write(map[string]interface{}{
+							"type":       MsgTypeCommandResult,
+							"id":         result.ID,
+							"command":    result.Type,
+							"ok":         result.OK,
+							"output":     result.Output,
+							"error":      result.Error,
+							"code":       result.Code,
+							"elapsed_ms": result.Elapsed,
+							"time":       time.Now().Unix(),
+						})
+						if cmd.Type == CmdRestartAgent || result.Code == 77 {
+							select {
+							case restartAgent <- struct{}{}:
+							default:
+							}
+						}
+					}(cmd)
+				default:
+					_ = write(map[string]interface{}{
+						"type":    MsgTypeCommandResult,
+						"id":      cmd.ID,
+						"command": cmd.Type,
+						"ok":      false,
+						"error":   "agent command queue is busy",
+						"code":    http.StatusTooManyRequests,
+						"time":    time.Now().Unix(),
+					})
 				}
 			case MsgTypeRPCRequest:
 				if wsURL.Scheme != "wss" && NetworkRPCRequiresWSS(msg.Method) {
@@ -346,7 +366,15 @@ func runWebSocket(ctx context.Context, cfg ClientConfig) error {
 				terminals[msg.ID] = term
 				termMu.Unlock()
 				_ = write(map[string]interface{}{"type": MsgTypeTerminalOpened, "id": msg.ID})
-				go pumpTerminalOutput(ctx, term, write)
+				termID := msg.ID
+				go func() {
+					pumpTerminalOutput(ctx, term, write)
+					termMu.Lock()
+					if terminals[termID] == term {
+						delete(terminals, termID)
+					}
+					termMu.Unlock()
+				}()
 			case MsgTypeTerminalInput:
 				raw, err := base64.StdEncoding.DecodeString(msg.Data)
 				if err != nil {
@@ -509,9 +537,8 @@ func CollectReportWithSocket(localSocket string) Report {
 	return collectReport(localSocket, "")
 }
 
-func collectReport(localSocket, publicURL string) Report {
-	report := Report{OS: runtime.GOOS, Arch: runtime.GOARCH, AgentVersion: config.GetVersion()}
-	report.Hostname, _ = os.Hostname()
+func collectUsage() Report {
+	var report Report
 	report.Uptime, _ = host.Uptime()
 	if count, err := cpu.Counts(true); err == nil {
 		report.CPUCores = count
@@ -534,11 +561,18 @@ func collectReport(localSocket, publicURL string) Report {
 	if value, err := load.Avg(); err == nil {
 		report.Load = LoadAverage{Load1: value.Load1, Load5: value.Load5, Load15: value.Load15}
 	}
-	report.ProcessCount, report.Cores = collectProcessStatus()
+	return report
+}
+
+func collectReport(localSocket, publicURL string) Report {
+	report := collectUsage()
+	report.OS, report.Arch, report.AgentVersion = runtime.GOOS, runtime.GOARCH, config.GetVersion()
+	report.Hostname, _ = os.Hostname()
 	applyHostFacts(&report)
 	report.IPv4, report.IPv6 = localAddresses()
 	report.Panel = probeLocalPanel(localSocket)
 	report.Panel.PublicURL = strings.TrimSpace(publicURL)
+	report.ProcessCount, report.Cores = collectProcessStatus(report.Panel.Cores != nil)
 	applyPanelCoreStatus(&report)
 	return report
 }
@@ -677,27 +711,75 @@ func localAddresses() ([]string, []string) {
 	return ipv4, ipv6
 }
 
-func collectProcessStatus() (int, CoreStatus) {
-	status := CoreStatus{}
-	processes, _ := process.Processes()
-	for _, item := range processes {
-		name, err := item.Name()
-		if err != nil {
-			continue
-		}
-		switch strings.ToLower(name) {
-		case "sing-box", "sing-box.exe":
-			status.SingBoxRunning = true
-		case "xray", "xray.exe":
-			status.XrayRunning = true
+func isNumericPID(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
 		}
 	}
+	return true
+}
+
+func runningProcesses() (int, CoreStatus) {
+	return runningProcessesWithOptions(false)
+}
+
+func runningProcessesWithOptions(skipCoreScan bool) (int, CoreStatus) {
+	status := CoreStatus{}
+	if runtime.GOOS == "linux" {
+		if entries, err := os.ReadDir("/proc"); err == nil {
+			count := 0
+			for _, entry := range entries {
+				if !entry.IsDir() || !isNumericPID(entry.Name()) {
+					continue
+				}
+				count++
+				if skipCoreScan || (status.SingBoxRunning && status.XrayRunning) {
+					continue
+				}
+				raw, err := os.ReadFile("/proc/" + entry.Name() + "/comm")
+				if err != nil {
+					continue
+				}
+				switch strings.ToLower(strings.TrimSpace(string(raw))) {
+				case "sing-box":
+					status.SingBoxRunning = true
+				case "xray":
+					status.XrayRunning = true
+				}
+			}
+			return count, status
+		}
+	}
+	processes, _ := process.Processes()
+	if !skipCoreScan {
+		for _, item := range processes {
+			name, err := item.Name()
+			if err != nil {
+				continue
+			}
+			switch strings.ToLower(name) {
+			case "sing-box", "sing-box.exe":
+				status.SingBoxRunning = true
+			case "xray", "xray.exe":
+				status.XrayRunning = true
+			}
+		}
+	}
+	return len(processes), status
+}
+
+func collectProcessStatus(skipCoreScan bool) (int, CoreStatus) {
+	count, status := runningProcessesWithOptions(skipCoreScan)
 	if config.IsXrayDisabled() {
 		status.XrayDisabled = true
 	} else if version, err := XrayVersion(); err == nil {
 		status.XrayVersion = version
 	}
-	return len(processes), status
+	return count, status
 }
 
 // XrayVersion caches the probe across status requests until the binary changes.

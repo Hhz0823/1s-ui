@@ -7,6 +7,7 @@ import (
 	"github.com/Hhz0823/1s-ui/agent"
 	"github.com/Hhz0823/1s-ui/database"
 	"github.com/Hhz0823/1s-ui/internal/ipecho"
+	"github.com/Hhz0823/1s-ui/logger"
 	"github.com/Hhz0823/1s-ui/util/common"
 )
 
@@ -110,12 +111,32 @@ func RedactProxyClientResult(raw json.RawMessage) (json.RawMessage, error) {
 // SetMode turns the client on or off and changes its routing mode, without
 // touching the rest of the settings.
 func (s *ProxyClientService) SetMode(enabled *bool, mode string) (*ProxyClientState, error) {
-	settings := loadProxyClientSettings(database.GetDB())
+	proxyClientMu.Lock()
+	db := database.GetDB()
+	previous := loadProxyClientSettings(db)
+	settings := previous
 	if enabled != nil {
 		settings.Enabled = *enabled
 	}
 	if mode != "" {
 		settings.Mode = mode
 	}
-	return s.SaveSettings(settings)
+	if err := normalizeProxyClientSettings(&settings); err != nil {
+		proxyClientMu.Unlock()
+		return nil, err
+	}
+	if err := saveProxyClientSettings(db, settings); err != nil {
+		proxyClientMu.Unlock()
+		return nil, err
+	}
+	proxyClientMu.Unlock()
+	if settings.Enabled {
+		if err := ensureProxyClientRuleSets(settings.Mode, false); err != nil {
+			logger.Warning("proxy client rule files: ", err)
+		}
+	}
+	if err := s.apply(previous, settings); err != nil {
+		return nil, err
+	}
+	return s.State()
 }

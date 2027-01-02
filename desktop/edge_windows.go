@@ -112,13 +112,99 @@ func (w *edgeWindow) call(req windowRequest) (any, error) {
 		if args() {
 			return d.Info(), nil
 		}
+	case "Fleet":
+		if args(&a, &b) {
+			return d.Fleet(a, b)
+		}
+	case "SSHFingerprint":
+		var port uint16
+		if args(&a, &port) {
+			return d.SSHFingerprint(a, port)
+		}
+	case "OpenSSHPanel":
+		var panelID uint32
+		if args(&panelID) {
+			return d.OpenSSHPanel(panelID)
+		}
+	case "PanelServer", "PanelPorts":
+		var node uint32
+		if args(&a, &node) {
+			if req.Name == "PanelServer" {
+				return d.PanelServer(a, node)
+			}
+			return d.PanelPorts(a, node)
+		}
+	case "PanelMetrics":
+		var node uint32
+		var seconds int64
+		if args(&a, &node, &seconds) {
+			return d.PanelMetrics(a, node, seconds)
+		}
+	case "FleetMetrics":
+		var id uint32
+		var seconds int64
+		if args(&id, &seconds) {
+			return d.FleetMetrics(id, seconds)
+		}
+	case "ConnectSSH":
+		var input SSHRequest
+		if args(&input) {
+			return d.ConnectSSH(input)
+		}
+	case "SSHControl":
+		var id uint32
+		if args(&a, &id) {
+			return nil, d.SSHControl(a, id)
+		}
+	case "DeploySSHPanel":
+		var id uint32
+		var opts InstallOptions
+		if args(&id, &opts) {
+			return nil, d.DeploySSHPanel(id, opts)
+		}
+	case "MCPStatus":
+		if args() {
+			return d.MCPStatus(), nil
+		}
+	case "ConfigureMCP":
+		var cfgReq MCPUpdateRequest
+		if args(&cfgReq) {
+			return d.ConfigureMCP(cfgReq)
+		}
+	case "TestMCP":
+		if args() {
+			return d.TestMCP()
+		}
+	case "MCPAgents":
+		if args() {
+			return d.MCPAgents(), nil
+		}
+	case "ConfigureMCPAgent":
+		if args(&a, &b) {
+			return d.ConfigureMCPAgent(a, b)
+		}
+	case "AgentControl":
+		var id uint32
+		if args(&a, &id, &b) {
+			return d.AgentControl(a, id, b)
+		}
+	case "LocalServers":
+		if args() {
+			return d.LocalServers()
+		}
+	case "ChangeLocalServer":
+		var before, next LocalServer
+		if args(&a, &before, &next) {
+			return d.ChangeLocalServer(a, before, next)
+		}
 	case "Panels":
 		if args() {
 			return d.Panels(), nil
 		}
 	case "Connect":
-		if args(&a, &b, &c, &remember) {
-			return d.Connect(a, b, c, remember)
+		var confirmHTTP bool
+		if args(&a, &b, &c, &remember, &confirmHTTP) {
+			return d.Connect(a, b, c, remember, confirmHTTP)
 		}
 	case "Forget":
 		if args(&a) {

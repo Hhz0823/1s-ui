@@ -3,6 +3,7 @@ package sub
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ type SubService struct {
 	LinkService
 }
 
-func (s *SubService) GetSubs(subId string) (*string, []string, error) {
+func (s *SubService) GetSubs(subId string, native bool) (*string, []string, error) {
 	var err error
 
 	client, err := s.getClientBySubId(subId)
@@ -32,6 +33,9 @@ func (s *SubService) GetSubs(subId string) (*string, []string, error) {
 	}
 
 	linksArray := s.LinkService.GetLinks(&client.Links, "all", clientInfo)
+	if native {
+		linksArray = util.PreferNativeLinks(slices.Values(linksArray))
+	}
 	result := strings.Join(linksArray, "\n")
 
 	headers := s.getClientHeaders(client)

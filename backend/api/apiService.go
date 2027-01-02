@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -226,25 +228,7 @@ func (a *ApiService) GetControllerMode(c *gin.Context) {
 }
 
 func (a *ApiService) SetControllerMode(c *gin.Context) {
-	var request controllerModeRequest
-	if err := c.ShouldBind(&request); err != nil {
-		jsonObj(c, nil, err)
-		return
-	}
-	var status *service.ControllerModeStatus
-	var err error
-	if strings.TrimSpace(request.Profile) != "" {
-		status, err = a.SettingService.SetControllerProfile(request.Profile)
-	} else if request.Enabled != nil {
-		status, err = a.SettingService.SetControllerMode(*request.Enabled)
-	} else {
-		err = common.NewError("profile or enabled is required")
-	}
-	if err == nil && status.Profile == service.ControllerProfileClient {
-		a.AgentService.DisconnectAll("controller mode disabled")
-	} else if err == nil && status.MonitorOnly {
-		a.AgentService.CloseAllTerminals("controller switched to monitor profile")
-	}
+	status, err := a.SettingService.GetControllerModeStatus()
 	jsonObj(c, status, err)
 }
 
@@ -1235,14 +1219,25 @@ func (a *ApiService) GetKeypairs(c *gin.Context) {
 
 func (a *ApiService) GetDb(c *gin.Context) {
 	exclude := c.Query("exclude")
-	db, err := database.GetDb(exclude)
+	backupPath, cleanup, err := database.CreateBackupFile(exclude)
 	if err != nil {
 		jsonMsg(c, "", err)
 		return
 	}
+	defer cleanup()
+	file, err := os.Open(backupPath)
+	if err != nil {
+		jsonMsg(c, "", err)
+		return
+	}
+	defer file.Close()
+	if stat, err := file.Stat(); err == nil {
+		c.Header("Content-Length", strconv.FormatInt(stat.Size(), 10))
+	}
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Disposition", "attachment; filename=s-ui_"+time.Now().Format("20060102-150405")+".db")
-	c.Writer.Write(db)
+	c.Status(http.StatusOK)
+	_, _ = io.Copy(c.Writer, file)
 }
 
 func (a *ApiService) postActions(c *gin.Context) (string, json.RawMessage, error) {
@@ -1357,10 +1352,18 @@ func (a *ApiService) ManagedLogin(c *gin.Context) {
 func (a *ApiService) ChangePass(c *gin.Context) {
 	id := c.Request.FormValue("id")
 	oldPass := c.Request.FormValue("oldPass")
-	newUsername := c.Request.FormValue("newUsername")
+	newUsername := strings.TrimSpace(c.Request.FormValue("newUsername"))
 	newPass := c.Request.FormValue("newPass")
+	var previousUsername string
+	if db := database.GetDB(); db != nil {
+		_ = db.Model(&model.User{}).Where("id = ?", id).Select("username").Scan(&previousUsername).Error
+	}
 	err := a.UserService.ChangePass(id, oldPass, newUsername, newPass)
 	if err == nil {
+		if current := GetLoginUser(c); current != "" && current == previousUsername && newUsername != "" && newUsername != current {
+			sessionMaxAge, _ := a.SettingService.GetSessionMaxAge()
+			_ = SetLoginUser(c, newUsername, sessionMaxAge)
+		}
 		logger.Info("change user credentials success")
 		jsonMsg(c, "save", nil)
 	} else {
@@ -1414,7 +1417,7 @@ func (a *ApiService) Save(c *gin.Context, loginUser string, requireRevision bool
 }
 
 func (a *ApiService) RestartApp(c *gin.Context) {
-	err := a.PanelService.RestartPanel(3)
+	err := a.PanelService.RestartPanel(3 * time.Second)
 	jsonMsg(c, "restartApp", err)
 }
 
@@ -1430,6 +1433,22 @@ func (a *ApiService) ResetTraffic(c *gin.Context) {
 	}
 	err := a.ConfigService.RestartCore()
 	jsonMsg(c, "resetTraffic", err)
+}
+
+func (a *ApiService) RefreshClientLinks(c *gin.Context) {
+	// Only the empty object selects all clients. Reject malformed IDs instead
+	// of allowing a failed conversion to turn a single refresh into a batch.
+	var request *struct {
+		ID json.RawMessage `json:"id"`
+	}
+	var id uint
+	if networkBody(c, &request) != nil || request == nil ||
+		(request.ID != nil && (json.Unmarshal(request.ID, &id) != nil || id == 0)) {
+		jsonObj(c, nil, errors.New("invalid client link refresh request"))
+		return
+	}
+	result, err := a.ClientService.RefreshLinks(id)
+	jsonObj(c, result, err)
 }
 
 func (a *ApiService) RestartXray(c *gin.Context) {
@@ -1455,6 +1474,8 @@ func (a *ApiService) SubConvert(c *gin.Context) {
 }
 
 func (a *ApiService) ImportDb(c *gin.Context) {
+	const maxImportDBBytes = 256 << 20
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxImportDBBytes)
 	file, _, err := c.Request.FormFile("db")
 	if err != nil {
 		jsonMsg(c, "", err)
@@ -1603,25 +1624,38 @@ func (a *ApiService) PinnedSha256(c *gin.Context) {
 	}
 	var certPEM []byte
 	if req.CertPath != "" {
-		data, err := os.ReadFile(req.CertPath)
+		const maxCertBytes = 1 << 20
+		f, err := os.Open(req.CertPath)
 		if err != nil {
 			jsonMsg(c, "pinnedSha256", common.NewError("failed to read certificate: ", err.Error()))
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxCertBytes+1))
+		_ = f.Close()
+		if err != nil {
+			jsonMsg(c, "pinnedSha256", common.NewError("failed to read certificate: ", err.Error()))
+			return
+		}
+		if len(data) > maxCertBytes {
+			jsonMsg(c, "pinnedSha256", common.NewError("certificate file is too large"))
 			return
 		}
 		certPEM = data
 	} else if req.Cert != "" {
 		certPEM = []byte(req.Cert)
 	} else if req.ServerName != "" {
-		addr := req.ServerName
-		if !strings.Contains(addr, ":") {
-			addr = addr + ":443"
+		addr := strings.TrimSpace(req.ServerName)
+		if _, _, splitErr := net.SplitHostPort(addr); splitErr != nil {
+			addr = net.JoinHostPort(strings.Trim(addr, "[]"), "443")
 		}
-		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
+		dialer := &net.Dialer{Timeout: 10 * time.Second}
+		conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{InsecureSkipVerify: true})
 		if err != nil {
 			jsonMsg(c, "pinnedSha256", common.NewError("failed to connect: ", err.Error()))
 			return
 		}
 		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 		certs := conn.ConnectionState().PeerCertificates
 		if len(certs) == 0 {
 			jsonMsg(c, "pinnedSha256", common.NewError("no peer certificates found"))

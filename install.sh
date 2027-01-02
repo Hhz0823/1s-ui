@@ -116,10 +116,11 @@ usage() {
                         也可用环境变量 SUI_MIRROR 指定
 
 安装结果:
-  统一主控面板 + sing-box + Xray + 休眠 Agent。首次进入 Web 后，向导会设置
-  管理员、运行角色与可选主服务器连接；Agent 绑定主服务器后才启动。
+  统一代理与监控面板 + sing-box + Xray 双内核 + 休眠 Agent。
+  首次进入 Web 仅需创建管理员。多机接入、监控和 SD-WAN 可在服务器监控中配置。
+  标准 VPS 默认禁用本机客户端代理。软路由请使用 OpenWrt Lite。
 
-作为客户端绑定主控（飞牛 NAS、家里的 Linux 等，可做测速 / 监测中转和代理客户端）:
+作为受管服务器绑定主控（飞牛 NAS、家里的 Linux 等，可做测速和监测中转）:
   bash <(curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh) --panel 主控地址 --key 绑定密钥
   飞牛 NAS 用普通管理员 SSH 登录时：
   curl -fsSL https://raw.githubusercontent.com/Hhz0823/1s-ui/main/install.sh -o /tmp/1s-ui.sh && sudo bash /tmp/1s-ui.sh --panel 主控地址 --key 绑定密钥
@@ -127,14 +128,14 @@ usage() {
 
 以下参数仅为旧版自动化兼容，新安装无需使用:
   --minimal, --simple, -m   等同 --client
-  --managed-client          安装受管客户端，需提供 --connect 或旧式连接参数
+  --managed-client          安装受管服务器，需提供 --connect 或旧式连接参数
   --full, --complete, --server
                             完整主控制端安装，支持 1 核 / 512 MiB 起，默认双内核
 
 通用选项:
   -y, --yes             兼容旧命令；默认安装本身不再询问安装类型
-  --client              安装独立客户端
-  --manager             安装统一主控（原生 Web、SD-WAN、双内核）
+  --client              按独立服务器参数安装（默认）
+  --manager             按多机管理参数检查资源并安装同一面板
   --join URL            安装子面板并绑定主控，URL 由主控生成
   --join-prompt         隐藏输入一次性绑定地址，避免进入命令历史或进程参数
   --bundle DIR          从本地发布包安装面板，使用随包 SHA256SUMS 校验
@@ -519,7 +520,7 @@ detect_resources() {
 
 resolve_install_profile() {
     if [[ -z "$INSTALL_KIND" ]]; then
-        if [[ "$CONFIGURE_AGENT" == 0 && "$INSTALL_MODE" == fresh && "$CPU_CORES" -ge "$CONTROLLER_CPU_CORES" && "$MEM_TOTAL_MB" -ge "$CONTROLLER_REPORTED_MEM_MB" ]]; then INSTALL_KIND=full; else INSTALL_KIND=client; fi
+        INSTALL_KIND="client"
     fi
     case "$INSTALL_KIND" in
     minimal | managed)
@@ -2267,8 +2268,8 @@ install_s-ui() {
     fi
 
     echo -e "${green}s-ui ${last_version}${plain} 安装完成"
-    local kind_label="统一客户端"
-    [[ "$INSTALL_KIND" == "full" ]] && kind_label="全面服务端"
+    local kind_label="服务器节点"
+    [[ "$INSTALL_KIND" == "full" ]] && kind_label="全面主控端"
     echo -e "安装摘要：方案=${green}${kind_label}${plain} 升级=${INSTALL_MODE} 档位=${PROFILE}"
     echo -e "  Xray=$(xray_summary_label) 反代=$(proxy_summary_label) Agent=$(agent_summary_label) 自动启内核=$([ "$SKIP_CORE" -eq 1 ] && echo 否 || echo 是) Swap=${SWAP_MB}MB"
     echo -e "访问：浏览器打开 ${green}$(panel_access_url)${plain}（首次访问创建管理员）"

@@ -17,15 +17,20 @@ type Msg struct {
 }
 
 func getRemoteIp(c *gin.Context) string {
-	value := c.GetHeader("X-Forwarded-For")
-	if value != "" {
-		ips := strings.Split(value, ",")
-		return ips[0]
-	} else {
-		addr := c.Request.RemoteAddr
-		ip, _, _ := net.SplitHostPort(addr)
-		return ip
+	addr := c.Request.RemoteAddr
+	remoteIP, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		remoteIP = strings.Trim(addr, "[]")
 	}
+	parsedRemote := net.ParseIP(remoteIP)
+	if parsedRemote != nil && (parsedRemote.IsLoopback() || parsedRemote.IsPrivate()) {
+		if value := strings.TrimSpace(c.GetHeader("X-Forwarded-For")); value != "" {
+			if first := strings.TrimSpace(strings.Split(value, ",")[0]); net.ParseIP(first) != nil {
+				return first
+			}
+		}
+	}
+	return remoteIP
 }
 
 func getHostname(c *gin.Context) string {

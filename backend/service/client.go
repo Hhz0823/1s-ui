@@ -323,6 +323,159 @@ func (s *ClientService) updateLinksWithFixedInbounds(tx *gorm.DB, clients []*mod
 	return nil
 }
 
+// existingLinkHost recovers the host previously published for an inbound tag so
+// headless/startup link refreshes never replace a real public host with empty text.
+func existingLinkHost(links []map[string]string, tag string) string {
+	for _, link := range links {
+		if link["type"] != "local" || link["remark"] != tag {
+			continue
+		}
+		if host := util.PublishedHost(link["uri"]); host != "" {
+			return host
+		}
+	}
+	return ""
+}
+
+type LinkRefreshResult struct {
+	Updated int    `json:"updated"`
+	Skipped []uint `json:"skipped,omitempty"`
+}
+
+const clientLinkFormatKey = "clientLinkFormat"
+
+// Upgrade only once per link format. A failed or partial migration can be retried.
+func (s *ClientService) UpgradeLinks() (LinkRefreshResult, error) {
+	const format = "1.9.1-3"
+	settings := SettingService{}
+	row, err := settings.getSetting(clientLinkFormatKey)
+	if err != nil && !database.IsNotFound(err) {
+		return LinkRefreshResult{}, err
+	}
+	if row != nil && row.Value == format {
+		return LinkRefreshResult{}, nil
+	}
+	result, err := s.RefreshLinks(0)
+	if err == nil && len(result.Skipped) == 0 {
+		err = settings.saveSetting(clientLinkFormatKey, format)
+	}
+	return result, err
+}
+
+// A refresh may change the format of published links, never provision credentials
+// or substitute the host used to reach the management panel.
+func (s *ClientService) RefreshLinks(clientID uint) (LinkRefreshResult, error) {
+	var result LinkRefreshResult
+	err := database.GetDB().Transaction(func(tx *gorm.DB) error {
+		var inbounds []model.Inbound
+		q := tx.Model(&model.Client{}).Select("id", "inbounds", "links", "config", "remark")
+		if clientID != 0 {
+			q = q.Where("id = ?", clientID)
+		}
+		var clients []model.Client
+		byID := make(map[uint]*model.Inbound)
+		rows := q.FindInBatches(&clients, 128, func(_ *gorm.DB, batch int) error {
+			if batch == 1 {
+				if err := tx.Preload("Tls").Where("type IN ?", util.InboundTypeWithLink).Find(&inbounds).Error; err != nil {
+					return err
+				}
+				for i := range inbounds {
+					byID[inbounds[i].Id] = &inbounds[i]
+				}
+			}
+			for i := range clients {
+				c := &clients[i]
+				links, complete := refreshedLinks(c, byID)
+				if !complete {
+					result.Skipped = append(result.Skipped, c.Id)
+				}
+				if links == nil || bytes.Equal(c.Links, links) {
+					continue
+				}
+				if err := tx.Model(c).UpdateColumn("links", links).Error; err != nil {
+					return err
+				}
+				result.Updated++
+			}
+			return nil
+		})
+		if rows.Error != nil {
+			return rows.Error
+		}
+		if clientID != 0 && rows.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return LinkRefreshResult{}, err
+	}
+	return result, nil
+}
+
+func refreshedLinks(c *model.Client, byID map[uint]*model.Inbound) ([]byte, bool) {
+	var ids []uint
+	var old []map[string]string
+	if json.Unmarshal(c.Inbounds, &ids) != nil || (len(c.Links) > 0 && json.Unmarshal(c.Links, &old) != nil) {
+		return nil, false
+	}
+	var accounts util.LinkAccounts
+	if len(ids) > 0 && json.Unmarshal(c.Config, &accounts) != nil {
+		return nil, false
+	}
+	// Index once per client. A single account may have hundreds of listeners.
+	local := make(map[string][]map[string]string, len(ids))
+	for _, link := range old {
+		if link["type"] == "local" {
+			local[link["remark"]] = append(local[link["remark"]], link)
+		}
+	}
+	links := make([]map[string]string, 0, len(old))
+	complete := true
+	for _, id := range ids {
+		in := byID[id]
+		if in == nil {
+			continue
+		}
+		host, _ := normalizeAgentPublicHost(existingLinkHost(local[in.Tag], in.Tag))
+		host = inboundClientHost(host, in)
+		var generated []string
+		keys := inboundAccountKeys(in)
+		if (host != "" || explicitLinkHosts(in.Addrs)) && (len(keys) == 0 || hasAccountCredentials(accounts, keys)) {
+			generated = accounts.Links(in, host, c.Remark)
+		}
+		if len(generated) == 0 {
+			// Only retain old links for this still-assigned inbound.
+			complete = false
+			links = append(links, local[in.Tag]...)
+			continue
+		}
+		for _, uri := range generated {
+			links = append(links, map[string]string{"remark": in.Tag, "type": "local", "uri": uri})
+		}
+	}
+	for _, link := range old {
+		if link["type"] != "local" {
+			links = append(links, link)
+		}
+	}
+	encoded, err := json.MarshalIndent(links, "", "  ")
+	return encoded, complete && err == nil
+}
+
+func explicitLinkHosts(raw json.RawMessage) bool {
+	var addresses []struct{ Server string }
+	if json.Unmarshal(raw, &addresses) != nil || len(addresses) == 0 {
+		return false
+	}
+	for _, addr := range addresses {
+		if host, err := normalizeAgentPublicHost(addr.Server); err != nil || host == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func inboundAccountKeys(in *model.Inbound) []string {
 	if keys := util.AccountKeys(in.Type, in.RuntimeCore()); len(keys) != 0 {
 		return keys
@@ -350,12 +503,16 @@ func inboundAccountKeys(in *model.Inbound) []string {
 }
 
 func hasInboundCredentials(raw json.RawMessage, keys []string) bool {
-	config := mapFromRaw(raw)
+	var accounts util.LinkAccounts
+	return json.Unmarshal(raw, &accounts) == nil && hasAccountCredentials(accounts, keys)
+}
+
+func hasAccountCredentials(accounts util.LinkAccounts, keys []string) bool {
 	for _, key := range keys {
-		if config[key] == nil {
+		account := accounts[key]
+		if account == nil {
 			continue
 		}
-		account, _ := config[key].(map[string]any)
 		present := func(k string) bool { value, _ := account[k].(string); return value != "" }
 		switch key {
 		case "http", "mixed", "socks", "naive":
@@ -421,7 +578,9 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 		}
 		// Add links
 		var clientLinks, newClientLinks []map[string]string
-		json.Unmarshal(client.Links, &clientLinks)
+		if err = json.Unmarshal(client.Links, &clientLinks); err != nil && len(client.Links) > 0 {
+			return err
+		}
 		newLinks, err := clientInboundLinks(&client, &inbound, hostname)
 		if err != nil {
 			return err
@@ -434,7 +593,7 @@ func (s *ClientService) UpdateClientsOnInboundAdd(tx *gorm.DB, initIds string, i
 			})
 		}
 		for _, clientLink := range clientLinks {
-			if clientLink["remark"] != inbound.Tag {
+			if clientLink["type"] != "local" || clientLink["remark"] != inbound.Tag {
 				newClientLinks = append(newClientLinks, clientLink)
 			}
 		}
@@ -480,9 +639,11 @@ func (s *ClientService) UpdateClientsOnInboundDelete(tx *gorm.DB, id uint, tag s
 		}
 		// Delete links
 		var clientLinks, newClientLinks []map[string]string
-		json.Unmarshal(client.Links, &clientLinks)
+		if err = json.Unmarshal(client.Links, &clientLinks); err != nil && len(client.Links) > 0 {
+			return err
+		}
 		for _, clientLink := range clientLinks {
-			if clientLink["remark"] != tag {
+			if clientLink["type"] != "local" || clientLink["remark"] != tag {
 				newClientLinks = append(newClientLinks, clientLink)
 			}
 		}
@@ -516,7 +677,9 @@ func (s *ClientService) UpdateLinksByInboundChange(tx *gorm.DB, inbounds *[]mode
 		}
 		for _, client := range clients {
 			var clientLinks, newClientLinks []map[string]string
-			json.Unmarshal(client.Links, &clientLinks)
+			if err = json.Unmarshal(client.Links, &clientLinks); err != nil && len(client.Links) > 0 {
+				return err
+			}
 			var newLinks []string
 			if inbound.RuntimeCore() != model.CoreTypeHysteria || clientHysteria2Password(client.Config) != "" {
 				newLinks, err = clientInboundLinks(&client, &inbound, hostname)

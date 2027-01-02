@@ -80,6 +80,7 @@
 </template>
 
 <script lang="ts">
+import { isOpenWrtLite } from '@/utils/panelRoles'
 import AdvancedOptions from '@/components/AdvancedOptions.vue'
 import ProtocolAdvanced from '@/components/ProtocolAdvanced.vue'
 import ProtocolFields from '@/components/ProtocolFields.vue'
@@ -95,7 +96,6 @@ import { push } from 'notivue'
 import { i18n } from '@/locales'
 import Data from '@/store/modules/data'
 
-const isOpenWrtLite = import.meta.env.VITE_OPENWRT_LITE === 'true'
 
 export default {
   props: ['openSettings', 'visible', 'data', 'id', 'tags'],

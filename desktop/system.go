@@ -14,6 +14,13 @@ func writeJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
+	if filepath.Base(path) == "servers.json" && len(data) > inventoryLimit {
+		return errors.New("本地服务器清单超过大小限制")
+	}
+	return writePrivateFile(path, data)
+}
+
+func writePrivateFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".desktop-*")
 	if err != nil {
 		return err

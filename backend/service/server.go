@@ -322,7 +322,24 @@ var hostRequirementsCache = struct {
 	value    map[string]interface{}
 }{}
 
+const clusterCapacityCacheTTL = 60 * time.Second
+
+var clusterCapacityCache = struct {
+	sync.Mutex
+	loadedAt time.Time
+	cpuCount int
+	memTotal uint64
+}{}
+
 func currentClusterCapacity() (int, uint64) {
+	clusterCapacityCache.Lock()
+	if !clusterCapacityCache.loadedAt.IsZero() && time.Since(clusterCapacityCache.loadedAt) < clusterCapacityCacheTTL {
+		cpus, memBytes := clusterCapacityCache.cpuCount, clusterCapacityCache.memTotal
+		clusterCapacityCache.Unlock()
+		return cpus, memBytes
+	}
+	clusterCapacityCache.Unlock()
+
 	cpuCount := runtime.NumCPU()
 	var memTotal uint64
 	if memInfo, err := mem.VirtualMemory(); err == nil {
@@ -356,6 +373,11 @@ func currentClusterCapacity() (int, uint64) {
 		}
 	}
 	memTotal = effectiveMemoryTotal(memTotal, limits...)
+	clusterCapacityCache.Lock()
+	clusterCapacityCache.cpuCount = cpuCount
+	clusterCapacityCache.memTotal = memTotal
+	clusterCapacityCache.loadedAt = time.Now()
+	clusterCapacityCache.Unlock()
 	return cpuCount, memTotal
 }
 
@@ -588,29 +610,38 @@ func (s *ServerService) generateWireGuardKey(pk string) []string {
 }
 
 func (s *ServerService) GetDatabaseInfo() map[string]int64 {
-	info := make(map[string]int64, 0)
 	db := database.GetDB()
 	if db == nil {
 		return nil
 	}
 
-	var clientsCount, inboundsCount, outboundsCount, servicesCount, endpointsCount, clientUp, clientDown int64
+	var row struct {
+		Clients    int64
+		Inbounds   int64
+		Outbounds  int64
+		Services   int64
+		Endpoints  int64
+		ClientUp   int64
+		ClientDown int64
+	}
+	if err := db.Raw(`SELECT
+		(SELECT COUNT(*) FROM clients) AS clients,
+		(SELECT COUNT(*) FROM inbounds) AS inbounds,
+		(SELECT COUNT(*) FROM outbounds) AS outbounds,
+		(SELECT COUNT(*) FROM services) AS services,
+		(SELECT COUNT(*) FROM endpoints) AS endpoints,
+		(SELECT COALESCE(SUM(up + total_up), 0) FROM clients) AS client_up,
+		(SELECT COALESCE(SUM(down + total_down), 0) FROM clients) AS client_down`).Scan(&row).Error; err != nil {
+		return map[string]int64{}
+	}
 
-	db.Model(&model.Client{}).Count(&clientsCount)
-	db.Model(&model.Inbound{}).Count(&inboundsCount)
-	db.Model(&model.Outbound{}).Count(&outboundsCount)
-	db.Model(&model.Service{}).Count(&servicesCount)
-	db.Model(&model.Endpoint{}).Count(&endpointsCount)
-	db.Model(&model.Client{}).Select("COALESCE(SUM(up+total_up),0)").Scan(&clientUp)
-	db.Model(&model.Client{}).Select("COALESCE(SUM(down+total_down),0)").Scan(&clientDown)
-
-	info["clients"] = clientsCount
-	info["inbounds"] = inboundsCount
-	info["outbounds"] = outboundsCount
-	info["services"] = servicesCount
-	info["endpoints"] = endpointsCount
-	info["clientUp"] = clientUp
-	info["clientDown"] = clientDown
-
-	return info
+	return map[string]int64{
+		"clients":    row.Clients,
+		"inbounds":   row.Inbounds,
+		"outbounds":  row.Outbounds,
+		"services":   row.Services,
+		"endpoints":  row.Endpoints,
+		"clientUp":   row.ClientUp,
+		"clientDown": row.ClientDown,
+	}
 }

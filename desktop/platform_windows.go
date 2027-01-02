@@ -56,7 +56,8 @@ import (
 )
 
 func protect(raw []byte, encrypt bool) ([]byte, error) {
-	if len(raw) == 0 || len(raw) > 8192 {
+	// Allow SSH private keys up to 64 KiB plus JSON serialization and DPAPI overhead.
+	if len(raw) == 0 || len(raw) > 160<<10 {
 		return nil, errors.New("密钥长度无效")
 	}
 	in := windows.DataBlob{Size: uint32(len(raw)), Data: &raw[0]}

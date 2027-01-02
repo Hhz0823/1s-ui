@@ -1,21 +1,22 @@
 <template>
+  <DeleteConfirm v-model="confirmRestart" :title="$t('actions.restartApp')" :message="$t('fleet.restartHint')" :loading="loading" @confirm="restartApp"/>
   <div class="settings-grid">
     <aside class="settings-rail">
-      <label class="setting-filter">
-        <v-icon icon="mdi-magnify" size="18"/>
-        <input v-model="find" type="search" :placeholder="$t('networkCenter.tune.find')" :aria-label="$t('networkCenter.tune.find')" @keydown.esc="find=''"/>
-      </label>
+      <PanelSearch class="setting-filter" v-model="find" :label="$t('networkCenter.tune.find')" @submit="selectMatch"/>
       <nav :aria-label="$t('pages.settings')">
         <button v-for="item in visibleCategories" :key="item.value" type="button" :aria-current="category===item.value?'page':undefined" @click="choose(item.value)">
           <v-icon :icon="item.icon" size="19"/><span>{{item.title}}</span>
         </button>
         <p v-if="!visibleCategories.length" role="status">{{ $t('networkCenter.tune.none') }}</p>
       </nav>
-      <div class="setting-role"><v-icon icon="mdi-server-outline" size="17"/>{{controllerProfileLabel}}</div>
+      <div class="setting-role"><v-icon icon="mdi-server-network" size="17"/>{{ $t('desk.unifiedPanel') }}</div>
     </aside>
     <div class="settings-body">
-      <v-select class="settings-mobile" :aria-label="$t('pages.settings')" :items="categories" :model-value="category"
-        :prepend-inner-icon="activeCategory?.icon" hide-details @update:model-value="choose"/>
+      <v-autocomplete class="settings-mobile" v-model:search="find" auto-select-first :aria-label="$t('pages.settings')" :items="categories" :model-value="category"
+        :custom-filter="matchSetting" :label="$t('networkCenter.tune.find')" :no-data-text="$t('networkCenter.tune.none')"
+        :prepend-inner-icon="activeCategory?.icon" hide-details @update:model-value="choose">
+        <template #selection="{ item }"><span v-if="!find" class="text-truncate">{{ item.title }}</span></template>
+      </v-autocomplete>
       <v-progress-linear v-if="loading" indeterminate color="primary"/>
       <div class="settings-actions" :class="{dirty:hasUnsaved}">
         <h2 v-if="category!=='t2'">{{ activeCategory?.title }}</h2>
@@ -26,12 +27,12 @@
         </v-tabs>
         <v-spacer />
         <span v-if="stateChange" class="text-caption text-warning">{{ $t('net.unsaved') }}</span>
-        <v-btn v-if="category === 't0'" variant="text" color="warning" @click="restartApp" :loading="loading" :disabled="hasUnsaved">
-          {{ $t('actions.restartApp') }}
-        </v-btn>
-        <v-btn v-if="hasUnsaved" color="primary" prepend-icon="mdi-check" @click="save" :loading="loading" :disabled="!canSave">
-          {{ $t('actions.save') }}
-        </v-btn>
+        <Button v-if="category === 't0'" variant="outline" size="sm" @click="confirmRestart=true" :disabled="hasUnsaved || loading || versionUpdating">
+          <Icons.RotateCw/>{{ $t('actions.restartApp') }}
+        </Button>
+        <Button v-if="hasUnsaved" @click="save" :aria-busy="loading" :disabled="!canSave || loading">
+          <Icons.LoaderCircle v-if="loading" class="cn:motion-safe:animate-spin"/><Icons.Check v-else/>{{ $t('actions.save') }}
+        </Button>
       </div>
       <v-alert v-if="invalidNumbers.length" type="warning" variant="tonal" density="compact" class="mb-4">
         <div v-for="key in invalidNumbers" :key="key">{{ settingFieldLabel(key) }} · {{ integerError(key) }}</div>
@@ -63,37 +64,6 @@
       </v-alert>
     <v-window v-model="tab" :touch="false" class="settings-pages" :class="{bare:category==='t5'}">
       <v-window-item value="t0">
-        <section class="role-section">
-          <div class="role-header">
-            <div>
-              <div class="text-subtitle-1 font-weight-bold">{{ $t('setting.runtimeRoleTitle') }}</div>
-              <div class="text-body-2 text-medium-emphasis">{{ $t('setting.runtimeRoleHint') }}</div>
-            </div>
-          </div>
-          <div class="role-profiles" role="group" :aria-label="$t('setting.runtimeRoleTitle')">
-            <button v-for="option in controllerProfileOptions" :key="option.value" type="button"
-              :aria-pressed="selectedProfile === option.value"
-              :disabled="controllerModeLoading || (controllerMode.profile === 'client' && option.value !== 'client' && !controllerMode.can_enable)"
-              @click="setControllerMode(option.value)">
-              <v-icon :icon="option.icon" size="22"/>
-              <v-progress-circular v-if="pendingControllerProfile === option.value" size="17" width="2" indeterminate/>
-              <v-icon v-else-if="selectedProfile === option.value" icon="mdi-check-circle" size="17"/>
-              <span>{{ option.title }}</span>
-            </button>
-          </div>
-          <p class="role-description"><v-icon icon="mdi-information-outline" size="17"/>{{controllerProfileHint}}</p>
-          <div class="role-capacity">
-            <span><v-icon icon="mdi-chip" size="16"/>{{ controllerMode.cpu_cores }} CPU</span>
-            <span><v-icon icon="mdi-memory" size="16"/>{{ formatMemory(controllerMode.memory_bytes) }}</span>
-            <span><v-icon icon="mdi-server-outline" size="16"/>{{ $t('agent.totalServers') }} {{ controllerMode.agent_count }}</span>
-            <span v-if="controllerMode.can_enable" class="text-success"><v-icon icon="mdi-check" size="16"/>{{ $t('setting.roleResourceReady') }}</span>
-          </div>
-          <v-alert v-if="controllerMode.profile === 'client' && !controllerMode.can_enable"
-            type="warning" variant="tonal" density="compact" class="mt-3">
-            {{ $t('setting.roleResourceBlocked') }} {{ controllerMinimumLabel }}
-          </v-alert>
-        </section>
-
         <section class="panel-endpoints">
         <div class="text-subtitle-2 font-weight-bold mb-3">{{ $t('setting.panelBuiltinServer') }}</div>
         <p class="endpoint-hint">{{ $t('setting.frontendAccessHint') }}</p>
@@ -593,6 +563,7 @@
                 min="0"
                 max="20"
                 step="1"
+                :aria-label="$t('setting.bgBlur') || 'Background Blur'"
                 :style="rangeStyle(bgBlurModel, 0, 20)"
               />
             </div>
@@ -610,6 +581,7 @@
                 min="5"
                 max="100"
                 step="1"
+                :aria-label="$t('setting.bgOpacity') || 'Background Opacity'"
                 :style="rangeStyle(bgOpacityModel, 5, 100)"
               />
             </div>
@@ -627,6 +599,7 @@
                 min="50"
                 max="180"
                 step="5"
+                :aria-label="$t('setting.bgSaturate')"
                 :style="rangeStyle(bgSaturateModel, 50, 180)"
               />
             </div>
@@ -704,7 +677,7 @@
       </v-window-item>
 
       <v-window-item value="t5">
-        <TuningSettings v-if="tab==='t5'&&!loading" :control="controllerMode.can_control" :writable="controllerMode.profile!=='monitor'" @bind="choose('monitor')"/>
+        <TuningSettings v-if="tab==='t5'&&!loading" :control="true" :writable="true" @bind="choose('monitor')"/>
       </v-window-item>
       <v-window-item v-if="canChooseCore" value="t6">
         <section class="core-preferences">
@@ -734,6 +707,11 @@
 </template>
 
 <script lang="ts" setup>
+import { isOpenWrtLite } from '@/utils/panelRoles'
+import { Button } from '@/components/ui/button'
+import { Icons } from '@/components/ui/icons'
+import PanelSearch from '@/components/PanelSearch.vue'
+import DeleteConfirm from '@/components/DeleteConfirm.vue'
 import { defineAsyncComponent } from 'vue'
 import ChoiceField from '@/components/ChoiceField.vue'
 import ReleaseTrack from '@/components/ReleaseTrack.vue'
@@ -876,7 +854,7 @@ const emptyReverseProxyStatus = (): ReverseProxyStatus => ({
 })
 
 const route = useRoute()
-const canChooseCore = import.meta.env.VITE_OPENWRT_LITE !== 'true'
+const canChooseCore = !isOpenWrtLite
 const tabs = ['t0', 't1', 'updates', 'monitor', 't2', 't3', 't4', 't5', 't7']
 if (canChooseCore) tabs.push('t6')
 const queryTab = () => (tabs.includes(String(route.query.tab)) ? String(route.query.tab) : '')
@@ -885,18 +863,28 @@ const tab = ref(queryTab() || 't0')
 const category = computed(() => ['t3','t4'].includes(tab.value) ? 't2' : tab.value)
 const find=ref('')
 const categories=computed(()=>[
-  ['t0','setting.serverPanel','mdi-server-outline','CPU web api 面板 端口 主控 Xray'],
+  ['t0','setting.serverPanel','mdi-server-outline','CPU web api 面板 端口 主控 Xray 时区 会话 重启 角色 role restart timezone'],
   ['t5','networkCenter.tune.quick','mdi-tune-variant','BBR TCP UDP QUIC sysctl fq 自动 线路 desktop 授权'],
   ['monitor','networkCenter.tune.link','mdi-monitor-eye','mac windows desktop Android 密钥 连接 测速'],
   ['t7','setting.reverseProxyTitle','mdi-cloud-outline','HTTPS TLS nginx caddy domain 域名'],
-  ['t6','nodeCore.title','mdi-chip','sing-box Xray 1S-Core 协议'],
+  ['t6','nodeCore.title','mdi-chip','sing-box Xray 1S-Core 协议 双内核 protocol'],
   ['t2','setting.sub','mdi-rss','订阅 JSON Clash'],
-  ['t1','setting.interface','mdi-palette-outline','theme appearance 外观 主题 颜色'],
-  ['updates','setting.versionCheckTitle','mdi-update','GitHub release branch 版本 分支 渠道'],
+  ['t1','setting.interface','mdi-palette-outline','theme appearance home dock navigation 外观 主题 颜色 动效 动画 首页 登录 底栏 导航 深色 浅色'],
+  ['updates','setting.versionCheckTitle','mdi-update','GitHub release branch mirror download 版本 分支 渠道 下载 镜像 加速'],
 ].filter(([id])=>tabs.includes(id)).map(([value,key,icon,tags])=>({value,title:i18n.global.t(key),icon,tags})))
-const visibleCategories=computed(()=>categories.value.filter(c=>(c.title+' '+c.tags).toLowerCase().includes(find.value.trim().toLowerCase())))
+function matchSetting(title:string, query:string, item?:{raw?:{tags?:string}}) {
+  const words = (title+' '+(item?.raw?.tags ?? '')).toLowerCase()
+  return query.trim().toLowerCase().split(/\s+/).every(word => words.includes(word))
+}
+const visibleCategories=computed(()=>categories.value.filter(c=>matchSetting(c.title,find.value,{raw:c})))
+function selectMatch(event:KeyboardEvent){
+  if(event.isComposing || !find.value.trim() || !visibleCategories.value.length) return
+  event.preventDefault()
+  choose(visibleCategories.value[0].value)
+}
 const activeCategory=computed(()=>categories.value.find(c=>c.value===category.value))
 function choose(value:string) {
+  if(!value) return
   find.value=''
   tab.value=value
 }
@@ -917,8 +905,6 @@ const downloadPercent = computed(() => download.value?.total ? Math.min(100, dow
 let versionTarget = ''
 let disposed = false
 let versionPollTimer: number | undefined
-const controllerModeLoading = ref(false)
-const pendingControllerProfile = ref('')
 const singboxRunning = ref<boolean>()
 const xrayInstall = ref<XrayInstallStatus>(emptyXrayInstall())
 const xrayInstallLoading = ref(false)
@@ -927,22 +913,6 @@ let xrayInstallPollTimer: number | undefined
 
 const router = useRouter()
 const dataStore = Data()
-const controllerMode = computed(() => dataStore.controllerMode)
-const selectedProfile = computed(() => controllerMode.value.configured === 'commerce' ? 'commerce' : controllerMode.value.profile)
-const controllerProfileOptions = computed(() => [
-  { value: 'client', title: i18n.global.t('setting.roleClient'), icon: 'mdi-server-outline' },
-  { value: 'full', title: i18n.global.t('setting.roleFull'), icon: 'mdi-server-network' },
-  { value: 'monitor', title: i18n.global.t('workspace.monitor'), icon: 'mdi-monitor-eye' },
-  { value: 'commerce', title: i18n.global.t('workspace.commerce'), icon: 'mdi-swap-vertical' },
-])
-const controllerProfileLabel = computed(() => {
-  if (selectedProfile.value === 'commerce') return i18n.global.t('workspace.commerce')
-  const label = i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}`)
-  return controllerMode.value.lite ? `${label} · ${i18n.global.t('setting.roleLite')}` : label
-})
-const controllerMinimumLabel = computed(() =>
-  `${controllerMode.value.min_cpu_cores} CPU / ${Math.round(controllerMode.value.min_memory_bytes / 1024 / 1024)} MiB`)
-const controllerProfileHint = computed(() => selectedProfile.value === 'commerce' ? i18n.global.t('workspace.commerceHint') : i18n.global.t(`setting.role${controllerMode.value.profile === 'full' ? 'Full' : controllerMode.value.profile === 'monitor' ? 'Monitor' : 'Client'}Hint`))
 
 const xrayInstallRunning = computed(() => ['downloading', 'installing'].includes(xrayInstall.value.install.state))
 const xrayInstallActionLoading = computed(() => xrayInstallAction.value !== '')
@@ -986,28 +956,28 @@ function choiceModel(key: keyof typeof uiPrefChoices) {
   })
 }
 const menuPositionModel = choiceModel('menuPosition')
-const menuPositionOptions = [
+const menuPositionOptions = computed(() => [
   { title: i18n.global.t('setting.menuSide'), value: 'side' },
   { title: i18n.global.t('setting.menuTop'), value: 'top' },
-]
+])
 const uiStyleModel = choiceModel('uiStyle')
-const uiStyleOptions = [
+const uiStyleOptions = computed(() => [
   { title: i18n.global.t('setting.uiStylePanel'), value: 'panel' },
   { title: i18n.global.t('setting.uiStyleGlass'), value: 'glass' },
   { title: i18n.global.t('setting.uiStyleSolid'), value: 'solid' },
   { title: i18n.global.t('setting.uiStyleClear'), value: 'clear' },
-]
+])
 const uiDensityModel = choiceModel('uiDensity')
-const uiDensityOptions = [
+const uiDensityOptions = computed(() => [
   { title: i18n.global.t('setting.uiDensityComfortable'), value: 'comfortable' },
   { title: i18n.global.t('setting.uiDensityCompact'), value: 'compact' },
-]
+])
 const bgPresetModel = choiceModel('bgPreset')
-const bgPresetOptions = [
+const bgPresetOptions = computed(() => [
   { title: i18n.global.t('setting.bgPresetDefault'), value: 'default' },
   { title: i18n.global.t('setting.bgPresetNone'), value: 'none' },
   { title: i18n.global.t('setting.bgPresetCustom'), value: 'custom' },
-]
+])
 const bgImageModel = computed({
   get: () => uiPrefs.value.bgImage,
   set: (v: string) => {
@@ -1028,17 +998,17 @@ const bgSaturateModel = computed({
   set: (v: number) => setUiPref('bgSaturate', String(v / 100))
 })
 const bgFitModel = choiceModel('bgFit')
-const bgFitOptions = [
+const bgFitOptions = computed(() => [
   { title: i18n.global.t('setting.bgFitCover'), value: 'cover' },
   { title: i18n.global.t('setting.bgFitContain'), value: 'contain' },
   { title: i18n.global.t('setting.bgFitAuto'), value: 'auto' },
-]
+])
 const bgPositionModel = choiceModel('bgPosition')
-const bgPositionOptions = [
+const bgPositionOptions = computed(() => [
   { title: i18n.global.t('setting.bgPositionCenter'), value: 'center' },
   { title: i18n.global.t('setting.bgPositionTop'), value: 'center top' },
   { title: i18n.global.t('setting.bgPositionBottom'), value: 'center bottom' },
-]
+])
 const previewBackground = computed(() => {
   if (bgPresetModel.value === 'none') return ''
   if (bgPresetModel.value === 'custom') return bgImageModel.value
@@ -1187,29 +1157,7 @@ onBeforeUnmount(() => {
 const formatMemory = (value: number) => value > 0 ? `${(value / (1024 ** 3)).toFixed(2)} GiB` : '-'
 
 const loadControllerMode = async () => {
-  controllerModeLoading.value = true
   await dataStore.loadControllerMode(true)
-  controllerModeLoading.value = false
-}
-
-const setControllerMode = async (profile: string) => {
-  if (controllerModeLoading.value || profile === selectedProfile.value) return
-  if (profile==='monitor' && controllerMode.value.can_control && !window.confirm(i18n.global.t('topo.leaveController'))) return
-  if (profile === 'client' && controllerMode.value.agent_count > 0) {
-    const confirmed = window.confirm(i18n.global.t('setting.roleDisableConfirm', { count: controllerMode.value.agent_count }))
-    if (!confirmed) return
-  }
-  controllerModeLoading.value = true
-  pendingControllerProfile.value = profile
-  const msg = await HttpUtils.post('api/controller-mode', { profile })
-  if (msg.success && msg.obj) {
-    dataStore.assignControllerMode(msg.obj)
-    push.success({ message: i18n.global.t('setting.roleUpdated') })
-    // A lite controller may have just turned Xray-core off.
-    if (msg.obj.lite) await loadXrayInstall()
-  }
-  pendingControllerProfile.value = ''
-  controllerModeLoading.value = false
 }
 
 const loadXrayInstall = async (): Promise<boolean> => {
@@ -1229,6 +1177,7 @@ const loadXrayInstall = async (): Promise<boolean> => {
 
 const pollXrayInstall = async () => {
   const loaded = await loadXrayInstall()
+  if (disposed) return
   if (!loaded || xrayInstallRunning.value) {
     xrayInstallPollTimer = window.setTimeout(pollXrayInstall, 1500)
     return
@@ -1593,15 +1542,21 @@ const save = async () => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+const confirmRestart = ref(false)
 const restartApp = async () => {
+  if (!confirmRestart.value || loading.value || hasUnsaved.value || versionUpdating.value) return
   loading.value = true
-  const msg = await HttpUtils.post('api/restartApp',{})
-  if (msg.success) {
-    await sleep(3000)
-    allowUnload = true
-    window.location.replace(resolveFrontendUrl('settings'))
+  try {
+    const msg = await HttpUtils.post('api/restartApp',{})
+    if (msg.success) {
+      await sleep(3000)
+      allowUnload = true
+      window.location.replace(resolveFrontendUrl('settings'))
+    }
+  } finally {
+    confirmRestart.value = false
+    loading.value = false
   }
-  loading.value = false
 }
 
 const subEncode = computed({
@@ -1660,56 +1615,53 @@ onBeforeRouteLeave(() => !hasUnsaved.value || window.confirm(i18n.global.t('net.
 .core-preferences label .v-icon { position:absolute; inset-inline-end:10px; pointer-events:none; opacity:.65; }
 .core-preferences select:focus-visible { outline:2px solid var(--ui-link); }
 .core-preferences option { background:rgb(var(--v-theme-surface)); }
-.settings-grid{display:grid;grid-template-columns:clamp(185px,18%,230px) minmax(0,1fr);align-items:start;gap:20px;--edge:1px solid var(--ui-separator)}
-.settings-rail{position:sticky;top:82px;min-width:0;max-height:calc(100dvh - 100px);overflow:auto;background:var(--ui-surface);border:var(--edge);border-radius:16px;padding:10px}
-.setting-filter,.setting-role,.settings-rail button{display:flex;align-items:center;gap:10px;font-size:.88rem;line-height:1.4;padding:11px 12px;text-align:start;color:var(--ui-label)}
-.setting-filter{background:var(--ui-control);border-radius:10px;color:var(--ui-secondary);padding:10px;margin-bottom:9px}
-.setting-filter input{appearance:none;border:0;background:none;padding:0;font:inherit;min-width:0;width:100%;outline:none;color:var(--ui-label)}
-.setting-filter input::placeholder{color:var(--ui-secondary);opacity:1}
-.setting-filter:focus-within,.settings-rail button:focus-visible{outline:2px solid var(--ui-link);outline-offset:1px}
-.settings-rail button{width:100%;border-radius:10px;font-weight:500;min-height:44px;overflow-wrap:anywhere}
+.settings-grid{display:grid;grid-template-columns:clamp(185px,18%,230px) minmax(0,1fr);align-items:start;gap:20px;--edge:1px solid var(--card-glass-border,var(--ui-separator))}
+.settings-rail{position:sticky;top:82px;min-width:0;max-height:calc(100dvh - 100px);overflow:auto;background:var(--card-glass,var(--ui-surface));border:var(--edge);border-radius:var(--ui-radius-card);box-shadow:var(--ui-shadow);backdrop-filter:var(--card-blur,none);-webkit-backdrop-filter:var(--card-blur,none);padding:10px}
+.setting-role,.settings-rail button{display:flex;align-items:center;gap:10px;font-size:.88rem;line-height:1.4;padding:11px 12px;text-align:start;color:var(--ui-label)}
+.setting-filter{margin-bottom:10px}
+.settings-rail button:focus-visible{outline:2px solid var(--ui-link);outline-offset:1px}
+.settings-rail button{width:100%;border-radius:10px;font-weight:500;min-height:44px;overflow-wrap:anywhere;transition:background-color var(--ui-duration) var(--ui-ease)}
 .settings-rail button .v-icon{opacity:.76}
-.settings-rail button[aria-current]{box-shadow:inset 3px 0 var(--ui-link);color:var(--ui-link);background:rgba(var(--v-theme-primary),.095);font-weight:620}
+.settings-rail button[aria-current]{background:linear-gradient(90deg,color-mix(in srgb,var(--ui-link) 14%,transparent),color-mix(in srgb,var(--ui-link) 4%,transparent));color:var(--ui-label);font-weight:600;box-shadow:inset 2.5px 0 0 var(--ui-link)}
+.settings-rail button[aria-current] .v-icon{opacity:1;color:var(--ui-link)}
 @media(hover:hover){.settings-rail button:not([aria-current]):hover{background:var(--ui-control)}}
 .setting-role{margin-top:9px;border-top:var(--edge);padding:14px 10px 4px;color:var(--ui-secondary);font-size:.78rem}
 .settings-rail p{padding:14px 6px;font-size:.84rem;color:var(--ui-secondary)}
 .settings-body{min-width:0}
-.settings-pages:not(.bare){border:var(--edge);background:var(--ui-surface);border-radius:16px}
+.settings-pages:not(.bare){border:var(--edge);background:var(--card-glass,var(--ui-surface));border-radius:var(--ui-radius-card);box-shadow:var(--ui-shadow);backdrop-filter:var(--card-blur,none);-webkit-backdrop-filter:var(--card-blur,none)}
 .settings-pages:not(.bare)>:deep(.v-window__container>.v-window-item){padding:clamp(16px,2vw,25px)}
 .settings-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;min-height:38px}
 .settings-actions h2{font-size:1.1rem;font-weight:620;margin:0}
 .settings-actions.dirty{position:sticky;top:68px;z-index:6;padding:8px 12px;border:var(--edge);background:var(--ui-surface);border-radius:12px;box-shadow:0 5px 18px #12335310}
 .settings-actions .v-tabs{min-width:0;max-width:100%}
 .settings-body .settings-mobile{display:none}
-.panel-endpoints,.xray-install-section{margin-top:24px;padding-top:21px;border-top:var(--edge)}
-.role-section,.panel-endpoints{container-type:inline-size}
-.role-profiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:16px}
-.role-profiles button{display:grid;grid-template-columns:1fr auto;justify-items:start;align-items:center;gap:10px;padding:14px 15px;color:var(--ui-secondary);background:var(--ui-control);border:1px solid transparent;border-radius:var(--ui-radius-control);text-align:start;font-size:.88rem;font-weight:550;transition:background-color .16s,border-color .16s}
-.role-profiles span{grid-column:1/-1;overflow-wrap:anywhere}
-.role-profiles button[aria-pressed=true]{color:var(--ui-link);border-color:rgba(var(--v-theme-primary),.56);background:linear-gradient(120deg,rgba(var(--v-theme-primary),.16),rgba(var(--v-theme-primary),.035))}
-.role-profiles button:disabled:not([aria-pressed=true]){opacity:.55}
-.role-profiles button:focus-visible{outline:2px solid var(--ui-link);outline-offset:2px}
-@media(hover:hover){.role-profiles button:hover:not(:disabled){border-color:var(--ui-link)}}
-.role-description,.role-capacity span{display:flex;align-items:center;gap:7px}
-.role-description,.endpoint-hint{line-height:1.65;font-size:.86rem;margin:12px 0 0;color:var(--ui-secondary)}
-.role-description{color:var(--ui-label);align-items:flex-start}
-.role-description .v-icon{margin-top:3px;color:var(--ui-link)}
+.xray-install-section{margin-top:24px;padding-top:21px;border-top:var(--edge)}
+.panel-endpoints{container-type:inline-size}
+.endpoint-hint{line-height:1.65;font-size:.86rem;margin:12px 0 0;color:var(--ui-secondary)}
 .endpoint-facts{display:grid;grid-template-columns:1.2fr .7fr 1fr 2fr;gap:14px;padding:16px;margin:14px 0 22px;border:var(--edge);background:var(--ui-control);border-radius:var(--ui-radius-control)}
 .endpoint-facts dt{color:var(--ui-secondary);font-size:.78rem}
 .endpoint-facts dd{margin:5px 0 0;font: .86rem/1.35 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
 @container (max-width:650px){
- .role-profiles,.endpoint-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
- .role-profiles button{padding:11px;gap:6px}
+ .endpoint-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:1110px){
  .settings-grid{display:block}
+ .settings-body {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;align-items:start}
+ .settings-body > :not(.settings-mobile,.settings-actions) {grid-column:1/-1;min-width:0}
+ .settings-body .settings-actions {align-self:center}
+ .settings-body .settings-mobile{grid-column:1}
+ .settings-body .settings-mobile:has(~ .settings-actions.dirty,~ .settings-actions .v-tabs) {grid-column:1/-1}
+ .settings-actions.dirty,.settings-actions:has(.v-tabs) {grid-column:1/-1}
+ .settings-body .settings-actions:not(.dirty):has([data-slot=button]) {grid-column:2;grid-row:1}
+ .settings-body .settings-actions:not(:has([data-slot=button],.v-tabs)) {display:none}
  .settings-rail,.settings-actions h2{display:none}
  .settings-body .settings-mobile{display:grid;margin-bottom:13px}
  .settings-actions{min-height:0;margin-bottom:0}
- .settings-actions:has(.v-btn),.settings-actions:has(.v-tabs){margin-bottom:12px}
+ .settings-actions:has([data-slot=button]),.settings-actions:has(.v-tabs){margin-bottom:12px}
  .settings-actions.dirty{top:58px}
 }
 @media(max-width:600px){.core-preferences label{font-size:.89rem}}
+@media(max-width:370px){.settings-body{display:block}.settings-actions button{max-width:100%;white-space:normal;height:auto;min-height:40px}}
 .role-section,
 .xray-install-section,
 .version-section { width:100%; container-type:inline-size; }

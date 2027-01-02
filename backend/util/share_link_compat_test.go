@@ -3,6 +3,9 @@ package util
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -380,5 +383,94 @@ func TestShadowsocks2022SingleUserLinkHasNoEmptyUserKey(t *testing.T) {
 	}
 	if outbound := mustOutbound(t, links[0]); outbound["password"] != serverPSK {
 		t.Fatalf("password %q", outbound["password"])
+	}
+}
+
+func TestImportedEndpointsAndTransportOptions(t *testing.T) {
+	for _, link := range []string{
+		"naive+https://a:b@host:65536", "naive+quic://a:b@:443", "ss://YWVzLTEyOC1nY206cHc@:443",
+		"trojan://example.org", "anytls://@host:443", "tuic://:pass@host", "vmess://@host",
+		"vmess://" + base64.RawStdEncoding.EncodeToString([]byte(`{"add":"host","port":443.8,"id":"id"}`)),
+		"hy2://pw@host:443,500-400", "hy2://pw@host:443?mport=1-65536", "hy2://pw@host?mport=0",
+		"hy2://pw@host:443,900-", "hysteria://host?mport=-1", "hy2://pw@host?obfs=salamander",
+		"vless://id@host?security=unknown", "trojan://pw@host?security=typo",
+		encodeV2rayNProfile("http", map[string]any{"ConfigType": 10, "Address": "example.org", "Port": 80.5}),
+		encodeV2rayNProfile("outbound", map[string]any{"ConfigType": 13, "CustomOutboundObj": map[string]any{"type": "direct"}}),
+	} {
+		if _, _, err := GetOutbound(link, 0); err == nil {
+			t.Errorf("accepted %q", link)
+		}
+	}
+	naive := mustOutbound(t, "naive+https://u:p@[2001:db8::1]?insecure-concurrency=2&peer=test.example")
+	if naive["server"] != "2001:db8::1" || naive["server_port"] != 443 || naive["insecure_concurrency"] != 2 {
+		t.Errorf("naive = %v", naive)
+	}
+	socks := mustOutbound(t, "socks://"+base64.StdEncoding.EncodeToString([]byte("u:??/pass"))+"@proxy.example:3128")
+	if socks["server"] != "proxy.example" || socks["password"] != "??/pass" {
+		t.Errorf("socks = %v", socks)
+	}
+	for _, scheme := range []string{"trojan", "anytls"} {
+		if got := mustOutbound(t, scheme+"://a:b%3Ac@host")["password"]; got != "a:b:c" {
+			t.Errorf("%s lost part of the password", scheme)
+		}
+	}
+	hy := mustOutbound(t, "hysteria://[2001:db8::1]:443?auth=a&obfs=test&mport=8000-8009&hop-interval=10s")
+	if hy["obfs"] != "test" || hy["hop_interval"] != "10s" || strings.Join(StringList(hy["server_ports"]), ",") != "8000:8009" {
+		t.Errorf("hysteria = %v", hy)
+	}
+	if got := mustOutbound(t, "vless://id@node?type=grpc&path=echo")["transport"].(map[string]any)["service_name"]; got != "echo" {
+		t.Errorf("grpc service = %v", got)
+	}
+}
+
+func TestExternallyManagedHoppingSurvivesRefresh(t *testing.T) {
+	in := model.Inbound{Type: "hysteria2", Tag: "sample", Options: json.RawMessage(`{"listen_port":4443}`), OutJson: json.RawMessage(`{"server_ports":["5000:5010"],"hop_interval":"10s"}`)}
+	if err := FillOutJson(&in, "node.example"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(in.OutJson), "5000:5010") || !strings.Contains(string(in.OutJson), "10s") {
+		t.Fatalf("lost externally managed hopping options: %s", in.OutJson)
+	}
+}
+
+func TestExternalFeedsRespectStatusAndNodeBoundaries(t *testing.T) {
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fail":
+			w.WriteHeader(502)
+			fmt.Fprint(w, "http://example.com:80")
+		case "/json":
+			fmt.Fprint(w, "\ufeff ", base64.RawStdEncoding.EncodeToString([]byte(`{"outbounds":[{"type":"direct"},{"type":"http","server":"host","server_port":80,"tls":{"certificate_path":"/not/a/file"}},{"type":"socks","server":"[2001:db8::2]","server_port":"1080"}]}`)))
+		default:
+			fmt.Fprint(w, `{"inbounds":[]}`)
+		}
+	}))
+	defer feed.Close()
+	for _, path := range []string{"/fail?token=private", "/empty"} {
+		if _, err := GetExternalSub(feed.URL + path); err == nil || strings.Contains(err.Error(), "private") {
+			t.Fatalf("invalid response handling: %v", err)
+		}
+	}
+	nodes, err := GetExternalSub(feed.URL + "/json")
+	if err != nil || len(nodes) != 1 || nodes[0]["server"] != "2001:db8::2" || nodes[0]["server_port"] != 1080 {
+		t.Fatalf("incorrect feed: %v, %v", nodes, err)
+	}
+}
+
+func TestPublishedHostForEncodedLinks(t *testing.T) {
+	const data = `{"add":"edge.example","ps":"旧节点"}`
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawURLEncoding, base64.RawStdEncoding} {
+		for _, link := range []string{
+			"vmess://" + enc.EncodeToString([]byte(data)),
+			"ss://" + enc.EncodeToString([]byte("aes-256-gcm:test@edge.example:443")),
+			"v2rayn://outbound/" + enc.EncodeToString([]byte(`{"ConfigType":13,"CustomOutboundObj":{"server":"edge.example"}}`)),
+		} {
+			if got := PublishedHost(link); got != "edge.example" {
+				t.Errorf("host changed to %q", got)
+			}
+		}
+	}
+	if PublishedHost("vmess://Y2xpZW50") != "" {
+		t.Error("used malformed payload as host")
 	}
 }

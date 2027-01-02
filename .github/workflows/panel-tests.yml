@@ -23,5 +23,6 @@ jobs:
         working-directory: frontend
       - run: go test -count=1 ./... && go build -o "$RUNNER_TEMP/sui" .
         working-directory: backend
+      - run: python3 -B scripts/test-release-manifest.py
       - run: bash scripts/test-install-safety.sh
       - run: python3 scripts/test-panel-integration.py "$RUNNER_TEMP/sui" frontend/dist

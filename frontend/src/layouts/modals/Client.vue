@@ -1,5 +1,5 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" scrollable max-width="800">
     <v-card class="rounded-lg" :loading="loading">
       <v-card-title>
         {{ $t('actions.' + title) + " " + $t('objects.client') }}
@@ -11,7 +11,7 @@
           type="card, text, divider, list-item-two-line"
           v-if="loading"
         ></v-skeleton-loader>
-      <v-card-text style="padding: 0 16px; overflow-y: scroll;">
+      <v-card-text class="px-4 py-3">
         <v-container style="padding: 0;" :hidden="loading">
           <v-tabs
             v-model="tab"
@@ -71,12 +71,7 @@
                     <div>
                       {{ $t('stats.usage') }}: {{ total }}<sup dir="ltr" v-if="percent>0">({{ percent }}%)</sup>
                     </div>
-                    <v-btn density="compact" variant="text" icon="mdi-restore" @click="resetUsage">
-                      <v-tooltip activator="parent" location="top">
-                        {{ $t('reset') }}
-                      </v-tooltip>
-                      <v-icon />
-                    </v-btn>
+                    <v-btn density="compact" variant="text" icon="mdi-restore" :aria-label="$t('reset')" v-tooltip:top="$t('reset')" @click="resetUsage" />
                   </div>
                   <v-progress-linear
                     v-model="percent"
@@ -117,7 +112,7 @@
                     chips
                     hide-details>
                     <template v-slot:append>
-                      <v-icon @click="setAllInbounds" icon="mdi-set-all" v-tooltip:top="$t('all')" />
+                      <v-btn icon="mdi-set-all" variant="text" density="compact" :aria-label="$t('all')" v-tooltip:top="$t('all')" @click="setAllInbounds" />
                     </template>
                   </v-select>
                 </v-col>
@@ -129,10 +124,10 @@
                   <v-btn variant="tonal" @click="shuffle()">{{ $t('reset') + ' - ' + $t('all') }}<v-icon icon="mdi-refresh" /></v-btn>
                 </v-col>
               </v-row>
-              <v-row v-for="key in Object.keys(clientConfig)">
+              <v-row v-for="key in Object.keys(clientConfig)" :key="key">
                 <v-col cols="12" md="3" align="end" align-self="center">
                     {{ key }}
-                    <v-icon @click="shuffle(key)" icon="mdi-refresh" v-tooltip:top="$t('reset')" />
+                    <v-btn icon="mdi-refresh" variant="text" density="compact" :aria-label="$t('reset') + ' ' + key" v-tooltip:top="$t('reset')" @click="shuffle(key)" />
                 </v-col>
                 <v-col>
                   <v-text-field
@@ -163,16 +158,16 @@
               </v-row>
             </v-window-item>
             <v-window-item value="t3">
-              <v-row v-for="(lnk, index) in links">
+              <v-row v-for="(lnk, index) in links" :key="'local-' + index">
                 <v-col cols="auto">{{ index + 1 }}</v-col>
-                <v-col style="direction: ltr; overflow-y: hidden;">{{ lnk.uri }}</v-col>
+                <v-col style="direction: ltr; overflow-wrap: anywhere; word-break: break-all;">{{ lnk.uri }}</v-col>
               </v-row>
               <v-row>
                 <v-col>
                   <v-btn color="primary" @click="extLinks.push({ type: 'external', uri: ''})">{{ $t('actions.add') }} {{ $t('client.external') }}</v-btn>
                 </v-col>
               </v-row>
-              <v-row v-for="(lnk, index) in extLinks">
+              <v-row v-for="(lnk, index) in extLinks" :key="'ext-' + index">
                 <v-col>
                   <v-text-field
                   dir="ltr"
@@ -188,7 +183,7 @@
                   <v-btn color="primary" @click="subLinks.push({ type: 'sub', uri: ''})">{{ $t('actions.add') }} {{ $t('client.sub') }}</v-btn>
                 </v-col>
               </v-row>
-              <v-row v-for="(lnk, index) in subLinks">
+              <v-row v-for="(lnk, index) in subLinks" :key="'sub-' + index">
                 <v-col>
                   <v-text-field
                   dir="ltr"
@@ -203,7 +198,8 @@
           </v-window>
         </v-container>
       </v-card-text>
-      <v-card-actions>
+      <v-divider />
+      <v-card-actions class="pa-3">
         <v-spacer></v-spacer>
         <v-btn
           color="primary"
@@ -250,24 +246,25 @@ export default {
   },
   methods: {
     async updateData(id: number) {
-      if (id > 0) {
-        this.loading = true
-        const newData = await Data().loadClients(id)
-        this.client = createClient(newData)
-        this.title = "edit"
-        this.clientConfig = this.client.config
+      this.loading = id > 0
+      try {
+        if (id > 0) {
+          const newData = await Data().loadClients(id)
+          this.client = createClient(newData)
+          this.title = "edit"
+          this.clientConfig = this.client.config
+        } else {
+          this.client = createClient()
+          this.title = "add"
+          this.clientConfig = randomConfigs('client')
+        }
+        this.links = this.client.links?.filter(l => l.type == 'local') ?? []
+        this.extLinks = this.client.links?.filter(l => l.type == 'external') ?? []
+        this.subLinks = this.client.links?.filter(l => l.type == 'sub') ?? []
+        this.tab = "t1"
+      } finally {
         this.loading = false
       }
-      else {
-        this.client = createClient()
-        this.title = "add"
-        this.clientConfig = randomConfigs('client')
-      }
-      this.links = this.client.links?.filter(l => l.type == 'local')?? []
-      this.extLinks = this.client.links?.filter(l => l.type == 'external')?? []
-      this.subLinks = this.client.links?.filter(l => l.type == 'sub')?? []
-      this.tab = "t1"
-      this.loading = false
     },
     closeModal() {
       this.updateData(0) // reset
@@ -284,13 +281,16 @@ export default {
 
       // save data
       this.loading = true
-      this.client.config = updateConfigs(this.clientConfig, this.client.name)
-      this.client.links = [
-                        ...this.extLinks.filter(l => l.uri != ''),
-                        ...this.subLinks.filter(l => l.uri != '')]
-      const success = await Data().save("clients", this.$props.id == 0 ? "new" : "edit", this.client, undefined, this.draftRevision)
-      if (success) this.closeModal()
-      this.loading = false
+      try {
+        this.client.config = updateConfigs(this.clientConfig, this.client.name)
+        this.client.links = [
+                          ...this.extLinks.filter(l => l.uri != ''),
+                          ...this.subLinks.filter(l => l.uri != '')]
+        const success = await Data().save("clients", this.$props.id == 0 ? "new" : "edit", this.client, undefined, this.draftRevision)
+        if (success) this.closeModal()
+      } finally {
+        this.loading = false
+      }
     },
     setDate(newDate:number){
       this.client.expiry = newDate

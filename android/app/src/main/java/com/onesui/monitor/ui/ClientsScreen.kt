@@ -134,7 +134,7 @@ fun ClientsScreen(state: UiState, vm: MonitorController) {
                     }
                 }
             }
-            val loaded = state.scopedPanels.any { state.data[it.id]?.overview != null }
+            val loaded = state.scopedPanels.any { state.data[it.id]?.liveOverview != null }
             if (!loaded && state.panelErrors.isEmpty()) {
                 fullRow { Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             } else if (devices.isEmpty() && loaded) {

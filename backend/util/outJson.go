@@ -320,6 +320,10 @@ func NormalizeSingBoxOutbound(outbound map[string]interface{}) {
 	}
 	outboundType, _ := outbound["type"].(string)
 	if tlsConfig, ok := outbound["tls"].(map[string]interface{}); ok {
+		// Match the TUIC listener even for saved JSON written before this default.
+		if outboundType == "tuic" && len(StringList(tlsConfig["alpn"])) == 0 {
+			tlsConfig["alpn"] = []string{"h3"}
+		}
 		if outboundType == "vmess" && tlsConfig["enabled"] == true {
 			if security, _ := outbound["security"].(string); security == "" || security == "auto" {
 				outbound["security"] = vmessTLSCipher
@@ -328,13 +332,13 @@ func NormalizeSingBoxOutbound(outbound map[string]interface{}) {
 		pinned := false
 		for _, key := range []string{"pinned_peer_certificate_sha256", "pinSHA256", "pcs"} {
 			if value, exists := tlsConfig[key]; exists {
-				if len(stringList(value)) > 0 {
+				if len(StringList(value)) > 0 {
 					pinned = true
 				}
 				delete(tlsConfig, key)
 			}
 		}
-		if pinned && CertPEMFromTLS(tlsConfig) == "" && len(stringList(tlsConfig["certificate_public_key_sha256"])) == 0 {
+		if pinned && CertPEMFromTLS(tlsConfig) == "" && len(StringList(tlsConfig["certificate_public_key_sha256"])) == 0 {
 			tlsConfig["insecure"] = true
 		}
 		if outboundType == "naive" {

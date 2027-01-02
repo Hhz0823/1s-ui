@@ -213,15 +213,6 @@ func TestTuningGrantScope(t *testing.T) {
 	if s.CanTuneFromDesktop(0, g.Code) {
 		t.Fatal("revoked grant accepted")
 	}
-	if err := s.setString(controllerModeKey, ControllerProfileMonitor); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.DesktopTuningAccess("issue", 0); err == nil {
-		t.Fatal("monitor-only grant")
-	}
-	if _, err = LocalTuning(HostTuneRequest{Action: "preview", Profile: "bbr", Mode: "once"}); err == nil {
-		t.Fatal("monitor-only preview from control socket")
-	}
 }
 func TestManualTuningSharesSnapshot(t *testing.T) {
 	f := setupHostTune(t)

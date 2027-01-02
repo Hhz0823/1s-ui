@@ -1,11 +1,11 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
+  <v-dialog transition="dialog-bottom-transition" scrollable max-width="800">
     <v-card class="rounded-lg">
       <v-card-title>
         {{ $t('actions.' + title) + " " + $t('objects.rule') }}
       </v-card-title>
       <v-divider></v-divider>
-      <v-card-text style="padding: 0 16px;">
+      <v-card-text class="px-4 py-3">
         <v-row>
           <v-col cols="12" sm="6" md="4">
             <v-switch color="primary" v-model="logical" :label="$t('rule.logical')" hide-details></v-switch>
@@ -15,19 +15,21 @@
             <v-btn color="primary" @click="ruleData.rules.push(<rule>{})" hide-details>{{ $t('actions.add') + " " + $t('objects.rule') }}</v-btn>
           </v-col>
         </v-row>
-        <v-card style="background-color: inherit; margin-bottom: 5px;" v-for="(r, index) in ruleData.rules" v-if="ruleData.type == 'logical'">
-          <v-card-subtitle>{{ $t('objects.rule') + ' ' + (Number(index)+1) }}
-            <v-icon @click="ruleData.rules.splice(index,1)" icon="mdi-delete" v-if="ruleData.rules.length>1" />
-          </v-card-subtitle>
-          <v-card-text style="padding: 0;">
-            <RuleOptions
-              :rule="r"
-              :clients="clients"
-              :inTags="inTags"
-              :outTags="outTags"
-              :rsTags="rsTags" />
-          </v-card-text>
-        </v-card>
+        <template v-if="ruleData.type == 'logical'">
+          <v-card style="background-color: inherit; margin-bottom: 5px;" v-for="(r, index) in ruleData.rules" :key="index">
+            <v-card-subtitle>{{ $t('objects.rule') + ' ' + (Number(index)+1) }}
+              <v-btn v-if="ruleData.rules.length>1" icon="mdi-delete" variant="text" density="compact" :aria-label="$t('actions.del')" @click="ruleData.rules.splice(index,1)" />
+            </v-card-subtitle>
+            <v-card-text style="padding: 0;">
+              <RuleOptions
+                :rule="r"
+                :clients="clients"
+                :inTags="inTags"
+                :outTags="outTags"
+                :rsTags="rsTags" />
+            </v-card-text>
+          </v-card>
+        </template>
         <RuleOptions
           v-else
           :rule="ruleData.rules[0]"

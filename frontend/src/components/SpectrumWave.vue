@@ -4,12 +4,13 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { appearance, isNight, resolveTheme } from '@/plugins/themes'
+import { appearance, isNight, resolveTheme, useMotionActive } from '@/plugins/themes'
 
 const props = defineProps<{ ring?: boolean }>()
 const system = window.matchMedia('(prefers-color-scheme: dark)')
 
 const canvas = ref<HTMLCanvasElement>()
+const motionActive = useMotionActive()
 const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
 const small = window.matchMedia('(max-width: 640px)')
 const economical = (navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData || navigator.hardwareConcurrency <= 2
@@ -119,22 +120,59 @@ function resize() {
         }
       }
     }
-    for (let i = 1; i <= (vivid ? 130 : 76); i++) {
-      const x = (i * .618034 + t * (.007 + .003 * (i % 4))) % 1
-      const y = .5 + .39 * sin(i * 13.73 + t * .17) + .062 * cos(x * 12 + t)
-      const r = .58 + .58 * (i % 3)
-      ctx.globalAlpha = .32 + .31 * sin(i * 2 + t * 1.4)
-      ctx.fillRect(w * x, h * y, r, r)
-      if (i % 9 === 0) {
+    // Multi-tier glowing sci-fi particle stream + data-packet comets
+    ctx.globalCompositeOperation = night ? 'lighter' : 'source-over'
+    const sparkCount = vivid ? 195 : small.matches || economical ? 72 : 128
+    const comets: number[] = []
+    for (let i = 1; i <= sparkCount; i++) {
+      const speed = .008 + .0045 * (i % 5)
+      const x = (i * .618034 + t * speed) % 1
+      const y = .5 + .38 * sin(i * 13.73 + t * .21) + .068 * cos(x * 11 + t * 1.1)
+      const px = w * x
+      const py = h * y
+      const twinkle = .34 + .44 * (0.5 + 0.5 * sin(i * 2.3 + t * 2.1))
+      const r = .7 + .55 * (i % 3)
+      ctx.globalAlpha = night ? twinkle : twinkle * .78
+      if (r < 1.35) {
+        ctx.fillRect(px - r, py - r, r * 2, r * 2)
+      } else {
         ctx.beginPath()
-        ctx.arc(w * x, h * y, 2.2, 0, PI * 2)
-        ctx.fill()
-        ctx.globalAlpha *= .19
-        ctx.beginPath()
-        ctx.arc(w * x, h * y, 6, 0, PI * 2)
+        ctx.arc(px, py, r, 0, PI * 2)
         ctx.fill()
       }
+
+      // Luminous energy orb with soft radial bloom
+      if (i % 7 === 0) {
+        ctx.globalAlpha = (night ? .88 : .65) * twinkle
+        ctx.beginPath()
+        ctx.arc(px, py, 2.35, 0, PI * 2)
+        ctx.fill()
+        ctx.globalAlpha = (night ? .24 : .16) * twinkle
+        ctx.beginPath()
+        ctx.arc(px, py, 7.2, 0, PI * 2)
+        ctx.fill()
+      }
+
+      if (!props.ring && i % 11 === 0) {
+        const tailLen = 16 + (i % 4) * 5
+        const prevX = px - tailLen
+        const prevY = h * (.5 + .38 * sin(i * 13.73 + (t - .12) * .21) + .068 * cos(((x - tailLen / Math.max(w, 1)) * 11) + t * 1.1))
+        comets.push(prevX, prevY, px, py, twinkle)
+      }
     }
+    if (comets.length) {
+      ctx.setLineDash(solid)
+      ctx.lineWidth = 1.6
+      const cometScale = night ? .62 : .44
+      for (let k = 0; k < comets.length; k += 5) {
+        ctx.globalAlpha = cometScale * comets[k + 4]
+        ctx.beginPath()
+        ctx.moveTo(comets[k], comets[k + 1])
+        ctx.lineTo(comets[k + 2], comets[k + 3])
+        ctx.stroke()
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over'
   }
   draw(time)
   schedule()
@@ -151,7 +189,7 @@ function tick(now: number) {
 }
 function schedule() {
   cancelAnimationFrame(frame)
-  if (!visible || document.hidden || reduce.matches || appearance.motion === 'static' ||
+  if (!visible || !motionActive.value || document.hidden || reduce.matches || appearance.motion === 'static' ||
     (economical && appearance.motion === 'auto') || !draw) return
   last = performance.now()
   frame = requestAnimationFrame(tick)
@@ -167,6 +205,7 @@ onMounted(() => {
   small.addEventListener('change', resize)
   system.addEventListener('change', resize)
 })
+watch(motionActive, schedule)
 watch(() => [appearance.motion,resolveTheme()], resize, {flush:'post'})
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame)

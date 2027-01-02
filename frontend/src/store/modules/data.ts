@@ -12,13 +12,13 @@ let pendingControllerMode: Promise<boolean> | null = null
 type Overview = {inbounds:number, sing:number, xray:number, outbounds:number, clients:number, traffic:number, online:number}
 
 const emptyControllerMode = () => ({
-  profile: 'client',
-  enabled: false,
+  profile: 'full',
+  enabled: true,
   monitor_only: false,
-  can_control: false,
-  configured: 'auto',
+  can_control: true,
+  configured: 'full',
   inherited: false,
-  can_enable: false,
+  can_enable: true,
   agent_count: 0,
   cpu_cores: 0,
   memory_bytes: 0,
@@ -75,16 +75,15 @@ const Data = defineStore('Data', {
   actions: {
     assignControllerMode(value: any) {
       const raw = value || {}
-      const profile = ['client', 'full', 'monitor'].includes(raw.profile)
-        ? raw.profile
-        : raw.monitor_only ? 'monitor' : raw.enabled ? 'full' : 'client'
       this.controllerMode = {
         ...emptyControllerMode(),
         ...raw,
-        profile,
-        enabled: raw.enabled ?? profile !== 'client',
-        monitor_only: raw.monitor_only ?? profile === 'monitor',
-        can_control: raw.can_control ?? profile === 'full',
+        profile: 'full',
+        enabled: true,
+        monitor_only: false,
+        can_control: true,
+        can_enable: true,
+        configured: 'full',
       }
       this.controllerModeLoaded = true
     },
@@ -199,6 +198,22 @@ const Data = defineStore('Data', {
         return <Client>msg.obj.clients[0]??{}
       }
       return <Client>{}
+    },
+    async refreshClientLinks(target: number | 'all'): Promise<boolean> {
+      if (target !== 'all' && (!Number.isSafeInteger(target) || target <= 0)) return false
+      const msg = await HttpUtils.post('api/clients/refresh-links', target === 'all' ? {} : {id: target},
+        {headers: {'Content-Type': 'application/json'}})
+      if (!msg.success) return false
+      const {updated, skipped = []} = msg.obj
+      if (skipped.length) {
+        push.warning({message: i18n.global.t('client.refreshLinksPartial', {
+          n: updated, ids: skipped.slice(0, 10).join(', ') + (skipped.length > 10 ? '…' : ''),
+        })})
+      } else {
+        push.success({message: updated ? i18n.global.t('client.refreshLinksDone', { n: updated })
+          : i18n.global.t('client.refreshLinksUpToDate')})
+      }
+      return true
     },
     async save (object: string, action: string, data: any, initUsers?: number[] | 'auto', draftRevision?: number | null): Promise<boolean> {
       const expected = draftRevision === undefined ? this.revision : draftRevision

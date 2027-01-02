@@ -1,5 +1,6 @@
 <template>
   <main class="signin" :class="{ night }" :style="palette">
+    <SciFiField class="signin-particles" />
     <header class="signin-top">
       <div class="wordmark"><PanelBrand/>1S-UI<small dir="ltr">v{{ version }}</small></div>
       <div class="choices">
@@ -72,6 +73,7 @@ import { appearance, isNight, onAccent, setAppearance, resolveTheme, themeChoice
 import { palettes } from '@/plugins/palettes'
 import { fetchBackendObject, resolveFrontendUrl } from '@/utils/backend'
 import PanelBrand from '@/components/PanelBrand.vue'
+import SciFiField from '@/components/SciFiField.vue'
 import SpectrumWave from '@/components/SpectrumWave.vue'
 import SSHLoginHelp from '@/components/SSHLoginHelp.vue'
 
@@ -174,11 +176,13 @@ async function login() {
 .signin :is(button,select,summary):focus-visible, .choices label:focus-within { outline:2px solid var(--accent); outline-offset:3px; }
 .signin button { display:grid; place-items:center; width:44px; height:44px; border-radius:50%; }
 .signin svg { width:20px; height:20px; fill:currentColor; flex:none; }
+.signin-top,.signin-shell { position:relative; z-index:1; }
+.signin-particles { position:fixed; inset:0; z-index:0; opacity:.86; }
 .signin-top,.wordmark,.choices,.choices label,.signal-caption,.signal-caption div,.entry,.signin-form summary { display:flex; align-items:center; gap:10px; }
 .signin-top { height:clamp(74px,10vh,108px); justify-content:space-between; }
-.wordmark small { font:550 .74rem ui-monospace,monospace; letter-spacing:0; padding:4px 7px; border:1px solid var(--line); color:var(--muted); border-radius:7px; }
+.wordmark small { font:560 .74rem ui-monospace,monospace; letter-spacing:0; padding:4px 8px; border:1px solid color-mix(in srgb,var(--accent) 34%,var(--line)); background:color-mix(in srgb,var(--accent) 10%,transparent); color:var(--accent); border-radius:999px; }
 .wordmark { font-size:1.35rem; letter-spacing:-.04em; font-weight:680; }
-.choices label { color:var(--ink); position:relative; border:1px solid var(--line); border-radius:13px; height:42px; padding:0 11px; }
+.choices label { color:var(--ink); position:relative; border:1px solid var(--line); border-radius:13px; height:42px; padding:0 11px; background:color-mix(in srgb,var(--surface) 74%,transparent); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); }
 .choices select { appearance:none; font-size:14px; padding-inline:38px 27px; margin-inline:-39px; height:100%; }
 .choices option { background:var(--surface); color:var(--ink); }
 .choices svg { pointer-events:none; }
@@ -201,13 +205,30 @@ async function login() {
 .signal-caption b { letter-spacing:.012em; font-weight:550; }
 .signal-caption svg { color:var(--accent); }
 .signal-caption button { border:1px solid var(--line); }
-.signin-form { align-self:center; z-index:1; background:color-mix(in srgb,var(--surface) 97%,transparent); padding:clamp(25px,3.3vw,43px); border:1px solid var(--line); border-radius:26px; box-shadow:0 20px 65px #000c2712; }
+.signin-form {
+  position:relative; overflow:hidden; align-self:center; z-index:1;
+  background:color-mix(in srgb,var(--surface) 80%,transparent);
+  backdrop-filter:blur(22px) saturate(145%); -webkit-backdrop-filter:blur(22px) saturate(145%);
+  padding:clamp(25px,3.3vw,43px);
+  border:1px solid color-mix(in srgb,var(--accent) 22%,var(--line));
+  border-radius:26px;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 18%,transparent), 0 24px 68px #000c2720;
+}
+.signin-form::before {
+  content:""; position:absolute; inset:0 0 auto; height:2px; pointer-events:none;
+  background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--accent) 82%,transparent) 32%,#8b5cf6 68%,transparent);
+}
+.signin.night .signin-form {
+  background:color-mix(in srgb,var(--surface) 74%,transparent);
+  box-shadow:inset 0 1px 0 rgba(148,215,255,.14), 0 28px 72px rgba(2,6,23,.56);
+}
 .signin-form h1 { font-size:clamp(1.44rem,2.3vw,1.78rem); font-weight:640; line-height:1.3; letter-spacing:-.025em; margin:0 0 28px; }
 .signin-form label { display:block; font-size:14px; font-weight:550; margin-block:18px 7px; }
-.entry { border-radius:12px; padding-inline-start:14px; border:1px solid var(--line); background:color-mix(in srgb,var(--ink) 3%,transparent); color:var(--muted); }
-.entry:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent); }
+.entry { border-radius:12px; padding-inline-start:14px; border:1px solid var(--line); background:color-mix(in srgb,var(--ink) 4%,transparent); color:var(--muted); transition:border-color .16s ease, box-shadow .16s ease; }
+.entry:focus-within { border-color:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent); }
 .entry input { flex:1; width:0; min-width:0; height:48px; color:var(--ink); outline:none; font-size:16px; }
-.signin-form .submit { display:flex; width:100%; justify-content:center; align-items:center; gap:12px; height:48px; border-radius:12px; font-weight:620; margin-block:25px 21px; background:var(--accent); color:var(--contrast); transition:transform .15s ease; }
+.signin-form .submit { display:flex; width:100%; justify-content:center; align-items:center; gap:12px; height:48px; border-radius:12px; font-weight:620; margin-block:25px 21px; background:linear-gradient(120deg,var(--accent),color-mix(in srgb,var(--accent) 78%,#6366f1)); color:var(--contrast); box-shadow:0 10px 26px color-mix(in srgb,var(--accent) 30%,transparent); transition:transform .15s ease, box-shadow .15s ease; }
+.signin-form .submit:hover:not(:disabled) { box-shadow:0 14px 32px color-mix(in srgb,var(--accent) 42%,transparent); }
 .submit:active { transform:scale(.98); }
 .submit:disabled { opacity:.72; cursor:progress; }
 [dir=rtl] .submit svg { transform:scaleX(-1); }

@@ -36,6 +36,9 @@ export type AgentMetricPoint = {
   ping_loss: number
 }
 
+// Locally probed machines may have only network samples.
+export type MetricPoint = {time:number} & { [K in Exclude<keyof AgentMetricPoint,'time'>]: number|null }
+
 export type AgentLatencyPoint = { time: number, ms: number, ok: boolean }
 
 export type TrafficLimitType = 'sum' | 'max' | 'min' | 'up' | 'down'
@@ -132,9 +135,40 @@ export type AgentNode = Partial<AgentNodeMeta> & {
     process_count?: number
     ipv4?: string[]
     ipv6?: string[]
-    cores?: { singbox_running?: boolean, xray_running?: boolean, xray_version?: string }
+    cores?: { singbox_running?: boolean, xray_running?: boolean, panel_running?: boolean, xray_version?: string }
     panel?: { landings?: LandingReport, installed?: boolean, version?: string, public_url?: string, control_available?: boolean, protocol_version?: number, capabilities?: string[] }
     conn_mode?: string
   }
   history?: AgentMetricSample[]
 }
+
+export type TrafficItem = {
+  id: number
+  tag: string
+  type: string
+  core_type: string
+  listen: string
+  listen_network?:string
+  hop_ports?:number
+  hop_interval_seconds?:number
+  obfs_type?:string
+  port: number
+  online: boolean
+  listening?: boolean
+  supported: boolean
+  upload_bps: number
+  download_bps: number
+  upload_bytes: number
+  download_bytes: number
+  upload_limit: number
+  download_limit: number
+  traffic_limit: number
+  traffic_used: number
+  traffic_reset_day: number
+  next_reset: number
+  exhausted: boolean
+  ip_limit: number
+  active_ips: number
+}
+
+export type PortSnapshot = { sampled_at:number, items:TrafficItem[] }

@@ -301,6 +301,7 @@ func exchangeAgentPairing(ctx context.Context, rawLink string, insecure bool, pu
 				return http.ErrUseLastResponse
 			},
 		}
+		defer client.CloseIdleConnections()
 	}
 	response, err := client.Do(request)
 	if err != nil {

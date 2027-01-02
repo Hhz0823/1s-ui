@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Hhz0823/1s-ui/database"
@@ -61,18 +63,9 @@ func (j *JsonService) GetJson(subId string, format string) (*string, []string, e
 		return nil, nil, err
 	}
 
-	links := j.LinkService.GetLinks(&client.Links, "external", "")
-	tagNumEnable := 0
-	if len(links) > 1 {
-		tagNumEnable = 1
-	}
-	for index, link := range links {
-		json, tag, err := util.GetOutbound(link, (index+1)*tagNumEnable)
-		if err == nil && len(tag) > 0 {
-			*outbounds = append(*outbounds, *json)
-			*outTags = append(*outTags, tag)
-		}
-	}
+	external, tags := j.LinkService.GetExternalOutbounds(&client.Links)
+	*outbounds = append(*outbounds, external...)
+	*outTags = append(*outTags, tags...)
 
 	// sing-box rejects a config whose urltest group is empty ("missing
 	// tags"), so a client with no usable node gets a message instead.
@@ -95,9 +88,14 @@ func (j *JsonService) GetJson(subId string, format string) (*string, []string, e
 	jsonConfig["outbounds"] = outbounds
 
 	// Add other objects from settings
-	j.addOthers(&jsonConfig)
+	if err = j.addOthers(&jsonConfig); err != nil {
+		return nil, nil, err
+	}
 
-	result, _ := json.MarshalIndent(jsonConfig, "", "  ")
+	result, err := json.MarshalIndent(jsonConfig, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
 	resultStr := string(result)
 
 	updateInterval, _ := j.SettingService.GetSubUpdates()
@@ -127,8 +125,8 @@ func (j *JsonService) getData(subId string) (*model.Client, []*model.Inbound, er
 }
 
 // ErrNoSingBoxNodes means none of a client's nodes can run in sing-box.
-var ErrNoSingBoxNodes = errors.New("这个用户没有 sing-box 能用的节点：XHTTP 和 VLESS Encryption 节点只有 Xray-core 客户端（v2rayN、v2rayNG 等）支持，请改用这些客户端导入订阅链接。\n" +
-	"None of this client's nodes work in sing-box: XHTTP and VLESS Encryption nodes need an Xray-core client such as v2rayN or v2rayNG.")
+var ErrNoSingBoxNodes = errors.New("这个用户没有 sing-box 能用的节点：当前订阅不含兼容的 sing-box 出站。MASQUE、XHTTP 或 VLESS Encryption 请使用支持相应协议的 Xray 客户端。\n" +
+	"No compatible sing-box outbounds. Use a compatible Xray client for MASQUE, XHTTP or VLESS Encryption.")
 
 // localLinks maps an inbound tag to the client's share links for it.
 func localLinks(raw json.RawMessage) map[string][]string {
@@ -154,19 +152,22 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 	if err != nil {
 		return nil, nil, err
 	}
-	var shareLinks []string
+	var shared []*model.Inbound
 	for _, inData := range inbounds {
 		// Legacy relay pools store only the user's share link, like Xray inbounds.
 		if inData.RuntimeCore() == model.CoreTypeXray || len(inData.OutJson) < 5 {
-			shareLinks = append(shareLinks, links[inData.Tag]...)
+			shared = append(shared, inData)
 			continue
 		}
 		var outbound map[string]interface{}
 		err = json.Unmarshal(inData.OutJson, &outbound)
-		if err != nil {
-			return nil, nil, err
+		if err != nil || outbound == nil {
+			continue
 		}
 		protocol, _ := outbound["type"].(string)
+		if protocol == "" || protocol != inData.Type {
+			continue
+		}
 
 		// Shadowsocks
 		if protocol == "shadowsocks" {
@@ -209,57 +210,48 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 			}
 		}
 
-		var addrs []map[string]interface{}
-		err = json.Unmarshal(inData.Addrs, &addrs)
-		if err != nil {
-			return nil, nil, err
+		var addrs []map[string]any
+		if len(inData.Addrs) > 0 && json.Unmarshal(inData.Addrs, &addrs) != nil {
+			continue
 		}
-		util.NormalizeSingBoxOutbound(outbound)
 		tag, _ := outbound["tag"].(string)
+		if tag == "" {
+			tag = inData.Tag
+		}
 		if len(addrs) == 0 {
-			// For mixed protocol, use separated socks and http
-			if protocol == "mixed" {
-				outbound["tag"] = tag
-				j.pushMixed(&outbounds, &outTags, outbound)
-			} else {
-				outTags = append(outTags, tag)
-				outbounds = append(outbounds, outbound)
-			}
-		} else {
-			for index, addr := range addrs {
-				// Copy original config
-				newOut := make(map[string]interface{}, len(outbound))
-				for key, value := range outbound {
-					newOut[key] = value
+			addrs = []map[string]any{nil}
+		}
+		for index, addr := range addrs {
+			node := maps.Clone(outbound)
+			name := tag
+			if addr != nil {
+				if host, _ := addr["server"].(string); strings.TrimSpace(host) != "" {
+					node["server"] = host
 				}
-				// Change and push copied config
-				newOut["server"], _ = addr["server"].(string)
-				port, _ := addr["server_port"].(float64)
-				newOut["server_port"] = int(port)
-
-				// Override TLS
-				if addrTls, ok := addr["tls"].(map[string]interface{}); ok {
-					outTls, _ := newOut["tls"].(map[string]interface{})
-					if outTls == nil {
-						outTls = make(map[string]interface{})
-					}
-					for key, value := range addrTls {
-						outTls[key] = value
-					}
-					newOut["tls"] = outTls
+				if port := addr["server_port"]; port != nil {
+					node["server_port"] = port
 				}
-
+				if override, ok := addr["tls"].(map[string]any); ok {
+					// Each address owns its TLS overrides, including the SNI and trust settings.
+					base, _ := outbound["tls"].(map[string]any)
+					own := make(map[string]any, len(base)+len(override))
+					maps.Copy(own, base)
+					maps.Copy(own, override)
+					node["tls"] = own
+				}
 				remark, _ := addr["remark"].(string)
-				newTag := fmt.Sprintf("%d.%s%s", index+1, tag, remark)
-				newOut["tag"] = newTag
-				util.NormalizeSingBoxOutbound(newOut)
-				// For mixed protocol, use separated socks and http
-				if protocol == "mixed" {
-					j.pushMixed(&outbounds, &outTags, newOut)
-				} else {
-					outTags = append(outTags, newTag)
-					outbounds = append(outbounds, newOut)
-				}
+				name = fmt.Sprintf("%d.%s%s", index+1, tag, remark)
+			}
+			if util.NormalizeServer(node) != nil {
+				continue
+			}
+			node["tag"] = name
+			util.NormalizeSingBoxOutbound(node)
+			if protocol == "mixed" {
+				j.pushMixed(&outbounds, &outTags, node)
+			} else {
+				outTags = append(outTags, name)
+				outbounds = append(outbounds, node)
 			}
 		}
 	}
@@ -269,15 +261,24 @@ func (j *JsonService) getOutbounds(clientConfig json.RawMessage, inbounds []*mod
 	for _, tag := range outTags {
 		used[tag] = true
 	}
-	for _, uri := range shareLinks {
-		outbound, tag, err := util.GetOutbound(uri, 0)
-		if err != nil || tag == "" {
-			continue
+	for _, in := range shared {
+		var chain string
+		if in.Tls != nil {
+			var server map[string]any
+			if json.Unmarshal(in.Tls.Server, &server) == nil {
+				chain = strings.Join(util.StringList(server["certificate"]), "\n")
+			}
 		}
-		tag = uniqueTag(tag, used)
-		(*outbound)["tag"] = tag
-		outTags = append(outTags, tag)
-		outbounds = append(outbounds, *outbound)
+		for _, uri := range util.PreferNativeLinks(slices.Values(links[in.Tag])) {
+			outbound, tag, err := util.GetOutboundWithCertificate(uri, 0, chain)
+			if err != nil || tag == "" {
+				continue
+			}
+			tag = uniqueTag(tag, used)
+			(*outbound)["tag"] = tag
+			outTags = append(outTags, tag)
+			outbounds = append(outbounds, *outbound)
+		}
 	}
 	for _, outbound := range outbounds {
 		service.CFOutbound(outbound)

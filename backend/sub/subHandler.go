@@ -52,7 +52,7 @@ func (s *SubHandler) subs(c *gin.Context) {
 	if !isFormat && isSingBoxApp(c.GetHeader("User-Agent")) {
 		format, isFormat = "json", true
 	}
-	if isFormat {
+	if isFormat && format != "v2rayn" {
 		switch format {
 		case "json":
 			result, headers, err = s.JsonService.GetJson(subId, format)
@@ -70,7 +70,7 @@ func (s *SubHandler) subs(c *gin.Context) {
 			return
 		}
 	} else {
-		result, headers, err = s.SubService.GetSubs(subId)
+		result, headers, err = s.SubService.GetSubs(subId, format == "v2rayn")
 		if err != nil || result == nil {
 			logger.Error(err)
 			c.String(400, "Error!")
@@ -79,6 +79,8 @@ func (s *SubHandler) subs(c *gin.Context) {
 	}
 
 	s.addHeaders(c, headers)
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Vary", "User-Agent")
 
 	if format == "json" {
 		c.Data(200, "application/json; charset=utf-8", []byte(*result))

@@ -216,4 +216,19 @@ func TestBuildXrayWireGuardInbound(t *testing.T) {
 	if settings["secretKey"] == "" {
 		t.Fatalf("missing secretKey: %#v", settings)
 	}
+	inbound.Options = json.RawMessage(`{"listen_port":51820,"secret_key":"key","peers":[{"publicKey":"peer","allowedIPs":"192.0.2.1","persistent_keepalive_interval":21}]}`)
+	config, err = (&InboundService{}).buildXrayWireGuardInbound(inbound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := config["settings"].(map[string]any)["peers"].([]map[string]any)[0]
+	if !reflect.DeepEqual(peer["allowedIPs"], []string{"192.0.2.1/32"}) || peer["keepAlive"] != uint32(21) {
+		t.Errorf("peer settings lost: %v", peer)
+	}
+	for _, peers := range []string{`[{"public_key":"ok"},{}]`, `[{"public_key":"ok","allowed_ips":[42]}]`, `[{"public_key":"ok","allowed_ips":["bad"]}]`, `[{"public_key":"ok","keep_alive":1.5}]`} {
+		inbound.Options = json.RawMessage(`{"listen_port":51820,"secret_key":"key","peers":` + peers + `}`)
+		if _, err = (&InboundService{}).buildXrayWireGuardInbound(inbound); err == nil {
+			t.Errorf("malformed peer accepted: %s", peers)
+		}
+	}
 }

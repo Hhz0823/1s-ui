@@ -6,7 +6,6 @@ on:
       tag:
         description: "发布标签"
         required: true
-        default: "v1.8.9"
         type: string
       publish:
         description: "上传到该标签的 Release"
@@ -100,6 +99,7 @@ jobs:
             v[0-9]*) export VERSION="${TAG#v}" ;;
             [0-9]*) export VERSION="$TAG" ;;
           esac
+          [[ "$VERSION" == "$(cat backend/config/version)" ]] || { echo "OpenWrt tag differs from panel version"; exit 1; }
           scripts/build-openwrt-lite.sh ${{ matrix.openwrt }}
 
       - name: 上传构建产物
@@ -142,6 +142,7 @@ jobs:
         with:
           tag_name: ${{ steps.vars.outputs.tag }}
           name: s-ui ${{ steps.vars.outputs.tag }}
+          prerelease: ${{ contains(steps.vars.outputs.tag, '-preview.') }}
           fail_on_unmatched_files: true
           overwrite_files: true
           files: |
